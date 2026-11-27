@@ -1,0 +1,20 @@
+{
+  "name": "secretary-benchmark-pi-runtime",
+  "private": true,
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "0.87.0",
+    "@earendil-works/pi-ai": "0.87.0",
+    "@earendil-works/pi-tui": "0.87.0",
+    "@earendil-works/chord": "0.87.0",
+    "@earendil-works/pi-telemetry": "0.87.0",
+    "pi-hermes-memory": "0.11.0"
+  },
+  "overrides": {
+    "@earendil-works/pi-coding-agent": "0.87.0",
+    "@earendil-works/pi-ai": "0.87.0",
+    "@earendil-works/pi-tui": "0.87.0",
+    "@earendil-works/chord": "0.87.0",
+    "@earendil-works/pi-telemetry": "0.87.0",
+    "@earendil-works/pi-agent-core": "0.87.0"
+  }
+}

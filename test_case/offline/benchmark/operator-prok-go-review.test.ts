@@ -149,3 +149,28 @@ test("bounded response capture keeps raw HTTP/JSON/SSE, even on wrong role/model
     }
   }
 });
+
+test("a classifier response interrupted by its absolute deadline retains only the seen prefix and no verdict", async (t) => {
+  const part = Buffer.from('{"choices":[');
+  let sends = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, endpoint);
+    sends++;
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(part);
+      init.signal!.addEventListener("abort", () => controller.error(init.signal!.reason), { once: true });
+    } }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  const armed = setTimeout(() => {}, 2000); // Mock needs no socket to keep the timeout signal alive.
+  try {
+    const r = await streamDeepSeek({ url: endpoint, wire: Buffer.from("{}"), returnModel: model,
+      signal: new AbortController().signal, preserveResponse: true, classify: verdict,
+      observeIdentity() { assert.fail("Incomplete JSON must not attest identity"); }, async forward() { assert.fail("Incomplete JSON must not be forwarded"); },
+      times: { firstByteMs: 1000, interFrameMs: 1000, sendMs: 40 } });
+    assert.equal(r.hold, "DEEPSEEK_ABSOLUTE_SEND_TIMEOUT");
+    assert.equal(r.rawComplete, false);
+    assert.deepEqual(r.raw, part);
+    assert.equal(r.verdict, null);
+    assert.equal(sends, 1);
+  } finally { clearTimeout(armed); }
+});

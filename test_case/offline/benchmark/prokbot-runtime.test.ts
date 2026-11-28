@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import readline from "node:readline";
 import { repository, writeJSON } from "../../online/benchmark/io.ts";
 import {
@@ -1348,5 +1348,226 @@ sys.stdin.read()`,
     assert.ok(finalInv.networks.some((n) => n.name === "prokb-run-a_broker"));
     assert.ok(finalInv.volumes.some((v) => v.name === "prokb-run-a_host-data"));
     assert.ok(finalInv.volumes.some((v) => v.name === "prokb-run-b_host-data" && v.retained));
+  },
+);
+
+test(
+  "Normal CLI cleanup and inventory fail closed on Docker daemon outage, partial list/inspect errors, or invalid JSON while preserving run_dir and safely handling attested-absent objects",
+  { timeout: 15_000 },
+  async (t) => {
+    const tempDir = makeTempDir("prokbot-outage-");
+    const fakeBin = path.join(tempDir, "bin");
+    const runsRoot = path.join(tempDir, "runs");
+    fs.mkdirSync(fakeBin, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(runsRoot, { recursive: true, mode: 0o700 });
+    t.after(() => {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    const project = "prokb-outage-case";
+    const owner = "e".repeat(32);
+    const runDir = path.join(runsRoot, project);
+    fs.mkdirSync(runDir, { mode: 0o700 });
+    writeJSON(path.join(runDir, "owner.json"), {
+      ownerToken: owner,
+      project,
+      pid: 999999,
+      createdAt: "2026-11-28T00:00:00Z",
+      brokerMode: "offline_fixture",
+    });
+    const sentinelPath = path.join(runDir, "sentinel.txt");
+    fs.writeFileSync(sentinelPath, "MUST-SURVIVE-OUTAGE", { mode: 0o600 });
+
+    const modePath = path.join(tempDir, "fake-mode.txt");
+    const logPath = path.join(tempDir, "docker-calls.jsonl");
+    const fakeDockerPath = path.join(fakeBin, "docker");
+    fs.writeFileSync(
+      fakeDockerPath,
+      `#!/usr/bin/env python3
+import json, pathlib, sys
+
+mode = pathlib.Path(${JSON.stringify(modePath)}).read_text("utf-8").strip()
+log_file = pathlib.Path(${JSON.stringify(logPath)})
+args = sys.argv[1:]
+with log_file.open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\\n")
+
+if mode == "daemon_down":
+    print("Cannot connect to the Docker daemon at unix:///var/run/docker.sock: dial unix /var/run/docker.sock: connect: no such file or directory", file=sys.stderr)
+    sys.exit(1)
+
+if mode == "partial_volume_ls_fail":
+    if args[:2] == ["ps", "-a"]:
+        print("prokb-outage-case-host")
+        sys.exit(0)
+    if args[:1] == ["inspect"]:
+        print(json.dumps([{
+            "Id": "cid-outage-stopped",
+            "State": {"Running": False, "Status": "exited"},
+            "Config": {"Labels": {
+                "io.secretary.benchmark.managed": "true",
+                "io.secretary.benchmark.project": ${JSON.stringify(project)},
+                "io.secretary.benchmark.owner": ${JSON.stringify(owner)},
+            }},
+        }]))
+        sys.exit(0)
+    if args[:2] == ["network", "ls"]:
+        print("bridge")
+        sys.exit(0)
+    if args[:2] == ["volume", "ls"]:
+        print("Error response from daemon: volume driver unavailable", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(2)
+
+if mode == "partial_inspect_fail":
+    if args[:2] == ["ps", "-a"]:
+        print("prokb-outage-case-host")
+        sys.exit(0)
+    if args[:1] == ["inspect"]:
+        print("Error response from daemon: connection reset by peer", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(2)
+
+if mode == "invalid_inspect_json":
+    if args[:2] == ["ps", "-a"]:
+        print("prokb-outage-case-host")
+        sys.exit(0)
+    if args[:1] == ["inspect"]:
+        print("not-valid-json{{{")
+        sys.exit(0)
+    sys.exit(2)
+
+if mode == "attested_absent_only":
+    if args[:2] == ["ps", "-a"]:
+        print("prokb-outage-case-raced")
+        sys.exit(0)
+    if args[:1] == ["inspect"]:
+        print("Error: No such container: prokb-outage-case-raced", file=sys.stderr)
+        sys.exit(1)
+    if args[:2] == ["network", "ls"]:
+        print("bridge")
+        sys.exit(0)
+    if args[:2] == ["volume", "ls"]:
+        sys.exit(0)
+    sys.exit(2)
+
+sys.exit(2)
+`,
+      { mode: 0o700 },
+    );
+
+    const wrapperPath = path.join(tempDir, "fake-guest-wrapper.sh");
+    fs.writeFileSync(
+      wrapperPath,
+      `#!/bin/sh
+set -eu
+if [ "$1" = "shell" ] && [ "$2" = "--" ]; then
+  shift 2
+  PATH=${JSON.stringify(fakeBin)}:"$PATH"
+  export PATH
+  exec "$@"
+fi
+exit 2
+`,
+      { mode: 0o700 },
+    );
+
+    const cliScript = path.join(repository, "test_case/online/benchmark/prokbot/cli.ts");
+    const runCli = (args: string[]) =>
+      spawnSync(
+        process.execPath,
+        ["--import", path.join(repository, "node_modules/tsx/dist/loader.mjs"), cliScript, ...args],
+        { encoding: "utf8", timeout: 10_000 },
+      );
+
+    const readCalls = () =>
+      fs
+        .readFileSync(logPath, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as string[]);
+    const isMutating = (args: string[]) =>
+      args[0] === "rm" ||
+      (args[0] === "volume" && args[1] === "rm") ||
+      (args[0] === "network" && args[1] === "rm");
+
+    // 1. Total daemon outage: cleanup & inventory MUST fail closed, preserve run_dir + sentinel, 0 mutations!
+    for (const [mode, expectedPattern] of [
+      ["daemon_down", /PROKBOT_DOCKER_INVENTORY_UNAVAILABLE/],
+      ["partial_volume_ls_fail", /PROKBOT_DOCKER_INVENTORY_UNAVAILABLE/],
+      ["partial_inspect_fail", /PROKBOT_DOCKER_INVENTORY_UNAVAILABLE/],
+      ["invalid_inspect_json", /PROKBOT_DOCKER_INVENTORY_INVALID/],
+    ] as const) {
+      fs.writeFileSync(modePath, mode, "utf8");
+      fs.writeFileSync(logPath, "", "utf8");
+
+      const cleanRes = runCli([
+        "cleanup",
+        "--guest-wrapper",
+        wrapperPath,
+        "--project",
+        project,
+        "--owner",
+        owner,
+        "--runs-root",
+        runsRoot,
+      ]);
+      assert.notEqual(cleanRes.status, 0, `cleanup must fail closed under ${mode}`);
+      assert.equal(cleanRes.stdout.trim(), "", `cleanup must not emit success JSON under ${mode}`);
+      assert.match(cleanRes.stderr, expectedPattern);
+      assert.equal(fs.readFileSync(sentinelPath, "utf8"), "MUST-SURVIVE-OUTAGE");
+      assert.equal(readCalls().filter(isMutating).length, 0, `zero docker rm calls allowed under ${mode}`);
+
+      const invRes = runCli([
+        "inventory",
+        "--guest-wrapper",
+        wrapperPath,
+        "--project",
+        project,
+        "--runs-root",
+        runsRoot,
+      ]);
+      assert.notEqual(invRes.status, 0, `inventory must fail closed under ${mode}`);
+      assert.equal(invRes.stdout.trim(), "", `inventory must not emit empty success JSON under ${mode}`);
+      assert.match(invRes.stderr, expectedPattern);
+    }
+
+    // 2. Safely attested already-absent object between ps and inspect succeeds cleanly without mutations
+    fs.writeFileSync(modePath, "attested_absent_only", "utf8");
+    fs.writeFileSync(logPath, "", "utf8");
+    const invAbsent = runCli([
+      "inventory",
+      "--guest-wrapper",
+      wrapperPath,
+      "--project",
+      project,
+      "--runs-root",
+      runsRoot,
+    ]);
+    assert.equal(invAbsent.status, 0, `inventory stderr: ${invAbsent.stderr}`);
+    const parsedInv = JSON.parse(invAbsent.stdout);
+    assert.deepEqual(parsedInv.containers, []);
+    assert.deepEqual(parsedInv.networks, []);
+    assert.deepEqual(parsedInv.volumes, []);
+    assert.equal(readCalls().filter(isMutating).length, 0);
+
+    const cleanAbsent = runCli([
+      "cleanup",
+      "--guest-wrapper",
+      wrapperPath,
+      "--project",
+      project,
+      "--owner",
+      owner,
+      "--runs-root",
+      runsRoot,
+    ]);
+    assert.equal(cleanAbsent.status, 0, `cleanup stderr: ${cleanAbsent.stderr}`);
+    const parsedClean = JSON.parse(cleanAbsent.stdout);
+    assert.deepEqual(parsedClean.removed, { containers: [], networks: [], volumes: [] });
+    assert.equal(parsedClean.runDirRemoved, true);
+    assert.equal(fs.existsSync(runDir), false);
+    assert.equal(readCalls().filter(isMutating).length, 0);
   },
 );

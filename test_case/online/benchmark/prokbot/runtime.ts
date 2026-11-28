@@ -601,8 +601,69 @@ prefix = sys.argv[2]
 runs_root = pathlib.Path(sys.argv[3]).expanduser().resolve()
 LBL_MANAGED, LBL_PROJECT, LBL_OWNER, LBL_RETAINED = sys.argv[4:8]
 
+def fail_inventory(code, detail):
+    print(f"{code}: {detail}", file=sys.stderr)
+    sys.exit(1)
+
 def run_cmd(cmd):
-    return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as err:
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_UNAVAILABLE", f"{' '.join(cmd[:3])}: {err}")
+
+def is_attested_absent(stderr_text, kind):
+    low = (stderr_text or "").lower()
+    if any(m in low for m in ("cannot connect", "docker.sock", "no such file", "permission denied", "timed out", "connection refused")):
+        return False
+    if "no such object" in low:
+        return True
+    if kind == "container":
+        return "no such container" in low
+    if kind == "network":
+        return "no such network" in low or ("network" in low and "not found" in low)
+    if kind == "volume":
+        return "no such volume" in low
+    return False
+
+def run_list(cmd, label):
+    r = run_cmd(cmd)
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout or "docker command failed").strip()[:300]
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_UNAVAILABLE", f"{label} exit={r.returncode}: {detail}")
+    return [x.strip() for x in r.stdout.splitlines() if x.strip()]
+
+def inspect_one(cmd, kind, name):
+    ir = run_cmd(cmd)
+    if ir.returncode != 0:
+        if is_attested_absent(ir.stderr, kind):
+            return None
+        detail = (ir.stderr or ir.stdout or "docker inspect failed").strip()[:300]
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_UNAVAILABLE", f"{kind} inspect {name} exit={ir.returncode}: {detail}")
+    try:
+        parsed = json.loads(ir.stdout)
+    except Exception as err:
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"{kind} inspect {name} invalid JSON: {err}")
+    if isinstance(parsed, list):
+        if len(parsed) != 1 or not isinstance(parsed[0], dict):
+            fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"{kind} inspect {name} returned empty or non-object list")
+        info = parsed[0]
+    elif isinstance(parsed, dict) and parsed:
+        info = parsed
+    else:
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"{kind} inspect {name} returned non-object payload")
+    if kind == "container":
+        cfg = info.get("Config")
+        st = info.get("State")
+        if not isinstance(cfg, dict) or not isinstance(st, dict):
+            fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"container inspect {name} missing Config/State")
+        lbls = cfg.get("Labels")
+        if lbls is not None and not isinstance(lbls, dict):
+            fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"container inspect {name} has non-object Labels")
+    else:
+        lbls = info.get("Labels")
+        if lbls is not None and not isinstance(lbls, dict):
+            fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"{kind} inspect {name} has non-object Labels")
+    return info
 
 def matches(name, labels, sep):
     proj_lbl = labels.get(LBL_PROJECT) if isinstance(labels, dict) else None
@@ -629,15 +690,9 @@ if runs_root.is_dir():
                 pass
 
 containers = []
-r = run_cmd(["docker", "ps", "-a", "--format", "{{.Names}}"])
-for cname in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
-    ir = run_cmd(["docker", "inspect", cname])
-    if ir.returncode != 0:
-        continue
-    try:
-        arr = json.loads(ir.stdout)
-        info = arr[0] if isinstance(arr, list) and arr else arr
-    except Exception:
+for cname in run_list(["docker", "ps", "-a", "--format", "{{.Names}}"], "docker ps -a"):
+    info = inspect_one(["docker", "inspect", cname], "container", cname)
+    if info is None:
         continue
     labels = (info.get("Config") or {}).get("Labels") or {}
     if not matches(cname, labels, "-"):
@@ -656,17 +711,11 @@ for cname in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
     })
 
 networks = []
-r = run_cmd(["docker", "network", "ls", "--format", "{{.Name}}"])
-for nname in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
+for nname in run_list(["docker", "network", "ls", "--format", "{{.Name}}"], "docker network ls"):
     if nname in ("bridge", "host", "none"):
         continue
-    ir = run_cmd(["docker", "network", "inspect", nname])
-    if ir.returncode != 0:
-        continue
-    try:
-        arr = json.loads(ir.stdout)
-        info = arr[0] if isinstance(arr, list) and arr else arr
-    except Exception:
+    info = inspect_one(["docker", "network", "inspect", nname], "network", nname)
+    if info is None:
         continue
     labels = info.get("Labels") or {}
     if not matches(nname, labels, "_"):
@@ -680,15 +729,9 @@ for nname in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
     })
 
 volumes = []
-r = run_cmd(["docker", "volume", "ls", "-q"])
-for vname in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
-    ir = run_cmd(["docker", "volume", "inspect", vname])
-    if ir.returncode != 0:
-        continue
-    try:
-        arr = json.loads(ir.stdout)
-        info = arr[0] if isinstance(arr, list) and arr else arr
-    except Exception:
+for vname in run_list(["docker", "volume", "ls", "-q"], "docker volume ls"):
+    info = inspect_one(["docker", "volume", "inspect", vname], "volume", vname)
+    if info is None:
         continue
     labels = info.get("Labels") or {}
     if not matches(vname, labels, "_"):
@@ -759,8 +802,16 @@ print(json.dumps({
       PROKBOT_LABEL_OWNER,
       PROKBOT_LABEL_RETAINED,
     ],
-    { timeoutMs: 45_000 },
+    { timeoutMs: 45_000, allowNonZero: true },
   );
+  if (res.status !== 0) {
+    const detail = (res.stderr || res.stdout || `exit=${res.status}`).trim();
+    throw Error(
+      detail.startsWith("PROKBOT_DOCKER_INVENTORY_")
+        ? detail
+        : `PROKBOT_DOCKER_INVENTORY_UNAVAILABLE: ${detail}`,
+    );
+  }
   return JSON.parse(res.stdout.trim());
 }
 
@@ -805,8 +856,15 @@ runs_root = pathlib.Path(sys.argv[3]).expanduser().resolve()
 remove_orphan_volumes = sys.argv[4] == "1"
 LBL_MANAGED, LBL_PROJECT, LBL_OWNER, LBL_RETAINED = sys.argv[5:9]
 
+def fail_inventory(code, detail):
+    print(f"{code}: {detail}", file=sys.stderr)
+    sys.exit(1)
+
 def run_cmd(cmd):
-    return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as err:
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_UNAVAILABLE", f"{' '.join(cmd[:3])}: {err}")
 
 def is_owned(labels):
     return (
@@ -816,11 +874,62 @@ def is_owned(labels):
         and labels.get(LBL_OWNER) == owner_token
     )
 
-def classify_rm_failure(stderr_text):
+def is_attested_absent(stderr_text, kind):
     low = (stderr_text or "").lower()
-    if "no such" in low or "not found" in low:
-        return "notFound"
-    return "failed"
+    if any(m in low for m in ("cannot connect", "docker.sock", "no such file", "permission denied", "timed out", "connection refused")):
+        return False
+    if "no such object" in low:
+        return True
+    if kind == "container":
+        return "no such container" in low
+    if kind == "network":
+        return "no such network" in low or ("network" in low and "not found" in low)
+    if kind == "volume":
+        return "no such volume" in low
+    return False
+
+def run_list(cmd, label):
+    r = run_cmd(cmd)
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout or "docker command failed").strip()[:300]
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_UNAVAILABLE", f"{label} exit={r.returncode}: {detail}")
+    return [x.strip() for x in r.stdout.splitlines() if x.strip()]
+
+def inspect_one(cmd, kind, name):
+    ir = run_cmd(cmd)
+    if ir.returncode != 0:
+        if is_attested_absent(ir.stderr, kind):
+            return None
+        detail = (ir.stderr or ir.stdout or "docker inspect failed").strip()[:300]
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_UNAVAILABLE", f"{kind} inspect {name} exit={ir.returncode}: {detail}")
+    try:
+        parsed = json.loads(ir.stdout)
+    except Exception as err:
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"{kind} inspect {name} invalid JSON: {err}")
+    if isinstance(parsed, list):
+        if len(parsed) != 1 or not isinstance(parsed[0], dict):
+            fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"{kind} inspect {name} returned empty or non-object list")
+        info = parsed[0]
+    elif isinstance(parsed, dict) and parsed:
+        info = parsed
+    else:
+        fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"{kind} inspect {name} returned non-object payload")
+    if kind == "container":
+        cfg = info.get("Config")
+        st = info.get("State")
+        if not isinstance(cfg, dict) or not isinstance(st, dict):
+            fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"container inspect {name} missing Config/State")
+        lbls = cfg.get("Labels")
+        if lbls is not None and not isinstance(lbls, dict):
+            fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"container inspect {name} has non-object Labels")
+    else:
+        lbls = info.get("Labels")
+        if lbls is not None and not isinstance(lbls, dict):
+            fail_inventory("PROKBOT_DOCKER_INVENTORY_INVALID", f"{kind} inspect {name} has non-object Labels")
+    return info
+
+def classify_rm_failure(stderr_text, kind):
+    return "notFound" if is_attested_absent(stderr_text, kind) else "failed"
 
 # Phase 1: Acquire the exact same per-project flock BEFORE inspecting or mutating Docker!
 runs_root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -870,18 +979,12 @@ try:
         and owner_meta.get("retained") is True
     )
 
-    # Phase 2: Inspect containers
+    # Phase 2: Complete container inventory (fail closed on any outage or invalid inspect)
     owned_active_containers = []
     owned_stopped_containers = []
-    r = run_cmd(["docker", "ps", "-a", "--format", "{{.Names}}"])
-    for cname in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
-        ir = run_cmd(["docker", "inspect", cname])
-        if ir.returncode != 0:
-            continue
-        try:
-            arr = json.loads(ir.stdout)
-            info = arr[0] if isinstance(arr, list) and arr else arr
-        except Exception:
+    for cname in run_list(["docker", "ps", "-a", "--format", "{{.Names}}"], "docker ps -a"):
+        info = inspect_one(["docker", "inspect", cname], "container", cname)
+        if info is None:
             continue
         labels = (info.get("Config") or {}).get("Labels") or {}
         if not is_owned(labels):
@@ -898,19 +1001,13 @@ try:
             owned_active_containers.append({"name": cname, "id": cid})
             skipped_active["containers"].append(cname)
 
-    # Phase 3: Inspect networks
+    # Phase 3: Complete network inventory (fail closed on any outage or invalid inspect)
     owned_networks = []
-    r = run_cmd(["docker", "network", "ls", "--format", "{{.Name}}"])
-    for nname in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
+    for nname in run_list(["docker", "network", "ls", "--format", "{{.Name}}"], "docker network ls"):
         if nname in ("bridge", "host", "none"):
             continue
-        ir = run_cmd(["docker", "network", "inspect", nname])
-        if ir.returncode != 0:
-            continue
-        try:
-            arr = json.loads(ir.stdout)
-            info = arr[0] if isinstance(arr, list) and arr else arr
-        except Exception:
+        info = inspect_one(["docker", "network", "inspect", nname], "network", nname)
+        if info is None:
             continue
         labels = info.get("Labels") or {}
         if not is_owned(labels):
@@ -923,18 +1020,12 @@ try:
         else:
             owned_networks.append({"name": nname, "id": nid})
 
-    # Phase 4: Inspect volumes
+    # Phase 4: Complete volume inventory (fail closed on any outage or invalid inspect)
     owned_orphan_volumes = []
     has_stopped_orphan_containers = len(owned_stopped_containers) > 0
-    r = run_cmd(["docker", "volume", "ls", "-q"])
-    for vname in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
-        ir = run_cmd(["docker", "volume", "inspect", vname])
-        if ir.returncode != 0:
-            continue
-        try:
-            arr = json.loads(ir.stdout)
-            info = arr[0] if isinstance(arr, list) and arr else arr
-        except Exception:
+    for vname in run_list(["docker", "volume", "ls", "-q"], "docker volume ls"):
+        info = inspect_one(["docker", "volume", "inspect", vname], "volume", vname)
+        if info is None:
             continue
         labels = info.get("Labels") or {}
         if not is_owned(labels):
@@ -956,14 +1047,14 @@ try:
         else:
             owned_orphan_volumes.append({"name": vname})
 
-    # Phase 5: Execute non-forcing removals ONLY on verified stopped/orphan resources and validate exit + stdout!
+    # Phase 5: Execute non-forcing removals ONLY after complete inventory succeeds!
     if not owned_active_containers:
         for c in owned_stopped_containers:
             rm_r = run_cmd(["docker", "rm", c["id"]])
             if rm_r.returncode == 0 and rm_r.stdout.strip():
                 removed["containers"].append(c["name"])
             else:
-                kind = classify_rm_failure(rm_r.stderr)
+                kind = classify_rm_failure(rm_r.stderr, "container")
                 if kind == "notFound":
                     not_found["containers"].append(c["name"])
                 else:
@@ -975,7 +1066,7 @@ try:
                 if rm_r.returncode == 0 and rm_r.stdout.strip():
                     removed["volumes"].append(v["name"])
                 else:
-                    kind = classify_rm_failure(rm_r.stderr)
+                    kind = classify_rm_failure(rm_r.stderr, "volume")
                     if kind == "notFound":
                         not_found["volumes"].append(v["name"])
                     else:
@@ -986,7 +1077,7 @@ try:
                 if rm_r.returncode == 0 and rm_r.stdout.strip():
                     removed["networks"].append(n["name"])
                 else:
-                    kind = classify_rm_failure(rm_r.stderr)
+                    kind = classify_rm_failure(rm_r.stderr, "network")
                     if kind == "notFound":
                         not_found["networks"].append(n["name"])
                     else:
@@ -1044,8 +1135,16 @@ finally:
       PROKBOT_LABEL_OWNER,
       PROKBOT_LABEL_RETAINED,
     ],
-    { timeoutMs: 45_000 },
+    { timeoutMs: 45_000, allowNonZero: true },
   );
+  if (res.status !== 0) {
+    const detail = (res.stderr || res.stdout || `exit=${res.status}`).trim();
+    throw Error(
+      detail.startsWith("PROKBOT_DOCKER_INVENTORY_")
+        ? detail
+        : `PROKBOT_DOCKER_INVENTORY_UNAVAILABLE: ${detail}`,
+    );
+  }
   const parsed = JSON.parse(res.stdout.trim());
   if (parsed.locked) {
     throw Error(

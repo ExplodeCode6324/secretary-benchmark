@@ -14,6 +14,7 @@ import { bound, config, dir, load, rootFor, save, seal } from "../../online/benc
 import { comparisonConfigCommand, comparisonProfile } from "../../online/benchmark/operator/native-profile.ts";
 import { checkComparisonGoCatalogue, comparisonWorkCredential } from "../../online/benchmark/operator/transport.ts";
 import { buildDeepSeekTextSse } from "../../online/benchmark/pi/broker.ts";
+import { prokGoInbound, prokGoRoutingBinding, prokGoRoutingCondition, prokGoRoutingPolicy } from "../../online/benchmark/operator/prok-go-routing.ts";
 
 const checkedAt = "2026-11-28T00:00:00.000Z";
 const catalogue = {
@@ -43,7 +44,7 @@ const sandbox = () => {
 const abortSignal = () => new AbortController().signal;
 const fakeKey = "synthetic-workload-credential-only";
 const directKey = "synthetic-direct-credential-only";
-const liveConfig = (root: string, returnedModel: string, system: "pi" | "secretary" | "prokbot" = "secretary") => {
+const liveConfig = (root: string, returnedModel: string, system: Parameters<typeof comparisonProfile>[0]["system"] = "secretary") => {
   const file = path.join(root, "settings.json");
   save(file, { ...settings, release: { ...settings.release, returnedModel } });
   return comparisonProfile({ ...args, system, liveSettings: file });

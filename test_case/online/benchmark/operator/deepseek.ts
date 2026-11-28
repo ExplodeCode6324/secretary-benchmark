@@ -13,13 +13,14 @@ import { classifyProkBotRequestRole } from "../prokbot/broker.ts";
 import { goResponseMeter, goTariff } from "../stage-c-go-provider.ts";
 import { nativeProkOutputLimit, nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { bindReviewAction, prokGoOutputLimit, prokGoOutputPolicy, prokGoReviewPin, prokGoReviewWire, validateReviewResult, type PendingProkReview } from "./prok-go-review.ts";
+import { prokGoRoutingBinding, prokGoRoutingCondition, prokGoInbound } from "./prok-go-routing.ts";
 import {
   comparisonCeiling,
   directEndpoint,
   directModel,
   goWorkRoute,
+  isProkGoReview,
   nativeIntegration,
-  prokGoReviewCondition,
   validateGoWork,
   workLimits,
   type Comparison,
@@ -578,9 +579,11 @@ export async function deepSeekGateway(
   ownDispatch(root);
   const url = live ? (go ? goWorkRoute.endpoint : directEndpoint) : comparison.rehearsalEndpoint!;
   const native = nativeIntegration(comparison.adapter?.entry);
-  const goReview = go && native === "prokbot" && comparison.nativeCondition === prokGoReviewCondition;
+  const goReview = go && native === "prokbot" && isProkGoReview(comparison.nativeCondition);
+  const routed = goReview && comparison.nativeCondition === prokGoRoutingCondition;
   const nativeProk = native === "prokbot" && (comparison.nativeCondition === prokNativeCondition || goReview);
   let prokAgent: string | undefined;
+  let prokBinding: ReturnType<typeof prokGoRoutingBinding> | undefined;
   const capabilities = new Map(
     (native ? ["native"] : Object.keys(comparison.roles)).map((role) => [role, randomUUID()]),
   );
@@ -689,6 +692,7 @@ export async function deepSeekGateway(
         wire = policyWitness(body);
         role = nativeRequestRole(native, body);
       } else if (m?.config?.target === "secretary" && role === "task") wire = policyWitness(body);
+      const inboundRouting = routed ? prokGoInbound(req.headersDistinct) : undefined;
       const frozenPolicy = comparison.roles[role];
       requireThat(frozenPolicy, "Unallocated native role: " + role);
       const review = goReview && role === "auto_review";
@@ -732,14 +736,17 @@ export async function deepSeekGateway(
       const at = new Date().toISOString();
       const meter = go && live ? goResponseMeter() : undefined;
       const routing: { "x-opencode-session"?: string; "User-Agent"?: string } = {};
-      if (meter) {
+      if (routed) {
+        requireThat(prokBinding, "PROKBOT_GO_ROUTING_WITHOUT_PAIRED_CONVERSATION");
+        Object.assign(routing, prokBinding.headers);
+      } else if (meter) {
         const session = req.headers["x-opencode-session"], agent = req.headers["user-agent"];
         if (typeof session === "string" && /^[0-9a-f-]{36}$/i.test(session)) routing["x-opencode-session"] = session;
         if (typeof agent === "string" && /^[ -~]{1,200}$/.test(agent)) routing["User-Agent"] = agent;
-        requireThat(Object.values(routing).every((value) =>
-          ![key!, ...capabilities.values(), ...started.blocked].some((v) => v.length < 8 ? value === v : value.includes(v))),
-          "Private value in Go routing headers");
       }
+      if (meter || routed) requireThat(Object.values(routing).every((value) =>
+        ![...(key ? [key] : []), ...capabilities.values(), ...started.blocked].some((v) => v.length < 8 ? value === v : value.includes(v))),
+        "Private value in Go routing headers");
       const reqPath = path.join(transport, id);
       // Save exact request and synchronous durable reservation before first send.
       put(reqPath + ".wire", bytes);
@@ -747,6 +754,7 @@ export async function deepSeekGateway(
         ...routeReceipt,
         ...(pin ? { nativeCondition: comparison.nativeCondition, nativeWire: wire, executableTools: pin.executable, nativeOutputLimit: nativeLimit } : {}),
         ...(goReview ? { responseFormat: review ? "json" : "sse" } : {}),
+        ...(routed ? { goRouting: { bindingDigest: bound(prokBinding), inbound: inboundRouting, outbound: routing } } : {}),
         ...(reviewWitness ? { reviewInput: reviewWitness } : {}),
         kind: "workload",
         at,
@@ -770,7 +778,8 @@ export async function deepSeekGateway(
         key,
         signal: attemptSignal,
         returnModel: comparison.release.returnedModel,
-        ...(meter ? { routing, goMeter: meter } : {}),
+        ...(meter || routed ? { routing } : {}),
+        ...(meter ? { goMeter: meter } : {}),
         ...(goReview ? { preserveResponse: true } : {}),
         ...(review ? { classify: (reply: any) => validateReviewResult(reply, body.tools[0].function.parameters),
           times: { ...workLimits, sendMs: prokGoReviewPin.deadlineMs } } : {}),
@@ -1046,7 +1055,22 @@ export async function deepSeekGateway(
     bindProkAgent(agent: string) {
       if (!nativeProk) return;
       requireThat(!prokAgent && /^[a-f0-9-]{36}$/.test(agent), "Invalid isolated ProkBot identity");
+      if (routed) {
+        healthy();
+        requireThat(!epoch && !total, "Cannot establish ProkBot Go routing after work began");
+        prokBinding = prokGoRoutingBinding(path.basename(root), m.config.cohort, agent);
+        seal(path.join(root, "native", "go-routing.json"), prokBinding);
+      }
       prokAgent = agent;
+    },
+    confirmProkConversation(agent: string) {
+      if (!routed) return undefined;
+      healthy();
+      if (!prokBinding || prokBinding.conversation !== agent) {
+        refuse("PROKBOT_GO_ROUTING_CONVERSATION_DRIFT");
+        healthy();
+      }
+      return prokBinding;
     },
     inspect(sequence: number) {
       healthy();
@@ -1070,6 +1094,7 @@ export async function deepSeekGateway(
     },
     begin(sequence: number, blocked: string[]) {
       healthy();
+      requireThat(!routed || prokBinding, "PROKBOT_GO_ROUTING_WITHOUT_PAIRED_CONVERSATION");
       requireThat(
         admitted,
         "DeepSeek dispatch needs a durable execution claim",

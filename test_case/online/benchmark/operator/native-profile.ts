@@ -6,16 +6,19 @@ import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
 import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
+import { prokGoRoutingCondition } from "./prok-go-routing.ts";
 
-type System = "pi" | "secretary" | "prokbot" | "prokbot-native-wire" | "prokbot-go-auto-review";
+const systems = ["pi", "secretary", "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed"] as const;
+type System = typeof systems[number];
 export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
   system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
   runtimeDigest?: string | (() => string); rehearsalWorkProfile?: string;
 }) {
-  requireThat((phase === "formal" || phase === "smoke") && ["pi", "secretary", "prokbot", "prokbot-native-wire", "prokbot-go-auto-review"].includes(system) && !!endpoint !== !!liveSettings,
-    "Use --system pi|secretary|prokbot|prokbot-native-wire|prokbot-go-auto-review --phase smoke|formal --cohort NAME and exactly one of --rehearsal URL or --live-settings FILE");
+  requireThat((phase === "formal" || phase === "smoke") && systems.includes(system) && !!endpoint !== !!liveSettings,
+    `Use --system ${systems.join("|")} --phase smoke|formal --cohort NAME and exactly one of --rehearsal URL or --live-settings FILE`);
   const nativeWire = system === "prokbot-native-wire";
-  const goReview = system === "prokbot-go-auto-review";
+  const routed = system === "prokbot-go-auto-review-routed";
+  const goReview = system === "prokbot-go-auto-review" || routed;
   const target = nativeWire || goReview ? "prokbot" : system;
   const master = load(path.join(repository, "examples/issue122-native-profiles.json"));
   const base = load(path.join(repository, "examples", master.base));
@@ -54,7 +57,7 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
       return [role, { effort, temperature, tools: goReview && role === "auto_review" ? ["classify_auto_review_action"] : tools, allocations }];
     })),
     ...(nativeWire ? { nativeCondition: "prokbot-native-wire-v1" } : {}),
-    ...(goReview ? { nativeCondition: prokGoReviewCondition } : {}),
+    ...(goReview ? { nativeCondition: routed ? prokGoRoutingCondition : prokGoReviewCondition } : {}),
     ...(endpoint ? { rehearsalEndpoint: endpoint } : {}),
     ...(settings && phase === "formal" ? { smoke: settings.smoke } : {}),
   };
@@ -96,5 +99,6 @@ export function comparisonConfigCommand(args: string[]) {
   put(output, Buffer.from(JSON.stringify(profile, null, 2) + "\n"));
   if (a["--rehearsal"]) config(output);
   return { output, sha256: sha(fs.readFileSync(output)), system: a["--system"], phase: a["--phase"], mode: profile.workload,
+    ...(system === "prokbot-go-auto-review-routed" ? { nativeCondition: prokGoRoutingCondition } : {}),
     ...(profile.comparison.workProfile ? { workProfile: profile.comparison.workProfile } : {}) };
 }

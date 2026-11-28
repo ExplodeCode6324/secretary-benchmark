@@ -9,11 +9,14 @@ import { load, rootFor } from "../../../online/benchmark/operator/files.ts";
 import { buildDeepSeekTextSse, buildDeepSeekToolCallSse } from "../../../online/benchmark/pi/broker.ts";
 import { nativeRequestRole } from "../../../online/benchmark/operator/deepseek.ts";
 import { goWorkRoute } from "../../../online/benchmark/operator/comparison.ts";
+import { prokGoRoutingPolicy } from "../../../online/benchmark/operator/prok-go-routing.ts";
 import { verifyReviewRead } from "./d-prok-review-read.ts";
 
 export const cli = path.join(repository, "test_case/online/benchmark/cli.ts");
 export const loader = path.join(repository, "node_modules/tsx/dist/loader.mjs");
-type Scenario = "auxiliary" | "pi-fallback" | "go-work" | "review-block" | "review-http" | "review-read";
+type Scenario = "auxiliary" | "pi-fallback" | "go-work" | "review-block" | "review-http" | "review-read" | "legacy-missing-session" | "route-http";
+const routedSystem = "prokbot-go-auto-review-routed";
+const automatic = (system: string) => ["prokbot-go-auto-review", routedSystem].includes(system);
 
 export function syntheticClassifier(model: string, tool: string, decision: "ALLOW" | "BLOCK" = "ALLOW") {
   const args = decision === "ALLOW"
@@ -38,10 +41,12 @@ export async function operator(log: string, args: string[], env: NodeJS.ProcessE
 }
 
 export async function syntheticWork(system: string, dropAt?: number, fixture?: Scenario) {
-  const model = fixture === "go-work" || system === "prokbot-go-auto-review" ? goWorkRoute.model : undefined;
-  const goReview = system === "prokbot-go-auto-review";
+  const goReview = automatic(system), routed = system === routedSystem;
+  const model = fixture === "go-work" || goReview ? goWorkRoute.model : undefined;
   const requests: any[] = [];
-  const exchanges: { request: Buffer; response: Buffer; contentType: string; status: number }[] = [];
+  const exchanges: { request: Buffer; response: Buffer; contentType: string; status: number;
+    routing: { "User-Agent": string | null; "x-opencode-session": string | null } }[] = [];
+  let session: string | undefined;
   let token: string | undefined;
   let taskProposed = false;
   let piTurns = 0;
@@ -53,13 +58,27 @@ export async function syntheticWork(system: string, dropAt?: number, fixture?: S
       const chunks: Buffer[] = [];
       for await (const b of req) chunks.push(b);
       const request = Buffer.concat(chunks), wire = JSON.parse(request.toString());
+      const routing = { "User-Agent": req.headers["user-agent"] ?? null,
+        "x-opencode-session": req.headersDistinct["x-opencode-session"]?.[0] ?? null };
       const send = (status: number, contentType: string, body: string) => {
         const response = Buffer.from(body);
-        exchanges.push({ request, response, contentType, status });
+        exchanges.push({ request, response, contentType, status, routing });
         res.writeHead(status, { "content-type": contentType }).end(response);
       };
       if (model) assert.equal(wire.model, model);
       requests.push(wire);
+      if (routed) {
+        assert.equal(routing["User-Agent"], prokGoRoutingPolicy.userAgent);
+        assert.match(routing["x-opencode-session"] ?? "", /^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+        assert.equal(req.headersDistinct["x-opencode-session"]?.length, 1);
+        session ??= routing["x-opencode-session"]!;
+        assert.equal(routing["x-opencode-session"], session);
+      }
+      if (fixture === "legacy-missing-session") {
+        assert.equal(routing["x-opencode-session"], null);
+        return send(400, "application/json; charset=utf-8", ' {"error":{"type":"MissingSessionID","message":"Fixture: missing x-opencode-session"}}\r\n');
+      }
+      if (fixture === "route-http") return send(403, "application/problem+json; charset=utf-8", ' {"error":{"message":"Fixture refuses the truthfully identified client"}}\r\n');
       if (requests.length === dropAt) { res.destroy(); return; }
       const messages: any[] = wire.messages;
       const user = messages.filter((m) => m.role === "user").at(-1);
@@ -91,7 +110,7 @@ export async function syntheticWork(system: string, dropAt?: number, fixture?: S
         else if (fresh && /Use memory_add/.test(prompt)) sse = tool("memory_add", { target: "memory", content: `Benchmark project code ${token}` });
         else if (fresh && /with memory_search/.test(prompt)) sse = tool("memory_search", { query: "D-SMOKE", target: "memory" });
         else sse = txt("Synthetic pi reply.");
-      } else if (["prokbot", "prokbot-native-wire", "prokbot-go-auto-review"].includes(system)) {
+      } else if (goReview || ["prokbot", "prokbot-native-wire"].includes(system)) {
         switch (nativeRequestRole("prokbot", wire)) {
           case "auto_review": {
             assert.ok(goReview);
@@ -147,12 +166,14 @@ if (invoked && process.argv[2] === "review-read-check") {
   console.log(JSON.stringify(verifyReviewRead(path.resolve(bundle), load(path.resolve(report)))));
 } else if (invoked) {
   const [system, phase, scenario, ...extra] = process.argv.slice(2);
-  const goReview = system === "prokbot-go-auto-review";
-  const expectedRejection = goReview && (scenario === "review-block" || scenario === "review-http");
+  const goReview = automatic(system), routed = system === routedSystem;
+  const earlyHttp = scenario === "legacy-missing-session" || scenario === "route-http";
+  const expectedRejection = goReview && (scenario === "review-block" || scenario === "review-http" || earlyHttp);
   const reviewRead = goReview && scenario === "review-read";
-  assert.ok(["pi", "secretary", "prokbot", "prokbot-native-wire", "prokbot-go-auto-review"].includes(system) && ["smoke", "formal"].includes(phase));
+  assert.ok((goReview || ["pi", "secretary", "prokbot", "prokbot-native-wire"].includes(system)) && ["smoke", "formal"].includes(phase));
   assert.ok(!extra.length && (!scenario || (scenario === "interrupted" && system === "prokbot-native-wire") ||
-    (goReview && phase === "smoke" && ["review-block", "review-http", "review-read"].includes(scenario)) ||
+    (goReview && phase === "smoke" && (["review-block", "review-http"].includes(scenario) ||
+      (routed ? scenario === "route-http" : ["review-read", "legacy-missing-session"].includes(scenario)))) ||
     (scenario === "go-work" && ["pi", "secretary"].includes(system)) ||
     (phase === "formal" && ((scenario === "auxiliary" && ["pi", "secretary"].includes(system)) || (scenario === "pi-fallback" && system === "pi")))));
   const dir = fs.mkdtempSync(path.join(repository, ".local/dispatch/d-" + system + "-" + phase + "-"));
@@ -166,7 +187,7 @@ if (invoked && process.argv[2] === "review-read-check") {
     const cfg = path.join(dir, "config.json");
     const generated = await operator(path.join(dir, "generate"), ["comparison-config", "--system", system, "--phase", phase,
       "--output", cfg, "--cohort", `d-${system}-${phase}${scenario ? "-" + scenario : ""}`, "--rehearsal", work.endpoint,
-      ...(scenario === "go-work" || system === "prokbot-go-auto-review" ? ["--work-profile", goWorkRoute.profile] : [])], env);
+      ...(scenario === "go-work" || goReview ? ["--work-profile", goWorkRoute.profile] : [])], env);
     assert.equal(generated.code, 0, generated.stderr);
     const freeze = await operator(path.join(dir, "freeze"), ["freeze", "--config", cfg], env);
     assert.equal(freeze.code, 0, freeze.stderr);
@@ -203,7 +224,13 @@ if (invoked && process.argv[2] === "review-read-check") {
         }
         if (goReview) {
           const review = rows.find((r: any) => r.role === "auto_review");
-          if (scenario === "review-http") {
+          if (earlyHttp) {
+            assert.equal(rows.length, 1);
+            assert.equal(rows[0].role, "main_chat");
+            assert.equal(rows[0].http, routed ? 403 : 400);
+            assert.equal(rows[0].hold, `DeepSeek HTTP ${rows[0].http}`);
+            assert.equal(rows[0].usage, null);
+          } else if (scenario === "review-http") {
             assert.equal(rows.length, 2, "Native fallback must not send upstream");
             assert.equal(review.http, 400);
             assert.equal(review.hold, "DeepSeek HTTP 400");
@@ -242,8 +269,12 @@ if (invoked && process.argv[2] === "review-read-check") {
           assert.equal(reply.status, exchange.status);
           assert.equal(reply.contentType, exchange.contentType);
           assert.equal(reply.rawComplete, true);
+          if (routed) {
+            assert.deepEqual(req.goRouting.outbound, exchange.routing, "Receipt must match the exact two upstream headers");
+            assert.equal(req.goRouting.inbound["x-opencode-session"], null);
+          }
         }
-        assert.equal(work.requests.filter((wire) => wire.stream === false).length, phase === "smoke" ? 1 : 0);
+        assert.equal(work.requests.filter((wire) => wire.stream === false).length, phase === "smoke" && !earlyHttp ? 1 : 0);
         if (!reviewRead) assert.equal(status, expectedRejection ? "INCOMPLETE" : phase === "smoke" ? "SMOKE_ONLY" : "COMPLETE");
         if (expectedRejection) assert.notEqual(run.code, 0);
       }

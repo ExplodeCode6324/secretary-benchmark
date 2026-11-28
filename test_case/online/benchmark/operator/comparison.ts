@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { prokGoRoutingCondition } from "./prok-go-routing.ts";
 import { noLinks, repository, requireThat, sha } from "../io.ts";
 import { goAPI, goBaseRates, goCanonicalModel, goCatalogue, goModel, goVersion } from "../stage-c-go-provider.ts";
 
 export const directModel = "deepseek-flash";
 export const directEndpoint = "https://api.deepseek.com/chat/completions";
 export const prokGoReviewCondition = "prokbot-go-auto-review-v1";
+export const isProkGoReview = (condition: unknown) => condition === prokGoReviewCondition || condition === prokGoRoutingCondition;
 export const goWorkRoute = Object.freeze({
   profile: "opencode-go-deepseek-v4.1-flash-1017",
   provider: "opencode-go",
@@ -103,7 +105,7 @@ export type Comparison = {
   rehearsalEndpoint?: string;
   smoke?: { run: string; sha256: string };
   nativeRuntime?: string;
-  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition;
+  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition;
 };
 
 export function nativeIntegration(entry?: string) {
@@ -134,9 +136,9 @@ const loopback = (v: any) => typeof v === "string" &&
 export function validateGoWork(x: Comparison, live: boolean) {
   requireThat(x.workProfile === goWorkRoute.profile, "Unknown comparison work profile");
   requireThat(!Object.hasOwn(x, "nativeCondition") ||
-    (x.nativeCondition === prokGoReviewCondition && nativeIntegration(x.adapter?.entry) === "prokbot" &&
+    (isProkGoReview(x.nativeCondition) && nativeIntegration(x.adapter?.entry) === "prokbot" &&
       x.boundary === "same-conversation-reconnect"), "The ProkBot native wire exception is approved only for direct DeepSeek");
-  if (x.nativeCondition === prokGoReviewCondition) {
+  if (isProkGoReview(x.nativeCondition)) {
     const template = JSON.parse(fs.readFileSync(path.join(repository, "examples/issue122-native-profiles.json"), "utf8")).profiles.prokbot.roles;
     requireThat(exact(x.roles, Object.keys(template)) && Object.entries(template).every(([role, p]: [string, any]) => {
       const r = x.roles[role];
@@ -186,12 +188,12 @@ export function smokeMechanism(
   const keys =
     kind === "fresh-session"
       ? ["write", "read"]
-      : ["executorRoundTrip", "maintenance", "linkedStoreChange", ...(nativeCondition === prokGoReviewCondition ? ["autoReview"] : [])];
+      : ["executorRoundTrip", "maintenance", "linkedStoreChange", ...(isProkGoReview(nativeCondition) ? ["autoReview"] : [])];
   requireThat(
     exact(proof, keys) && keys.every((k) => witness(proof[k])),
     "Native smoke did not attest the selected mechanism",
   );
-  if (nativeCondition === prokGoReviewCondition) requireThat(proof.autoReview.verdict === "ALLOW" &&
+  if (isProkGoReview(nativeCondition)) requireThat(proof.autoReview.verdict === "ALLOW" &&
     proof.autoReview.agent === boundary.before.conversation && proof.autoReview.callId === proof.executorRoundTrip.id &&
     proof.autoReview.request === proof.executorRoundTrip.reviewRequest && proof.executorRoundTrip.executorArchitecture === "x86_64",
     "Native Go smoke lacks an action-bound automatic review and executor result");
@@ -391,7 +393,7 @@ export function validateComparison(c: any) {
       !Object.hasOwn(x.roles ?? {}, "native"), "Pinned native runtime and controller-owned ingress required");
   if (Object.hasOwn(x, "nativeCondition")) requireThat(native === "prokbot" &&
     x.boundary === "same-conversation-reconnect" && (x.workProfile === goWorkRoute.profile
-      ? x.nativeCondition === prokGoReviewCondition : x.nativeCondition === "prokbot-native-wire-v1"),
+      ? isProkGoReview(x.nativeCondition) : x.nativeCondition === "prokbot-native-wire-v1"),
     "Invalid distinct ProkBot native wire condition");
   if (!live && x.adapter?.ingressPort)
     requireThat(

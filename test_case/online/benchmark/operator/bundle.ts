@@ -6,8 +6,9 @@ import { verifyFactGrade, verifyQualificationAccounting } from "./series.ts";
 import { eventTexts, questions } from "./questions.ts";
 import { providerContent } from "./grading.ts";
 import { bound, dir, openSeal, put, seal, load } from "./files.ts";
-import { prokGoReviewCondition } from "./comparison.ts";
+import { isProkGoReview } from "./comparison.ts";
 import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
+import { prokGoRoutingBinding, prokGoRoutingCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
 // The execution envelope contains every observation and the first probe wire.
 // Include the source inputs and receipts so a portable copy can also be audited.
@@ -168,7 +169,22 @@ export function verifyBundle(root: string) {
   );
   if (e.manifest.config.comparison) {
     const workRoute = e.manifest.workRoute;
-    const goReview = e.manifest.config.comparison.nativeCondition === prokGoReviewCondition;
+    const condition = e.manifest.config.comparison.nativeCondition;
+    const goReview = isProkGoReview(condition);
+    const routed = condition === prokGoRoutingCondition;
+    const member = (name: string) => Object.hasOwn(index.members, name) ? openSeal(path.join(root, name)) : null;
+    const routing = routed ? member("native/go-routing.json") : null;
+    if (routed) {
+      requireThat(bound(e.manifest.goRoutingPolicy ?? null) === bound(prokGoRoutingPolicy), "ProkBot Go routing policy differs from freeze");
+      const startup = member("native/start-1.json"), boundary = member("native/boundary.json");
+      if (routing) requireThat(bound(routing) === bound(prokGoRoutingBinding(e.id, e.manifest.config.cohort, routing.conversation)),
+        "ProkBot Go routing binding differs from run and cohort");
+      if (startup) requireThat(routing && startup.identity?.conversation === routing.conversation,
+        "ProkBot Go routing is not bound to the startup conversation");
+      if (boundary) requireThat(routing && boundary.before.conversation === routing.conversation &&
+        boundary.after.conversation === routing.conversation && boundary.evidence?.restart?.agentId === routing.conversation &&
+        bound(boundary.evidence?.goRouting ?? null) === bound(routing), "ProkBot Go routing changed across restart");
+    }
     for (const name of Object.keys(index.members).filter((n) =>
       /^transport\/[a-f0-9-]+\.request\.json$/.test(n),
     )) {
@@ -182,9 +198,17 @@ export function verifyBundle(root: string) {
       if (workRoute) requireThat(bound(r.workRoute ?? null) === bound(workRoute) && r.body?.model === workRoute.model,
         "Work request differs from the frozen route");
       const json = goReview && r.role === "auto_review";
-      if (goReview) requireThat(r.nativeCondition === prokGoReviewCondition && r.responseFormat === (json ? "json" : "sse") &&
+      if (goReview) requireThat(r.nativeCondition === condition && r.responseFormat === (json ? "json" : "sse") &&
         r.body?.stream === !json && bound(JSON.parse(fs.readFileSync(path.join(root, stem + ".wire"), "utf8"))) === bound(r.body),
         "Work wire differs from the frozen ProkBot Go role or exact request");
+      if (routed) {
+        requireThat(routing && Object.hasOwn(index.members, "native/start-1.json") && r.goRouting?.inbound,
+          "Missing paired ProkBot Go routing witness");
+        const ua = r.goRouting.inbound["user-agent"];
+        const inbound = prokGoInbound(ua === null ? {} : { "user-agent": [ua] });
+        requireThat(bound(r.goRouting) === bound({ bindingDigest: bound(routing), inbound, outbound: routing.headers }),
+          "Work request routing differs from the sealed ProkBot Go binding");
+      }
       if (json) {
         const id = r.reviewInput?.mainRequest, parent = `transport/${id}.response.json`;
         requireThat(typeof id === "string" && /^[a-f0-9-]{36}$/.test(id) && Object.hasOwn(index.members, parent),
@@ -225,6 +249,8 @@ export function verifyBundle(root: string) {
       );
       const smoke = openSeal(path.join(root, "smoke.json"));
       if (workRoute) requireThat(bound(smoke.comparison?.workRoute ?? null) === bound(workRoute), "Smoke work route mismatch");
+      if (routed) requireThat(bound(smoke.comparison?.goRouting ?? null) === bound({ policy: prokGoRoutingPolicy, binding: routing }),
+        "Smoke routing differs from the sealed ProkBot Go binding");
       requireThat(
         smoke.run === e.id &&
           smoke.execution === sha(gradeJSONBytes(e)) &&

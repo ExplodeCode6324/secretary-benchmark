@@ -86,8 +86,8 @@ import {
   checkObservation,
   checkReady,
   goWorkRoute,
+  isProkGoReview,
   nativeIntegration,
-  prokGoReviewCondition,
   smokeMechanism,
   workLimits,
   type TargetStart,
@@ -98,6 +98,7 @@ import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
 import { prokGoSseContract, prokNativeContract } from "./prok-native-wire-pin.ts";
 import { prokNativeOutputPolicy } from "./prok-native-wire.ts";
 import { prokGoOutputPolicy, prokGoReviewPin } from "./prok-go-review.ts";
+import { prokGoRoutingCondition, prokGoRoutingPolicy } from "./prok-go-routing.ts";
 
 import { snapshotPiStore } from "../pi/store.ts";
 
@@ -159,10 +160,11 @@ function meter(root: string) {
         reportedVersion: r?.billing?.identity?.version ?? null,
         billingSource: r?.billing?.billing_source ?? null,
         ...(req.data.nativeOutputLimit ? { nativeOutputLimit: req.data.nativeOutputLimit, nativeOutput: r?.nativeOutput ?? null } : {}),
-        ...(req.data.nativeCondition === prokGoReviewCondition ? { responseFormat: req.data.responseFormat,
+        ...(isProkGoReview(req.data.nativeCondition) ? { responseFormat: req.data.responseFormat,
           contentType: r?.contentType ?? null, rawComplete: r?.rawComplete ?? null, rawDigest: r?.rawDigest ?? null,
           ...(req.data.reviewInput ? { providerResponseId: r?.providerResponseId ?? null,
             review: r?.review ?? { ...req.data.reviewInput, verdict: null } } : {}) } : {}),
+        ...(req.data.goRouting ? { goRouting: req.data.goRouting } : {}),
         usage: req.data.nativeOutputLimit && !r?.nativeOutput?.usageSource ? null : r?.usage ?? null,
         cost: r?.billing?.list_cost ?? null,
         cash: r?.billing?.cash_debit_usd ?? null,
@@ -226,7 +228,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
       nativeRefusals,
       ...(m.nativeOutputPolicy ? {
         nativeOutputPolicy: m.nativeOutputPolicy,
-        outputLimit: m.config.comparison.nativeCondition === prokGoReviewCondition
+        outputLimit: isProkGoReview(m.config.comparison.nativeCondition)
           ? "Go main chat and synthesis omit the output cap; the effective default is unknown. Published capacity is a ceiling, not a default. Summary and automatic review send native caps of 32000 and 16000. Not matched 4096."
           : "Native role caps differ from the matched 4096-token wire. Omitted caps use the documented provider default; usage checks do not set an upstream budget.",
       } : {
@@ -247,7 +249,10 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
     isolation: read("native/start-1.json", true),
     boundary: read("native/boundary.json", true),
     mechanism: read("native/mechanism.json", true),
-    ...(m.config.comparison.nativeCondition === prokGoReviewCondition ? { autoReview: read("native/auto-review.json", true) } : {}),
+    ...(isProkGoReview(m.config.comparison.nativeCondition) ? { autoReview: read("native/auto-review.json", true) } : {}),
+    ...(m.config.comparison.nativeCondition === prokGoRoutingCondition ? {
+      goRouting: { policy: m.goRoutingPolicy, binding: read("native/go-routing.json", true) },
+    } : {}),
     stop: read("native/stop.json", true),
     firstDispatchFailure: read("dispatch-closed.json"),
     roles: roles.map((role) => {
@@ -612,6 +617,7 @@ export function verifySmoke(m: any) {
       now.workProfile === then.workProfile &&
       bound(m.workRoute ?? null) === bound(earlier.workRoute ?? null) &&
       bound(m.nativeOutputPolicy ?? null) === bound(earlier.nativeOutputPolicy ?? null) &&
+      bound(m.goRoutingPolicy ?? null) === bound(earlier.goRoutingPolicy ?? null) &&
       bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
       bound(now.release) === bound(then.release) &&
@@ -1290,9 +1296,10 @@ export async function operatorCommand(command: string, args: string[]) {
     const installed = integration ? verifiedNative(integration) : undefined;
     if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
     const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
-      ...(c.comparison?.nativeCondition === prokGoReviewCondition ? {
+      ...(isProkGoReview(c.comparison?.nativeCondition) ? {
         nativeWirePolicy: { ...prokGoSseContract, auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
-      } : c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}) };
+      } : c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}),
+      ...(c.comparison?.nativeCondition === prokGoRoutingCondition ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
     verifySmoke(m);
     if (command === "freeze") {
       const model =

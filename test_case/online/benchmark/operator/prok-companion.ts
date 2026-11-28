@@ -164,10 +164,12 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, signal 
       reopened = true;
       const before = identify(start, restart.beforeHost, { lastEventId: restart.sseCursorBefore });
       const after = identify(start, restart.afterHost, restart.sseAfterReconnect);
+      const routing = broker.confirmProkConversation(restart.agentId);
       const roundTrip = work.calls.flatMap((r) => r.effect.toolResults).find((t) => t.tool === "Shell" && t.executorArchitecture === "x86_64");
       const review = broker.goReview && work.calls.find((r) => r.role === "auto_review" && r.id === roundTrip?.reviewRequest &&
         r.effect.review?.verdict === "ALLOW" && r.effect.review?.callId === roundTrip.id && r.effect.review?.agent === before.conversation);
-      const evidence = { compact, compaction, restart, cursorStatus: restart.sseCursorBefore ? "SERVER_ID_OBSERVED" : "NO_SSE_ID_EMITTED; RESUME_UNOBSERVABLE",
+      const evidence = { compact, compaction, restart, ...(routing ? { goRouting: routing } : {}),
+        cursorStatus: restart.sseCursorBefore ? "SERVER_ID_OBSERVED" : "NO_SSE_ID_EMITTED; RESUME_UNOBSERVABLE",
         at: stamp(), ...(smokeToken && roundTrip && drained.evidence.linked && drained.evidence.newStore ? { smoke: {
           executorRoundTrip: roundTrip, ...(review ? { autoReview: { request: review.id, ...review.effect.review } } : {}),
           maintenance: { requests: work.calls.filter((r) => r.role === "memory_extraction").map((r) => r.id) },

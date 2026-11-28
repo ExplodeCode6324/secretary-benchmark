@@ -17,6 +17,13 @@ const components = [
   "incomplete.json",
   "route.json",
   "mock-wires",
+  "native",
+  "epochs",
+  "rejected-work",
+  "dispatch-owner.json",
+  "dispatch-closed.json",
+  "smoke.json",
+  "diagnostic.json",
   "events",
   "transport",
   "calibration.json",
@@ -157,6 +164,41 @@ export function verifyBundle(root: string) {
         JSON.stringify(openSeal(path.join(root, "manifest.json"))),
     "Bundle identity mismatch",
   );
+  if (e.manifest.config.comparison) {
+    for (const name of Object.keys(index.members).filter((n) =>
+      /^transport\/[a-f0-9-]+\.request\.json$/.test(n),
+    )) {
+      const r = load(path.join(root, name));
+      if (r.kind !== "workload") continue;
+      const stem = name.replace(/\.request\.json$/, "");
+      requireThat(
+        index.members[stem + ".wire"] === r.digest,
+        "Missing or modified exact work request",
+      );
+      if (Object.hasOwn(index.members, stem + ".response.json")) {
+        const reply = load(path.join(root, stem + ".response.json"));
+        requireThat(
+          index.members[stem + ".sse"] === reply.rawDigest &&
+            reply.sequence === r.sequence &&
+            reply.role === r.role,
+          "Missing or modified exact work response",
+        );
+      }
+    }
+    if (e.manifest.config.comparison.phase === "smoke") {
+      requireThat(
+        Object.hasOwn(index.members, "smoke.json"),
+        "Missing smoke report evidence",
+      );
+      const smoke = openSeal(path.join(root, "smoke.json"));
+      requireThat(
+        smoke.run === e.id &&
+          smoke.execution === sha(gradeJSONBytes(e)) &&
+          smoke.coverage.observed === e.events.length,
+        "Smoke evidence mismatch",
+      );
+    }
+  }
   const texts = eventTexts(e.manifest.suite);
   if (
     e.manifest.suite.timeline &&

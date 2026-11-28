@@ -75,11 +75,24 @@ import {
 } from "./series.ts";
 import { eventTexts, questions } from "./questions.ts";
 import { pack, verifyBundle } from "./bundle.ts";
+import {
+  adapterProgram,
+  checkBoundary,
+  checkDrain,
+  checkIdentity,
+  checkObservation,
+  checkReady,
+  smokeMechanism,
+  workLimits,
+  type TargetStart,
+} from "./comparison.ts";
+import { deepSeekGateway } from "./deepseek.ts";
 function receipts(root: string) {
   const tr = path.join(root, "transport");
   return fs.existsSync(tr)
     ? fs
         .readdirSync(tr)
+        .filter((f) => f.endsWith(".json"))
         .sort()
         .map((f) => ({ name: f, data: load(path.join(tr, f)) }))
     : [];
@@ -98,6 +111,20 @@ function meter(root: string) {
         id: req.name.split(".")[0],
         kind: req.data.kind,
         at: req.data.at,
+        ...(req.data.role
+          ? {
+              role: req.data.role,
+              sequence: req.data.sequence,
+              mode: req.data.mode,
+              wireBytes: req.data.bytes,
+              firstByteMs: r?.firstByteMs ?? null,
+              firstFrameMs: r?.firstFrameMs ?? null,
+              finishReason: r?.finishReason ?? null,
+              http: r?.status ?? null,
+              requestId: r?.requestId ?? null,
+            }
+          : {}),
+        ...(req.data.grade ? { grade: req.data.grade, role: "judge" } : {}),
         wireDigest: req.data.digest,
         settled: r !== null && !r.hold,
         hold: r?.hold ?? null,
@@ -116,6 +143,67 @@ function meter(root: string) {
           r && !r.hold && r.billing?.list_cost != null ? 0 : req.data.ceiling,
       };
     });
+}
+function comparisonRecord(root: string, m: any, requests = meter(root)) {
+  const read = (file: string, sealed = false) => {
+    const p = path.join(root, file);
+    return fs.existsSync(p) ? (sealed ? openSeal(p) : load(p)) : null;
+  };
+  const roles = [
+    ...new Set([
+      ...Object.keys(m.config.comparison.roles),
+      ...requests.map((q) => q.role ?? q.kind),
+    ]),
+  ];
+  const totals = (
+    rows: typeof requests,
+    field: (r: (typeof requests)[number]) => any,
+  ) => {
+    const known = rows
+      .map(field)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    return {
+      known: known.length ? known.reduce((a, b) => a + b, 0) : null,
+      unknown: rows.length - known.length,
+    };
+  };
+  return {
+    mode: m.config.workload === "deepseek" ? "LIVE" : "REHEARSAL",
+    phase: m.config.comparison.phase,
+    target: m.config.target,
+    limits: m.workLimits,
+    judgeAllowances: m.judgeAllowances,
+    release: m.config.comparison.release,
+    identityBasis:
+      m.config.comparison.release.returnedModel ===
+      m.config.comparison.release.model
+        ? "EXPECTED_RELEASE_ID"
+        : "RETURNED_ALIAS_OR_DIFFERENT_ID; RELEASE_NOT_ATTESTED_BY_RESPONSE",
+    tariff: m.config.comparison.tariff,
+    rolePolicy: m.config.comparison.roles,
+    isolation: read("native/start-1.json", true),
+    boundary: read("native/boundary.json", true),
+    mechanism: read("native/mechanism.json", true),
+    stop: read("native/stop.json", true),
+    firstDispatchFailure: read("dispatch-closed.json"),
+    roles: roles.map((role) => {
+      const rows = requests.filter((q) => (q.role ?? q.kind) === role);
+      return {
+        role,
+        reserved: rows.length,
+        settled: rows.filter((q) => q.settled).length,
+        models: [...new Set(rows.flatMap((q) => q.models))].sort(),
+        promptTokens: totals(rows, (q) => q.usage?.prompt_tokens),
+        outputTokens: totals(rows, (q) => q.usage?.completion_tokens),
+        listCostUSD: totals(rows, (q) => q.cost),
+        cashUSD: totals(rows, (q) => q.cash),
+        elapsedMs: totals(rows, (q) => q.elapsedMs),
+        firstFrameMs: totals(rows, (q) => q.firstFrameMs),
+      };
+    }),
+    limitation:
+      "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown.",
+  };
 }
 function writeReport(root: string, id: string, output?: string) {
   requireThat(id === "original" || gradeUUID(id), "Invalid grade ID");
@@ -383,8 +471,93 @@ async function publishIncomplete(root: string) {
     await claimHistory(m, path.basename(root)),
   );
 }
-async function assess(root: string, again: boolean) {
-  return publishGrade(root, await gradeExecution(root, again));
+function publishSmoke(root: string) {
+  const e = openSeal(path.join(root, "execution.json"));
+  const requests = meter(root);
+  const record = {
+    run: e.id,
+    execution: bound(e),
+    status: e.partial ? "INCOMPLETE" : "SMOKE_ONLY",
+    coverage: {
+      planned: e.manifest.suite.timeline.length,
+      observed: e.events.length,
+      graded: 0,
+    },
+    comparison: comparisonRecord(root, e.manifest, requests),
+    requests,
+  };
+  seal(path.join(root, "smoke.json"), record);
+  return writeSmoke(root);
+}
+function writeSmoke(root: string, output = path.join(root, "reports")) {
+  const r = openSeal(path.join(root, "smoke.json"));
+  emitReports(
+    output,
+    r,
+    `# Benchmark smoke (unscored)\n\n${r.status} · ${r.coverage.observed}/${r.coverage.planned} observed\n`,
+  );
+  return {
+    run: r.run,
+    status: r.status,
+    json: path.join(output, "report.json"),
+    report: path.join(output, "report.md"),
+  };
+}
+function verifySmoke(m: any) {
+  if (
+    m.config.workload !== "deepseek" ||
+    m.config.comparison.phase !== "formal"
+  )
+    return;
+  const ref = m.config.comparison.smoke;
+  const root = rootFor(ref.run),
+    file = path.join(root, "smoke.json");
+  const report = openSeal(file),
+    execution = openSeal(path.join(root, "execution.json"));
+  const earlier = execution.manifest;
+  const roles = (spec: any) =>
+    Object.fromEntries(
+      Object.entries(spec.roles).map(([name, r]: [string, any]) => [
+        name,
+        [r.effort, r.temperature, r.tools],
+      ]),
+    );
+  const now = m.config.comparison,
+    then = earlier.config.comparison;
+  requireThat(
+    sha(fs.readFileSync(file)) === ref.sha256 &&
+      report.run === ref.run &&
+      report.execution === bound(execution) &&
+      report.status === "SMOKE_ONLY" &&
+      fs.existsSync(path.join(root, "stopped.json")) &&
+      earlier.config.workload === "deepseek" &&
+      then?.phase === "smoke" &&
+      !execution.partial &&
+      earlier.config.target === m.config.target &&
+      earlier.source === m.source &&
+      bound(earlier.implementation) === bound(m.implementation) &&
+      now.boundary === then.boundary &&
+      bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
+      bound(now.release) === bound(then.release) &&
+      bound(now.tariff) === bound(then.tariff) &&
+      bound(roles(now)) === bound(roles(then)) &&
+      !eventTexts(m.suite).some((text) =>
+        eventTexts(earlier.suite).includes(text),
+      ),
+    "Live formal admission needs a stopped, matching smoke with separate inputs",
+  );
+  const proof = smokeMechanism(
+    now.boundary,
+    execution.events,
+    report.comparison.boundary,
+  );
+  requireThat(
+    bound(proof) === bound(openSeal(path.join(root, "native/mechanism.json"))),
+    "Live smoke mechanism witness changed",
+  );
+}
+async function assess(root: string, again: boolean, trajectory?: AbortSignal) {
+  return publishGrade(root, await gradeExecution(root, again, trajectory));
 }
 async function publishGrade(root: string, id: string) {
   const folder = path.join(root, "grades", id),
@@ -429,10 +602,20 @@ async function publishGrade(root: string, id: string) {
           .map((f) => load(path.join(failures, f)))
           .sort((a, b) => String(a.at).localeCompare(String(b.at)))
       : [],
+    ...(execution.manifest.config.comparison
+      ? { comparison: comparisonRecord(root, execution.manifest) }
+      : {}),
   });
   return writeReport(root, id);
 }
 async function finishRecovery(root: string, m: any, approval?: string) {
+  if (
+    m.config.comparison?.phase === "smoke" &&
+    fs.existsSync(path.join(root, "execution.json"))
+  )
+    return fs.existsSync(path.join(root, "smoke.json"))
+      ? writeSmoke(root)
+      : publishSmoke(root);
   const original = path.join(root, "grades/original");
   if (fs.existsSync(path.join(original, "accounting.json")))
     return writeReport(root, "original");
@@ -506,6 +689,7 @@ async function execute(
   m: any,
   approved?: string,
   configPath?: string,
+  trajectory?: AbortSignal,
 ) {
   const start = Date.now(),
     id = path.basename(root),
@@ -519,6 +703,7 @@ async function execute(
   put(path.join(work, "control"), Buffer.from(control));
   fs.symlinkSync(privateFile, alias);
   const c = m.config;
+  const comparison = c.comparison;
   const denied = [privateFile, alias];
   let referenceCanary: string | undefined;
   if (m.suite.timeline) {
@@ -532,14 +717,57 @@ async function execute(
     fs.symlinkSync(ref, otherAlias);
     denied.push(ref, otherAlias, path.resolve(configPath!));
   }
-  const db =
-    c.target === "secretary"
-      ? await newDatabase(path.join(root, "pg/data"))
-      : undefined;
   const signal = new AbortController();
+  const lifetime = trajectory
+    ? AbortSignal.any([signal.signal, trajectory])
+    : signal.signal;
+  let db: Awaited<ReturnType<typeof newDatabase>> | undefined;
   let gate: Awaited<ReturnType<typeof gateway>> | undefined,
+    direct: Awaited<ReturnType<typeof deepSeekGateway>> | undefined,
     target: ReturnType<typeof startTarget> | undefined;
+  let generation = 0;
+  const startSeries = () =>
+    seal(path.join(root, "series-started.json"), {
+      id,
+      manifest: bound(m),
+      at: start,
+    });
   try {
+    if (comparison) {
+      requireThat(
+        process.env.BENCHMARK_DISABLE_TARGET !== "1",
+        "Target disabled by operator",
+      );
+      const live = c.workload === "deepseek";
+      const key = live ? credential("deepseek") : undefined;
+      if (live) {
+        verifyApproval(m, approved);
+        if (c.judge === "hermes-go") {
+          credential("judge");
+          const rehearsal = path.join(root, "preflight");
+          dir(rehearsal);
+          await nativeTurn(
+            rehearsal,
+            "Reply with OK.",
+            async () => mockStream("OK"),
+            120000,
+            lifetime,
+          );
+        }
+      }
+      lifetime.throwIfAborted();
+      direct = await deepSeekGateway(
+        root,
+        m,
+        lifetime,
+        key,
+        live ? (assertHealthy) => claim(m, id, assertHealthy) : undefined,
+      );
+    }
+    db =
+      c.target === "secretary"
+        ? await newDatabase(path.join(root, "pg/data"))
+        : undefined;
     if (db) {
       initializeDatabase(db);
       seal(path.join(root, "ownership.json"), {
@@ -572,25 +800,7 @@ async function execute(
       save(path.join(root, "route.json"), route);
       gate = await gateway(root, m, signal.signal);
     }
-    target = startTarget(
-      work,
-      [...(db ? [db.port] : []), ...(gate ? [gate.port] : [])],
-      c.timeoutSeconds * 1000,
-    );
-    const cap = await target.call("capabilities");
-    requireThat(target.pid, "Missing owned target PID");
-    seal(
-      path.join(root, "worker.json"),
-      processIdentity(target.pid, target.token),
-    );
-    requireThat(
-      cap.protocol === 1 &&
-        ["start", "deliver", "observe", "export", "stop"].every((k) =>
-          cap.commands.includes(k),
-        ),
-      "Target capability mismatch",
-    );
-    const ready = await target.call("start", {
+    const startData = {
       target: c.target,
       questionSeries: !!m.suite.timeline,
       workload: c.workload,
@@ -599,18 +809,92 @@ async function execute(
       dsn: db ? coreDSN(db) : null,
       gateway: gate?.url,
       capability: gate?.capability,
-    });
-    requireThat(
-      ready.ready && ready.denied === denied.length,
-      "Target isolation preflight failed",
-    );
+    };
+    const launch = async (resume?: TargetStart["resume"], limit?: number) => {
+      lifetime.throwIfAborted();
+      generation++;
+      const ingressPort = comparison?.adapter?.ingressPort;
+      target = startTarget(
+        work,
+        [
+          ...(db ? [db.port] : []),
+          ...(gate ? [gate.port] : []),
+          ...(direct ? [direct.port] : []),
+          ...(ingressPort ? [ingressPort] : []),
+        ],
+        c.timeoutSeconds * 1000,
+        comparison
+          ? {
+              generation,
+              signal: lifetime,
+              program: comparison.adapter
+                ? adapterProgram(comparison.adapter, c.workload === "deepseek")
+                : undefined,
+            }
+          : undefined,
+      );
+      requireThat(target.pid, "Missing owned target PID");
+      seal(
+        path.join(
+          root,
+          generation === 1 ? "worker.json" : `worker-${generation}.json`,
+        ),
+        processIdentity(target.pid, target.token),
+      );
+      const cap = await target.call("capabilities", {}, limit);
+      const needed = [
+        "start",
+        "deliver",
+        "observe",
+        "export",
+        "stop",
+        ...(comparison
+          ? ["drain", ...(c.target === "native" ? ["boundary"] : [])]
+          : []),
+      ];
+      requireThat(
+        cap.protocol === 1 &&
+          Array.isArray(cap.commands) &&
+          needed.every((k) => cap.commands.includes(k)) &&
+          (!comparison || cap.targetContract === 2),
+        "Target capability mismatch",
+      );
+      const ready = await target.call(
+        "start",
+        direct
+          ? ({
+              target: c.target,
+              questionSeries: true,
+              workload: c.workload,
+              control,
+              denied,
+              dsn: startData.dsn,
+              roles: direct.roles,
+              ...(ingressPort
+                ? { ingress: "http://127.0.0.1:" + ingressPort }
+                : {}),
+              ...(resume ? { resume } : {}),
+            } satisfies TargetStart)
+          : startData,
+        limit,
+      );
+      if (comparison) {
+        checkReady(ready, denied.length);
+        seal(path.join(root, "native", `start-${generation}.json`), ready);
+      } else
+        requireThat(
+          ready.ready && ready.denied === denied.length,
+          "Target isolation preflight failed",
+        );
+      return ready;
+    };
+    await launch();
+    requireThat(target, "Missing target");
+    // The local worker may already hold broker capabilities. The broker refuses
+    // every work request until local preflight and the durable claim succeed.
+    if (c.workload === "deepseek") await direct!.admit();
     if (c.workload === "opencode-go") await claim(m, id);
-    if (m.suite.timeline)
-      seal(path.join(root, "series-started.json"), {
-        id,
-        manifest: bound(m),
-        at: start,
-      });
+    if (m.suite.timeline) startSeries();
     const captured = () =>
       c.workload === "wire-rehearsal"
         ? fs
@@ -623,8 +907,11 @@ async function execute(
     if (c.workload === "wire-rehearsal") dir(path.join(root, "mock-wires"));
     const texts = eventTexts(m.suite),
       events: any[] = [];
-    let probeBefore = new Set<string>();
+    let probeBefore = new Set<string>(),
+      segment = 0;
+    const boundarySequence = comparison?.phase === "smoke" ? 1 : 4;
     for (const [i, text] of texts.entries()) {
+      lifetime.throwIfAborted();
       const blocked = [
         sentinel,
         ...(referenceCanary ? [referenceCanary] : []),
@@ -637,16 +924,22 @@ async function execute(
                 .some((delivered) => delivered.includes(future)),
           ),
       ];
-      writeJSON(
-        path.join(root, "guard.json"),
-        m.suite.timeline ? { sequence: i + 1, blocked } : blocked,
-      );
+      if (direct) direct.begin(i + 1, blocked);
+      else
+        writeJSON(
+          path.join(root, "guard.json"),
+          m.suite.timeline ? { sequence: i + 1, blocked } : blocked,
+        );
       if (!m.suite.timeline && i === texts.length - 1)
         probeBefore = new Set(captured().map((x) => x.name));
       const event = { id: randomUUID(), sequence: i + 1, text };
       save(path.join(root, "events", String(i) + ".input.json"), event);
       const ack = await target.call("deliver", event),
         value = await target.call("observe");
+      if (direct) {
+        direct.healthy();
+        checkObservation(value, event, ack);
+      }
       requireThat(
         ack.id === event.id &&
           value.id === ack.id &&
@@ -655,6 +948,21 @@ async function execute(
         "Missing normal-entry acknowledgement",
       );
       save(path.join(root, "events", String(i) + ".observation.json"), value);
+      const boundaryDeadline = performance.now() + workLimits.boundaryMs;
+      const remaining = () =>
+        Math.max(1, Math.ceil(boundaryDeadline - performance.now()));
+      if (direct) {
+        const drained = await target.call(
+          "drain",
+          { sequence: i + 1 },
+          remaining(),
+        );
+        checkDrain(drained, i + 1);
+        seal(path.join(root, "native", `drain-${i + 1}.json`), drained);
+        direct.healthy();
+        // Event four is already observable if its boundary fails. It has no
+        // formal question; a failed boundary must not consume event five.
+      }
       if (m.suite.timeline)
         seal(path.join(root, "events", String(i) + ".ack.json"), {
           sequence: i + 1,
@@ -663,9 +971,58 @@ async function execute(
           inputId: value.inputId,
         });
       events.push(value);
+      if (direct) {
+        if (i + 1 === boundarySequence) {
+          let boundary;
+          if (c.target === "secretary") {
+            requireThat(
+              bound(await target.call("export", {}, remaining())) ===
+                bound(events),
+              "Secretary pre-boundary export differs",
+            );
+            const stop = await target.call("stop", {}, remaining());
+            requireThat(
+              stop?.stopped === true,
+              "Secretary did not close at boundary",
+            );
+            checkIdentity(stop.identity);
+            await target.close();
+            requireThat(
+              performance.now() < boundaryDeadline,
+              "Secretary boundary deadline expired during close",
+            );
+            const after = await launch(
+              { nextSequence: i + 2, identity: stop.identity },
+              remaining(),
+            );
+            requireThat(target, "Missing reopened Secretary");
+            segment = i + 1;
+            boundary = {
+              kind: "secretary-reopen",
+              sequence: i + 1,
+              before: stop.identity,
+              after: after.identity,
+              evidence: { stop: stop.evidence, database: db?.systemID ?? null },
+            };
+          } else
+            boundary = await target.call(
+              "boundary",
+              { sequence: i + 1, limitMs: remaining() },
+              remaining(),
+            );
+          checkBoundary(boundary, comparison.boundary, i + 1);
+          seal(path.join(root, "native", "boundary.json"), boundary);
+        }
+        await direct.end(i + 1);
+        if (i + 1 === boundarySequence)
+          requireThat(
+            performance.now() < boundaryDeadline,
+            "Native boundary deadline expired",
+          );
+      }
     }
     requireThat(
-      bound(await target.call("export")) === bound(events),
+      bound(await target.call("export")) === bound(events.slice(segment)),
       "Target export differs from observations",
     );
     requireThat(
@@ -705,16 +1062,36 @@ async function execute(
         : "offline diagnostic capture",
       durationMs: Date.now() - start,
     };
-    requireThat((await target.call("stop")).stopped, "Target did not stop");
+    const stop = await target.call("stop");
+    requireThat(stop.stopped === true, "Target did not stop");
+    if (comparison) {
+      requireThat(
+        stop.evidence && Object.keys(stop.evidence).length,
+        "Missing native stop witness",
+      );
+      seal(path.join(root, "native", "stop.json"), stop);
+      direct!.healthy();
+      if (comparison.phase === "smoke" && c.workload === "deepseek")
+        seal(
+          path.join(root, "native", "mechanism.json"),
+          smokeMechanism(
+            comparison.boundary,
+            events,
+            openSeal(path.join(root, "native", "boundary.json")),
+          ),
+        );
+    }
     seal(path.join(root, "execution.json"), execution);
   } catch (error) {
+    direct?.refuse(error instanceof Error ? error.message : String(error));
     if (
       m.suite.timeline &&
       fs.existsSync(path.join(root, "series-started.json")) &&
       !fs.existsSync(path.join(root, "execution.json"))
     )
       sealPrefix(root, m);
-    if (gate?.firstFailure) throw Error(gate.firstFailure);
+    if (direct?.firstFailure || gate?.firstFailure)
+      throw Error(direct?.firstFailure ?? gate?.firstFailure);
     throw error;
   } finally {
     signal.abort();
@@ -723,6 +1100,7 @@ async function execute(
     } finally {
       try {
         if (gate) await gate.close();
+        if (direct) await direct.close();
       } finally {
         if (db && pgRunning(db)) await stopDatabase(db);
       }
@@ -781,11 +1159,14 @@ export async function operatorCommand(command: string, args: string[]) {
   if (command === "evaluate" || command === "freeze") {
     const c = config(options["--config"] ?? "examples/secretary-smoke.json"),
       m = manifest(c);
+    verifySmoke(m);
     if (command === "freeze") {
       const model =
         c.workload === "opencode-go"
           ? await checkRoute(c.billingPolicy === "record-only")
-          : null;
+          : c.comparison
+            ? { published_version: c.comparison.release.model }
+            : null;
       return {
         digest: bound(m),
         ...(c.judgeProtocol
@@ -816,7 +1197,7 @@ export async function operatorCommand(command: string, args: string[]) {
                 goReaderPolicy.request_ceiling_usd_equivalent.candidate,
       };
     }
-    if (c.workload === "opencode-go")
+    if (["opencode-go", "deepseek"].includes(c.workload))
       requireThat(
         process.platform === "darwin",
         "Live targets require the verified macOS isolation backend; Linux supports offline fixtures",
@@ -824,6 +1205,9 @@ export async function operatorCommand(command: string, args: string[]) {
     verifyApproval(m, options["--approval"] ?? process.env.BENCHMARK_APPROVAL);
     const id = randomUUID(),
       root = rootFor(id);
+    const trajectory = c.comparison
+      ? AbortSignal.timeout(workLimits.trajectoryMs)
+      : undefined;
     dir(root);
     seal(path.join(root, "manifest.json"), m);
     console.error("Run " + id + " → " + root);
@@ -834,8 +1218,11 @@ export async function operatorCommand(command: string, args: string[]) {
           m,
           options["--approval"] ?? process.env.BENCHMARK_APPROVAL,
           options["--config"] ?? "examples/secretary-smoke.json",
+          trajectory,
         );
-        return assess(root, false);
+        return c.comparison?.phase === "smoke"
+          ? publishSmoke(root)
+          : assess(root, false, trajectory);
       });
     } catch (error: any) {
       save(path.join(root, "failures", Date.now() + ".json"), {
@@ -848,7 +1235,10 @@ export async function operatorCommand(command: string, args: string[]) {
         fs.existsSync(path.join(root, "execution.json")) &&
         !fs.existsSync(path.join(root, "grades", "original"))
       ) {
-        const partial = await assess(root, false);
+        const partial =
+          c.comparison?.phase === "smoke"
+            ? publishSmoke(root)
+            : await assess(root, false, trajectory);
         console.error(JSON.stringify(partial));
         throw error;
       }
@@ -909,8 +1299,13 @@ export async function operatorCommand(command: string, args: string[]) {
           options["--approval"] ?? process.env.BENCHMARK_APPROVAL,
         );
       }
-      const workerFile = path.join(root, "worker.json");
-      if (fs.existsSync(workerFile)) {
+      const workerFiles = [
+        "worker.json",
+        ...(m.config.comparison ? ["worker-2.json"] : []),
+      ]
+        .map((name) => path.join(root, name))
+        .filter((name) => fs.existsSync(name));
+      for (const workerFile of workerFiles) {
         const worker = openSeal(workerFile);
         requireThat(
           processStatus(worker) === "STOPPED",
@@ -924,7 +1319,11 @@ export async function operatorCommand(command: string, args: string[]) {
         }
       }
       let systemID;
-      if (m.config.target === "secretary") {
+      if (
+        m.config.target === "secretary" &&
+        (!m.config.comparison ||
+          fs.existsSync(path.join(root, "pg/recovery.json")))
+      ) {
         const owner = openSeal(path.join(root, "ownership.json")),
           db = openSeal(path.join(root, "pg/recovery.json"));
         requireThat(
@@ -981,6 +1380,16 @@ export async function operatorCommand(command: string, args: string[]) {
       pack(root, path.resolve(options["--output"])),
     );
   }
+  if (command === "report" && fs.existsSync(path.join(root, "smoke.json"))) {
+    requireThat(
+      !options["--grade"] || options["--grade"] === "original",
+      "Smoke has no grade",
+    );
+    return writeSmoke(
+      root,
+      options["--output"] ? path.resolve(options["--output"]) : undefined,
+    );
+  }
   if (command === "report")
     return writeReport(
       root,
@@ -993,6 +1402,10 @@ export async function operatorCommand(command: string, args: string[]) {
     verifyBundle(other);
     const x = openSeal(path.join(root, "execution.json")),
       y = openSeal(path.join(other, "execution.json"));
+    requireThat(
+      ![x, y].some((e) => e.manifest.config.comparison?.phase === "smoke"),
+      "Unscored smoke cannot be compared",
+    );
     const grade = (r: string) => {
       const g = openSeal(path.join(r, "grades/original/grade.json"));
       requireThat(
@@ -1109,18 +1522,35 @@ export async function operatorCommand(command: string, args: string[]) {
     };
   }
   requireThat(command === "regrade", "Unknown operator command");
+  if (e.manifest.config.comparison) {
+    requireThat(
+      e.manifest.config.comparison.phase === "formal" &&
+        process.env.BENCHMARK_DISABLE_TARGET === "1" &&
+        fs.existsSync(path.join(root, "grades/original/accounting.json")),
+      "Comparison diagnostic requires a published original and BENCHMARK_DISABLE_TARGET=1",
+    );
+  }
   verifyApproval(
     e.manifest,
     options["--approval"] ?? process.env.BENCHMARK_APPROVAL,
   );
-  verifyJudgeSource(e.manifest);
+  if (e.manifest.config.workload !== "deepseek-rehearsal")
+    verifyJudgeSource(e.manifest);
   if (
     e.manifest.suite.timeline &&
     fs.existsSync(path.join(root, "grades/original/plan.json"))
   )
     verifySeriesPlan(path.join(root, "grades/original"), e);
   try {
-    return await lease(root, async () => assess(root, true));
+    return await lease(root, async () =>
+      assess(
+        root,
+        true,
+        e.manifest.config.comparison
+          ? AbortSignal.timeout(workLimits.trajectoryMs)
+          : undefined,
+      ),
+    );
   } catch (error: any) {
     save(path.join(root, "failures", Date.now() + ".json"), {
       at: new Date().toISOString(),

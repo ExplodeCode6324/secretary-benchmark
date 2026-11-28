@@ -19,7 +19,7 @@ import {
   goReaderPolicy,
 } from "../stage-c-visibility-rubric.ts";
 import { repository, requireThat, sha } from "../io.ts";
-import { send, remainingJudgeCalls } from "./transport.ts";
+import { send, remainingJudgeCalls, claimDiagnostic } from "./transport.ts";
 import {
   factPlan,
   wireQuery,
@@ -163,7 +163,9 @@ export async function nativeTurn(
   query: string,
   dispatch: (wire: any) => Promise<string>,
   timeout: number,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const hermes = process.env.BENCHMARK_HERMES_ROOT;
   requireThat(
     hermes && path.isAbsolute(hermes),
@@ -205,6 +207,8 @@ export async function nativeTurn(
     proc.once("close", resolve);
   });
   const timer = setTimeout(() => proc.kill("SIGKILL"), timeout);
+  const abort = () => proc.kill("SIGKILL");
+  signal?.addEventListener("abort", abort, { once: true });
   let wire: any,
     result: any,
     providerText = "";
@@ -250,6 +254,7 @@ export async function nativeTurn(
     );
     return { ...result, providerContent: sha(providerText) };
   } finally {
+    signal?.removeEventListener("abort", abort);
     clearTimeout(timer);
     proc.kill();
     await closed;
@@ -370,7 +375,11 @@ export function validateJudgeReply(
   }
   return mark;
 }
-export async function checkSeriesReader(root: string, execution: any) {
+export async function checkSeriesReader(
+  root: string,
+  execution: any,
+  signal?: AbortSignal,
+) {
   const plan = factPlan(execution),
     sessions = [];
   const specs = [
@@ -402,6 +411,7 @@ export async function checkSeriesReader(root: string, execution: any) {
         );
       },
       120000,
+      signal,
     );
     seriesResults(receipt.raw, packet, items);
     sessions.push({
@@ -416,7 +426,11 @@ export async function checkSeriesReader(root: string, execution: any) {
   }
   return { externalCalls: 0, sessions };
 }
-export async function gradeExecution(root: string, regrade: boolean) {
+export async function gradeExecution(
+  root: string,
+  regrade: boolean,
+  trajectory?: AbortSignal,
+) {
   const execution = openSeal(path.join(root, "execution.json")),
     m = execution.manifest;
   const id = regrade ? randomUUID() : "original",
@@ -427,12 +441,25 @@ export async function gradeExecution(root: string, regrade: boolean) {
       process.env.BENCHMARK_DISABLE_JUDGE !== "1",
       "Judge disabled by operator",
     );
+    if (regrade && m.config.comparison) {
+      if (m.config.workload === "deepseek")
+        await claimDiagnostic(m, execution.id, id);
+      else save(path.join(root, "diagnostic.json"), { id });
+    }
     return gradeSeries(
       root,
       folder,
       id,
       execution,
       async (sub, query, bytes) => {
+        const signal = m.config.comparison
+          ? AbortSignal.any([
+              ...(trajectory ? [trajectory] : []),
+              AbortSignal.timeout(m.config.timeoutSeconds * 1000),
+            ])
+          : undefined;
+        if (signal?.aborted)
+          throw new TerminalFactTransport("Comparison judge deadline expired");
         const response = await nativeTurn(
           sub,
           query,
@@ -442,10 +469,18 @@ export async function gradeExecution(root: string, regrade: boolean) {
               "Native judge wire length differs from qualification plan",
             );
             try {
-              return await send(root, m, "judge", wire.body, {
-                "x-opencode-session": wire.session,
-                "user-agent": wire.userAgent,
-              });
+              return await send(
+                root,
+                m,
+                "judge",
+                wire.body,
+                {
+                  "x-opencode-session": wire.session,
+                  "user-agent": wire.userAgent,
+                },
+                signal,
+                m.config.comparison ? id : undefined,
+              );
             } catch (error) {
               const tr = path.join(root, "transport");
               const request =
@@ -472,11 +507,12 @@ export async function gradeExecution(root: string, regrade: boolean) {
             }
           },
           m.config.timeoutSeconds * 1000,
+          signal,
         );
         save(path.join(sub, "response.json"), response);
         return response.raw;
       },
-      () => checkSeriesReader(root, execution),
+      () => checkSeriesReader(root, execution, trajectory),
     );
   }
   const calRoot = path.join(root, "calibrations");

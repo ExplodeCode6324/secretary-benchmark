@@ -16,6 +16,12 @@ import { factPolicy, validateTimeline } from "./questions.ts";
 import { caseDefinition } from "../stage-c-plan.ts";
 import { verifySut } from "../source.ts";
 import { execFileSync } from "node:child_process";
+import {
+  comparisonCeiling,
+  directModel,
+  validateComparison,
+  workLimits,
+} from "./comparison.ts";
 
 export const rootFor = (id: string) => {
   requireThat(gradeUUID(id), "Expected the run UUID printed by evaluate");
@@ -66,6 +72,7 @@ export function config(file: string) {
   const c = load(path.resolve(file));
   const atomic = c.suite === "question-series-v2";
   const series = atomic || c.suite === "question-series-v1";
+  const comparison = ["deepseek", "deepseek-rehearsal"].includes(c.workload);
   if (series) validateTimeline(c.timeline, atomic);
   const keys = [
     "version",
@@ -82,6 +89,7 @@ export function config(file: string) {
     "maxJudgeCalls",
     "timeoutSeconds",
     ...(series ? ["timeline", "questionsPerRequest"] : []),
+    ...(comparison ? ["comparison"] : []),
   ];
   requireThat(
     Object.keys(c).every(
@@ -106,8 +114,14 @@ export function config(file: string) {
           c.questionsPerRequest <= 12 &&
           c.caseVersion === (atomic ? 2 : 1)
         : c.suite === "public-resident-v1" && c.case === "C04-resident") &&
-      ["secretary", "scripted-good", "scripted-bad"].includes(c.target) &&
-      ["fixture", "wire-rehearsal", "opencode-go"].includes(c.workload) &&
+      [
+        "secretary",
+        "scripted-good",
+        "scripted-bad",
+        ...(comparison ? ["native"] : []),
+      ].includes(c.target) &&
+      (comparison ||
+        ["fixture", "wire-rehearsal", "opencode-go"].includes(c.workload)) &&
       ["fixture", "hermes-go"].includes(c.judge) &&
       c.repeat === 1 &&
       Number.isSafeInteger(c.timeoutSeconds) &&
@@ -121,16 +135,19 @@ export function config(file: string) {
           c.maxWorkloadCalls >= 1 &&
           c.maxWorkloadCalls <= 32) &&
       Number.isSafeInteger(c.maxJudgeCalls) &&
-      (series
-        ? c.maxJudgeCalls >= 2
-        : c.maxJudgeCalls >= 5 && c.maxJudgeCalls <= 10),
+      (comparison ||
+        (series
+          ? c.maxJudgeCalls >= 2
+          : c.maxJudgeCalls >= 5 && c.maxJudgeCalls <= 10)),
     "Unsupported profile or limits; see the operator README",
   );
-  requireThat(
-    (c.workload !== "opencode-go") === (c.judge === "fixture") &&
-      (c.workload === "fixture" || c.target === "secretary"),
-    "Mixing real and simulated profiles is unsupported",
-  );
+  if (comparison) validateComparison(c);
+  else
+    requireThat(
+      (c.workload !== "opencode-go") === (c.judge === "fixture") &&
+        (c.workload === "fixture" || c.target === "secretary"),
+      "Mixing real and simulated profiles is unsupported",
+    );
   if (atomic) {
     requireThat(
       c.judgeProtocol === atomicPolicy && c.questionsPerRequest === 1,
@@ -152,6 +169,11 @@ export function config(file: string) {
       "Atomic qualification suite digest mismatch",
     );
     const suite = validateControlSuite(JSON.parse(bytes.toString("utf8")));
+    if (c.workload === "deepseek" && c.comparison.phase === "formal")
+      requireThat(
+        suite.items.length === 16,
+        "Live comparison requires sixteen prospective qualification controls",
+      );
     if (suite.visibility === "WITHHELD") {
       const rel = path.relative(repository, fs.realpathSync(location));
       requireThat(
@@ -178,6 +200,7 @@ export function config(file: string) {
     };
   }
   if (series) c.maxWorkloadCalls = c.timeline.length * c.workloadCallsPerEvent;
+  if (comparison) c.maxWorkloadCalls = comparisonCeiling(c);
   return c.workload === "opencode-go"
     ? { ...c, billingPolicy: c.billingPolicy ?? "bounded" }
     : c;
@@ -187,7 +210,7 @@ export function manifest(c: any) {
     execFileSync("git", ["-C", repository, ...args], {
       encoding: "utf8",
     }).trim();
-  if (c.workload === "opencode-go")
+  if (["opencode-go", "deepseek"].includes(c.workload))
     requireThat(
       !git("status", "--porcelain", "--untracked-files=no"),
       "Live evaluation requires a clean tracked checkout",
@@ -228,9 +251,13 @@ export function manifest(c: any) {
     provider: c.workload,
     workEffort: c.workload === "fixture" ? null : "low",
     publishedModel:
-      c.workload === "opencode-go" ? "DeepSeek V4.1 Flash 1017" : null,
-    workModel:
-      c.workload === "fixture" ? "secretary-fixture" : "deepseek-v4.1-flash",
+      c.comparison?.release.model ??
+      (c.workload === "opencode-go" ? "DeepSeek V4.1 Flash 1017" : null),
+    workModel: c.comparison
+      ? directModel
+      : c.workload === "fixture"
+        ? "secretary-fixture"
+        : "deepseek-v4.1-flash",
     judgeModel:
       c.judge === "fixture" ? "scripted-judge" : "deepseek-v4.1-flash",
     effort: c.judge === "fixture" ? null : "max",
@@ -245,13 +272,24 @@ export function manifest(c: any) {
       fs.readFileSync(path.join(source, "../stage-c-visibility-rubric.ts")),
     ),
     attempts: 1,
+    ...(c.comparison
+      ? {
+          workLimits,
+          targetContract: 2,
+          judgeAllowances:
+            c.comparison.phase === "formal"
+              ? { original: 20, diagnostic: 20 }
+              : { original: 0, diagnostic: 0 },
+        }
+      : {}),
   };
 }
 export const bound = (m: any) => sha(gradeJSONBytes(m));
 export function verifyApproval(m: any, approval?: string) {
   if (
-    m.config.workload === "opencode-go" &&
-    (m.config.billingPolicy !== "record-only" || approval !== undefined)
+    m.config.workload === "deepseek" ||
+    (m.config.workload === "opencode-go" &&
+      (m.config.billingPolicy !== "record-only" || approval !== undefined))
   )
     requireThat(
       bound(m) === approval,

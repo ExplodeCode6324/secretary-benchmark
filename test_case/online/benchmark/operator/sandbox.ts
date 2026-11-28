@@ -6,7 +6,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { repository, requireThat } from "../io.ts";
 
-export function startTarget(work: string, ports: number[], timeout: number) {
+export function startTarget(
+  work: string,
+  ports: number[],
+  timeout: number,
+  options?: { program?: string; generation: number; signal: AbortSignal },
+) {
   requireThat(
     process.env.BENCHMARK_DISABLE_TARGET !== "1",
     "Target disabled by operator",
@@ -15,22 +20,26 @@ export function startTarget(work: string, ports: number[], timeout: number) {
     repository,
     "test_case/online/benchmark/operator",
   );
-  const program = path.join(directory, "target.ts");
+  const program = options?.program ?? path.join(directory, "target.ts");
   const exe = fs.realpathSync(process.execPath);
   const allowed = [
     program,
-    path.join(directory, "answer.ts"),
+    ...(options?.program ? [] : [path.join(directory, "answer.ts")]),
     path.join(repository, "package.json"),
     path.join(repository, "node_modules"),
-    path.join(repository, "sut/secretary/src/pi_secretary/src"),
-    path.join(repository, "sut/secretary/src/pi_resource/packages"),
-    path.join(repository, "sut/secretary/package.json"),
-    ...[
-      "docs/api/v1/schema.json",
-      "src/schema",
-      "src/contracts",
-      "src/state_machine",
-    ].map((d) => path.join(repository, "sut/secretary", d)),
+    ...(options?.program
+      ? []
+      : [
+          path.join(repository, "sut/secretary/src/pi_secretary/src"),
+          path.join(repository, "sut/secretary/src/pi_resource/packages"),
+          path.join(repository, "sut/secretary/package.json"),
+          ...[
+            "docs/api/v1/schema.json",
+            "src/schema",
+            "src/contracts",
+            "src/state_machine",
+          ].map((d) => path.join(repository, "sut/secretary", d)),
+        ]),
     "/usr/bin",
     "/bin",
     "/usr/lib",
@@ -90,7 +99,14 @@ export function startTarget(work: string, ports: number[], timeout: number) {
       net;
     launcher = "/usr/bin/sandbox-exec";
     args = ["-p", profile, ...nodeArgs];
-    fs.writeFileSync(path.join(path.dirname(work), "isolation.sb"), profile);
+    fs.writeFileSync(
+      path.join(
+        path.dirname(work),
+        options ? `isolation-${options.generation}.sb` : "isolation.sb",
+      ),
+      profile,
+      { mode: 0o600 },
+    );
   } else if (process.platform === "linux") {
     launcher = "python3";
     args = [
@@ -101,7 +117,14 @@ export function startTarget(work: string, ports: number[], timeout: number) {
       ...nodeArgs,
     ];
   } else throw Error("Unsupported target isolation host");
-  const log = fs.openSync(path.join(work, "target.stderr"), "wx", 0o600);
+  const log = fs.openSync(
+    path.join(
+      work,
+      options ? `target-${options.generation}.stderr` : "target.stderr",
+    ),
+    "wx",
+    0o600,
+  );
   let child;
   try {
     child = spawn(
@@ -143,16 +166,27 @@ export function startTarget(work: string, ports: number[], timeout: number) {
   return {
     token,
     pid: proc.pid,
-    async call(command: string, data: unknown = {}) {
+    async call(command: string, data: unknown = {}, callLimit = timeout) {
       const id = randomUUID();
       let timer: NodeJS.Timeout | undefined;
+      const signal = options?.signal;
+      let abort: (() => void) | undefined;
       const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
+        abort = () => {
           stopGroup();
-          reject(Error("Target RPC timed out: " + command));
-        }, timeout);
+          reject(Error("Target trajectory deadline: " + command));
+        };
+        signal?.addEventListener("abort", abort, { once: true });
+        timer = setTimeout(
+          () => {
+            stopGroup();
+            reject(Error("Target RPC timed out: " + command));
+          },
+          Math.min(timeout, callLimit),
+        );
       });
       try {
+        signal?.throwIfAborted();
         requireThat(
           proc.exitCode === null && !proc.stdin!.destroyed,
           "TARGET_EXITED",
@@ -177,6 +211,7 @@ export function startTarget(work: string, ports: number[], timeout: number) {
         if (response.error) throw Error(response.error);
         return response.result;
       } finally {
+        if (abort) signal?.removeEventListener("abort", abort);
         clearTimeout(timer);
       }
     },

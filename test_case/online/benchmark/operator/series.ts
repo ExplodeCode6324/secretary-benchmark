@@ -536,7 +536,7 @@ export async function gradeSeries(
     let remaining: number | null = null;
     try {
       if (m.config.judge === "hermes-go")
-        remaining = await remainingJudgeCalls(m, execution.id);
+        remaining = await remainingJudgeCalls(m, execution.id, id);
       if (remaining !== null && remaining < required) {
         stopReason = "INSUFFICIENT_CALLS";
         throw Error(
@@ -851,6 +851,7 @@ export function seriesRecord(
     sequence: "One ordered workload; later questions share earlier state.",
     plan: g.plan,
     requests: summary.requests,
+    ...(summary.comparison ? { comparison: summary.comparison } : {}),
     claimHistory: summary.claimHistory,
     failures: [...(summary.failures ?? []), ...g.failures].map((f) =>
       execution.manifest.config.controlSuite?.visibility === "WITHHELD" &&
@@ -904,8 +905,34 @@ function atomicReport(execution: any, rows: Outcome[], version?: number) {
     };
   });
   const c = execution.manifest.config.controlSuite;
+  const comparative = execution.manifest.config.comparison;
   return {
     atomicMetrics: summary,
+    ...(comparative
+      ? {
+          plannedRequiredUnits: questions(execution.manifest.suite, []).reduce(
+            (total, { item }) =>
+              total +
+              (item.atomic
+                ? scoreAtomic(
+                    item.atomic,
+                    item.atomic.facts.map(() => "ABSENT"),
+                    false,
+                    [],
+                    true,
+                  ).metrics.requiredHit.denominator
+                : 0),
+            0,
+          ),
+          nativeObservations: execution.events.map((e: any) => ({
+            sequence: e.sequence,
+            inputId: e.inputId,
+            native: e.native ?? null,
+            calls: e.calls,
+            attribution: e.attribution ?? null,
+          })),
+        }
+      : {}),
     qualificationSuite: {
       qualificationScope:
         c.visibility === "WITHHELD"
@@ -921,12 +948,13 @@ function atomicReport(execution: any, rows: Outcome[], version?: number) {
     rules: execution.manifest.atomicRules,
     temperature: execution.manifest.temperature,
     taskEvidence: {
-      scope:
-        "Package 2 records operation changes in a single uninterrupted session. External task success is unmeasured.",
+      scope: comparative
+        ? "Native boundary and operation observations are separate from answer correctness. External task success is unmeasured."
+        : "Package 2 records operation changes in a single uninterrupted session. External task success is unmeasured.",
       operations: operationChanges,
       memoryWrites: "UNAVAILABLE",
       retrieval: "UNAVAILABLE",
-      crossSession: "NOT_APPLICABLE",
+      crossSession: comparative ? "SEE_BOUNDARY_RECEIPT" : "NOT_APPLICABLE",
       externalTask:
         execution.manifest.config.case === "public-handover"
           ? "NOT_APPLICABLE"
@@ -996,6 +1024,21 @@ export function seriesMarkdown(record: ReturnType<typeof seriesRecord>) {
             record.otherMessageCount,
           "",
         ]),
+    ...(record.comparison
+      ? [
+          "Target: " +
+            record.comparison.target +
+            " · " +
+            record.comparison.mode,
+          "Boundary: " + (record.comparison.boundary?.kind ?? "UNOBSERVED"),
+          ...record.comparison.roles.map(
+            (r: any) =>
+              `${r.role}: ${r.settled}/${r.reserved} usable/reserved · ${r.models.join(", ") || "identity unknown"} · list cost ${r.listCostUSD.known ?? "unknown"} · cash ${r.cashUSD.known ?? "unknown"}`,
+          ),
+          record.comparison.limitation,
+          "",
+        ]
+      : []),
     ...(record.atomicMetrics ? atomicDetails(record) : []),
     ...(record.qualification
       ? [

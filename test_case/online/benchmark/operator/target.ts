@@ -13,6 +13,9 @@ import {
 } from "../../../../sut/secretary/src/pi_secretary/src/model.ts";
 import { getModel } from "@earendil-works/pi-ai/compat";
 
+import { coreIdentity } from "../../../../sut/secretary/src/pi_secretary/src/core-identity.ts";
+import type { TargetIdentity } from "./comparison.ts";
+
 let app: App | undefined;
 let service: ApplicationService | undefined;
 let observations: any[] = [];
@@ -20,17 +23,38 @@ let target = "";
 let questionSeries = false;
 let lastObservedTail: string | undefined;
 let scriptedSetup = "";
+let nextSequence = 1;
+let directWork = false;
 const commands = [
   "capabilities",
   "start",
   "deliver",
   "observe",
+  "drain",
   "export",
   "stop",
 ];
 const home = process.cwd();
+async function identity(): Promise<TargetIdentity> {
+  if (!app || !service) throw Error("SECRETARY_NOT_OPEN");
+  const head = (await service.query(
+    service.principal,
+    "timeline",
+    new URLSearchParams({ limit: "1" }),
+  )) as any;
+  const owner = coreIdentity(app.store).owner_id;
+  const session = app.host.sessionID;
+  return {
+    process: `${process.pid}:${app.activitySnapshot().server_instance_id}`,
+    session,
+    store: owner,
+    conversation: session,
+    cursor: head.items.at(-1)?.id ?? "empty",
+  };
+}
 async function handle(command: string, data: any) {
-  if (command === "capabilities") return { protocol: 1, commands };
+  if (command === "capabilities")
+    return { protocol: 1, targetContract: 2, commands };
   if (command === "start") {
     if (target) throw Error("TARGET_ALREADY_STARTED");
     if (fs.readFileSync(path.join(home, "control"), "utf8") !== data.control)
@@ -58,10 +82,26 @@ async function handle(command: string, data: any) {
     }
     target = data.target;
     questionSeries = data.questionSeries === true;
+    directWork = ["deepseek", "deepseek-rehearsal"].includes(data.workload);
     if (target === "secretary") {
       let config;
       if (data.workload === "fixture") {
         config = { model: fixtureModel, stream: fixtureStream };
+      } else if (directWork) {
+        const model = getModel("deepseek", "deepseek-flash");
+        if (!model) throw Error("PINNED_DEEPSEEK_MODEL_UNAVAILABLE");
+        const role = (name: "main" | "task") =>
+          roleModel(
+            {
+              ...model,
+              baseUrl: data.roles[name].baseUrl,
+              maxTokens: 4096,
+              contextWindow: 32768,
+            },
+            data.roles[name].token,
+            name,
+          );
+        config = { main: role("main"), task: role("task") };
       } else {
         const model = {
           ...getModel("opencode-go", "deepseek-v4.1-flash"),
@@ -75,14 +115,35 @@ async function handle(command: string, data: any) {
       app = await App.open(path.join(home, "core"), config, data.dsn);
       service = new ApplicationService(app);
     }
+    if (directWork) {
+      const state = await identity();
+      if (data.resume) {
+        const before = data.resume.identity;
+        if (
+          state.store !== before.store ||
+          state.cursor !== before.cursor ||
+          data.resume.nextSequence < 2
+        )
+          throw Error("SECRETARY_REOPEN_DOMAIN_OR_CURSOR_CHANGED");
+        nextSequence = data.resume.nextSequence;
+        lastObservedTail = state.cursor === "empty" ? undefined : state.cursor;
+      }
+      return {
+        ready: true,
+        denied: data.denied.length,
+        isolation: {
+          positive: true,
+          denied: true,
+          evidence: { fileCanaries: data.denied.length },
+        },
+        identity: state,
+      };
+    }
     return { ready: true, denied: data.denied.length };
   }
   if (!target) throw Error("TARGET_NOT_STARTED");
   if (command === "deliver") {
-    if (
-      typeof data.text !== "string" ||
-      data.sequence !== observations.length + 1
-    )
+    if (typeof data.text !== "string" || data.sequence !== nextSequence)
       throw Error("TARGET_EVENT_SEQUENCE");
     let observation;
     if (app && service) {
@@ -216,6 +277,7 @@ async function handle(command: string, data: any) {
       };
     }
     observations.push({ sequence: data.sequence, id: data.id, ...observation });
+    nextSequence++;
     return {
       id: data.id,
       sequence: data.sequence,
@@ -223,13 +285,47 @@ async function handle(command: string, data: any) {
     };
   }
   if (command === "observe") return observations.at(-1);
+  if (
+    command === "drain" &&
+    directWork &&
+    app &&
+    data.sequence === nextSequence - 1
+  ) {
+    await app.settle();
+    const activity = app.activitySnapshot();
+    if (
+      activity.truncated ||
+      activity.queue.accepted ||
+      activity.queue.claimed ||
+      activity.queue.feedback ||
+      activity.queue.blocked ||
+      activity.activities.some(
+        (a) => a.status === "running" || a.status === "waiting",
+      )
+    )
+      throw Error("SECRETARY_NOT_QUIESCENT");
+    return {
+      sequence: data.sequence,
+      quiescent: true,
+      evidence: { method: "App.settle", identity: await identity(), activity },
+    };
+  }
   if (command === "export") return observations;
   if (command === "stop") {
+    const state = directWork ? await identity() : undefined;
     await service?.close();
     await app?.close();
     service = undefined;
     app = undefined;
-    return { stopped: true };
+    return {
+      stopped: true,
+      ...(state
+        ? {
+            identity: state,
+            evidence: { serviceClosed: true, appClosed: true },
+          }
+        : {}),
+    };
   }
   throw Error("UNSUPPORTED_COMMAND");
 }

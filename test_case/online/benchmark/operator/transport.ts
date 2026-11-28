@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
-import { requireThat, noLinks, sha, lease } from "../io.ts";
+import { requireThat, noLinks, sha, lease, syncDir } from "../io.ts";
 import {
   goAPI,
   goCatalogue,
@@ -34,10 +34,15 @@ export function accountDirectory() {
   );
   return file;
 }
-export function credential(kind: "workload" | "judge") {
+export function credential(kind: "workload" | "judge" | "deepseek") {
   const prefix =
-    kind === "judge" ? "SECRETARY_BENCHMARK_JUDGE" : "SECRETARY_BENCHMARK_GO";
+    kind === "deepseek"
+      ? "SECRETARY_BENCHMARK_DEEPSEEK"
+      : kind === "judge"
+        ? "SECRETARY_BENCHMARK_JUDGE"
+        : "SECRETARY_BENCHMARK_GO";
   const direct =
+    kind !== "deepseek" &&
     process.env[
       kind === "judge"
         ? "SECRETARY_BENCHMARK_JUDGE_KEY"
@@ -45,7 +50,9 @@ export function credential(kind: "workload" | "judge") {
     ];
   if (direct) return direct;
   const file = process.env[prefix + "_FILE"],
-    variable = process.env[prefix + "_VARIABLE"] ?? "OPENCODE_GO_API_KEY";
+    variable =
+      process.env[prefix + "_VARIABLE"] ??
+      (kind === "deepseek" ? "DEEPSEEK_API_KEY" : "OPENCODE_GO_API_KEY");
   requireThat(
     file && path.isAbsolute(file) && /^[A-Z_][A-Z_0-9]*$/.test(variable),
     "Configure a protected " + kind + " credential reference",
@@ -106,7 +113,7 @@ export async function checkRoute(recordOnly = false) {
 function claimFile(account: string, m: any) {
   return path.join(account, "claims", bound(m) + ".json");
 }
-export async function claim(m: any, run: string) {
+export async function claim(m: any, run: string, assertReady?: () => void) {
   const account = accountDirectory();
   const digest = bound(m);
   const binding = { digest, run };
@@ -117,11 +124,19 @@ export async function claim(m: any, run: string) {
         !fs.existsSync(file),
         "This freeze already has a target execution; select a new cohort for a new measurement",
       );
+    assertReady?.();
     save(file, binding);
+    if (assertReady) {
+      // put() flushes claims/; also persist the directory entry when
+      // publishing the first direct execution owned by this account.
+      syncDir(account);
+      syncDir(path.dirname(account));
+    }
   });
 }
 export async function claimHistory(m: any, run: string) {
-  if (m.config.workload !== "opencode-go") return undefined;
+  if (!["opencode-go", "deepseek"].includes(m.config.workload))
+    return undefined;
   // Snapshots contain only run IDs and freezes. Never copy credentials or private
   // account paths into a report. The lock makes the observed claim set consistent.
   const at = new Date().toISOString();
@@ -207,7 +222,20 @@ export async function claimHistory(m: any, run: string) {
     throw error;
   }
 }
-export async function remainingJudgeCalls(m: any, run: string) {
+// Shared across portable copies. The diagnostic is deliberately single-use,
+// including a crash after its admission; unused quota is not rerun authority.
+export async function claimDiagnostic(m: any, run: string, grade: string) {
+  const account = accountDirectory();
+  return lease(account, async () => {
+    const binding = load(claimFile(account, m));
+    requireThat(
+      binding.run === run && binding.digest === bound(m),
+      "Diagnostic must reuse the original run",
+    );
+    save(path.join(account, "diagnostics", bound(m) + ".json"), { run, grade });
+  });
+}
+export async function remainingJudgeCalls(m: any, run: string, grade?: string) {
   const account = accountDirectory();
   return lease(account, async () => {
     const binding = load(claimFile(account, m));
@@ -221,9 +249,14 @@ export async function remainingJudgeCalls(m: any, run: string) {
           .readdirSync(ledger)
           .filter((n) => n.endsWith(".reservation.json"))
           .map((n) => load(path.join(ledger, n)))
-          .filter((r) => r.run === run && r.kind === "judge").length
+          .filter(
+            (r) =>
+              r.run === run &&
+              r.kind === "judge" &&
+              (!m.config.comparison || r.grade === grade),
+          ).length
       : 0;
-    return m.config.maxJudgeCalls - spent;
+    return (m.config.comparison ? 20 : m.config.maxJudgeCalls) - spent;
   });
 }
 export async function send(
@@ -233,7 +266,9 @@ export async function send(
   body: string,
   headers: Record<string, string> = {},
   signal?: AbortSignal,
+  grade?: string,
 ) {
+  signal?.throwIfAborted();
   const account = accountDirectory(),
     attempt = randomUUID(),
     freeze = bound(m),
@@ -255,7 +290,18 @@ export async function send(
   const key = credential(kind),
     payload = JSON.parse(body);
   const countLimit =
-    kind === "judge" ? m.config.maxJudgeCalls : m.config.maxWorkloadCalls;
+    kind === "judge"
+      ? m.config.comparison
+        ? 20
+        : m.config.maxJudgeCalls
+      : m.config.maxWorkloadCalls;
+  if (m.config.comparison)
+    requireThat(
+      kind === "judge" &&
+        m.config.comparison.phase === "formal" &&
+        (grade === "original" || gradeUUID(grade ?? "")),
+      "Missing comparison grade identity",
+    );
   requireThat(
     payload.model === goModel &&
       payload.stream === true &&
@@ -277,7 +323,35 @@ export async function send(
       .readdirSync(ledger)
       .filter((n) => n.endsWith(".reservation.json"))
       .map((f) => load(path.join(ledger, f)));
-    const prior = entries.filter((x) => x.run === run);
+    const runEntries = entries.filter((x) => x.run === run);
+    const prior = m.config.comparison
+      ? runEntries.filter((x) => x.grade === grade)
+      : runEntries;
+    if (m.config.comparison) {
+      if (grade !== "original")
+        requireThat(
+          load(path.join(account, "diagnostics", freeze + ".json")).grade ===
+            grade,
+          "Diagnostic not admitted",
+        );
+      const closed = path.join(root, "dispatch-closed.json");
+      requireThat(
+        !fs.existsSync(closed) ||
+          !String(load(closed).reason).includes("PROVIDER_QUOTA_LIMIT"),
+        "PROVIDER_QUOTA_LIMIT on workload",
+      );
+      for (const entry of runEntries) {
+        const result = path.join(ledger, entry.id + ".settled.json");
+        requireThat(
+          fs.existsSync(result) && !load(result).hold,
+          "Earlier judge send is uncertain or unusable; no replacement grade",
+        );
+        requireThat(
+          entry.wireDigest !== sha(body) || entry.grade !== grade,
+          "No repeated judge packet in the same grade",
+        );
+      }
+    }
     requireThat(
       prior.filter((x) => x.kind === kind).length < countLimit,
       "Call allowance exhausted",
@@ -354,18 +428,21 @@ export async function send(
         { rolling: local, monthly: local, weekly: local },
       );
     }
+    signal?.throwIfAborted();
     save(path.join(ledger, attempt + ".reservation.json"), {
       id: attempt,
       run,
       freeze,
       kind,
       start: started,
+      ...(grade ? { grade } : {}),
       wireDigest: sha(body),
       ceiling: recordOnly ? null : reserve,
     });
     save(path.join(root, "transport", attempt + ".request.json"), {
       kind,
       at: stamp,
+      ...(grade ? { grade } : {}),
       digest: sha(body),
       routing: {
         session: headers["x-opencode-session"] ?? null,

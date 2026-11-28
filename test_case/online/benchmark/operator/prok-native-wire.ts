@@ -1,6 +1,6 @@
 import { requireThat } from "../io.ts";
 import { bound } from "./files.ts";
-import { prokNativeContract } from "./prok-native-wire-pin.ts";
+import { prokGoSseContract, prokNativeContract } from "./prok-native-wire-pin.ts";
 import { directModel, workLimits } from "./comparison.ts";
 
 export const prokNativeCondition = "prokbot-native-wire-v1";
@@ -25,8 +25,9 @@ export function nativeProkOutputLimit(body: any, wireCap: number | null) {
   return { maxTokensOnWire: null, effectiveTokens: defaults.tokens, basis: "DOCUMENTED_PROVIDER_DEFAULT" } as const;
 }
 
-export function nativeProkWire(role: string, body: any) {
-  const pin = Object.hasOwn(prokNativeContract, role) ? prokNativeContract[role] : undefined;
+export function nativeProkWire(role: string, body: any, go = false) {
+  const contract: typeof prokNativeContract = go ? prokGoSseContract : prokNativeContract;
+  const pin = Object.hasOwn(contract, role) ? contract[role] : undefined;
   requireThat(pin, `PROKBOT_NATIVE_WIRE_ROLE_NOT_ADMITTED: ${role}`);
   requireThat(body && body.stream === true && bound(Object.keys(body).sort()) === bound(pin.fields) &&
     (Object.hasOwn(body, "tools") ? bound(body.tools) : null) === pin.declarationSha256 &&

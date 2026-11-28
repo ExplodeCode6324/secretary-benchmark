@@ -3,19 +3,20 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { repository, requireThat, sha } from "../io.ts";
 import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
-import { goWorkRoute, validateGoWork, type Comparison } from "./comparison.ts";
+import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
 
-type System = "pi" | "secretary" | "prokbot" | "prokbot-native-wire";
+type System = "pi" | "secretary" | "prokbot" | "prokbot-native-wire" | "prokbot-go-auto-review";
 export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
   system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
   runtimeDigest?: string | (() => string); rehearsalWorkProfile?: string;
 }) {
-  requireThat((phase === "formal" || phase === "smoke") && ["pi", "secretary", "prokbot", "prokbot-native-wire"].includes(system) && !!endpoint !== !!liveSettings,
-    "Use --system pi|secretary|prokbot|prokbot-native-wire --phase smoke|formal --cohort NAME and exactly one of --rehearsal URL or --live-settings FILE");
+  requireThat((phase === "formal" || phase === "smoke") && ["pi", "secretary", "prokbot", "prokbot-native-wire", "prokbot-go-auto-review"].includes(system) && !!endpoint !== !!liveSettings,
+    "Use --system pi|secretary|prokbot|prokbot-native-wire|prokbot-go-auto-review --phase smoke|formal --cohort NAME and exactly one of --rehearsal URL or --live-settings FILE");
   const nativeWire = system === "prokbot-native-wire";
-  const target = nativeWire ? "prokbot" : system;
+  const goReview = system === "prokbot-go-auto-review";
+  const target = nativeWire || goReview ? "prokbot" : system;
   const master = load(path.join(repository, "examples/issue122-native-profiles.json"));
   const base = load(path.join(repository, "examples", master.base));
   const template = master.profiles[target];
@@ -24,6 +25,8 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
   requireThat(!liveSettings || rehearsalWorkProfile === undefined, "For live runs set workProfile in the live settings file");
   const workProfile = Object.hasOwn(settings ?? {}, "workProfile") ? settings.workProfile : rehearsalWorkProfile;
   requireThat(workProfile === undefined || workProfile === goWorkRoute.profile, "Unknown comparison work profile");
+  requireThat(!goReview || workProfile === goWorkRoute.profile, "ProkBot automatic review requires explicit OpenCode Go workProfile");
+  requireThat(!nativeWire || !workProfile, "The ProkBot native wire exception is approved only for direct DeepSeek");
   if (settings) {
     requireThat(settings.release?.model && Object.hasOwn(settings, "tariff"), "Live snapshots must be supplied by scheduler");
     if (workProfile) {
@@ -48,17 +51,18 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
     tariff: settings?.tariff ?? null,
     roles: Object.fromEntries(Object.entries(template.roles).map(([role, value]) => {
       const { effort, temperature, tools, [phase]: allocations } = value as any;
-      return [role, { effort, temperature, tools, allocations }];
+      return [role, { effort, temperature, tools: goReview && role === "auto_review" ? ["classify_auto_review_action"] : tools, allocations }];
     })),
     ...(nativeWire ? { nativeCondition: "prokbot-native-wire-v1" } : {}),
+    ...(goReview ? { nativeCondition: prokGoReviewCondition } : {}),
     ...(endpoint ? { rehearsalEndpoint: endpoint } : {}),
     ...(settings && phase === "formal" ? { smoke: settings.smoke } : {}),
   };
+  if (adapter) comparison.adapter = { entry: adapter, sha256: sha(fs.readFileSync(path.join(repository, adapter))) };
   if (workProfile) validateGoWork(comparison, !!settings);
   if (adapter) {
     const digest = typeof runtimeDigest === "function" ? runtimeDigest() : runtimeDigest;
     requireThat(digest && /^[a-f0-9]{64}$/.test(digest), "Native configuration needs the runtime digest");
-    comparison.adapter = { entry: adapter, sha256: sha(fs.readFileSync(path.join(repository, adapter))) };
     comparison.nativeRuntime = digest;
   }
   return { ...base, target: isNative ? "native" : "secretary", workload: settings ? "deepseek" : "deepseek-rehearsal",

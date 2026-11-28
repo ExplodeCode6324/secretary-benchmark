@@ -5,18 +5,21 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { performance } from "node:perf_hooks";
 import { finished } from "node:stream/promises";
+import { isDeepStrictEqual } from "node:util";
 import { noLinks, requireThat, sha, syncDir } from "../io.ts";
 import { bound, dir, put, save, seal } from "./files.ts";
 import { classifyRequestKind, parseSseOutcome } from "../pi/broker.ts";
 import { classifyProkBotRequestRole } from "../prokbot/broker.ts";
 import { goResponseMeter, goTariff } from "../stage-c-go-provider.ts";
 import { nativeProkOutputLimit, nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
+import { bindReviewAction, prokGoOutputLimit, prokGoOutputPolicy, prokGoReviewPin, prokGoReviewWire, validateReviewResult, type PendingProkReview } from "./prok-go-review.ts";
 import {
   comparisonCeiling,
   directEndpoint,
   directModel,
   goWorkRoute,
   nativeIntegration,
+  prokGoReviewCondition,
   validateGoWork,
   workLimits,
   type Comparison,
@@ -99,6 +102,7 @@ function validateWire(
   replay: Map<string, string>,
   modelId: string,
   nativeWire = false,
+  review = false,
 ) {
   const blockedValue = (v: any): boolean =>
     typeof v === "string"
@@ -112,9 +116,9 @@ function validateWire(
   );
   requireThat(
     body &&
-      Object.keys(body).every((k) => allowedFields.has(k)) &&
+      Object.keys(body).every((k) => allowedFields.has(k) || (review && k === "parallel_tool_calls")) &&
       body.model === modelId &&
-      body.stream === true &&
+      body.stream === !review &&
       Object.keys(body.thinking ?? {}).length === 1 &&
       body.thinking.type === "enabled" &&
       body.reasoning_effort === policy.effort &&
@@ -222,6 +226,8 @@ export async function streamDeepSeek(options: {
   assertTool?: (name: string, complete: boolean, argumentsJson?: string) => void;
   holdToolFrames?: boolean;
   holdAll?: boolean;
+  preserveResponse?: boolean;
+  classify?: (reply: any) => "ALLOW" | "BLOCK";
   forward: (frame: Buffer, signal: AbortSignal) => Promise<void>;
   times?: { firstByteMs: number; interFrameMs: number; sendMs: number };
 }) {
@@ -238,7 +244,12 @@ export async function streamDeepSeek(options: {
   const held: Buffer[] = [];
   let byteCount = 0,
     status: number | null = null,
+    contentType: string | null = null,
+    rawComplete = false,
+    invalidStream: unknown,
+    verdict: "ALLOW" | "BLOCK" | null = null,
     requestId: string | null = null,
+    providerResponseId: string | null = null,
     firstByteMs: number | null = null,
     firstFrameMs: number | null = null,
     finish: string | null = null,
@@ -259,7 +270,7 @@ export async function streamDeepSeek(options: {
   try {
     const reply = await fetch(options.url, {
       method: "POST",
-      redirect: "error",
+      redirect: options.preserveResponse ? "manual" : "error",
       signal,
       headers: {
         "Content-Type": "application/json",
@@ -270,31 +281,19 @@ export async function streamDeepSeek(options: {
       body: new Uint8Array(options.wire),
     });
     status = reply.status;
+    contentType = reply.headers.get("content-type");
     requestId =
       reply.headers.get("x-request-id") ?? reply.headers.get("request-id");
-    if (options.goMeter)
+    if (options.goMeter && !options.preserveResponse)
       requireThat(!reply.redirected && !(status >= 300 && status < 400), "Go comparison upstream redirect refused");
-    requireThat(
-      !reply.ok ||
-        reply.headers.get("content-type")?.split(";")[0].trim() ===
-          "text/event-stream",
-      "Unexpected DeepSeek response media type",
-    );
-    requireThat(reply.body, "Missing DeepSeek response body");
+    const expectedType = options.classify ? "application/json" : "text/event-stream";
+    const typeOk = contentType?.split(";")[0].trim() === expectedType;
+    if (!options.preserveResponse) {
+      requireThat(!reply.ok || typeOk, "Unexpected DeepSeek response media type");
+      requireThat(reply.body, "Missing DeepSeek response body");
+    }
     let pending: Uint8Array = Buffer.alloc(0);
-    for await (const chunk of reply.body as unknown as AsyncIterable<Uint8Array>) {
-      signal.throwIfAborted();
-      if (firstByteMs === null) {
-        firstByteMs = Math.round(performance.now() - began);
-        arm(times.interFrameMs, "DEEPSEEK_INTER_FRAME_TIMEOUT");
-      }
-      byteCount += chunk.length;
-      requireThat(
-        byteCount <= boundedBytes,
-        "DeepSeek response exceeds evidence ceiling",
-      );
-      chunks.push(Buffer.from(chunk));
-      if (!reply.ok) continue;
+    const consumeSse = async (chunk: Uint8Array) => {
       pending = Buffer.concat([pending, chunk]);
       // SSE permits either LF or CRLF line endings. Scan bytes, not decoded
       // chunks: UTF-8 characters may straddle network chunks.
@@ -310,9 +309,12 @@ export async function streamDeepSeek(options: {
         const end = match.index! + match[0].length;
         const frame = bytes.subarray(last, end);
         last = end;
-        const data = utf8
-          .decode(frame)
-          .split(/\r?\n/)
+        const text = utf8.decode(frame), records = text.split(/\r?\n/);
+        // The exact entity is forwarded in this condition, including comments.
+        // Refuse ambiguous SSE framing that another decoder could read as data.
+        if (options.preserveResponse) requireThat(!/\r(?!\n)/.test(text) &&
+          records.every((line) => !line || line.startsWith(":") || line.startsWith("data:")), "Unsupported ProkBot Go SSE framing");
+        const data = records
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).replace(/^ /, ""))
           .join("\n");
@@ -362,11 +364,16 @@ export async function streamDeepSeek(options: {
             "Unexpected DeepSeek choice or frame after finish",
           );
           const delta = choice.delta ?? {};
+          if (options.preserveResponse) requireThat(!Object.hasOwn(delta, "function_call") && !Object.hasOwn(choice, "message") &&
+            (delta.tool_calls == null || Array.isArray(delta.tool_calls)), "Unsupported ProkBot Go SSE tool format");
           if (typeof delta.reasoning_content === "string")
             reasoning += delta.reasoning_content;
           for (const call of delta.tool_calls ?? []) {
             requireThat(
-              validCount(call.index),
+              validCount(call.index) && (!options.preserveResponse || (call.index === 0 &&
+                (call.type === undefined || call.type === "function") &&
+                (call.id === undefined || typeof call.id === "string") &&
+                (call.function?.name === undefined || typeof call.function.name === "string"))),
               "Invalid DeepSeek tool response",
             );
             const item = calls.get(call.index) ?? { id: "", name: "", argumentsJson: "" };
@@ -408,7 +415,28 @@ export async function streamDeepSeek(options: {
         else await options.forward(frame, signal);
       }
       pending = pending.subarray(last);
+    };
+    for await (const chunk of (reply.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+      signal.throwIfAborted();
+      if (firstByteMs === null) {
+        firstByteMs = Math.round(performance.now() - began);
+        arm(times.interFrameMs, "DEEPSEEK_INTER_FRAME_TIMEOUT");
+      }
+      byteCount += chunk.length;
+      requireThat(byteCount <= boundedBytes, "DeepSeek response exceeds evidence ceiling");
+      chunks.push(Buffer.from(chunk));
+      if (!reply.ok || !typeOk || options.classify || invalidStream) continue;
+      try {
+        await consumeSse(chunk);
+      } catch (error) {
+        if (!options.preserveResponse) throw error;
+        // Keep the original bounded response, but stop interpreting rejected frames.
+        invalidStream = error;
+      }
     }
+    rawComplete = true;
+    if (options.preserveResponse)
+      requireThat(!reply.redirected && !(status >= 300 && status < 400), "Go comparison upstream redirect refused");
     if (!reply.ok) {
       const error = Buffer.concat(chunks).toString("utf8");
       throw Error(
@@ -419,17 +447,27 @@ export async function streamDeepSeek(options: {
           : "DeepSeek HTTP ") + reply.status,
       );
     }
-    requireThat(
-      !pending.length && finish && model && done,
-      "Incomplete DeepSeek provider stream",
-    );
-    requireThat(
-      !calls.size ||
-        (finish === "tool_calls" &&
-          reasoning &&
-          [...calls.values()].every((c) => c.id && c.name)),
-      "Incomplete DeepSeek tool-turn evidence",
-    );
+    requireThat(typeOk, "Unexpected DeepSeek response media type");
+    if (invalidStream) throw invalidStream;
+    if (options.classify) {
+      let response: any;
+      try { response = JSON.parse(utf8.decode(Buffer.concat(chunks))); }
+      catch { throw Error("PROKBOT_REVIEW_INVALID_JSON"); }
+      usage = response?.usage ?? null;
+      providerResponseId = typeof response?.id === "string" ? response.id : null;
+      finish = response?.choices?.[0]?.finish_reason ?? null;
+      model = typeof response?.model === "string" ? response.model : null;
+      fingerprint = typeof response?.system_fingerprint === "string" ? response.system_fingerprint : null;
+      requireThat(model === options.returnModel && (response?.system_fingerprint == null || fingerprint !== null),
+        "Unexpected served DeepSeek identity");
+      options.observeIdentity(model, fingerprint);
+      options.goMeter?.observe(response);
+      verdict = options.classify(response);
+    } else {
+      requireThat(!pending.length && finish && model && done, "Incomplete DeepSeek provider stream");
+      requireThat(!calls.size || (finish === "tool_calls" && reasoning &&
+        [...calls.values()].every((c) => c.id && c.name)), "Incomplete DeepSeek tool-turn evidence");
+    }
   } catch (error) {
     hold = options.signal.aborted
       ? "DeepSeek dispatch cancelled after reservation"
@@ -448,7 +486,11 @@ export async function streamDeepSeek(options: {
   return {
     raw: Buffer.concat(chunks),
     status,
+    contentType,
+    rawComplete,
+    verdict,
     requestId,
+    providerResponseId,
     firstByteMs,
     firstFrameMs,
     finish,
@@ -456,7 +498,7 @@ export async function streamDeepSeek(options: {
     fingerprint,
     elapsedMs,
     usage,
-    usageSource: usageFrames === 1 && terminalUsage && finish && done ? "TERMINAL_SSE_USAGE" : null,
+    usageSource: verdict && usage ? "COMPLETED_JSON_USAGE" : usageFrames === 1 && terminalUsage && finish && done ? "TERMINAL_SSE_USAGE" : null,
     calls,
     reasoning,
     done,
@@ -472,6 +514,8 @@ type Epoch = {
   used: Map<string, number>;
   wireDigests: Set<string>;
   pending: Set<Promise<void>>;
+  mainInFlight?: boolean;
+  reviewAction?: PendingProkReview;
 };
 
 // A broker is single-use, not a resumable transaction. Treat stray bytes from
@@ -534,7 +578,8 @@ export async function deepSeekGateway(
   ownDispatch(root);
   const url = live ? (go ? goWorkRoute.endpoint : directEndpoint) : comparison.rehearsalEndpoint!;
   const native = nativeIntegration(comparison.adapter?.entry);
-  const nativeProk = native === "prokbot" && comparison.nativeCondition === prokNativeCondition;
+  const goReview = go && native === "prokbot" && comparison.nativeCondition === prokGoReviewCondition;
+  const nativeProk = native === "prokbot" && (comparison.nativeCondition === prokNativeCondition || goReview);
   let prokAgent: string | undefined;
   const capabilities = new Map(
     (native ? ["native"] : Object.keys(comparison.roles)).map((role) => [role, randomUUID()]),
@@ -646,8 +691,10 @@ export async function deepSeekGateway(
       } else if (m?.config?.target === "secretary" && role === "task") wire = policyWitness(body);
       const frozenPolicy = comparison.roles[role];
       requireThat(frozenPolicy, "Unallocated native role: " + role);
-      if (nativeProk || (go && native === "prokbot")) requireThat(body.stream === true, `PROKBOT_UNAPPROVED_NON_STREAM_WIRE: ${role}`);
-      const pin = nativeProk ? nativeProkWire(role, body) : undefined;
+      const review = goReview && role === "auto_review";
+      if (!review && (nativeProk || (go && native === "prokbot")))
+        requireThat(body.stream === true, `PROKBOT_UNAPPROVED_NON_STREAM_WIRE: ${role}`);
+      const pin = review ? prokGoReviewWire(body) : nativeProk ? nativeProkWire(role, body, goReview) : undefined;
       const policy = pin ? { ...frozenPolicy, tools: [...pin.executable] } : frozenPolicy;
       attemptSignal.throwIfAborted();
       requireThat(!key || !bytes.includes(key), "Credential in outbound body");
@@ -655,8 +702,22 @@ export async function deepSeekGateway(
         ![...capabilities.values()].some((s) => bytes.includes(s)),
         "Capability in outbound body",
       );
-      validateWire(body, policy, started.blocked, replay, workModel?.id ?? directModel, !!pin);
-      const nativeLimit = pin && nativeProkOutputLimit(body, pin.maxTokens);
+      validateWire(body, policy, started.blocked, replay, workModel?.id ?? directModel, !!pin, review);
+      const action = started.reviewAction;
+      const reviewWitness = review ? bindReviewAction(body, action) : undefined;
+      const currentResults = goReview && role === "main_chat" ? body.messages.slice(body.messages.findLastIndex((m: any) => m.role === "user") + 1) : [];
+      if (goReview && role === "main_chat") requireThat(!started.mainInFlight, "PROKBOT_PARALLEL_MAIN_REQUEST");
+      const shellCalls = currentResults.flatMap((m: any) => m.tool_calls ?? []).filter((c: any) => c.function?.name === "Shell");
+      const shellResult = currentResults.find((m: any) => m.role === "tool" && m.tool_call_id === action?.callId);
+      const shellRan = !!shellResult && /^<cursor_untrusted_data_1337 source="Shell">\nExit code: 0\n\nCommand output:\n\n```\nx86_64\n+```\n/.test(shellResult.content);
+      if (shellCalls.length || (goReview && role === "main_chat" && action && !action.resultSeen)) {
+        const call = shellCalls[0];
+        requireThat(action && shellCalls.length === 1 && call.id === action.callId && shellResult && action.review?.verdict &&
+          isDeepStrictEqual(JSON.parse(call.function.arguments), JSON.parse(action.argumentsJson)) && (!shellRan || action.review.verdict === "ALLOW"),
+          "PROKBOT_REVIEW_MISSING_SHELL_RESULT_WITNESS");
+        action.resultSeen = true;
+      }
+      const nativeLimit = pin && (goReview ? prokGoOutputLimit(pin.maxTokens) : nativeProkOutputLimit(body, pin.maxTokens));
       const used = started.used.get(role) ?? 0;
       requireThat(
         used < policy.allocations[started.sequence - 1] &&
@@ -684,7 +745,9 @@ export async function deepSeekGateway(
       put(reqPath + ".wire", bytes);
       save(reqPath + ".request.json", {
         ...routeReceipt,
-        ...(pin ? { nativeCondition: prokNativeCondition, nativeWire: wire, executableTools: pin.executable, nativeOutputLimit: nativeLimit } : {}),
+        ...(pin ? { nativeCondition: comparison.nativeCondition, nativeWire: wire, executableTools: pin.executable, nativeOutputLimit: nativeLimit } : {}),
+        ...(goReview ? { responseFormat: review ? "json" : "sse" } : {}),
+        ...(reviewWitness ? { reviewInput: reviewWitness } : {}),
         kind: "workload",
         at,
         role,
@@ -699,6 +762,8 @@ export async function deepSeekGateway(
       started.wireDigests.add(digest);
       started.used.set(role, used + 1);
       total++;
+      if (review) action!.review = { request: id, verdict: null };
+      if (goReview && role === "main_chat") started.mainInFlight = true;
       const outcome = await streamDeepSeek({
         url,
         wire: bytes,
@@ -706,6 +771,9 @@ export async function deepSeekGateway(
         signal: attemptSignal,
         returnModel: comparison.release.returnedModel,
         ...(meter ? { routing, goMeter: meter } : {}),
+        ...(goReview ? { preserveResponse: true } : {}),
+        ...(review ? { classify: (reply: any) => validateReviewResult(reply, body.tools[0].function.parameters),
+          times: { ...workLimits, sendMs: prokGoReviewPin.deadlineMs } } : {}),
         observeIdentity(model, fingerprint) {
           requireThat(
             !identity ||
@@ -721,7 +789,7 @@ export async function deepSeekGateway(
           };
         },
         holdToolFrames: native === "prokbot",
-        holdAll: nativeProk,
+        holdAll: nativeProk && !goReview,
         assertTool(name, complete, argumentsJson) {
           requireThat(
             policy.tools.some((tool) =>
@@ -732,6 +800,7 @@ export async function deepSeekGateway(
           if (nativeProk && complete) {
             requireThat(prokAgent, "No isolated paired Bot bound to work epoch");
             scopedNativeProkTool(name, argumentsJson ?? "", comparison.phase, started.sequence, prokAgent);
+            if (goReview && name === "Shell") requireThat(!started.reviewAction, "PROKBOT_REVIEW_ACTION_ALREADY_PROPOSED");
           } else if (native === "prokbot" && complete && (name === "Shell" || name === "Read")) {
             const args = JSON.parse(argumentsJson ?? "null");
             requireThat(args && (name === "Shell"
@@ -741,6 +810,7 @@ export async function deepSeekGateway(
           }
         },
         async forward(frame, streaming) {
+          if (goReview) return; // The original entity is released only after settlement.
           if (!res.headersSent)
             res.writeHead(200, {
               "Content-Type": "text/event-stream",
@@ -760,11 +830,13 @@ export async function deepSeekGateway(
         ...nativeLimit, matchedReferenceTokens: workLimits.outputTokens, comparableToMatchedOutputCap: false,
         completionTokens: verifiedUsage ? usage.completion_tokens : null,
         exceedsMatched4096: verifiedUsage ? usage.completion_tokens > workLimits.outputTokens : null,
-        exceedsNativeLimit: verifiedUsage ? usage.completion_tokens > nativeLimit.effectiveTokens : null,
+        exceedsNativeLimit: verifiedUsage && nativeLimit.effectiveTokens !== null ? usage.completion_tokens > nativeLimit.effectiveTokens : null,
+        ...(goReview ? { exceedsPublishedOutputCeiling: verifiedUsage ? usage.completion_tokens > prokGoOutputPolicy.publishedOutputCeiling.tokens : null } : {}),
         usageSource: verifiedUsage ? outcome.usageSource : null,
       };
       if (!failure && nativeOutput && !verifiedUsage) failure = "PROKBOT_OUTPUT_USAGE_UNPROVEN";
       if (!failure && nativeOutput?.exceedsNativeLimit) failure = "PROKBOT_NATIVE_OUTPUT_LIMIT_EXCEEDED";
+      if (!failure && nativeOutput?.exceedsPublishedOutputCeiling) failure = "PROKBOT_GO_PUBLISHED_OUTPUT_CEILING_EXCEEDED";
       if (!failure && nativeProk && outcome.calls.size > 1)
         failure = "PROKBOT_PARALLEL_TOOL_CALL_REFUSED";
       if (
@@ -810,7 +882,7 @@ export async function deepSeekGateway(
         tariffEquivalent: verifiedUsage && tariff ? estimateGoWork(tariff, usage, Date.parse(at), Date.now()) : null,
       };
       const cost = goAccounting ? goAccounting.reported.list_cost ?? goAccounting.tariffEquivalent?.exact ?? null : directCost;
-      put(reqPath + ".sse", raw);
+      put(reqPath + (review ? ".json-body" : ".sse"), raw);
       save(reqPath + ".response.json", {
         ...routeReceipt,
         id,
@@ -819,6 +891,11 @@ export async function deepSeekGateway(
         role,
         sequence: started.sequence,
         status: outcome.status,
+        ...(goReview ? { contentType: outcome.contentType, rawComplete: outcome.rawComplete } : {}),
+        ...(reviewWitness ? { providerResponseId: outcome.providerResponseId, review: { ...reviewWitness, verdict: outcome.verdict } } : {}),
+        ...(goReview && !failure && role === "main_chat" && outcome.calls.get(0)?.name === "Shell" ? {
+          reviewProposal: { callId: outcome.calls.get(0)!.id, agent: prokAgent, argumentsJson: outcome.calls.get(0)!.argumentsJson },
+        } : {}),
         requestId: outcome.requestId,
         rawDigest: sha(raw),
         firstByteMs: outcome.firstByteMs,
@@ -850,6 +927,14 @@ export async function deepSeekGateway(
           },
         },
       });
+      if (goReview && failure && outcome.rawComplete && (outcome.status ?? 0) >= 400 &&
+        /^(?:DeepSeek HTTP|PROVIDER_QUOTA_LIMIT)/.test(failure)) {
+        // Relay a definitive original rejection only after sealing dispatch.
+        if (!client.signal.aborted) res.writeHead(outcome.status!, {
+          ...(outcome.contentType === null ? {} : { "Content-Type": outcome.contentType }), "x-should-retry": "false",
+        }).end(raw);
+        return;
+      }
       requireThat(
         !failure && !attemptSignal.aborted,
         failure ??
@@ -858,6 +943,11 @@ export async function deepSeekGateway(
       );
       for (const call of outcome.calls.values())
         replay.set(call.id, outcome.reasoning);
+      if (review) action!.review!.verdict = outcome.verdict;
+      if (goReview && role === "main_chat") for (const c of outcome.calls.values()) {
+        if (c.name === "Shell") started.reviewAction = { request: id, callId: c.id, agent: prokAgent!, argumentsJson: c.argumentsJson };
+      }
+      if (goReview && role === "main_chat") started.mainInFlight = false;
       if (native && wire) {
         const parsed = native === "pi" && (role === "direct_helper" || role === "child_helper")
           ? parseSseOutcome(raw.toString("utf8"), role) : undefined;
@@ -874,19 +964,27 @@ export async function deepSeekGateway(
         const toolCalls = body.messages.flatMap((msg: any) => msg.tool_calls ?? []);
         const toolWitness = toolResults.map((msg: any) => {
           const tool = toolCalls.find((call: any) => call.id === msg.tool_call_id);
+          const arch = goReview ? msg === shellResult && shellRan : /\bx86_64\b/.test(currentText(msg));
           return { id: msg.tool_call_id, tool: tool?.function?.name ?? null, sha256: sha(currentText(msg)),
-            executorArchitecture: /\bx86_64\b/.test(currentText(msg)) ? "x86_64" : null };
+            executorArchitecture: arch ? "x86_64" : null,
+            ...(goReview && msg === shellResult ? { reviewRequest: action!.review!.request, verdict: action!.review!.verdict } : {}) };
         });
         observations.push({ id, role, sequence: started.sequence, kind: role, state: "completed", at,
           ...(parsed ? { proposedWrites: parsed.proposedWrites } : {}), wire,
           ...(parsed && role === "direct_helper" ? { fallbackExpected: piFallbackExpected(parsed.assistantText || parsed.reasoningText) } : {}),
           effect: { toolResults: toolWitness,
+            ...(reviewWitness ? { review: { ...reviewWitness, verdict: outcome.verdict } } : {}),
             memoryNoChanges,
             memoryVerification: role === "memory_extraction" && body.messages.some((msg: any) => currentText(msg).includes("<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>")),
             summaryMarker: /conversation summary|summary of (earlier|previous)|<summary/i.test(system),
             messageDigests: body.messages.map((msg: any) => ({ role: msg.role, sha256: sha(currentText(msg)) })) } });
       }
       const delivered = finished(res, { signal: attemptSignal, cleanup: true });
+      if (goReview) {
+        res.writeHead(outcome.status!, { "Content-Type": outcome.contentType!, "Cache-Control": "no-store" }).end(raw);
+        await delivered;
+        return;
+      }
       if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
       for (const frame of outcome.held) res.write(frame);
       res.end(outcome.done);
@@ -933,6 +1031,7 @@ export async function deepSeekGateway(
     );
   return {
     port,
+    goReview,
     ...(workModel ? { workModel } : {}),
     roles: Object.fromEntries(
       [...capabilities].map(([role, token]) => [
@@ -953,7 +1052,10 @@ export async function deepSeekGateway(
       healthy();
       requireThat(epoch?.sequence === sequence, "No matching native broker epoch");
       const calls = observations.filter((row) => row.sequence === sequence);
-      return { pending: epoch.pending.size, calls, helpers: calls.filter((row) => row.role === "direct_helper" || row.role === "child_helper") };
+      const action = epoch.reviewAction;
+      const review = action && { mainRequest: action.request, callId: action.callId, verdict: action.review?.verdict ?? null,
+        request: action.review?.request ?? null, resultSeen: action.resultSeen === true };
+      return { pending: epoch.pending.size, calls, review, helpers: calls.filter((row) => row.role === "direct_helper" || row.role === "child_helper") };
     },
     async admit() {
       healthy();

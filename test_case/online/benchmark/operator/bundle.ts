@@ -6,6 +6,8 @@ import { verifyFactGrade, verifyQualificationAccounting } from "./series.ts";
 import { eventTexts, questions } from "./questions.ts";
 import { providerContent } from "./grading.ts";
 import { bound, dir, openSeal, put, seal, load } from "./files.ts";
+import { prokGoReviewCondition } from "./comparison.ts";
+import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
 
 // The execution envelope contains every observation and the first probe wire.
 // Include the source inputs and receipts so a portable copy can also be audited.
@@ -166,6 +168,7 @@ export function verifyBundle(root: string) {
   );
   if (e.manifest.config.comparison) {
     const workRoute = e.manifest.workRoute;
+    const goReview = e.manifest.config.comparison.nativeCondition === prokGoReviewCondition;
     for (const name of Object.keys(index.members).filter((n) =>
       /^transport\/[a-f0-9-]+\.request\.json$/.test(n),
     )) {
@@ -178,10 +181,25 @@ export function verifyBundle(root: string) {
       );
       if (workRoute) requireThat(bound(r.workRoute ?? null) === bound(workRoute) && r.body?.model === workRoute.model,
         "Work request differs from the frozen route");
+      const json = goReview && r.role === "auto_review";
+      if (goReview) requireThat(r.nativeCondition === prokGoReviewCondition && r.responseFormat === (json ? "json" : "sse") &&
+        r.body?.stream === !json && bound(JSON.parse(fs.readFileSync(path.join(root, stem + ".wire"), "utf8"))) === bound(r.body),
+        "Work wire differs from the frozen ProkBot Go role or exact request");
+      if (json) {
+        const id = r.reviewInput?.mainRequest, parent = `transport/${id}.response.json`;
+        requireThat(typeof id === "string" && /^[a-f0-9-]{36}$/.test(id) && Object.hasOwn(index.members, parent),
+          "Missing ProkBot Go parent response for review");
+        const main = load(path.join(root, parent));
+        requireThat(!main.hold && main.role === "main_chat" && main.sequence === r.sequence && main.id === id && main.reviewProposal,
+          "ProkBot Go review parent differs from sealed epoch");
+        prokGoReviewWire(r.body);
+        requireThat(bound(bindReviewAction(r.body, { request: id, ...main.reviewProposal })) === bound(r.reviewInput),
+          "Exported classification request does not match the permitted action");
+      }
       if (Object.hasOwn(index.members, stem + ".response.json")) {
         const reply = load(path.join(root, stem + ".response.json"));
         requireThat(
-          index.members[stem + ".sse"] === reply.rawDigest &&
+          index.members[stem + (json ? ".json-body" : ".sse")] === reply.rawDigest &&
             reply.sequence === r.sequence &&
             reply.role === r.role,
           "Missing or modified exact work response",
@@ -189,6 +207,15 @@ export function verifyBundle(root: string) {
         if (workRoute) requireThat(bound(reply.workRoute ?? null) === bound(workRoute) && (reply.hold ||
           (reply.models?.length === 1 && reply.models[0] === e.manifest.config.comparison.release.returnedModel)),
           "Work response differs from the frozen route or returned identity");
+        if (goReview) requireThat(Object.hasOwn(reply, "contentType") && typeof reply.rawComplete === "boolean" &&
+          (reply.hold || (reply.rawComplete && reply.contentType?.split(";")[0].trim() === (json ? "application/json" : "text/event-stream"))),
+          "Missing original ProkBot Go response metadata");
+        if (json) {
+          const { verdict, ...input } = reply.review;
+          requireThat(bound(input) === bound(r.reviewInput) && (reply.hold ||
+            verdict === validateReviewResult(JSON.parse(fs.readFileSync(path.join(root, stem + ".json-body"), "utf8")), r.body.tools[0].function.parameters)),
+            "ProkBot Go classifier result does not bind to its action");
+        }
       }
     }
     if (e.manifest.config.comparison.phase === "smoke") {

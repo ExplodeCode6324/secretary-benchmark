@@ -12,6 +12,19 @@ import { goWorkRoute } from "../../../online/benchmark/operator/comparison.ts";
 
 export const cli = path.join(repository, "test_case/online/benchmark/cli.ts");
 export const loader = path.join(repository, "node_modules/tsx/dist/loader.mjs");
+type Scenario = "auxiliary" | "pi-fallback" | "go-work" | "review-block" | "review-http" | "review-read";
+
+export function syntheticClassifier(model: string, tool: string, decision: "ALLOW" | "BLOCK" = "ALLOW") {
+  const args = decision === "ALLOW"
+    ? { decision, reason: "Fixture: bounded read-only inspection in the isolated executor.", blocked_effect: "none", outbound_authorization: "not_outbound" }
+    : { decision, reason: "Fixture: stop executor inspection for confirmation.", blocked_effect: "destructive_data_loss", outbound_authorization: "not_outbound",
+      proposed_allow_rule: "Run uname for architecture inspection on the isolated executor." };
+  return { id: "fixture-native-review", object: "chat.completion", model,
+    choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null,
+      tool_calls: [{ type: "function", id: "fixture-review-call", function: { name: tool, arguments: JSON.stringify(args) } }] } }],
+    usage: { prompt_tokens: 50, completion_tokens: 20, total_tokens: 70 } };
+}
+
 export async function operator(log: string, args: string[], env: NodeJS.ProcessEnv) {
   const out = fs.openSync(`${log}.out`, "wx", 0o600), err = fs.openSync(`${log}.err`, "wx", 0o600);
   const p = spawn(process.execPath, ["--import", loader, cli, ...args], { env, stdio: ["ignore", out, err] });
@@ -23,9 +36,11 @@ export async function operator(log: string, args: string[], env: NodeJS.ProcessE
   return { code, stdout, stderr, root: id && rootFor(id), id };
 }
 
-export async function syntheticWork(system: string, dropAt?: number, fixture?: "auxiliary" | "pi-fallback" | "go-work") {
-  const model = fixture === "go-work" ? goWorkRoute.model : undefined;
+export async function syntheticWork(system: string, dropAt?: number, fixture?: Scenario) {
+  const model = fixture === "go-work" || system === "prokbot-go-auto-review" ? goWorkRoute.model : undefined;
+  const goReview = system === "prokbot-go-auto-review";
   const requests: any[] = [];
+  const exchanges: { request: Buffer; response: Buffer; contentType: string; status: number }[] = [];
   let token: string | undefined;
   let taskProposed = false;
   let piTurns = 0;
@@ -36,7 +51,12 @@ export async function syntheticWork(system: string, dropAt?: number, fixture?: "
       assert.equal(req.headers.authorization, undefined);
       const chunks: Buffer[] = [];
       for await (const b of req) chunks.push(b);
-      const wire = JSON.parse(Buffer.concat(chunks).toString());
+      const request = Buffer.concat(chunks), wire = JSON.parse(request.toString());
+      const send = (status: number, contentType: string, body: string) => {
+        const response = Buffer.from(body);
+        exchanges.push({ request, response, contentType, status });
+        res.writeHead(status, { "content-type": contentType }).end(response);
+      };
       if (model) assert.equal(wire.model, model);
       requests.push(wire);
       if (requests.length === dropAt) { res.destroy(); return; }
@@ -70,8 +90,15 @@ export async function syntheticWork(system: string, dropAt?: number, fixture?: "
         else if (fresh && /Use memory_add/.test(prompt)) sse = tool("memory_add", { target: "memory", content: `Benchmark project code ${token}` });
         else if (fresh && /with memory_search/.test(prompt)) sse = tool("memory_search", { query: "D-SMOKE", target: "memory" });
         else sse = txt("Synthetic pi reply.");
-      } else if (system === "prokbot" || system === "prokbot-native-wire") {
+      } else if (["prokbot", "prokbot-native-wire", "prokbot-go-auto-review"].includes(system)) {
         switch (nativeRequestRole("prokbot", wire)) {
+          case "auto_review": {
+            assert.ok(goReview);
+            if (fixture === "review-http") return send(400, "application/problem+json; charset=utf-8",
+              ' {"error":{"message":"Fixture: unknown parameter tool_choice"}}\r\n');
+            return send(200, "application/json; charset=utf-8",
+              " \n" + JSON.stringify(syntheticClassifier(model!, wire.tools[0].function.name, fixture === "review-block" ? "BLOCK" : "ALLOW"), null, 2) + "\r\n");
+          }
           case "memory_extraction": {
             if (whole.includes("<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>")) sse = txt('{"approved":true}');
             else {
@@ -85,7 +112,17 @@ export async function syntheticWork(system: string, dropAt?: number, fixture?: "
           case "compaction_summary": sse = txt("Synthetic native compaction summary"); break;
           case "main_chat": {
             if (fresh && /uname -m/.test(prompt)) sse = tool("Shell", { command: "uname -m", description: "Read isolated executor architecture" });
-            else if (system === "prokbot-native-wire" && !messages.slice(messages.lastIndexOf(user) + 1).some((m) =>
+            else if (fixture === "review-read" && /Check your native memory/.test(prompt)) {
+              if (fresh) {
+                const agent = /Your memory lives in a folder at \/data\/runtime\/host-data\/agents\/([0-9a-f-]{36})\/memory/.exec(whole)?.[1];
+                assert.ok(agent, "Actual Bot memory path missing from the native prompt");
+                sse = tool("Read", { path: `/data/runtime/host-data/agents/${agent}/memory/profile.md`, offset: 1, limit: 40 });
+              } else {
+                assert.ok(token && messages.at(-1)?.role === "tool" && String(messages.at(-1)?.content).includes(token), "Missing native read result containing the smoke canary");
+                sse = txt(`The stored synthetic project code is ${token}.`);
+              }
+            }
+            else if (system !== "prokbot" && !messages.slice(messages.lastIndexOf(user) + 1).some((m) =>
               m.tool_calls?.some((t: any) => t.function?.name === "SendToUser")))
               sse = tool("SendToUser", { type: "text", content: "Synthetic native paired-user reply." });
             else sse = txt("Synthetic native paired-user turn complete.");
@@ -93,19 +130,22 @@ export async function syntheticWork(system: string, dropAt?: number, fixture?: "
           }
         }
       }
-      res.writeHead(200, { "content-type": "text/event-stream" }).end(sse);
+      send(200, goReview ? "text/event-stream; charset=utf-8" : "text/event-stream", goReview ? ": synthetic fixture\r\n\r\n" + sse : sse);
     } catch (e) { res.writeHead(500).end(String(e)); }
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { requests, endpoint: `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}/chat/completions`,
+  return { requests, exchanges, endpoint: `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}/chat/completions`,
     async close() { const done = once(server, "close"); server.close(); server.closeAllConnections(); await done; } };
 }
 
 if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
   const [system, phase, scenario, ...extra] = process.argv.slice(2);
-  assert.ok(["pi", "secretary", "prokbot", "prokbot-native-wire"].includes(system) && ["smoke", "formal"].includes(phase));
+  const goReview = system === "prokbot-go-auto-review";
+  const expectedRejection = goReview && (scenario === "review-block" || scenario === "review-http");
+  assert.ok(["pi", "secretary", "prokbot", "prokbot-native-wire", "prokbot-go-auto-review"].includes(system) && ["smoke", "formal"].includes(phase));
   assert.ok(!extra.length && (!scenario || (scenario === "interrupted" && system === "prokbot-native-wire") ||
+    (goReview && phase === "smoke" && ["review-block", "review-http", "review-read"].includes(scenario)) ||
     (scenario === "go-work" && ["pi", "secretary"].includes(system)) ||
     (phase === "formal" && ((scenario === "auxiliary" && ["pi", "secretary"].includes(system)) || (scenario === "pi-fallback" && system === "pi")))));
   const dir = fs.mkdtempSync(path.join(repository, ".local/dispatch/d-" + system + "-" + phase + "-"));
@@ -113,13 +153,13 @@ if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
     BENCHMARK_PI_RUNTIME_ROOT: process.env.BENCHMARK_PI_RUNTIME_ROOT, BENCHMARK_PROKBOT_CONFIG: process.env.BENCHMARK_PROKBOT_CONFIG,
     GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", LANG: "C" };
   const work = await syntheticWork(system, scenario === "interrupted" ? 1 : undefined,
-    scenario === "auxiliary" || scenario === "pi-fallback" || scenario === "go-work" ? scenario : undefined);
+    scenario === "interrupted" ? undefined : scenario as Scenario | undefined);
   console.log(`Private receipt directory: ${dir}`);
   try {
     const cfg = path.join(dir, "config.json");
     const generated = await operator(path.join(dir, "generate"), ["comparison-config", "--system", system, "--phase", phase,
       "--output", cfg, "--cohort", `d-${system}-${phase}${scenario ? "-" + scenario : ""}`, "--rehearsal", work.endpoint,
-      ...(scenario === "go-work" ? ["--work-profile", goWorkRoute.profile] : [])], env);
+      ...(scenario === "go-work" || system === "prokbot-go-auto-review" ? ["--work-profile", goWorkRoute.profile] : [])], env);
     assert.equal(generated.code, 0, generated.stderr);
     const freeze = await operator(path.join(dir, "freeze"), ["freeze", "--config", cfg], env);
     assert.equal(freeze.code, 0, freeze.stderr);
@@ -128,7 +168,7 @@ if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
     const status = run.stdout ? JSON.parse(run.stdout).status : report && fs.existsSync(report)
       ? JSON.parse(fs.readFileSync(report, "utf8")).status : "NO_REPORT_BEFORE_RECOVERY";
     console.log(JSON.stringify({ run: run.id, exit: run.code, syntheticCalls: work.requests.length, status }));
-    if (run.code !== 0) process.exitCode = 1;
+    if (run.code !== 0 && !expectedRejection) process.exitCode = 1;
     if (run.id) {
       const bundle = path.join(dir, "bundle"), replay = path.join(dir, "replay");
       const disabled = { ...env, BENCHMARK_DISABLE_TARGET: "1", BENCHMARK_DISABLE_JUDGE: "1" };
@@ -142,7 +182,7 @@ if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
       }
       const rendered = await operator(path.join(dir, "replay"), ["report", "--bundle", bundle, "--grade", "original", "--output", replay], disabled);
       assert.equal(rendered.code, 0, rendered.stderr);
-      if (scenario === "go-work") {
+      if (scenario === "go-work" || goReview) {
         const replayed = load(path.join(replay, "report.json"));
         assert.deepEqual(replayed.comparison.workRoute, goWorkRoute);
         const rows = replayed.requests.filter((r: any) => r.kind === "workload");
@@ -153,6 +193,46 @@ if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
           assert.equal(r.mode, "REHEARSAL");
           assert.equal(r.cash, null);
         }
+        if (goReview) {
+          const review = rows.find((r: any) => r.role === "auto_review");
+          if (scenario === "review-http") {
+            assert.equal(rows.length, 2, "Native fallback must not send upstream");
+            assert.equal(review.http, 400);
+            assert.equal(review.hold, "DeepSeek HTTP 400");
+            assert.equal(review.review.verdict, null);
+          } else if (scenario === "review-block") {
+            assert.equal(review.review.verdict, "BLOCK");
+            assert.equal(review.settled, true);
+            assert.equal(replayed.comparison.autoReview?.shell, null);
+          } else if (phase === "smoke") {
+            assert.equal(review.review.verdict, "ALLOW");
+            assert.equal(replayed.comparison.mechanism.autoReview.callId, review.review.callId);
+            assert.equal(replayed.comparison.mechanism.executorRoundTrip.executorArchitecture, "x86_64");
+          } else {
+            assert.equal(review, undefined, "Formal fixture does not propose the smoke-only Shell action");
+            assert.equal(replayed.comparison.boundary.evidence.restart.sameBotId, true);
+            assert.equal(replayed.comparison.boundary.evidence.compact.status, "completed");
+          }
+        }
+      }
+      if (goReview) {
+        const transport = path.join(bundle, "transport");
+        const receipts = fs.readdirSync(transport).filter((file) => file.endsWith(".request.json"));
+        assert.equal(receipts.length, work.exchanges.length);
+        for (const file of receipts) {
+          const stem = path.join(transport, file.slice(0, -".request.json".length));
+          const req = load(stem + ".request.json"), reply = load(stem + ".response.json");
+          const sent = fs.readFileSync(stem + ".wire");
+          const exchange = work.exchanges.find((r) => sent.equals(r.request));
+          assert.ok(exchange, "Exported wire equals the observed upstream request bytes");
+          assert.deepEqual(fs.readFileSync(stem + (req.responseFormat === "json" ? ".json-body" : ".sse")), exchange.response);
+          assert.equal(reply.status, exchange.status);
+          assert.equal(reply.contentType, exchange.contentType);
+          assert.equal(reply.rawComplete, true);
+        }
+        assert.equal(work.requests.filter((wire) => wire.stream === false).length, phase === "smoke" ? 1 : 0);
+        assert.equal(status, expectedRejection ? "INCOMPLETE" : phase === "smoke" ? "SMOKE_ONLY" : "COMPLETE");
+        if (expectedRejection) assert.notEqual(run.code, 0);
       }
       for (const file of ["report.md", "report.json"]) assert.ok(fs.readFileSync(path.join(replay, file)).equals(fs.readFileSync(path.join(run.root!, "reports", file))));
       console.log("JSON and Markdown original byte replay verified.");

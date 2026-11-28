@@ -100,9 +100,17 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, signal 
         (sequence === 1 || drained?.sequence === sequence - 1), "ProkBot event sequence is not open");
       last = await session.deliver({ id, sequence, text, timeoutSec: 850 });
       broker.healthy();
+      const work = broker.inspect(sequence);
+      if (broker.goReview && smokeToken && sequence === 1) {
+        const shell = work.calls.flatMap((r) => r.effect.toolResults).find((t) => t.reviewRequest === work.review?.request && t.tool === "Shell" && t.executorArchitecture === "x86_64");
+        seal(path.join(root, "native", "auto-review.json"), { sequence, bot: start.bot.agentId, review: work.review ?? null,
+          idle: last.idle, shell: shell ?? null, nativeTerminalFailure: last.terminalFailure, at: stamp() });
+        requireThat(work.review?.verdict !== "BLOCK", "PROKBOT_NATIVE_AUTO_REVIEW_BLOCKED: no manual confirmation supplied");
+        requireThat(work.review?.verdict === "ALLOW" && shell, "PROKBOT_NATIVE_EXECUTOR_RESULT_UNOBSERVED_AFTER_REVIEW");
+      }
       requireThat(last.idle && !last.terminalFailure && last.agentId === start.bot.agentId, "ProkBot native turn not settled");
       const { messages, inputId, memoryDelta, sse, newTranscriptEntriesCount } = last;
-      const wires = broker.inspect(sequence).calls;
+      const wires = work.calls;
       events.push({ id, sequence, inputId, messages: messages.map((m) => ({ text: m.text })), calls: wires,
         effects: [{ kind: "native_memory_snapshot", changed: memoryDelta.changed }],
         native: { sse, newTranscriptEntriesCount, memoryDelta, observedAt: stamp(), bot: start.bot.agentId } });
@@ -157,9 +165,12 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, signal 
       const before = identify(start, restart.beforeHost, { lastEventId: restart.sseCursorBefore });
       const after = identify(start, restart.afterHost, restart.sseAfterReconnect);
       const roundTrip = work.calls.flatMap((r) => r.effect.toolResults).find((t) => t.tool === "Shell" && t.executorArchitecture === "x86_64");
+      const review = broker.goReview && work.calls.find((r) => r.role === "auto_review" && r.id === roundTrip?.reviewRequest &&
+        r.effect.review?.verdict === "ALLOW" && r.effect.review?.callId === roundTrip.id && r.effect.review?.agent === before.conversation);
       const evidence = { compact, compaction, restart, cursorStatus: restart.sseCursorBefore ? "SERVER_ID_OBSERVED" : "NO_SSE_ID_EMITTED; RESUME_UNOBSERVABLE",
         at: stamp(), ...(smokeToken && roundTrip && drained.evidence.linked && drained.evidence.newStore ? { smoke: {
-          executorRoundTrip: roundTrip, maintenance: { requests: work.calls.filter((r) => r.role === "memory_extraction").map((r) => r.id) },
+          executorRoundTrip: roundTrip, ...(review ? { autoReview: { request: review.id, ...review.effect.review } } : {}),
+          maintenance: { requests: work.calls.filter((r) => r.role === "memory_extraction").map((r) => r.id) },
           linkedStoreChange: { digest: drained.evidence.memory.digest, files: drained.evidence.memory.boxVisibleAgentMemoryFiles } } } : {}) };
       return { kind: "same-conversation-reconnect", sequence, before, after, evidence };
     }

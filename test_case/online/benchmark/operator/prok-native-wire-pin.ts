@@ -26,3 +26,10 @@ export const prokNativeContract: Record<string, {
     executable: [],
   },
 });
+
+// Go alias, pinned from the fresh stock paired Host; still 36 declarations.
+export const prokGoSseContract = Object.freeze({
+  ...prokNativeContract,
+  main_chat: { ...prokNativeContract.main_chat,
+    declarationSha256: "3c4604a1d9fc4f3d01d4b8ff0e9a9b33978f2e2e0f5044007f6c9e87a9ea09b6" },
+});

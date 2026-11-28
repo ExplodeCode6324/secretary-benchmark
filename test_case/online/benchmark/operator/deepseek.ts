@@ -9,12 +9,15 @@ import { noLinks, requireThat, sha, syncDir } from "../io.ts";
 import { bound, dir, put, save, seal } from "./files.ts";
 import { classifyRequestKind, parseSseOutcome } from "../pi/broker.ts";
 import { classifyProkBotRequestRole } from "../prokbot/broker.ts";
+import { goResponseMeter, goTariff } from "../stage-c-go-provider.ts";
 import { nativeProkOutputLimit, nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
 import {
   comparisonCeiling,
   directEndpoint,
   directModel,
+  goWorkRoute,
   nativeIntegration,
+  validateGoWork,
   workLimits,
   type Comparison,
   type WorkRole,
@@ -40,6 +43,18 @@ const allowedFields = new Set([
 const validCount = (v: any): v is number => Number.isSafeInteger(v) && v >= 0;
 const boundedBytes = 16 * 1024 * 1024;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function estimateGoWork(tariff: NonNullable<Comparison["tariff"]>, usage: any, from: number, to: number) {
+  const directHit = usage.prompt_cache_hit_tokens;
+  const directMiss = usage.prompt_cache_miss_tokens;
+  const goHit = usage.prompt_tokens_details?.cached_tokens;
+  const hit = goHit ?? directHit;
+  if (!validCount(hit) || hit > usage.prompt_tokens ||
+    (directHit !== undefined && directHit !== hit) ||
+    (directMiss !== undefined && directMiss !== usage.prompt_tokens - hit)) return null;
+  const base = (hit * tariff.cacheHit + (usage.prompt_tokens - hit) * tariff.cacheMiss + usage.completion_tokens * tariff.output) / 1e6;
+  return goTariff(2 * base, from, Math.max(from, to));
+}
 
 export function nativeRequestRole(native: "pi" | "prokbot", body: any) {
   const tools = Array.isArray(body?.tools) ? body.tools.map((t: any) => String(t?.function?.name ?? "")) : [];
@@ -82,6 +97,7 @@ function validateWire(
   policy: WorkRole,
   blocked: string[],
   replay: Map<string, string>,
+  modelId: string,
   nativeWire = false,
 ) {
   const blockedValue = (v: any): boolean =>
@@ -97,7 +113,7 @@ function validateWire(
   requireThat(
     body &&
       Object.keys(body).every((k) => allowedFields.has(k)) &&
-      body.model === directModel &&
+      body.model === modelId &&
       body.stream === true &&
       Object.keys(body.thinking ?? {}).length === 1 &&
       body.thinking.type === "enabled" &&
@@ -201,6 +217,8 @@ export async function streamDeepSeek(options: {
   signal: AbortSignal;
   returnModel: string;
   observeIdentity: (model: string, fingerprint: string | null) => void;
+  goMeter?: ReturnType<typeof goResponseMeter>;
+  routing?: { "x-opencode-session"?: string; "User-Agent"?: string };
   assertTool?: (name: string, complete: boolean, argumentsJson?: string) => void;
   holdToolFrames?: boolean;
   holdAll?: boolean;
@@ -246,6 +264,7 @@ export async function streamDeepSeek(options: {
       headers: {
         "Content-Type": "application/json",
         "User-Agent": "secretary-benchmark/1",
+        ...options.routing,
         ...(options.key ? { Authorization: "Bearer " + options.key } : {}),
       },
       body: new Uint8Array(options.wire),
@@ -253,6 +272,8 @@ export async function streamDeepSeek(options: {
     status = reply.status;
     requestId =
       reply.headers.get("x-request-id") ?? reply.headers.get("request-id");
+    if (options.goMeter)
+      requireThat(!reply.redirected && !(status >= 300 && status < 400), "Go comparison upstream redirect refused");
     requireThat(
       !reply.ok ||
         reply.headers.get("content-type")?.split(";")[0].trim() ===
@@ -325,6 +346,7 @@ export async function streamDeepSeek(options: {
         }
         requireThat(model, "Missing DeepSeek stream model identity");
         options.observeIdentity(model, fingerprint);
+        options.goMeter?.observe(event);
         if (event.usage != null) {
           usage = event.usage;
           usageFrames++;
@@ -391,9 +413,8 @@ export async function streamDeepSeek(options: {
       const error = Buffer.concat(chunks).toString("utf8");
       throw Error(
         (reply.status === 402 ||
-        /(?:insufficient[ _-](?:quota|credits|balance)|quota.{0,30}(?:exceed|limit|exhaust))/i.test(
-          error,
-        )
+        /(?:insufficient[ _-](?:quota|credits|balance)|quota.{0,30}(?:exceed|limit|exhaust))/i.test(error) ||
+        (options.goMeter && /(?:usage|allowance|spending)[ _-]limit|allowance.{0,30}(?:exhaust|reach)/i.test(error))
           ? "PROVIDER_QUOTA_LIMIT HTTP "
           : "DeepSeek HTTP ") + reply.status,
       );
@@ -500,6 +521,10 @@ export async function deepSeekGateway(
 ) {
   const comparison: Comparison = m.config.comparison;
   const live = m.config.workload === "deepseek";
+  const go = Object.hasOwn(comparison, "workProfile");
+  if (go) validateGoWork(comparison, live);
+  const workModel = go ? { provider: goWorkRoute.provider, id: goWorkRoute.model } : undefined;
+  const routeReceipt = go ? { workRoute: goWorkRoute } : {};
   requireThat(live ? !!key : !key, "DeepSeek work authentication mismatch");
   requireThat(
     live === Boolean(authorize),
@@ -507,7 +532,7 @@ export async function deepSeekGateway(
   );
   trajectory.throwIfAborted();
   ownDispatch(root);
-  const url = live ? directEndpoint : comparison.rehearsalEndpoint!;
+  const url = live ? (go ? goWorkRoute.endpoint : directEndpoint) : comparison.rehearsalEndpoint!;
   const native = nativeIntegration(comparison.adapter?.entry);
   const nativeProk = native === "prokbot" && comparison.nativeCondition === prokNativeCondition;
   let prokAgent: string | undefined;
@@ -537,6 +562,7 @@ export async function deepSeekGateway(
     firstFailure = reason;
     try {
       save(path.join(root, "dispatch-closed.json"), {
+        ...routeReceipt,
         at: new Date().toISOString(),
         sequence: epoch?.sequence ?? null,
         reason,
@@ -553,6 +579,7 @@ export async function deepSeekGateway(
   ) => {
     if (++refusals <= 128)
       save(path.join(root, "rejected-work", randomUUID() + ".json"), {
+        ...routeReceipt,
         at: new Date().toISOString(),
         role,
         sequence: sequence ?? null,
@@ -619,7 +646,7 @@ export async function deepSeekGateway(
       } else if (m?.config?.target === "secretary" && role === "task") wire = policyWitness(body);
       const frozenPolicy = comparison.roles[role];
       requireThat(frozenPolicy, "Unallocated native role: " + role);
-      if (nativeProk) requireThat(body.stream === true, `PROKBOT_UNAPPROVED_NON_STREAM_WIRE: ${role}`);
+      if (nativeProk || (go && native === "prokbot")) requireThat(body.stream === true, `PROKBOT_UNAPPROVED_NON_STREAM_WIRE: ${role}`);
       const pin = nativeProk ? nativeProkWire(role, body) : undefined;
       const policy = pin ? { ...frozenPolicy, tools: [...pin.executable] } : frozenPolicy;
       attemptSignal.throwIfAborted();
@@ -628,7 +655,7 @@ export async function deepSeekGateway(
         ![...capabilities.values()].some((s) => bytes.includes(s)),
         "Capability in outbound body",
       );
-      validateWire(body, policy, started.blocked, replay, !!pin);
+      validateWire(body, policy, started.blocked, replay, workModel?.id ?? directModel, !!pin);
       const nativeLimit = pin && nativeProkOutputLimit(body, pin.maxTokens);
       const used = started.used.get(role) ?? 0;
       requireThat(
@@ -642,10 +669,21 @@ export async function deepSeekGateway(
         "Repeated DeepSeek wire in the same epoch",
       );
       const at = new Date().toISOString();
+      const meter = go && live ? goResponseMeter() : undefined;
+      const routing: { "x-opencode-session"?: string; "User-Agent"?: string } = {};
+      if (meter) {
+        const session = req.headers["x-opencode-session"], agent = req.headers["user-agent"];
+        if (typeof session === "string" && /^[0-9a-f-]{36}$/i.test(session)) routing["x-opencode-session"] = session;
+        if (typeof agent === "string" && /^[ -~]{1,200}$/.test(agent)) routing["User-Agent"] = agent;
+        requireThat(Object.values(routing).every((value) =>
+          ![key!, ...capabilities.values(), ...started.blocked].some((v) => v.length < 8 ? value === v : value.includes(v))),
+          "Private value in Go routing headers");
+      }
       const reqPath = path.join(transport, id);
       // Save exact request and synchronous durable reservation before first send.
       put(reqPath + ".wire", bytes);
       save(reqPath + ".request.json", {
+        ...routeReceipt,
         ...(pin ? { nativeCondition: prokNativeCondition, nativeWire: wire, executableTools: pin.executable, nativeOutputLimit: nativeLimit } : {}),
         kind: "workload",
         at,
@@ -667,6 +705,7 @@ export async function deepSeekGateway(
         key,
         signal: attemptSignal,
         returnModel: comparison.release.returnedModel,
+        ...(meter ? { routing, goMeter: meter } : {}),
         observeIdentity(model, fingerprint) {
           requireThat(
             !identity ||
@@ -752,8 +791,9 @@ export async function deepSeekGateway(
       if (failure) refuse(failure);
       const tariff = comparison.tariff;
       const billedUsage = nativeOutput && !verifiedUsage ? null : usage;
-      const cost =
+      const directCost =
         live &&
+        !go &&
         tariff &&
         validCount(billedUsage?.prompt_cache_hit_tokens) &&
         validCount(billedUsage?.prompt_cache_miss_tokens) &&
@@ -765,8 +805,14 @@ export async function deepSeekGateway(
               billedUsage.completion_tokens * tariff.output) /
             1e6
           : null;
+      const goAccounting = meter && {
+        reported: meter.receipt,
+        tariffEquivalent: verifiedUsage && tariff ? estimateGoWork(tariff, usage, Date.parse(at), Date.now()) : null,
+      };
+      const cost = goAccounting ? goAccounting.reported.list_cost ?? goAccounting.tariffEquivalent?.exact ?? null : directCost;
       put(reqPath + ".sse", raw);
       save(reqPath + ".response.json", {
+        ...routeReceipt,
         id,
         at,
         kind: "workload",
@@ -782,6 +828,7 @@ export async function deepSeekGateway(
         models: outcome.model ? [outcome.model] : [],
         usage: usage ?? null,
         ...(nativeOutput ? { nativeOutput } : {}),
+        ...(goAccounting ? { goAccounting } : {}),
         hold: failure,
         disposition: !failure
           ? "SETTLED"
@@ -793,8 +840,8 @@ export async function deepSeekGateway(
         accountingStatus: "UNKNOWN",
         billing: {
           list_cost: cost,
-          cash_debit_usd: null,
-          billing_source: cost === null ? null : "frozen-tariff-estimate",
+          cash_debit_usd: goAccounting?.reported.cash_debit_usd ?? null,
+          billing_source: goAccounting?.reported.billing_source ?? (cost === null ? null : goAccounting?.reported.list_cost != null ? "provider-reported-list-cost" : "frozen-tariff-estimate"),
           identity: {
             model: outcome.model,
             fingerprint: outcome.fingerprint,
@@ -886,6 +933,7 @@ export async function deepSeekGateway(
     );
   return {
     port,
+    ...(workModel ? { workModel } : {}),
     roles: Object.fromEntries(
       [...capabilities].map(([role, token]) => [
         role,

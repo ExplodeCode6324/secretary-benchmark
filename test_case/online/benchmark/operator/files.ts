@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import {
   comparisonCeiling,
   directModel,
+  goWorkRoute,
   validateComparison,
   workLimits,
 } from "./comparison.ts";
@@ -249,13 +250,14 @@ export function manifest(c: any, native?: { pin: unknown; sources: Record<string
       c.judge === "hermes-go"
         ? "97a9ae8ee55d31bebce49f1fb6b5ef775323976a"
         : null,
-    provider: c.workload,
+    provider: c.comparison?.workProfile ? goWorkRoute.provider : c.workload,
+    ...(c.comparison?.workProfile ? { workRoute: goWorkRoute } : {}),
     workEffort: c.workload === "fixture" ? null : "low",
     publishedModel:
       c.comparison?.release.model ??
       (c.workload === "opencode-go" ? "DeepSeek V4.1 Flash 1017" : null),
     workModel: c.comparison
-      ? directModel
+      ? c.comparison.workProfile ? goWorkRoute.model : directModel
       : c.workload === "fixture"
         ? "secretary-fixture"
         : "deepseek-v4.1-flash",

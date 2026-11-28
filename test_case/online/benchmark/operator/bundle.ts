@@ -5,7 +5,7 @@ import { noLinks, requireThat, inside, sha } from "../io.ts";
 import { verifyFactGrade, verifyQualificationAccounting } from "./series.ts";
 import { eventTexts, questions } from "./questions.ts";
 import { providerContent } from "./grading.ts";
-import { dir, openSeal, put, seal, load } from "./files.ts";
+import { bound, dir, openSeal, put, seal, load } from "./files.ts";
 
 // The execution envelope contains every observation and the first probe wire.
 // Include the source inputs and receipts so a portable copy can also be audited.
@@ -165,6 +165,7 @@ export function verifyBundle(root: string) {
     "Bundle identity mismatch",
   );
   if (e.manifest.config.comparison) {
+    const workRoute = e.manifest.workRoute;
     for (const name of Object.keys(index.members).filter((n) =>
       /^transport\/[a-f0-9-]+\.request\.json$/.test(n),
     )) {
@@ -175,6 +176,8 @@ export function verifyBundle(root: string) {
         index.members[stem + ".wire"] === r.digest,
         "Missing or modified exact work request",
       );
+      if (workRoute) requireThat(bound(r.workRoute ?? null) === bound(workRoute) && r.body?.model === workRoute.model,
+        "Work request differs from the frozen route");
       if (Object.hasOwn(index.members, stem + ".response.json")) {
         const reply = load(path.join(root, stem + ".response.json"));
         requireThat(
@@ -183,6 +186,9 @@ export function verifyBundle(root: string) {
             reply.role === r.role,
           "Missing or modified exact work response",
         );
+        if (workRoute) requireThat(bound(reply.workRoute ?? null) === bound(workRoute) && (reply.hold ||
+          (reply.models?.length === 1 && reply.models[0] === e.manifest.config.comparison.release.returnedModel)),
+          "Work response differs from the frozen route or returned identity");
       }
     }
     if (e.manifest.config.comparison.phase === "smoke") {
@@ -191,6 +197,7 @@ export function verifyBundle(root: string) {
         "Missing smoke report evidence",
       );
       const smoke = openSeal(path.join(root, "smoke.json"));
+      if (workRoute) requireThat(bound(smoke.comparison?.workRoute ?? null) === bound(workRoute), "Smoke work route mismatch");
       requireThat(
         smoke.run === e.id &&
           smoke.execution === sha(gradeJSONBytes(e)) &&

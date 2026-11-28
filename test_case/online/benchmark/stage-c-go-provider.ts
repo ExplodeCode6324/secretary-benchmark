@@ -8,6 +8,7 @@ export const goUsage = "https://opencode.ai/inference/go/v1/usage";
 export const goModel = "deepseek-v4.1-flash";
 export const goCanonicalModel = "deepseek/deepseek-v4.1-flash-1017";
 export const goVersion = "DeepSeek V4.1 Flash 1017";
+export const goBaseRates = Object.freeze({ cacheHit: 0.003, cacheMiss: 0.15, output: 0.6 });
 const multiplier = [
   {
     when: {
@@ -52,9 +53,9 @@ export function goModelRule(
       model.limit?.context === 1_000_000 &&
       model.limit?.output === 384_000 &&
       (continuing ||
-        (model.cost?.text?.input?.price === 0.15 &&
-          model.cost.text.input.cache?.read === 0.003 &&
-          model.cost.text.output?.price === 0.6 &&
+        (model.cost?.text?.input?.price === goBaseRates.cacheMiss &&
+          model.cost.text.input.cache?.read === goBaseRates.cacheHit &&
+          model.cost.text.output?.price === goBaseRates.output &&
           isDeepStrictEqual(model.cost.multipliers, multiplier))),
     "STAGE_C_GO_MODEL_OR_PRICE_CHANGED",
   );

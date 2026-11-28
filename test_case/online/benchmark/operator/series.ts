@@ -1030,6 +1030,7 @@ export function seriesMarkdown(record: ReturnType<typeof seriesRecord>) {
             record.comparison.target +
             " · " +
             record.comparison.mode,
+          ...(record.comparison.workRoute ? [`Work route: ${record.comparison.workRoute.profile}`] : []),
           "Boundary: " + (record.comparison.boundary?.kind ?? "UNOBSERVED"),
           ...(record.comparison.nativeOutputPolicy ? [record.comparison.outputLimit] : []),
           ...record.comparison.roles.map(

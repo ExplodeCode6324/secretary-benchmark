@@ -14,7 +14,7 @@ import {
 import { getModel } from "@earendil-works/pi-ai/compat";
 
 import { coreIdentity } from "../../../../sut/secretary/src/pi_secretary/src/core-identity.ts";
-import type { TargetIdentity } from "./comparison.ts";
+import type { TargetIdentity, TargetStart } from "./comparison.ts";
 
 let app: App | undefined;
 let service: ApplicationService | undefined;
@@ -88,8 +88,10 @@ async function handle(command: string, data: any) {
       if (data.workload === "fixture") {
         config = { model: fixtureModel, stream: fixtureStream };
       } else if (directWork) {
-        const model = getModel("deepseek", "deepseek-flash");
-        if (!model) throw Error("PINNED_DEEPSEEK_MODEL_UNAVAILABLE");
+        const selected = data.workModel as TargetStart["workModel"];
+        const model = selected ? getModel(selected.provider, selected.id) : getModel("deepseek", "deepseek-flash");
+        if (!model || (selected && (model.id !== selected.id || model.provider !== selected.provider || model.api !== "openai-completions")))
+          throw Error("PINNED_DEEPSEEK_MODEL_UNAVAILABLE");
         const role = (name: "main" | "task") =>
           roleModel(
             {

@@ -17,6 +17,7 @@ import { checkGoHeadroom } from "../stage-c-go-quota.ts";
 import { gradeUUID } from "../grading-transaction.ts";
 import { goReaderPolicy } from "../stage-c-visibility-rubric.ts";
 import { bound, dir, load, save, openSeal } from "./files.ts";
+import { goWorkRoute, type Comparison } from "./comparison.ts";
 
 const reserve = goReaderPolicy.request_ceiling_usd_equivalent.candidate;
 export function accountDirectory() {
@@ -34,7 +35,7 @@ export function accountDirectory() {
   );
   return file;
 }
-export function credential(kind: "workload" | "judge" | "deepseek") {
+export function credential(kind: "workload" | "judge" | "deepseek", referenceOnly = false) {
   const prefix =
     kind === "deepseek"
       ? "SECRETARY_BENCHMARK_DEEPSEEK"
@@ -42,6 +43,7 @@ export function credential(kind: "workload" | "judge" | "deepseek") {
         ? "SECRETARY_BENCHMARK_JUDGE"
         : "SECRETARY_BENCHMARK_GO";
   const direct =
+    !referenceOnly &&
     kind !== "deepseek" &&
     process.env[
       kind === "judge"
@@ -81,6 +83,25 @@ export function credential(kind: "workload" | "judge" | "deepseek") {
   );
   return value;
 }
+
+export function comparisonWorkCredential(comparison: Comparison) {
+  return comparison.workProfile === goWorkRoute.profile ? credential("workload", true) : credential("deepseek");
+}
+
+export async function checkComparisonGoCatalogue(release: Comparison["release"], transport = fetch) {
+  const response = await transport(goCatalogue, {
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  requireThat(response.ok && !response.redirected, "Go comparison catalogue unavailable");
+  const data = (await response.json())?.data;
+  const matches = Array.isArray(data) ? data.filter((row) => row?.id === goModel) : [];
+  requireThat(matches.length === 1, "Go comparison catalogue alias unresolved");
+  const rule = goModelRule(matches[0], release.checkedAt);
+  requireThat(rule.provenance_sha256 === release.catalogueSha256, "Go comparison catalogue differs from the freeze");
+  return { workRoute: goWorkRoute, release, verifiedAt: new Date().toISOString(), catalogue: matches[0] };
+}
+
 export async function checkRoute(recordOnly = false) {
   const response = await fetch(goCatalogue, {
     redirect: "error",

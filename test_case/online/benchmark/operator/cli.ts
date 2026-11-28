@@ -50,11 +50,13 @@ import {
 } from "./files.ts";
 import {
   accountDirectory,
+  checkComparisonGoCatalogue,
   checkRoute,
   claim,
   claimHistory,
   gateway,
   credential,
+  comparisonWorkCredential,
   reconcile,
 } from "./transport.ts";
 import { admittedReaderQuery } from "../stage-c-visibility-rubric.ts";
@@ -83,6 +85,7 @@ import {
   checkIdentity,
   checkObservation,
   checkReady,
+  goWorkRoute,
   nativeIntegration,
   smokeMechanism,
   workLimits,
@@ -144,6 +147,7 @@ function meter(root: string) {
             }
           : {}),
         ...(req.data.grade ? { grade: req.data.grade, role: "judge" } : {}),
+        ...(req.data.workRoute ? { workRoute: req.data.workRoute, goAccounting: r?.goAccounting ?? null } : {}),
         wireDigest: req.data.digest,
         settled: r !== null && !r.hold,
         hold: r?.hold ?? null,
@@ -202,6 +206,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
     limits: m.nativeOutputPolicy ? { ...m.workLimits, outputTokens: null } : m.workLimits,
     judgeAllowances: m.judgeAllowances,
     release: m.config.comparison.release,
+    ...(m.workRoute ? { workRoute: m.workRoute, catalogueCheck: read("route.json")?.verifiedAt ?? null } : {}),
     identityBasis:
       m.config.comparison.release.returnedModel ===
       m.config.comparison.release.model
@@ -488,6 +493,7 @@ function incomplete(
     "",
     record.status,
     "",
+    ...(record.comparison?.workRoute ? [`Work route: ${record.comparison.workRoute.profile} · ${record.comparison.mode}`, ""] : []),
     ...(record.comparison?.nativeOutputPolicy ? [record.comparison.outputLimit, ""] : []),
     ...(record.recoveryFormat === 2 ? record.questions : []).map(
       (row: any) =>
@@ -547,6 +553,7 @@ function writeSmoke(root: string, output = path.join(root, "reports")) {
     output,
     r,
     `# Benchmark smoke (unscored)\n\n${r.status} · ${r.coverage.observed}/${r.coverage.planned} observed\n` +
+      (r.comparison?.workRoute ? `\nWork route: ${r.comparison.workRoute.profile} · ${r.comparison.mode}\n` : "") +
       (r.comparison?.nativeOutputPolicy ? `\n${r.comparison.outputLimit}\n` : ""),
   );
   return {
@@ -556,7 +563,7 @@ function writeSmoke(root: string, output = path.join(root, "reports")) {
     report: path.join(output, "report.md"),
   };
 }
-function verifySmoke(m: any) {
+export function verifySmoke(m: any) {
   if (
     m.config.workload !== "deepseek" ||
     m.config.comparison.phase !== "formal"
@@ -592,6 +599,8 @@ function verifySmoke(m: any) {
       now.boundary === then.boundary &&
       now.nativeRuntime === then.nativeRuntime &&
       now.nativeCondition === then.nativeCondition &&
+      now.workProfile === then.workProfile &&
+      bound(m.workRoute ?? null) === bound(earlier.workRoute ?? null) &&
       bound(m.nativeOutputPolicy ?? null) === bound(earlier.nativeOutputPolicy ?? null) &&
       bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
@@ -603,6 +612,11 @@ function verifySmoke(m: any) {
       ),
     "Live formal admission needs a stopped, matching smoke with separate inputs",
   );
+  if (now.workProfile === goWorkRoute.profile)
+    requireThat(report.comparison.catalogueCheck && bound(report.comparison.workRoute) === bound(m.workRoute) &&
+      report.requests.some((r: any) => r.kind === "workload" && r.mode === "LIVE" && r.settled &&
+        bound(r.workRoute ?? null) === bound(m.workRoute) && r.models?.length === 1 && r.models[0] === now.release.returnedModel),
+      "Live Go smoke lacks a settled work receipt bound to the frozen route and returned identity");
   const proof = smokeMechanism(
     now.boundary,
     execution.events,
@@ -803,9 +817,11 @@ async function execute(
         "Target disabled by operator",
       );
       const live = c.workload === "deepseek";
-      const key = live ? credential("deepseek") : undefined;
+      const key = live ? comparisonWorkCredential(comparison) : undefined;
       if (live) {
         verifyApproval(m, approved);
+        if (comparison.workProfile === goWorkRoute.profile)
+          save(path.join(root, "route.json"), await checkComparisonGoCatalogue(comparison.release));
         if (c.judge === "hermes-go") {
           credential("judge");
           const rehearsal = path.join(root, "preflight");
@@ -941,6 +957,7 @@ async function execute(
               denied,
               dsn: startData.dsn,
               roles: companion ? {} : direct.roles,
+              ...(direct.workModel && !companion ? { workModel: direct.workModel } : {}),
               ...(companion ? { nativeRun: { ingressToken: companion.token } } : {}),
               ...(project && installed?.native === "pi" ? { nativeRun: { runtimeDir: installed.runtime.runtimeDir,
                 projectDir: project.path, ...(smokeToken ? { smokeToken } : {}) } } : {}),
@@ -1549,6 +1566,9 @@ export async function operatorCommand(command: string, args: string[]) {
       ];
       return {
         sameContract: bound(x.manifest) === bound(y.manifest),
+        ...([x, y].some((e) => e.manifest.workRoute) ? {
+          workProfiles: [x, y].map((e) => e.manifest.config.comparison?.workProfile ?? null),
+        } : {}),
         ...([x, y].some((e) => e.manifest.config.comparison?.nativeCondition) ? {
           outputConditions: [x, y].map((e) => ({ nativeCondition: e.manifest.config.comparison?.nativeCondition ?? null,
             nativeOutputPolicy: e.manifest.nativeOutputPolicy ?? null })),

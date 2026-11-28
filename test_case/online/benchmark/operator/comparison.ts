@@ -2,9 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { noLinks, repository, requireThat, sha } from "../io.ts";
+import { goAPI, goBaseRates, goCanonicalModel, goCatalogue, goModel, goVersion } from "../stage-c-go-provider.ts";
 
 export const directModel = "deepseek-flash";
 export const directEndpoint = "https://api.deepseek.com/chat/completions";
+export const goWorkRoute = Object.freeze({
+  profile: "opencode-go-deepseek-v4.1-flash-1017",
+  provider: "opencode-go",
+  endpoint: `${goAPI}/chat/completions`,
+  model: goModel,
+  canonicalModel: goCanonicalModel,
+} as const);
 export const workLimits = {
   firstByteMs: 240_000,
   interFrameMs: 240_000,
@@ -54,6 +62,7 @@ export type TargetStart = {
   denied: string[];
   dsn: string | null;
   roles: Record<string, WorkCapability>;
+  workModel?: { provider: typeof goWorkRoute.provider; id: typeof goModel };
   ingress?: string;
   nativeRun?: { runtimeDir?: string; projectDir?: string; smokeToken?: string; ingressToken?: string };
   resume?: { nextSequence: number; identity: TargetIdentity };
@@ -72,6 +81,7 @@ export type WorkRole = {
 };
 export type Comparison = {
   phase: "smoke" | "formal";
+  workProfile?: typeof goWorkRoute.profile;
   boundary: TargetBoundary["kind"];
   roles: Record<string, WorkRole>;
   release: {
@@ -79,6 +89,7 @@ export type Comparison = {
     returnedModel: string;
     checkedAt: string;
     source: string;
+    catalogueSha256?: string;
   };
   tariff: null | {
     checkedAt: string;
@@ -116,6 +127,27 @@ const timestamp = (v: any) =>
 const official = (v: any) =>
   typeof v === "string" &&
   /^https:\/\/api-docs\.deepseek\.com\/[A-Za-z0-9/_-]+$/.test(v);
+const loopback = (v: any) => typeof v === "string" &&
+  /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/chat\/completions$/.test(v) && Number(new URL(v).port) > 0;
+
+export function validateGoWork(x: Comparison, live: boolean) {
+  requireThat(x.workProfile === goWorkRoute.profile, "Unknown comparison work profile");
+  requireThat(!Object.hasOwn(x, "nativeCondition"), "The ProkBot native wire exception is approved only for direct DeepSeek");
+  requireThat(live ? !Object.hasOwn(x, "rehearsalEndpoint") : x.tariff === null && loopback(x.rehearsalEndpoint),
+    "Go work requires the fixed live endpoint or an unbilled rehearsal");
+  requireThat(exact(x.release, ["model", "returnedModel", "checkedAt", "source", ...(live ? ["catalogueSha256"] : [])]) &&
+    x.release.model === (live ? goVersion : "synthetic-rehearsal") &&
+    [goModel, goCanonicalModel].some((model) => model === x.release.returnedModel) &&
+    timestamp(x.release.checkedAt) && x.release.source === goCatalogue &&
+    (!live || (typeof x.release.catalogueSha256 === "string" && /^[a-f0-9]{64}$/.test(x.release.catalogueSha256))),
+    "Freeze the OpenCode Go catalogue release, digest and exact returned identity (alias or canonical)");
+  const tariff = x.tariff;
+  requireThat(tariff === null || (exact(tariff, ["checkedAt", "source", "cacheHit", "cacheMiss", "output"]) &&
+    tariff.checkedAt === x.release.checkedAt && tariff.source === goCatalogue &&
+    tariff.cacheHit === goBaseRates.cacheHit && tariff.cacheMiss === goBaseRates.cacheMiss && tariff.output === goBaseRates.output),
+    "Invalid frozen OpenCode Go base tariff or catalogue provenance");
+}
+
 const witness = (v: unknown) =>
   object(v) && Object.keys(v as object).length > 0;
 export function smokeMechanism(
@@ -275,6 +307,7 @@ export function validateComparison(c: any) {
       "roles",
       "release",
       "tariff",
+      ...(Object.hasOwn(x ?? {}, "workProfile") ? ["workProfile"] : []),
       ...(c.target === "native" ? ["adapter"] : []),
       ...(native ? ["nativeRuntime"] : []),
       ...(Object.hasOwn(x ?? {}, "nativeCondition") ? ["nativeCondition"] : []),
@@ -309,37 +342,30 @@ export function validateComparison(c: any) {
         /^[0-9a-f]{64}$/.test(x.smoke.sha256),
       "Live formal profile needs the completed live smoke digest",
     );
-  requireThat(
-    exact(x.release, ["model", "returnedModel", "checkedAt", "source"]) &&
-      safe(x.release.model) &&
-      safe(x.release.returnedModel) &&
-      timestamp(x.release.checkedAt) &&
-      official(x.release.source),
-    "Freeze the release and expected returned identity",
-  );
-  if (x.tariff !== null)
+  if (Object.hasOwn(x, "workProfile")) {
+    requireThat(c.target === "secretary" || native, "Go work needs a built-in native comparison target");
+    validateGoWork(x, live);
+  } else {
     requireThat(
-      exact(x.tariff, [
-        "checkedAt",
-        "source",
-        "cacheHit",
-        "cacheMiss",
-        "output",
-      ]) &&
-        timestamp(x.tariff.checkedAt) &&
-        official(x.tariff.source) &&
-        [x.tariff.cacheHit, x.tariff.cacheMiss, x.tariff.output].every(
-          nonnegative,
-        ),
-      "Invalid frozen DeepSeek tariff",
+      exact(x.release, ["model", "returnedModel", "checkedAt", "source"]) &&
+        safe(x.release.model) &&
+        safe(x.release.returnedModel) &&
+        timestamp(x.release.checkedAt) &&
+        official(x.release.source),
+      "Freeze the release and expected returned identity",
     );
+    if (x.tariff !== null)
+      requireThat(
+        exact(x.tariff, ["checkedAt", "source", "cacheHit", "cacheMiss", "output"]) &&
+          timestamp(x.tariff.checkedAt) &&
+          official(x.tariff.source) &&
+          [x.tariff.cacheHit, x.tariff.cacheMiss, x.tariff.output].every(nonnegative),
+        "Invalid frozen DeepSeek tariff",
+      );
+  }
   if (!live)
     requireThat(
-      typeof x.rehearsalEndpoint === "string" &&
-        /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/chat\/completions$/.test(
-          x.rehearsalEndpoint,
-        ) &&
-        Number(new URL(x.rehearsalEndpoint).port) > 0,
+      loopback(x.rehearsalEndpoint),
       "Rehearsal provider must be an explicit loopback endpoint",
     );
   if (c.target === "native") adapterProgram(x.adapter, live);

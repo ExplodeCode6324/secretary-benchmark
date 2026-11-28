@@ -32,6 +32,7 @@ serveNative("pi-hermes-memory", async (command, data) => {
     const ready = await handlePiTarget("start", {
       control: start.control, denied: start.denied, runtimeDir: p.runtimeDir, projectDir: p.projectDir,
       gateway: start.roles.native.baseUrl, capability: start.roles.native.token, turnTimeoutMs: 885_000,
+      ...(start.workModel ? { provider: start.workModel.provider, modelId: start.workModel.id } : {}),
       shutdownTimeoutMs: 20_000,
     });
     smokeToken = p.smokeToken;

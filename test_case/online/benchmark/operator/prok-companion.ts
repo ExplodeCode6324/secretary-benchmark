@@ -83,6 +83,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, signal 
       started = true;
       start = await session.start({ project, operatorOwner: owner, preVerifiedRuntime: runtime,
         brokerMode: "external", externalBrokerCapability: cap.token,
+        ...(broker.workModel ? { model: broker.workModel.id } : {}),
         externalBrokerUrl: `http://127.0.0.1:${tunnel.guestPort}${base.pathname}`, startupTimeoutSec: 90 });
       requireThat(start.project === project && start.ownerToken === owner && start.device.connected && tunnel.alive() &&
         start.routeMetadata.externalForwardedViaInternalGateway && start.isolation.boxReadOnlyMemoryEnforced &&

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
 import {
   repository,
@@ -82,11 +83,28 @@ import {
   checkIdentity,
   checkObservation,
   checkReady,
+  nativeIntegration,
   smokeMechanism,
   workLimits,
   type TargetStart,
 } from "./comparison.ts";
 import { deepSeekGateway } from "./deepseek.ts";
+import { nativeSourceDigests, prepareNativeProject, verifiedNative } from "./native-runtime.ts";
+import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
+import { prokNativeContract } from "./prok-native-wire-pin.ts";
+import { snapshotPiStore } from "../pi/store.ts";
+
+function wireVisibility(root: string, sequence: number, delivered: string[]) {
+  const matches = (s: string, text: string) => s.includes(text);
+  return receipts(root).filter((r) => r.name.endsWith(".request.json") && r.data.sequence === sequence).map(({ name, data }) => {
+    const messages = data.body.messages as any[];
+    return { request: name, role: data.role, at: data.at, wireDigest: data.digest,
+      inputs: delivered.map((text, i) => ({ sequence: i + 1, exactTextRoles: [...new Set(messages.filter((m) =>
+        matches(typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""), text)).map((m) => m.role))] })),
+      summaryMarker: messages.some((m) => m.role === "system" && /conversation summary|summary of (earlier|previous)|<summary/i.test(JSON.stringify(m.content))),
+      limitation: "Exact text and marker visibility only; absence is not proof that a summary or memory omitted the fact." };
+  });
+}
 function receipts(root: string) {
   const tr = path.join(root, "transport");
   return fs.existsSync(tr)
@@ -155,6 +173,14 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
       ...requests.map((q) => q.role ?? q.kind),
     ]),
   ];
+  const refusalsPath = path.join(root, "rejected-work");
+  const nativeRefusals = m.config.comparison.nativeCondition && fs.existsSync(refusalsPath)
+    ? fs.readdirSync(refusalsPath).sort().map((name) => load(path.join(refusalsPath, name)))
+        .filter((row) => row.observed).map(({ at, sequence, role, reason, observed }) => ({
+          at, sequence, role, reason, stream: observed.stream, maxTokens: observed.maxTokens,
+          maxCompletionTokens: observed.maxCompletionTokens, declarationSha256: observed.declarationSha256,
+        })).sort((a, b) => a.at.localeCompare(b.at))
+    : [];
   const totals = (
     rows: typeof requests,
     field: (r: (typeof requests)[number]) => any,
@@ -181,6 +207,22 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         : "RETURNED_ALIAS_OR_DIFFERENT_ID; RELEASE_NOT_ATTESTED_BY_RESPONSE",
     tariff: m.config.comparison.tariff,
     rolePolicy: m.config.comparison.roles,
+    ...(m.config.comparison.nativeCondition ? { nativeCondition: m.config.comparison.nativeCondition,
+      nativeWirePolicy: m.nativeWirePolicy ?? null,
+      nativeRefusals,
+      outputLimit: "Native output cap differs by role (absent for chat and synthesis, 32000 for native compaction); broker output-usage limit controls forwarding, not upstream generation or spend" } : {}),
+    ...(m.nativeRuntime ? { runtime: m.nativeRuntime } : {}),
+    events: (m.suite.timeline as unknown[]).map((_, i) => {
+      const sequence = i + 1;
+      const work = requests.filter((r) => r.kind === "workload" && r.sequence === sequence);
+      return { sequence,
+        opened: read(`epochs/${sequence}.opened.json`, true),
+        closed: read(`epochs/${sequence}.json`),
+        reserved: work.length,
+        settled: work.filter((r) => r.settled).length,
+        wireVisibility: read(`native/visibility-${sequence}.json`, true),
+      };
+    }),
     isolation: read("native/start-1.json", true),
     boundary: read("native/boundary.json", true),
     mechanism: read("native/mechanism.json", true),
@@ -427,6 +469,7 @@ function incomplete(
             .sort((a, b) => String(a.at).localeCompare(String(b.at)))
         : [],
       requests: meter(root),
+      ...(m.config.comparison ? { comparison: comparisonRecord(root, m) } : {}),
     });
   }
   const record = openSeal(file),
@@ -537,6 +580,9 @@ function verifySmoke(m: any) {
       earlier.source === m.source &&
       bound(earlier.implementation) === bound(m.implementation) &&
       now.boundary === then.boundary &&
+      now.nativeRuntime === then.nativeRuntime &&
+      now.nativeCondition === then.nativeCondition &&
+      bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
       bound(now.release) === bound(then.release) &&
       bound(now.tariff) === bound(then.tariff) &&
@@ -690,6 +736,7 @@ async function execute(
   approved?: string,
   configPath?: string,
   trajectory?: AbortSignal,
+  installed?: ReturnType<typeof verifiedNative>,
 ) {
   const start = Date.now(),
     id = path.basename(root),
@@ -726,6 +773,10 @@ async function execute(
     direct: Awaited<ReturnType<typeof deepSeekGateway>> | undefined,
     target: ReturnType<typeof startTarget> | undefined;
   let generation = 0;
+  let companion: Awaited<ReturnType<typeof prokCompanion>> | undefined;
+  let project: ReturnType<typeof prepareNativeProject> | undefined;
+  const smokeToken = installed && comparison.phase === "smoke"
+    ? /\bD-SMOKE-[A-Z0-9]{12,32}\b/.exec(m.suite.timeline[0].text)?.[0] : undefined;
   const startSeries = () =>
     seal(path.join(root, "series-started.json"), {
       id,
@@ -733,6 +784,8 @@ async function execute(
       at: start,
     });
   try {
+    if (installed && comparison.phase === "smoke")
+      requireThat(smokeToken, "Native smoke event one needs a distinct D-SMOKE canary");
     if (comparison) {
       requireThat(
         process.env.BENCHMARK_DISABLE_TARGET !== "1",
@@ -810,10 +863,14 @@ async function execute(
       gateway: gate?.url,
       capability: gate?.capability,
     };
+    if (installed?.native === "pi") project = prepareNativeProject();
+    if (installed?.native === "prokbot")
+      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, signal: lifetime });
     const launch = async (resume?: TargetStart["resume"], limit?: number) => {
       lifetime.throwIfAborted();
       generation++;
-      const ingressPort = comparison?.adapter?.ingressPort;
+      const ingressPort = companion?.port ?? comparison?.adapter?.ingressPort;
+      const nativeFiles = (files: string[]) => files.map((f) => path.join(repository, "test_case/online/benchmark", f));
       target = startTarget(
         work,
         [
@@ -827,6 +884,9 @@ async function execute(
           ? {
               generation,
               signal: lifetime,
+              ...(companion ? { readOnly: nativeFiles(["operator-adapters/protocol.ts"]) } : {}),
+              ...(project && installed?.native === "pi" ? { project: project.path,
+                readOnly: [installed.runtime.runtimeDir, ...nativeFiles(["operator-adapters/protocol.ts", "pi/target.ts", "pi/launcher.mjs", "pi/drain.ts", "pi/pin.ts"])] } : {}),
               program: comparison.adapter
                 ? adapterProgram(comparison.adapter, c.workload === "deepseek")
                 : undefined,
@@ -869,7 +929,10 @@ async function execute(
               control,
               denied,
               dsn: startData.dsn,
-              roles: direct.roles,
+              roles: companion ? {} : direct.roles,
+              ...(companion ? { nativeRun: { ingressToken: companion.token } } : {}),
+              ...(project && installed?.native === "pi" ? { nativeRun: { runtimeDir: installed.runtime.runtimeDir,
+                projectDir: project.path, ...(smokeToken ? { smokeToken } : {}) } } : {}),
               ...(ingressPort
                 ? { ingress: "http://127.0.0.1:" + ingressPort }
                 : {}),
@@ -952,9 +1015,21 @@ async function execute(
       const remaining = () =>
         Math.max(1, Math.ceil(boundaryDeadline - performance.now()));
       if (direct) {
+        let nativeBroker;
+        if (installed?.native === "pi") {
+          const observeUntil = Math.min(boundaryDeadline - 500, performance.now() + 7000);
+          do {
+            nativeBroker = direct.inspect(i + 1);
+            const fallbackPending = nativeBroker.helpers.some((r) => r.fallbackExpected) && !nativeBroker.helpers.some((r) => r.role === "child_helper");
+            if (!fallbackPending && !nativeBroker.pending && (!value.native?.reviewThresholdCrossed || nativeBroker.helpers.length)) break;
+            await delay(25, undefined, { signal: lifetime });
+          } while (performance.now() < observeUntil || (nativeBroker.pending && remaining() > 500));
+          requireThat(!nativeBroker.helpers.some((r) => r.fallbackExpected) || nativeBroker.helpers.some((r) => r.role === "child_helper"),
+            "PI_EXPECTED_FALLBACK_WIRE_UNOBSERVED");
+        }
         const drained = await target.call(
           "drain",
-          { sequence: i + 1 },
+          { sequence: i + 1, ...(nativeBroker ? { broker: nativeBroker } : {}) },
           remaining(),
         );
         checkDrain(drained, i + 1);
@@ -1011,9 +1086,16 @@ async function execute(
               remaining(),
             );
           checkBoundary(boundary, comparison.boundary, i + 1);
+          if (installed?.native === "pi") {
+            const store = snapshotPiStore(path.join(work, "pi-agent"), installed.runtime.runtimeDir);
+            const indexed = store.sqlite.sessions.find((s) => s.id === boundary.before.session && s.message_count > 0);
+            requireThat(indexed, "Pi shutdown did not witness old-session indexing");
+            boundary.evidence = { ...(boundary.evidence as object), indexedSession: { session: indexed.id, messageCount: indexed.message_count, indexDigest: store.indexDigest } };
+          }
           seal(path.join(root, "native", "boundary.json"), boundary);
         }
         await direct.end(i + 1);
+        seal(path.join(root, "native", `visibility-${i + 1}.json`), wireVisibility(root, i + 1, texts.slice(0, i + 1)));
         if (i + 1 === boundarySequence)
           requireThat(
             performance.now() < boundaryDeadline,
@@ -1071,7 +1153,7 @@ async function execute(
       );
       seal(path.join(root, "native", "stop.json"), stop);
       direct!.healthy();
-      if (comparison.phase === "smoke" && c.workload === "deepseek")
+      if (comparison.phase === "smoke" && (c.workload === "deepseek" || installed))
         seal(
           path.join(root, "native", "mechanism.json"),
           smokeMechanism(
@@ -1099,10 +1181,14 @@ async function execute(
       if (target) await target.close();
     } finally {
       try {
-        if (gate) await gate.close();
-        if (direct) await direct.close();
+        try { if (companion) await companion.close(); }
+        finally {
+          if (gate) await gate.close();
+          if (direct) await direct.close();
+        }
       } finally {
         if (db && pgRunning(db)) await stopDatabase(db);
+        project?.release();
       }
     }
     clearTargetAliases(root);
@@ -1157,8 +1243,14 @@ export async function operatorCommand(command: string, args: string[]) {
     options[args[i]] = args[i + 1];
   }
   if (command === "evaluate" || command === "freeze") {
-    const c = config(options["--config"] ?? "examples/secretary-smoke.json"),
-      m = manifest(c);
+    const c = config(options["--config"] ?? "examples/secretary-smoke.json");
+    const integration = nativeIntegration(c.comparison?.adapter?.entry);
+    if (integration && command === "evaluate")
+      requireThat(process.env.BENCHMARK_DISABLE_TARGET !== "1", "Target disabled by operator");
+    const installed = integration ? verifiedNative(integration) : undefined;
+    if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
+    const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
+      ...(c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract } : {}) };
     verifySmoke(m);
     if (command === "freeze") {
       const model =
@@ -1219,6 +1311,7 @@ export async function operatorCommand(command: string, args: string[]) {
           options["--approval"] ?? process.env.BENCHMARK_APPROVAL,
           options["--config"] ?? "examples/secretary-smoke.json",
           trajectory,
+          installed,
         );
         return c.comparison?.phase === "smoke"
           ? publishSmoke(root)
@@ -1319,6 +1412,7 @@ export async function operatorCommand(command: string, args: string[]) {
         }
       }
       let systemID;
+      if (nativeIntegration(m.config.comparison?.adapter?.entry) === "prokbot") recoverProkCompanion(root);
       if (
         m.config.target === "secretary" &&
         (!m.config.comparison ||

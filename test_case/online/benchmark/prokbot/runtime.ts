@@ -41,6 +41,8 @@ const DAEMON_SCRIPT_LOCAL = path.join(MODULE_DIR, "run_daemon.py");
 
 export interface ProkBotStartOptions {
   project?: string;
+  /** Shared operator gates inference until its event epoch is open. */
+  operatorOwner?: string;
   /**
    * Explicit broker mode. Defaults to "external" (measured/external route; fails closed unless
    * valid externalBrokerUrl and externalBrokerCapability are provided). Pass "offline_fixture"
@@ -99,6 +101,14 @@ export interface ProkBotStartReceipt {
   };
   harness: Record<string, boolean>;
   modelTest: Record<string, unknown>;
+  operatorSettings?: {
+    harnessBefore: Record<string, boolean>;
+    harnessAfter: Record<string, boolean>;
+    contextWindowTokens: number;
+    summaryThresholdTokens: number;
+    route: { profileId: string; effort: string; fallbacks: number; adaptiveClassifier: boolean };
+    modelReload: string;
+  };
   isolation: {
     boxMounts: EffectiveMountEntry[];
     verifiedSubpaths: string[];
@@ -176,6 +186,9 @@ export interface ProkBotRestartReceipt {
   sseAfterReconnect: Record<string, any>;
   transcriptEntriesBefore: number;
   transcriptEntriesAfter: number;
+  transcriptIdDigestBefore: string;
+  transcriptIdDigestAfter: string;
+  transcriptPrefixRetained: boolean;
   memoryDigestBefore: string;
   memoryDigestAfter: string;
   memoryRetained: boolean;
@@ -184,6 +197,7 @@ export interface ProkBotRestartReceipt {
 export interface ProkBotStopReceipt {
   stopped: true;
   project: string | null;
+  runDirRemoved?: boolean;
   restartCount: number;
   cleanup: {
     removed: { containers: string[]; networks: string[]; volumes: string[] };
@@ -352,6 +366,7 @@ export class ProkBotRuntimeSession {
         "start",
         {
           project,
+          operatorOwner: options.operatorOwner === undefined ? undefined : assertOwnerTokenSafe(options.operatorOwner),
           brokerMode: route.brokerMode,
           hostImageId: runtime.images.hostImageId,
           boxImageId: runtime.images.boxImageId,
@@ -460,6 +475,10 @@ export class ProkBotRuntimeSession {
     return this.rpc<ProkBotEventObservation | null>("observe", {}, 15_000);
   }
 
+  async operatorState(): Promise<{ idle: boolean; memory: ProkBotMemoryWaitReceipt["memorySnapshot"]; pendingEvidence: number | null }> {
+    return this.rpc("operator_state", {}, 50_000);
+  }
+
   async exportRun(): Promise<Record<string, any>> {
     return this.rpc<Record<string, any>>("export", {}, 30_000);
   }
@@ -487,6 +506,10 @@ export class ProkBotRuntimeSession {
     } finally {
       await this.disposeProcessOnly();
     }
+  }
+
+  async interrupt(): Promise<void> {
+    await this.disposeProcessOnly();
   }
 
   private async disposeProcessOnly(): Promise<void> {

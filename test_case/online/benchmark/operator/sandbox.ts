@@ -10,7 +10,13 @@ export function startTarget(
   work: string,
   ports: number[],
   timeout: number,
-  options?: { program?: string; generation: number; signal: AbortSignal },
+  options?: {
+    program?: string;
+    generation: number;
+    signal: AbortSignal;
+    readOnly?: string[];
+    project?: string;
+  },
 ) {
   requireThat(
     process.env.BENCHMARK_DISABLE_TARGET !== "1",
@@ -24,6 +30,7 @@ export function startTarget(
   const exe = fs.realpathSync(process.execPath);
   const allowed = [
     program,
+    ...(options?.readOnly ?? []),
     ...(options?.program ? [] : [path.join(directory, "answer.ts")]),
     path.join(repository, "package.json"),
     path.join(repository, "node_modules"),
@@ -95,7 +102,7 @@ export function startTarget(
       paths +
       ")(allow file-read* file-write* (subpath " +
       JSON.stringify(work) +
-      "))" +
+      ")" + (options?.project ? "(subpath " + JSON.stringify(options.project) + ")" : "") + ")" +
       net;
     launcher = "/usr/bin/sandbox-exec";
     args = ["-p", profile, ...nodeArgs];
@@ -141,6 +148,7 @@ export function startTarget(
         cwd: work,
         env: {
           ...env,
+          ...(options?.project ? { BENCHMARK_OWNED_PROJECT: options.project } : {}),
           PATH: path.dirname(exe) + ":/opt/homebrew/bin:/usr/bin:/bin",
         },
         stdio: ["pipe", "pipe", log, "ipc"],

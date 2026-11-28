@@ -674,7 +674,7 @@ async function stopPiProcess(): Promise<NonNullable<WorkerState["lastShutdownRec
   return receipt;
 }
 
-async function handle(command: string, data: any): Promise<any> {
+export async function handlePiTarget(command: string, data: any = {}): Promise<any> {
   if (command === "capabilities") {
     return { protocol: 1, target: "pi-hermes-memory", commands: [...COMMANDS] };
   }
@@ -978,6 +978,7 @@ async function handle(command: string, data: any): Promise<any> {
       childInvocations: readTraceEntries(state.launcherTracePath).slice(traceBefore),
       reviewThresholdCrossed,
       drainCursor,
+      storeBefore: preStore,
       storeAfter: postStore,
       calls: [],
       effects: toolExecutions.map((t) => ({ kind: t.toolName, isError: t.isError })),
@@ -1239,6 +1240,7 @@ async function handle(command: string, data: any): Promise<any> {
   throw Error("UNSUPPORTED_COMMAND");
 }
 
+function runWorker() {
 let queue = Promise.resolve();
 attachStrictJsonl(process.stdin, (line) => {
   queue = queue.then(async () => {
@@ -1258,7 +1260,7 @@ attachStrictJsonl(process.stdin, (line) => {
       ) {
         throw Error("PROTOCOL_VERSION_OR_COMMAND");
       }
-      const result = await handle(request.command, request.data);
+      const result = await handlePiTarget(request.command, request.data);
       process.stdout.write(
         JSON.stringify({ id: request.id, protocol: 1, result }) + "\n",
       );
@@ -1282,3 +1284,5 @@ process.stdin.on("end", () => {
     await stopPiProcess();
   });
 });
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) runWorker();

@@ -137,6 +137,8 @@ A WITHHELD control file must live outside the checkout. The controller rejects r
 
 ## Direct DeepSeek comparison profile (issue #122)
 
+For the pinned pi, Secretary and ProkBot profiles, local setup, and known admission limitations, see [Native comparisons](native-comparison.md).
+
 The comparison profile extends the version 3 atomic series; it does not replace the earlier configurations. Start with the shape of `examples/secretary-questions-v2.json` and supply a distinct `cohort`, `billingPolicy: "record-only"` and `timeoutSeconds: 900`. Set `target` to `secretary` or `native`. Select `workload: "deepseek-rehearsal"` and `judge: "fixture"` for local protocol tests, or `workload: "deepseek"` for approved live work. The rehearsal origin must be `http://127.0.0.1:PORT/chat/completions`; the live work origin is fixed at `https://api.deepseek.com/chat/completions`, and the judge retains its separately configured Go route. No credential is read by the rehearsal broker. There is no automatic target substitution.
 
 The `comparison` object has `phase` (`smoke` or `formal`), `boundary` (`secretary-reopen`, `fresh-session` or `same-conversation-reconnect`), `roles`, `release`, and `tariff`. Rehearsal also requires `rehearsalEndpoint`. Set `release` to `{model, returnedModel, checkedAt, source}` with release ID, exact accepted response model, UTC ISO timestamp and official DeepSeek documentation URL. If the API echoes an alias, the report does not treat the alias as release attestation. Use `tariff: null` for unknown rates or `{checkedAt, source, cacheHit, cacheMiss, output}` in USD per million tokens. Collect dated official snapshots before and after the live cohort; the config freezes the operator’s supplied snapshot, not a proof the site served it. Do not pool differing snapshots. Cash charges are unknown unless separately attested; a tariff estimate is not a cash charge.
@@ -161,4 +163,4 @@ Offline regression (no provider or judge account):
 node_modules/.bin/tsx --test --test-concurrency=1 test_case/offline/benchmark/operator-comparison.test.ts
 ```
 
-The test starts local mock origins and uses the public CLI to evaluate, export, regrade and replay; its native bridge tests the protocol only. It is not a pi or ProkBot performance or isolation result. Live bridge wiring and cohort execution require distinct integration and authorization.
+The test starts local mock origins and uses the public CLI to evaluate, export, regrade and replay; its native bridge tests the protocol only. It is not a pi or ProkBot performance or isolation result. The pinned runtime bridges and their separate admission requirements are documented in [Native comparisons](native-comparison.md).

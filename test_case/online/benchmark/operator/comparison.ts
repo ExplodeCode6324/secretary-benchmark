@@ -55,6 +55,7 @@ export type TargetStart = {
   dsn: string | null;
   roles: Record<string, WorkCapability>;
   ingress?: string;
+  nativeRun?: { runtimeDir?: string; projectDir?: string; smokeToken?: string; ingressToken?: string };
   resume?: { nextSequence: number; identity: TargetIdentity };
 };
 export type TargetReady = {
@@ -89,7 +90,15 @@ export type Comparison = {
   adapter?: { entry: string; sha256: string; ingressPort?: number };
   rehearsalEndpoint?: string;
   smoke?: { run: string; sha256: string };
+  nativeRuntime?: string;
+  nativeCondition?: "prokbot-native-wire-v1";
 };
+
+export function nativeIntegration(entry?: string) {
+  if (entry === "test_case/online/benchmark/operator-adapters/pi.ts") return "pi";
+  if (entry === "test_case/online/benchmark/operator-adapters/prokbot.ts") return "prokbot";
+  return undefined;
+}
 
 const safe = (v: unknown) =>
   typeof v === "string" && /^[\w.:/-]{1,200}$/.test(v);
@@ -258,6 +267,7 @@ export function validateComparison(c: any) {
   const x = c.comparison;
   const live = c.workload === "deepseek";
   const smoke = x?.phase === "smoke";
+  const native = nativeIntegration(x?.adapter?.entry);
   requireThat(
     exact(x, [
       "phase",
@@ -266,6 +276,8 @@ export function validateComparison(c: any) {
       "release",
       "tariff",
       ...(c.target === "native" ? ["adapter"] : []),
+      ...(native ? ["nativeRuntime"] : []),
+      ...(Object.hasOwn(x ?? {}, "nativeCondition") ? ["nativeCondition"] : []),
       ...(!live ? ["rehearsalEndpoint"] : smoke ? [] : ["smoke"]),
     ]) &&
       (smoke || x.phase === "formal") &&
@@ -331,6 +343,12 @@ export function validateComparison(c: any) {
       "Rehearsal provider must be an explicit loopback endpoint",
     );
   if (c.target === "native") adapterProgram(x.adapter, live);
+  if (native)
+    requireThat(/^[a-f0-9]{64}$/.test(x.nativeRuntime) && !x.adapter.ingressPort &&
+      !Object.hasOwn(x.roles ?? {}, "native"), "Pinned native runtime and controller-owned ingress required");
+  if (Object.hasOwn(x, "nativeCondition")) requireThat(native === "prokbot" &&
+    x.boundary === "same-conversation-reconnect" && x.nativeCondition === "prokbot-native-wire-v1",
+    "Invalid distinct ProkBot native wire condition");
   if (!live && x.adapter?.ingressPort)
     requireThat(
       x.adapter.ingressPort !== Number(new URL(x.rehearsalEndpoint).port),

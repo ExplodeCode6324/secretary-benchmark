@@ -205,7 +205,7 @@ export function config(file: string) {
     ? { ...c, billingPolicy: c.billingPolicy ?? "bounded" }
     : c;
 }
-export function manifest(c: any) {
+export function manifest(c: any, native?: { pin: unknown; sources: Record<string, string> }) {
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repository, ...args], {
       encoding: "utf8",
@@ -231,6 +231,7 @@ export function manifest(c: any) {
     implementation: Object.fromEntries(
       files.map((f) => [f, sha(fs.readFileSync(path.join(source, f)))]),
     ),
+    ...(native ? { nativeRuntime: native.pin, nativeSources: native.sources } : {}),
     judgePolicy:
       c.judgeProtocol ?? (c.timeline ? factPolicy : operatorVisibilityVersion),
     ...(c.judgeProtocol === atomicPolicy

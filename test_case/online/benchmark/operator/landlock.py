@@ -41,6 +41,8 @@ for name in json.loads(sys.argv[1]):
 # Node opens the null device read/write for the journal helper stderr.
 permit("/dev/null", 2 | 4)
 permit(sys.argv[2], fs_rights)
+if os.environ.get("BENCHMARK_OWNED_PROJECT"):
+    permit(os.environ.pop("BENCHMARK_OWNED_PROJECT"), fs_rights)
 for port in json.loads(sys.argv[3]):
     rule = record(("rights", u64), ("port", u64))(2, port)
     syscall(445, fd, 2, ctypes.byref(rule), 0)

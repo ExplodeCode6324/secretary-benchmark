@@ -93,6 +93,11 @@ import { stageCommand } from "./stage-b-cli.ts";
 async function main() {
   const [command, ...args] = process.argv.slice(2),
     options: Record<string, string> = {};
+  if (command === "comparison-config") {
+    const { comparisonConfigCommand } = await import("./operator/native-profile.ts");
+    console.log(JSON.stringify(comparisonConfigCommand(args), null, 2));
+    return;
+  }
   if (
     [
       "evaluate",

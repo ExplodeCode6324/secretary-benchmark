@@ -1333,6 +1333,11 @@ class ProkBotRunController:
         if not isinstance(project, str) or not PROJECT_RE.match(project):
             raise RuntimeError(f"PROKBOT_INVALID_PROJECT_NAME: {project}")
         broker_mode, ext_url, ext_cap, route_meta = validate_broker_config(data)
+        operator_owner = data.get("operatorOwner")
+        if operator_owner is not None:
+            if broker_mode != "external" or not isinstance(operator_owner, str) or not re.fullmatch(r"[a-f0-9]{32}", operator_owner):
+                raise RuntimeError("PROKBOT_INVALID_OPERATOR_OWNER")
+            self.owner_token = operator_owner
         host_image_id = data.get("hostImageId")
         box_image_id = data.get("boxImageId")
         if not isinstance(host_image_id, str) or not host_image_id or not isinstance(box_image_id, str) or not box_image_id:
@@ -1518,7 +1523,11 @@ class ProkBotRunController:
             self.admin_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
             self._admin_req("POST", "/admin/api/setup", {"setupKey": setup_key, "password": self.admin_password})
             self._admin_req("POST", "/admin/api/login", {"password": self.admin_password})
+            harness_before = self._admin_req("GET", "/admin/api/harness") if operator_owner else None
             harness = self._admin_req("PUT", "/admin/api/harness", FROZEN_HARNESS)
+            harness_after = self._admin_req("GET", "/admin/api/harness") if operator_owner else None
+            if operator_owner and (not isinstance(harness_after, dict) or any(harness_after.get(k) != v for k, v in FROZEN_HARNESS.items())):
+                raise RuntimeError("PROKBOT_HARNESS_READBACK_MISMATCH")
 
             model_cfg = {
                 "version": 1,
@@ -1542,11 +1551,31 @@ class ProkBotRunController:
                 "defaultRoute": {"profileId": "work", "effort": effort, "fallbacks": []},
                 "botRoutes": {},
             }
-            model_test = self._admin_req("POST", "/admin/api/model/test", model_cfg, timeout=45)
-            if not model_test.get("ok"):
-                raise RuntimeError(f"PROKBOT_MODEL_TEST_FAILED: {model_test}")
+            if operator_owner is None:
+                model_test = self._admin_req("POST", "/admin/api/model/test", model_cfg, timeout=45)
+                if not model_test.get("ok"):
+                    raise RuntimeError(f"PROKBOT_MODEL_TEST_FAILED: {model_test}")
+            else:
+                # This would be an inference call outside the shared broker epoch.
+                model_test = {"status": "NOT_SENT", "reason": "operator gates first inference on event admission"}
             self._admin_req("PUT", "/admin/api/model", model_cfg)
             self._wait_for_host_ready(timeout_s=startup_timeout)
+            operator_settings = {}
+            if operator_owner:
+                effective = self._admin_req("GET", "/admin/api/model")
+                profiles = [p for p in effective.get("profiles", []) if p.get("id") == "work"]
+                route = effective.get("defaultRoute") or {}
+                if (len(profiles) != 1 or profiles[0].get("model") != model_id
+                        or profiles[0].get("contextWindowTokens") != context_window
+                        or profiles[0].get("summaryThresholdTokens") != summary_threshold
+                        or route.get("profileId") != "work" or route.get("effort") != effort
+                        or route.get("fallbacks") != [] or effective.get("botRoutes")
+                        or effective.get("classifierModel") or effective.get("reload", {}).get("status") != "applied"):
+                    raise RuntimeError("PROKBOT_MODEL_READBACK_MISMATCH")
+                operator_settings = {"harnessBefore": harness_before, "harnessAfter": harness_after,
+                    "contextWindowTokens": profiles[0]["contextWindowTokens"], "summaryThresholdTokens": profiles[0]["summaryThresholdTokens"],
+                    "route": {"profileId": "work", "effort": effort, "fallbacks": 0, "adaptiveClassifier": False},
+                    "modelReload": "applied"}
 
             # Phase 8: Pair truthfully named headless desktop client
             pk = self._admin_req("POST", "/admin/api/pairing-keys", {})
@@ -1613,6 +1642,7 @@ class ProkBotRunController:
                     "storePath": self.agent_store_path,
                 },
                 "harness": harness,
+                **({"operatorSettings": operator_settings} if operator_owner else {}),
                 "modelTest": model_test,
                 "isolation": isolation,
                 "sse": self.sse.status(),
@@ -1880,6 +1910,8 @@ class ProkBotRunController:
             raise RuntimeError(f"PROKBOT_RESTART_LOST_BOT: {self.agent_id}")
         after_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
         after_mem = self._snapshot_memory_store()
+        before_ids = [item.get("id") for item in before_tr if isinstance(item, dict)]
+        after_ids = [item.get("id") for item in after_tr if isinstance(item, dict)]
 
         return {
             "restarted": True,
@@ -1895,6 +1927,9 @@ class ProkBotRunController:
             "sseAfterReconnect": after_sse,
             "transcriptEntriesBefore": len(before_tr),
             "transcriptEntriesAfter": len(after_tr),
+            "transcriptIdDigestBefore": sha256_text(json.dumps(before_ids)),
+            "transcriptIdDigestAfter": sha256_text(json.dumps(after_ids)),
+            "transcriptPrefixRetained": bool(before_ids and all(before_ids)) and after_ids[:len(before_ids)] == before_ids,
             "memoryDigestBefore": before_mem["digest"],
             "memoryDigestAfter": after_mem["digest"],
             "memoryRetained": before_mem["digest"] == after_mem["digest"],
@@ -2013,6 +2048,11 @@ def main():
                 result = ctrl.handle_restart_host(data)
             elif cmd == "observe":
                 result = ctrl.observations[-1] if ctrl.observations else None
+            elif cmd == "operator_state":
+                ctrl._assert_admissible()
+                agent = next((a for a in (ctrl._api_call("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
+                result = {"idle": bool(agent and not agent.get("isRunning")),
+                          "memory": ctrl._snapshot_memory_store(), "pendingEvidence": None}
             elif cmd == "export":
                 result = {
                     "project": ctrl.project,

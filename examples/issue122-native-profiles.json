@@ -1,0 +1,34 @@
+{
+  "schema": "issue122-native-profile-v1",
+  "base": "secretary-questions-v2-live.json",
+  "formalOrder": ["pi", "secretary", "prokbot"],
+  "withheldControlSha256": "e0a6ee8dcc671506a1452c01e514f82f166260ef28223fefb5586218c0180c8b",
+  "profiles": {
+    "pi": {
+      "boundary": "fresh-session",
+      "roles": {
+        "main": {"effort":"low","temperature":null,"tools":["memory_add","memory_replace","memory_remove","memory_search","session_search"],"formal":[5,5,5,5,5,5],"smoke":[4,4]},
+        "direct_helper": {"effort":"low","temperature":null,"tools":[],"formal":[1,1,1,1,1,1],"smoke":[1,1]},
+        "child_helper": {"effort":"low","temperature":null,"tools":["memory_add","memory_replace","memory_remove"],"formal":[1,1,1,1,1,1],"smoke":[1,1]},
+        "native_compaction": {"effort":"low","temperature":null,"tools":[],"formal":[1,1,1,1,1,1],"smoke":[0,0]}
+      }
+    },
+    "secretary": {
+      "boundary": "secretary-reopen",
+      "roles": {
+        "main": {"effort":"low","temperature":null,"tools":["scope_import","scope_query","task_propose","task_query","task_control","memory_search","memory_read","memory_propose_change","schedule_wakeup","cancel_wakeup","MasterInteract"],"formal":[7,7,7,7,7,7],"smoke":[5,5]},
+        "task": {"effort":"low","temperature":null,"tools":[],"formal":[1,1,1,1,1,1],"smoke":[1,1]}
+      }
+    },
+    "prokbot": {
+      "boundary": "same-conversation-reconnect",
+      "roles": {
+        "main_chat": {"effort":"low","temperature":null,"tools":["Shell","Read"],"formal":[4,4,4,3,4,4],"smoke":[3,2]},
+        "memory_extraction": {"effort":"low","temperature":null,"tools":[],"formal":[2,2,2,2,2,2],"smoke":[2,2]},
+        "auto_review": {"effort":"low","temperature":null,"tools":["classify_sand_auto_review_action"],"formal":[1,1,1,1,1,1],"smoke":[1,1]},
+        "compaction_summary": {"effort":"low","temperature":null,"tools":[],"formal":[0,0,0,1,0,0],"smoke":[1,0]},
+        "dreaming_consolidation": {"effort":"low","temperature":null,"tools":[],"formal":[1,1,1,1,1,1],"smoke":[0,0]}
+      }
+    }
+  }
+}

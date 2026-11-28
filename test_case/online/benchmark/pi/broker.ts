@@ -337,7 +337,7 @@ function extractSystemPrompt(body: Record<string, any>): string {
   return parts.join("\n\n");
 }
 
-function classifyRequestKind(toolsDeclared: string[], systemPrompt: string): BrokerRequestKind {
+export function classifyRequestKind(toolsDeclared: string[], systemPrompt: string): BrokerRequestKind {
   const isDirectPrompt =
     systemPrompt.includes('Respond with JSON only (no markdown fences)') ||
     systemPrompt.includes("You review coding conversations and extract durable memories") ||
@@ -378,7 +378,7 @@ function containsBlockedString(value: unknown, blocked: string[]): string | null
   return null;
 }
 
-function parseSseOutcome(
+export function parseSseOutcome(
   sse: string,
   kind: BrokerRequestKind,
 ): { assistantText: string; reasoningText: string; emittedToolCalls: string[]; proposedWrites: boolean } {

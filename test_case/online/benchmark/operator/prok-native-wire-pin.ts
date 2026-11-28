@@ -1,0 +1,28 @@
+// Checked from the genuine, fresh paired Host's post-trim first wire. The
+// declaration digest binds complete schemas and order, not execution rights.
+// Missing ancillary roles remain unadmitted rather than using inferred pins.
+export const prokNativeContract: Record<string, {
+  fields: readonly string[];
+  declarationSha256: string | null;
+  maxTokens: number | null;
+  executable: readonly string[];
+}> = Object.freeze({
+  main_chat: {
+    fields: ["messages", "model", "reasoning_effort", "stream", "stream_options", "thinking", "tools"],
+    declarationSha256: "7043ada5fed84bf2ffad7aea639ae0f2493a01726bb872d4c5b2f5fc03c36ec7",
+    maxTokens: null,
+    executable: ["SendToUser", "Shell", "Read"],
+  },
+  memory_extraction: {
+    fields: ["messages", "model", "reasoning_effort", "stream", "stream_options", "thinking"],
+    declarationSha256: null,
+    maxTokens: null,
+    executable: [],
+  },
+  compaction_summary: {
+    fields: ["max_tokens", "messages", "model", "reasoning_effort", "stream", "stream_options", "thinking"],
+    declarationSha256: null,
+    maxTokens: 32000,
+    executable: [],
+  },
+});

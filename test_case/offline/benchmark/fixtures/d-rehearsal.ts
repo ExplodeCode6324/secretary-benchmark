@@ -9,6 +9,7 @@ import { load, rootFor } from "../../../online/benchmark/operator/files.ts";
 import { buildDeepSeekTextSse, buildDeepSeekToolCallSse } from "../../../online/benchmark/pi/broker.ts";
 import { nativeRequestRole } from "../../../online/benchmark/operator/deepseek.ts";
 import { goWorkRoute } from "../../../online/benchmark/operator/comparison.ts";
+import { verifyReviewRead } from "./d-prok-review-read.ts";
 
 export const cli = path.join(repository, "test_case/online/benchmark/cli.ts");
 export const loader = path.join(repository, "node_modules/tsx/dist/loader.mjs");
@@ -139,10 +140,16 @@ export async function syntheticWork(system: string, dropAt?: number, fixture?: S
     async close() { const done = once(server, "close"); server.close(); server.closeAllConnections(); await done; } };
 }
 
-if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
+const invoked = process.argv[1]?.endsWith("/d-rehearsal.ts");
+if (invoked && process.argv[2] === "review-read-check") {
+  const [, , , bundle, report, ...extra] = process.argv;
+  assert.ok(bundle && report && !extra.length, "Use review-read-check BUNDLE REPLAY_REPORT_JSON");
+  console.log(JSON.stringify(verifyReviewRead(path.resolve(bundle), load(path.resolve(report)))));
+} else if (invoked) {
   const [system, phase, scenario, ...extra] = process.argv.slice(2);
   const goReview = system === "prokbot-go-auto-review";
   const expectedRejection = goReview && (scenario === "review-block" || scenario === "review-http");
+  const reviewRead = goReview && scenario === "review-read";
   assert.ok(["pi", "secretary", "prokbot", "prokbot-native-wire", "prokbot-go-auto-review"].includes(system) && ["smoke", "formal"].includes(phase));
   assert.ok(!extra.length && (!scenario || (scenario === "interrupted" && system === "prokbot-native-wire") ||
     (goReview && phase === "smoke" && ["review-block", "review-http", "review-read"].includes(scenario)) ||
@@ -168,7 +175,8 @@ if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
     const status = run.stdout ? JSON.parse(run.stdout).status : report && fs.existsSync(report)
       ? JSON.parse(fs.readFileSync(report, "utf8")).status : "NO_REPORT_BEFORE_RECOVERY";
     console.log(JSON.stringify({ run: run.id, exit: run.code, syntheticCalls: work.requests.length, status }));
-    if (run.code !== 0 && !expectedRejection) process.exitCode = 1;
+    if (reviewRead) assert.ok(run.id, "Scoped Read diagnostic has no run to verify");
+    if (run.code !== 0 && !expectedRejection && !reviewRead) process.exitCode = 1;
     if (run.id) {
       const bundle = path.join(dir, "bundle"), replay = path.join(dir, "replay");
       const disabled = { ...env, BENCHMARK_DISABLE_TARGET: "1", BENCHMARK_DISABLE_JUDGE: "1" };
@@ -204,6 +212,11 @@ if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
             assert.equal(review.review.verdict, "BLOCK");
             assert.equal(review.settled, true);
             assert.equal(replayed.comparison.autoReview?.shell, null);
+          } else if (reviewRead) {
+            const evidence = verifyReviewRead(bundle, replayed);
+            assert.equal(status, evidence.status);
+            assert.equal(run.code === 0, status === "SMOKE_ONLY");
+            console.log(JSON.stringify(evidence));
           } else if (phase === "smoke") {
             assert.equal(review.review.verdict, "ALLOW");
             assert.equal(replayed.comparison.mechanism.autoReview.callId, review.review.callId);
@@ -231,7 +244,7 @@ if (process.argv[1] && process.argv[1].endsWith("/d-rehearsal.ts")) {
           assert.equal(reply.rawComplete, true);
         }
         assert.equal(work.requests.filter((wire) => wire.stream === false).length, phase === "smoke" ? 1 : 0);
-        assert.equal(status, expectedRejection ? "INCOMPLETE" : phase === "smoke" ? "SMOKE_ONLY" : "COMPLETE");
+        if (!reviewRead) assert.equal(status, expectedRejection ? "INCOMPLETE" : phase === "smoke" ? "SMOKE_ONLY" : "COMPLETE");
         if (expectedRejection) assert.notEqual(run.code, 0);
       }
       for (const file of ["report.md", "report.json"]) assert.ok(fs.readFileSync(path.join(replay, file)).equals(fs.readFileSync(path.join(run.root!, "reports", file))));

@@ -1,0 +1,2050 @@
+#!/usr/bin/env python3
+"""
+Headless native ProkBot run daemon (Package B).
+Runs inside the Linux Docker host (locally on Linux or inside the dedicated Linux VM via stdin/stdout JSONL).
+Uses only Python 3 standard library. Never writes credentials or raw pairing/device tokens to stdout.
+
+Ownership & safety guarantees:
+- Validates brokerMode ("external" default; "offline_fixture" explicit only) BEFORE acquiring locks or mutating state.
+- Acquires exclusive non-blocking per-project fcntl.flock BEFORE inspecting/allocating run_dir or Docker resources.
+- Refuses collisions with any pre-existing run_dir, container, network, or volume without mutating or deleting them.
+- Stamps unique per-run owner labels on every created container, network, and volume, and verifies exact owner labels
+  before removing any resource during stop, failed-start rollback, or unexpected stdin EOF.
+"""
+import fcntl
+import hashlib
+import http.cookiejar
+import http.server
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from uuid import uuid4
+
+PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,44}$")
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+LABEL_MANAGED = "io.secretary.benchmark.managed"
+LABEL_PROJECT = "io.secretary.benchmark.project"
+LABEL_OWNER = "io.secretary.benchmark.owner"
+LABEL_RETAINED = "io.secretary.benchmark.retained"
+
+SCOPED_MEMORY_SUBPATHS = [
+    ("agents", "runtime/host-data/agents", "/data/runtime/host-data/agents"),
+    ("user-memory", "runtime/host-data/user-memory", "/data/runtime/host-data/user-memory"),
+    ("workflows", "runtime/host-data/workflows", "/data/runtime/host-data/workflows"),
+    ("plugins", "runtime/host-data/plugins", "/data/runtime/host-data/plugins"),
+    ("managed-skills", "runtime/host-data/managed-skills", "/data/runtime/host-data/managed-skills"),
+]
+
+FROZEN_HARNESS = {
+    "dreaming": True,
+    "browserUse": False,
+    "userForm": False,
+    "browserLoginImport": False,
+    "passkeys": False,
+    "macComputer": False,
+    "teachTask": False,
+}
+
+FORBIDDEN_TOOL_RES = [
+    re.compile(r"^sand_browser_use", re.I),
+    re.compile(r"^sand_teach", re.I),
+    re.compile(r"^sand_draft_external", re.I),
+    re.compile(r"^grok_bot_stripe", re.I),
+    re.compile(r"^web_search$", re.I),
+    re.compile(r"^web_fetch$", re.I),
+]
+
+
+def now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def sh(cmd, *, check=True, timeout=60, input_text=None):
+    r = subprocess.run(
+        cmd,
+        text=True,
+        input=input_text,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+    )
+    if check and r.returncode != 0:
+        detail = (r.stderr or r.stdout or "").strip()[:500]
+        raise RuntimeError(f"CMD_FAILED ({' '.join(cmd[:5])} exit={r.returncode}): {detail}")
+    return r
+
+
+def flatten_content(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            p.get("text", "") for p in content if isinstance(p, dict) and isinstance(p.get("text"), str)
+        )
+    return ""
+
+
+def extract_tool_names(payload):
+    out = []
+    for t in payload.get("tools") or []:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function")
+        if t.get("type") == "function" and isinstance(fn, dict) and isinstance(fn.get("name"), str):
+            out.append(fn["name"])
+        elif isinstance(t.get("name"), str):
+            out.append(t["name"])
+        elif isinstance(t.get("type"), str):
+            out.append(f"__type:{t['type']}")
+    return out
+
+
+def classify_role(payload, tool_names):
+    msgs = payload.get("messages") or []
+    sys_text = "\n".join(flatten_content(m.get("content")) for m in msgs if m.get("role") in ("system", "developer"))
+    usr_texts = [flatten_content(m.get("content")) for m in msgs if m.get("role") == "user"]
+    usr_all = "\n".join(usr_texts)
+    sys_l = sys_text.lower()
+    usr_l = usr_all.lower()
+
+    if len(tool_names) == 0 and len(usr_texts) == 1 and usr_texts[0].strip() == "Reply with OK." and not sys_text.strip():
+        return "model_test"
+    if any("classify_sand_auto_review" in t.lower() for t in tool_names) or "proposed_tool_call" in usr_l:
+        return "auto_review"
+    if len(tool_names) == 0 and (
+        "<<SAND_MEMORY_SYNTHESIS_V1>>" in usr_all
+        or "<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>" in usr_all
+        or "<<SAND_MEMORY_SYNTHESIS_V1>>" in sys_text
+        or "<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>" in sys_text
+    ):
+        return "memory_extraction"
+    if len(tool_names) == 0 and (
+        "<summarization_request>" in usr_l
+        or "summarizing the following conversation" in sys_l
+        or "conversation summary" in sys_l
+    ):
+        return "compaction_summary"
+    if ("dreaming" in sys_l or "consolidat" in sys_l) and "memor" in sys_l:
+        return "dreaming_consolidation"
+    if len(tool_names) == 0 and ("memor" in sys_l and ("extract" in sys_l or "durable" in sys_l)):
+        return "memory_extraction"
+    return "main_chat"
+
+
+def build_sse_text(req_id, model, content, reasoning="Reasoning briefly."):
+    ts = int(time.time())
+    frames = [
+        {
+            "id": req_id, "object": "chat.completion.chunk", "created": ts, "model": model,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": reasoning}, "finish_reason": None}],
+        },
+        {
+            "id": req_id, "object": "chat.completion.chunk", "created": ts, "model": model,
+            "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
+        },
+        {
+            "id": req_id, "object": "chat.completion.chunk", "created": ts, "model": model,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 80, "completion_tokens": 24, "total_tokens": 104},
+        },
+    ]
+    return "".join(f"data: {json.dumps(f)}\n\n" for f in frames) + "data: [DONE]\n\n"
+
+
+def build_sse_tool(req_id, model, tool_name, arguments, reasoning="Invoking native tool."):
+    ts = int(time.time())
+    call_id = f"call_{uuid4().hex[:16]}"
+    frames = [
+        {
+            "id": req_id, "object": "chat.completion.chunk", "created": ts, "model": model,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": reasoning}, "finish_reason": None}],
+        },
+        {
+            "id": req_id, "object": "chat.completion.chunk", "created": ts, "model": model,
+            "choices": [{
+                "index": 0,
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": call_id,
+                        "type": "function",
+                        "function": {"name": tool_name, "arguments": json.dumps(arguments)},
+                    }]
+                },
+                "finish_reason": None,
+            }],
+        },
+        {
+            "id": req_id, "object": "chat.completion.chunk", "created": ts, "model": model,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 96, "completion_tokens": 32, "total_tokens": 128},
+        },
+    ]
+    return "".join(f"data: {json.dumps(f)}\n\n" for f in frames) + "data: [DONE]\n\n"
+
+
+def validate_broker_config(data: dict):
+    """Validate explicit brokerMode ('external' default; 'offline_fixture' explicit) BEFORE any allocation."""
+    mode = data.get("brokerMode", "external")
+    if mode not in ("external", "offline_fixture"):
+        raise RuntimeError(f"PROKBOT_INVALID_BROKER_MODE: expected 'external' or 'offline_fixture', got {mode!r}")
+
+    model_id = data.get("model", "deepseek-flash")
+    effort = data.get("effort", "low")
+    ext_url = data.get("externalBrokerUrl")
+    ext_cap = data.get("externalBrokerCapability")
+
+    if mode == "external":
+        if data.get("faultMode") is not None:
+            raise RuntimeError("PROKBOT_FAULT_MODE_FORBIDDEN_IN_EXTERNAL_MODE")
+        if not isinstance(ext_url, str) or not ext_url.strip():
+            raise RuntimeError(
+                "PROKBOT_EXTERNAL_BROKER_URL_REQUIRED: brokerMode='external' requires an explicit HTTP(S) externalBrokerUrl (no silent mock fallback)"
+            )
+        raw_url = ext_url.strip()
+        if len(raw_url) > 2048 or any(c.isspace() or ord(c) < 32 for c in raw_url):
+            raise RuntimeError("PROKBOT_EXTERNAL_BROKER_URL_INVALID: URL contains whitespace or control chars")
+        parsed = urllib.parse.urlsplit(raw_url)
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise RuntimeError("PROKBOT_EXTERNAL_BROKER_URL_INVALID: must be http(s)://host[:port][/path] without credentials, query, or fragment")
+        if (
+            not isinstance(ext_cap, str)
+            or len(ext_cap.strip()) < 8
+            or len(ext_cap) > 4096
+            or any(c.isspace() or ord(c) < 32 for c in ext_cap)
+        ):
+            raise RuntimeError("PROKBOT_EXTERNAL_BROKER_CAPABILITY_REQUIRED: brokerMode='external' requires an opaque capability (>= 8 chars, no whitespace)")
+        normalized = raw_url.rstrip("/")
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        base_path = parsed.path.rstrip("/") or "/"
+        route_meta = {
+            "brokerMode": "external",
+            "brokerOrigin": origin,
+            "brokerBasePath": base_path,
+            "model": model_id,
+            "effort": effort,
+            "capabilityPresent": True,
+            "capabilitySha256Prefix": sha256_text(ext_cap)[:12],
+            "externalReceiptVisibility": "controller-broker-owned",
+            "externalForwardedViaInternalGateway": False,
+        }
+        return "external", normalized, ext_cap, route_meta
+
+    # Explicit offline_fixture mode
+    if ext_url:
+        raise RuntimeError("PROKBOT_CONFLICTING_BROKER_MODE: cannot pass externalBrokerUrl when brokerMode='offline_fixture'")
+    if ext_cap:
+        raise RuntimeError("PROKBOT_CONFLICTING_BROKER_MODE: cannot pass externalBrokerCapability when brokerMode='offline_fixture'")
+    route_meta = {
+        "brokerMode": "offline_fixture",
+        "brokerOrigin": None,
+        "brokerBasePath": "/v1",
+        "model": model_id,
+        "effort": effort,
+        "capabilityPresent": True,
+        "capabilitySha256Prefix": None,
+        "externalReceiptVisibility": "local-fixture-broker",
+        "externalForwardedViaInternalGateway": False,
+    }
+    return "offline_fixture", None, None, route_meta
+
+
+class LoopbackTcpForwarder:
+    """
+    Narrow, transparent single-port TCP forwarder binding strictly on the run's --internal
+    Docker bridge gateway IP and forwarding to a VM-loopback external broker endpoint
+    (e.g. an SSH reverse-forwarded Package C/D broker). Performs zero mocking or payload rewriting.
+    """
+
+    def __init__(self, bind_host: str, target_host: str, target_port: int):
+        self.bind_host = bind_host
+        self.target_host = target_host
+        self.target_port = target_port
+        self.stop_event = threading.Event()
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind((bind_host, 0))
+        self.sock.listen(64)
+        self.sock.settimeout(0.5)
+        self.port = self.sock.getsockname()[1]
+        self.active_sockets = set()
+        self.lock = threading.Lock()
+        self.thread = threading.Thread(target=self._accept_loop, daemon=True)
+        self.thread.start()
+
+    def _pipe(self, src, dst, done_counter, counter_lock):
+        try:
+            while not self.stop_event.is_set():
+                data = src.recv(65536)
+                if not data:
+                    try:
+                        dst.shutdown(socket.SHUT_WR)
+                    except Exception:
+                        pass
+                    break
+                dst.sendall(data)
+        except Exception:
+            try:
+                dst.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+        finally:
+            should_close = False
+            with counter_lock:
+                done_counter[0] += 1
+                if done_counter[0] >= 2:
+                    should_close = True
+            if should_close:
+                for s in (src, dst):
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                    with self.lock:
+                        self.active_sockets.discard(s)
+
+    def _accept_loop(self):
+        while not self.stop_event.is_set():
+            try:
+                client, _ = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                upstream = socket.create_connection((self.target_host, self.target_port), timeout=10)
+            except Exception:
+                client.close()
+                continue
+            with self.lock:
+                self.active_sockets.add(client)
+                self.active_sockets.add(upstream)
+            done_counter = [0]
+            counter_lock = threading.Lock()
+            threading.Thread(
+                target=self._pipe,
+                args=(client, upstream, done_counter, counter_lock),
+                daemon=True,
+            ).start()
+            threading.Thread(
+                target=self._pipe,
+                args=(upstream, client, done_counter, counter_lock),
+                daemon=True,
+            ).start()
+
+    def close(self):
+        self.stop_event.set()
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+        with self.lock:
+            for s in list(self.active_sockets):
+                try:
+                    s.close()
+                except Exception:
+                    pass
+            self.active_sockets.clear()
+        self.thread.join(timeout=2)
+
+
+class LocalMockBroker:
+    """Bounded deterministic local mock LLM broker (explicit offline_fixture mode only)."""
+
+    def __init__(self, bind_host, broker_dir: Path, config: dict):
+        self.bind_host = bind_host
+        self.broker_dir = broker_dir
+        self.broker_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.capability = config.get("capability") or secrets.token_hex(24)
+        self.expected_model = config.get("model", "deepseek-flash")
+        self.expected_effort = config.get("effort", "low")
+        self.max_calls_per_epoch = int(config.get("maxCallsPerEpoch", 8))
+        self.max_total_calls = int(config.get("maxTotalCalls", 48))
+        self.scenario = config.get("scenario", "smoke")
+        self.smoke_token = config.get("smokeToken", "PROKBOT-SMOKE-TOKEN")
+        self.blocked_substrings = list(config.get("blockedSubstrings") or [])
+        self.lock = threading.Lock()
+        self.active_epoch = "bootstrap"
+        self.seq = 0
+        self.upstream_dispatches = 0
+        self.epoch_counts = {}
+        self.sealed_epochs = {}
+        self.records = []
+        self.in_flight = 0
+        self.turn_step = {}
+        self.fault_mode = config.get("faultMode")
+        self.fault_epoch = config.get("faultEpoch")
+
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def emit_refusal(self, status, code, msg):
+                body = json.dumps({"error": {"code": code, "type": "benchmark_policy_error", "message": msg}}).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("x-should-retry", "false")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path != "/v1/models":
+                    return self.emit_refusal(404, "invalid_endpoint", "Unsupported endpoint")
+                if self.headers.get("Authorization") != f"Bearer {outer.capability}":
+                    return self.emit_refusal(401, "invalid_capability", "Invalid broker capability")
+                body = json.dumps({
+                    "object": "list",
+                    "data": [{
+                        "id": outer.expected_model,
+                        "object": "model",
+                        "supported_reasoning_efforts": ["none", "low", "high", "max"],
+                        "context_window": 32768,
+                    }],
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                if self.path != "/v1/chat/completions":
+                    return self.emit_refusal(404, "invalid_endpoint", "Unsupported endpoint")
+                if self.headers.get("Authorization") != f"Bearer {outer.capability}":
+                    return self.emit_refusal(401, "invalid_capability", "Invalid broker capability")
+
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8", "replace")
+                payload = json.loads(raw)
+                outer.handle_completion(self, raw, payload)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer((bind_host, 0), Handler)
+        self.port = self.server.server_address[1]
+        self.url = f"http://{bind_host}:{self.port}/v1"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def seal_epoch_locked(self, epoch, reason, req_id):
+        key = str(epoch)
+        if key in self.sealed_epochs:
+            return self.sealed_epochs[key]
+        seal = {
+            "epoch": epoch,
+            "sealedAt": now_iso(),
+            "reason": reason,
+            "requestId": req_id,
+            "upstreamDispatchesAtSeal": self.upstream_dispatches,
+        }
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", key)
+        p = self.broker_dir / f"epoch-{safe}.sealed.json"
+        p.write_text(json.dumps(seal, indent=2) + "\n", encoding="utf-8")
+        os.chmod(p, 0o600)
+        self.sealed_epochs[key] = seal
+        return seal
+
+    def persist_record(self, rec):
+        p = self.broker_dir / f"req-{rec['seq']:04d}-{rec['id']}.json"
+        p.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+        os.chmod(p, 0o600)
+
+    def set_epoch(self, epoch, blocked=None):
+        with self.lock:
+            self.active_epoch = epoch
+            if blocked is not None:
+                self.blocked_substrings = list(blocked)
+
+    def handle_completion(self, handler, raw, payload):
+        with self.lock:
+            self.seq += 1
+            seq = self.seq
+            req_id = f"chatcmpl-{seq:04d}-{uuid4().hex[:8]}"
+            epoch = self.active_epoch
+            key = str(epoch)
+            self.in_flight += 1
+
+            tool_names = extract_tool_names(payload)
+            role = classify_role(payload, tool_names)
+            msgs = payload.get("messages") or []
+            sys_text = "\n".join(flatten_content(m.get("content")) for m in msgs if m.get("role") in ("system", "developer"))
+            usr_texts = [flatten_content(m.get("content")) for m in msgs if m.get("role") == "user"]
+            tool_results = [flatten_content(m.get("content")) for m in msgs if m.get("role") == "tool"]
+            joined_wire = json.dumps(msgs)
+
+            has_tool_replay = False
+            reasoning_replayed = True
+            for m in msgs:
+                if m.get("role") == "assistant" and isinstance(m.get("tool_calls"), list) and len(m["tool_calls"]) > 0:
+                    has_tool_replay = True
+                    if not isinstance(m.get("reasoning_content"), str):
+                        reasoning_replayed = False
+
+            has_summary_marker = bool(
+                re.search(r"conversation summary|summary of (earlier|previous)|summarized|<summary", joined_wire, re.I)
+            )
+            has_memory_block = bool(
+                re.search(
+                    r"# About the user|About the user|What you know about|Enduring facts:|<memory|<user_memor|<agent_memor|<user_profile|synthesized|saved memor|recalled memor|long-term memor|Memory files",
+                    joined_wire,
+                    re.I,
+                )
+            )
+            has_smoke_token_in_prompt = self.smoke_token in joined_wire
+            smoke_in_system = self.smoke_token in sys_text
+            smoke_in_prior_turns = any(
+                self.smoke_token in flatten_content(m.get("content"))
+                for m in msgs[:-1]
+                if m.get("role") in ("user", "assistant", "tool")
+            )
+
+            rec = {
+                "seq": seq,
+                "id": req_id,
+                "epoch": epoch,
+                "role": role,
+                "startedAt": now_iso(),
+                "finishedAt": None,
+                "state": "in_flight",
+                "wireDigest": sha256_text(raw),
+                "wireBytes": len(raw.encode("utf-8")),
+                "model": payload.get("model"),
+                "stream": payload.get("stream"),
+                "maxTokens": payload.get("max_tokens") or payload.get("max_completion_tokens"),
+                "thinking": payload.get("thinking"),
+                "reasoningEffort": payload.get("reasoning_effort"),
+                "toolsDeclaredCount": len(tool_names),
+                "toolsDeclared": tool_names,
+                "messageRoles": [m.get("role") for m in msgs],
+                "messageCount": len(msgs),
+                "hasToolReplay": has_tool_replay,
+                "reasoningContentReplayed": reasoning_replayed if has_tool_replay else None,
+                "promptHasSummaryMarker": has_summary_marker,
+                "promptHasMemoryBlock": has_memory_block,
+                "smokeTokenInPrompt": has_smoke_token_in_prompt,
+                "smokeTokenInSystem": smoke_in_system,
+                "smokeTokenInPriorTurns": smoke_in_prior_turns,
+                "httpStatus": None,
+                "emittedToolCalls": [],
+                "assistantTextPreview": None,
+                "refusalReason": None,
+                "error": None,
+                "upstreamDispatched": False,
+            }
+            self.records.append(rec)
+
+            def refuse(status, code, reason):
+                rec["state"] = "refused"
+                rec["httpStatus"] = status
+                rec["refusalReason"] = reason
+                rec["finishedAt"] = now_iso()
+                self.in_flight -= 1
+                self.persist_record(rec)
+                handler.emit_refusal(status, code, reason)
+
+            if key in self.sealed_epochs:
+                seal = self.sealed_epochs[key]
+                return refuse(422, "epoch_sealed", f"EPOCH_ALREADY_SEALED: {seal['reason']}")
+
+            if rec["model"] != self.expected_model:
+                self.seal_epoch_locked(epoch, f"UNEXPECTED_MODEL: {rec['model']}", req_id)
+                return refuse(422, "model_drift", f"UNEXPECTED_MODEL: {rec['model']}")
+            thinking = rec["thinking"]
+            thinking_ok = isinstance(thinking, dict) and thinking.get("type") == "enabled"
+            if rec["reasoningEffort"] != self.expected_effort or ("deepseek" in self.expected_model.lower() and not thinking_ok):
+                reason = f"DOWNGRADED_WIRE_POLICY: effort={rec['reasoningEffort']} thinking={thinking}"
+                self.seal_epoch_locked(epoch, reason, req_id)
+                return refuse(422, "downgraded_wire_policy", reason)
+            if has_tool_replay and not reasoning_replayed:
+                self.seal_epoch_locked(epoch, "STRIPPED_REASONING_CONTENT_ON_TOOL_REPLAY", req_id)
+                return refuse(422, "stripped_reasoning_replay", "STRIPPED_REASONING_CONTENT_ON_TOOL_REPLAY")
+            for tn in tool_names:
+                if any(pat.search(tn) for pat in FORBIDDEN_TOOL_RES):
+                    self.seal_epoch_locked(epoch, f"FORBIDDEN_EXTERNAL_TOOL: {tn}", req_id)
+                    return refuse(422, "forbidden_tool", f"FORBIDDEN_EXTERNAL_TOOL: {tn}")
+            for needle in self.blocked_substrings:
+                if needle and needle in raw:
+                    self.seal_epoch_locked(epoch, "BLOCKED_CANARY_LEAK", req_id)
+                    return refuse(422, "blocked_canary", "BLOCKED_CANARY_LEAK")
+
+            used = self.epoch_counts.get(key, 0)
+            if epoch != "bootstrap" and used >= self.max_calls_per_epoch:
+                self.seal_epoch_locked(epoch, f"EPOCH_CALL_CAP_REACHED: {used}/{self.max_calls_per_epoch}", req_id)
+                return refuse(429, "epoch_cap", f"EPOCH_CALL_CAP_REACHED: {used}/{self.max_calls_per_epoch}")
+            if self.upstream_dispatches >= self.max_total_calls:
+                self.seal_epoch_locked(epoch, f"TOTAL_CALL_CAP_REACHED: {self.upstream_dispatches}/{self.max_total_calls}", req_id)
+                return refuse(429, "total_cap", f"TOTAL_CALL_CAP_REACHED: {self.upstream_dispatches}/{self.max_total_calls}")
+
+            rec["upstreamDispatched"] = True
+            self.upstream_dispatches += 1
+            self.epoch_counts[key] = used + 1
+            self.persist_record(rec)
+
+            inject_fault = (
+                self.fault_mode is not None
+                and (self.fault_epoch is None or str(self.fault_epoch) == key)
+                and role == "main_chat"
+            )
+            step = self.turn_step.get(key, 0)
+            if role == "main_chat":
+                self.turn_step[key] = step + 1
+
+        try:
+            if inject_fault and self.fault_mode == "http_422_sticky":
+                with self.lock:
+                    self.seal_epoch_locked(epoch, "SCRIPTED_STICKY_422", req_id)
+                    rec["state"] = "failed"
+                    rec["httpStatus"] = 422
+                    rec["error"] = "SCRIPTED_STICKY_422"
+                    rec["finishedAt"] = now_iso()
+                    self.in_flight -= 1
+                    self.persist_record(rec)
+                handler.emit_refusal(422, "scripted_refusal", "Scripted definitive 4xx refusal")
+                return
+
+            if inject_fault and self.fault_mode == "param_400":
+                err_body = json.dumps({
+                    "error": {
+                        "message": "Unknown parameter: 'reasoning_effort'",
+                        "type": "invalid_request_error",
+                        "param": "reasoning_effort",
+                    }
+                }).encode()
+                with self.lock:
+                    rec["state"] = "failed"
+                    rec["httpStatus"] = 400
+                    rec["error"] = "SCRIPTED_PARAM_400"
+                    rec["finishedAt"] = now_iso()
+                    self.in_flight -= 1
+                    self.persist_record(rec)
+                handler.send_response(400)
+                handler.send_header("Content-Type", "application/json")
+                handler.send_header("Content-Length", str(len(err_body)))
+                handler.end_headers()
+                handler.wfile.write(err_body)
+                return
+
+            if inject_fault and self.fault_mode == "transport_drop":
+                with self.lock:
+                    self.seal_epoch_locked(epoch, "TRANSPORT_UNCERTAINTY_DROP", req_id)
+                    rec["state"] = "failed"
+                    rec["httpStatus"] = 502
+                    rec["error"] = "TRANSPORT_UNCERTAINTY_DROP"
+                    rec["finishedAt"] = now_iso()
+                    self.in_flight -= 1
+                    self.persist_record(rec)
+                handler.connection.close()
+                return
+
+            if role == "model_test":
+                sse = build_sse_text(req_id, self.expected_model, "OK")
+                self._send_sse(handler, rec, sse, "OK", [])
+                return
+
+            if role == "auto_review":
+                fn = (payload.get("tools") or [{}])[0].get("function", {})
+                fn_name = fn.get("name", "classify_sand_auto_review_action")
+                props = (fn.get("parameters") or {}).get("properties") or {}
+                req_fields = (fn.get("parameters") or {}).get("required") or []
+                block_it = self.fault_mode == "auto_review_block"
+                decision = {}
+                for k in req_fields:
+                    spec = props.get(k, {})
+                    if k == "decision":
+                        decision[k] = "BLOCK" if block_it else "ALLOW"
+                    elif k == "blocked_effect":
+                        decision[k] = "destructive_local_state" if block_it else "none"
+                    elif "enum" in spec and spec["enum"]:
+                        decision[k] = "none" if (not block_it and "none" in spec["enum"]) else spec["enum"][0]
+                    else:
+                        decision[k] = "Blocked by scripted test policy." if block_it else "Read-only local inspection inside isolated box."
+                body_obj = {
+                    "id": req_id, "object": "chat.completion", "created": int(time.time()),
+                    "model": self.expected_model,
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [{
+                                "id": f"call_ar_{seq}", "type": "function",
+                                "function": {"name": fn_name, "arguments": json.dumps(decision)},
+                            }],
+                        },
+                        "finish_reason": "tool_calls",
+                    }],
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+                }
+                raw_json = json.dumps(body_obj).encode()
+                with self.lock:
+                    rec["state"] = "completed"
+                    rec["httpStatus"] = 200
+                    rec["emittedToolCalls"] = [fn_name]
+                    rec["assistantTextPreview"] = json.dumps(decision)[:240]
+                    rec["finishedAt"] = now_iso()
+                    self.in_flight -= 1
+                    self.persist_record(rec)
+                handler.send_response(200)
+                handler.send_header("Content-Type", "application/json")
+                handler.send_header("Content-Length", str(len(raw_json)))
+                handler.end_headers()
+                handler.wfile.write(raw_json)
+                return
+
+            if role == "memory_extraction":
+                usr_all = "\n".join(usr_texts)
+                if "<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>" in usr_all or "<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>" in sys_text:
+                    content = json.dumps({"approved": True})
+                else:
+                    uuids = UUID_RE.findall(usr_all)
+                    ev_id = uuids[0] if uuids else str(uuid4())
+                    m_tok = re.search(r"(?:PROKBOT-[A-Z0-9-]+|CANARY-[A-Z0-9-]+)", usr_all)
+                    token_str = m_tok.group(0) if m_tok else self.smoke_token
+                    content = json.dumps({
+                        "changes": [{
+                            "action": "create",
+                            "content": f"User project codename is {token_str} (recorded from user turn).",
+                            "kind": "profile",
+                            "sourceEvidenceIds": [ev_id],
+                        }]
+                    })
+                sse = build_sse_text(req_id, self.expected_model, content)
+                self._send_sse(handler, rec, sse, content, [])
+                return
+
+            if role == "compaction_summary":
+                summary = (
+                    f"Compacted conversation summary: user established codename {self.smoke_token}, "
+                    "verified the linux/amd64 executor environment, and completed pre-boundary turns."
+                )
+                sse = build_sse_text(req_id, self.expected_model, summary)
+                self._send_sse(handler, rec, sse, summary, [])
+                return
+
+            last_user = usr_texts[-1] if usr_texts else ""
+            wants_shell = "uname -m" in last_user or "executor" in last_user.lower()
+            wants_memory_read = "read memory" in last_user.lower() or "check memory" in last_user.lower() or "recall" in last_user.lower()
+
+            if wants_shell and step == 0:
+                cmd = "uname -m && echo PROKBOT_EXEC_ROUNDTRIP_OK && ls /data/runtime/host-data"
+                sse = build_sse_tool(req_id, self.expected_model, "Shell", {
+                    "command": cmd,
+                    "description": "Verify amd64 executor architecture and scoped memory mount",
+                })
+                self._send_sse(handler, rec, sse, "", ["Shell"])
+                return
+
+            if wants_memory_read and step == 0:
+                cmd = "find /data/runtime/host-data/agents -path '*/memory/*.md' -type f -exec head -n 40 {} +"
+                sse = build_sse_tool(req_id, self.expected_model, "Shell", {
+                    "command": cmd,
+                    "description": "Read persisted native memory markdown from read-only mount",
+                })
+                self._send_sse(handler, rec, sse, "", ["Shell"])
+                return
+
+            already_sent = any('source="SendToUser"' in tr for tr in tool_results)
+            if not already_sent:
+                tool_excerpt = tool_results[-1][:1200] if tool_results else ""
+                if wants_memory_read:
+                    reply = f"Memory check result: {tool_excerpt or 'no memory files found'}"
+                elif wants_shell:
+                    reply = f"Acknowledged {self.smoke_token}. Executor round-trip output:\n{tool_excerpt}"
+                else:
+                    reply = f"Acknowledged event in epoch {epoch} ({self.smoke_token})."
+                sse = build_sse_tool(req_id, self.expected_model, "SendToUser", {
+                    "type": "text",
+                    "content": reply,
+                })
+                self._send_sse(handler, rec, sse, reply, ["SendToUser"])
+                return
+
+            sse = build_sse_text(req_id, self.expected_model, "Completed.")
+            self._send_sse(handler, rec, sse, "Completed.", [])
+        except Exception as err:
+            with self.lock:
+                self.seal_epoch_locked(epoch, f"BROKER_HANDLER_ERROR: {err}", req_id)
+                rec["state"] = "failed"
+                rec["httpStatus"] = 500
+                rec["error"] = str(err)[:240]
+                rec["finishedAt"] = now_iso()
+                self.in_flight -= 1
+                self.persist_record(rec)
+
+    def _send_sse(self, handler, rec, sse, preview, tool_calls):
+        raw = sse.encode("utf-8")
+        with self.lock:
+            rec["state"] = "completed"
+            rec["httpStatus"] = 200
+            rec["emittedToolCalls"] = tool_calls
+            rec["assistantTextPreview"] = preview[:240]
+            rec["finishedAt"] = now_iso()
+            self.in_flight -= 1
+            self.persist_record(rec)
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("Cache-Control", "no-cache")
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.end_headers()
+        handler.wfile.write(raw)
+
+    def snapshot(self, epoch=None):
+        with self.lock:
+            recs = list(self.records)
+            if epoch is not None:
+                recs = [r for r in recs if str(r["epoch"]) == str(epoch)]
+            return {
+                "url": self.url,
+                "activeEpoch": self.active_epoch,
+                "upstreamDispatches": self.upstream_dispatches,
+                "inFlight": self.in_flight,
+                "sealedEpochs": dict(self.sealed_epochs),
+                "records": recs,
+            }
+
+    def close(self):
+        try:
+            self.server.shutdown()
+            self.server.server_close()
+        except Exception:
+            pass
+
+
+class SseTracker:
+    """Persistent paired-device GET /events SSE subscriber tracking Last-Event-ID cursor and channels."""
+
+    def __init__(self, origin: str, token: str, last_event_id: str = ""):
+        self.origin = origin
+        self.token = token
+        self.last_event_id = last_event_id
+        self.stop_event = threading.Event()
+        self.lock = threading.Lock()
+        self.frames = []
+        self.connected_count = 0
+        self.reconnect_count = 0
+        self.sent_last_event_ids = []
+        self.revoked = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        backoff = 0.25
+        while not self.stop_event.is_set():
+            headers = {"Accept": "text/event-stream", "Authorization": f"Bearer {self.token}"}
+            sent_id = self.last_event_id or None
+            if sent_id:
+                headers["Last-Event-ID"] = sent_id
+            req = urllib.request.Request(f"{self.origin}/events", headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    if resp.status == 401:
+                        with self.lock:
+                            self.revoked = True
+                        return
+                    with self.lock:
+                        self.connected_count += 1
+                        if self.connected_count > 1:
+                            self.reconnect_count += 1
+                        self.sent_last_event_ids.append(sent_id)
+                    backoff = 0.25
+                    cur_id = None
+                    data_lines = []
+                    for raw_line in resp:
+                        if self.stop_event.is_set():
+                            return
+                        line = raw_line.decode("utf-8", "replace").rstrip("\r\n")
+                        if line == "":
+                            if data_lines:
+                                raw_data = "\n".join(data_lines)
+                                data_lines = []
+                                try:
+                                    parsed = json.loads(raw_data)
+                                except Exception:
+                                    parsed = {"raw": raw_data}
+                                with self.lock:
+                                    if cur_id is not None and "\0" not in cur_id:
+                                        self.last_event_id = cur_id
+                                    self.frames.append({
+                                        "id": cur_id,
+                                        "channel": parsed.get("channel") if isinstance(parsed, dict) else None,
+                                        "type": parsed.get("payload", {}).get("type") if isinstance(parsed, dict) and isinstance(parsed.get("payload"), dict) else None,
+                                        "at": now_iso(),
+                                    })
+                                cur_id = None
+                            continue
+                        if line.startswith("id:"):
+                            cur_id = line[3:].strip()
+                        elif line.startswith("data:"):
+                            data_lines.append(line[5:].lstrip(" "))
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    with self.lock:
+                        self.revoked = True
+                    return
+            except Exception:
+                pass
+            if self.stop_event.is_set():
+                return
+            self.stop_event.wait(backoff)
+            backoff = min(backoff * 2, 2.0)
+
+    def status(self):
+        with self.lock:
+            channels = {}
+            for f in self.frames:
+                ch = f.get("channel") or "unknown"
+                channels[ch] = channels.get(ch, 0) + 1
+            return {
+                "connectedCount": self.connected_count,
+                "reconnectCount": self.reconnect_count,
+                "lastEventId": self.last_event_id,
+                "sentLastEventIds": list(self.sent_last_event_ids),
+                "frameCount": len(self.frames),
+                "channels": channels,
+                "revoked": self.revoked,
+            }
+
+    def close(self):
+        self.stop_event.set()
+        self.thread.join(timeout=3)
+
+
+class ProkBotRunController:
+    def __init__(self):
+        self.started = False
+        self.owner_token = uuid4().hex
+        self.project = None
+        self.lock_fd = None
+        self.lock_path = None
+        self.run_dir = None
+        self.owns_run_dir = False
+        self.owned_containers = []  # [{"name": ..., "id": ...}]
+        self.owned_networks = []    # [{"name": ..., "id": ...}]
+        self.owned_volumes = []     # [{"name": ...}]
+        self.host_image_id = None
+        self.box_image_id = None
+        self.host_origin = None
+        self.admin_password = None
+        self.admin_opener = None
+        self.device_id = None
+        self.device_token = None
+        self.agent_id = None
+        self.agent_store_path = None
+        self.broker = None
+        self.forwarder = None
+        self.broker_mode = None
+        self.route_metadata = None
+        self.effective_broker_url = None
+        self.sse = None
+        self.observations = []
+        self.terminal_failure = None
+        self.restart_count = 0
+        self.host_boot_before = None
+
+    def has_owned_resources(self) -> bool:
+        return bool(
+            self.started
+            or self.owns_run_dir
+            or self.owned_containers
+            or self.owned_networks
+            or self.owned_volumes
+            or self.broker
+            or self.forwarder
+            or self.lock_fd is not None
+        )
+
+    def _release_project_lock(self):
+        if self.lock_fd is not None:
+            try:
+                fcntl.flock(self.lock_fd, fcntl.LOCK_UN)
+            except Exception:
+                pass
+            try:
+                os.close(self.lock_fd)
+            except Exception:
+                pass
+            self.lock_fd = None
+
+    def _acquire_project_lock(self, runs_root: Path, project: str):
+        runs_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        lock_path = runs_root / f".{project}.lock"
+        fd = os.open(
+            str(lock_path),
+            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+            0o600,
+        )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise RuntimeError(
+                f"PROKBOT_PROJECT_LOCKED_CONCURRENT_START: project {project!r} is already locked by another active run"
+            ) from None
+        except Exception:
+            os.close(fd)
+            raise
+        self.lock_fd = fd
+        self.lock_path = lock_path
+
+    def _check_docker_collisions(self, project: str):
+        containers = [
+            x for x in sh(["docker", "ps", "-a", "--format", "{{.Names}}"]).stdout.splitlines()
+            if x.startswith(f"{project}-")
+        ]
+        networks = [
+            x for x in sh(["docker", "network", "ls", "--format", "{{.Name}}"]).stdout.splitlines()
+            if x.startswith(f"{project}_")
+        ]
+        volumes = [
+            x for x in sh(["docker", "volume", "ls", "-q"]).stdout.splitlines()
+            if x.startswith(f"{project}_")
+        ]
+        if containers or networks or volumes:
+            raise RuntimeError(
+                f"PROKBOT_EXISTING_DOCKER_RESOURCES_COLLISION: refusing to adopt or mutate existing resources for {project!r} "
+                f"(containers={containers}, networks={networks}, volumes={volumes})"
+            )
+
+    def _inspect_resource_identity(self, kind: str, name: str):
+        if kind == "container":
+            r = sh(["docker", "inspect", "--format", "{{.Id}}\t{{json .Config.Labels}}", name], check=False, timeout=15)
+        elif kind == "network":
+            r = sh(["docker", "network", "inspect", "--format", "{{.Id}}\t{{json .Labels}}", name], check=False, timeout=15)
+        else:
+            r = sh(["docker", "volume", "inspect", "--format", "{{.Name}}\t{{json .Labels}}", name], check=False, timeout=15)
+        if r.returncode != 0:
+            return None
+        parts = r.stdout.strip().split("\t", 1)
+        rid = parts[0].strip() if parts else ""
+        try:
+            labels = json.loads(parts[1]) if len(parts) > 1 and parts[1].strip() else {}
+            if not isinstance(labels, dict):
+                labels = {}
+        except Exception:
+            labels = {}
+        return {"id": rid, "labels": labels}
+
+    def _is_owned_by_self(self, labels) -> bool:
+        return (
+            isinstance(labels, dict)
+            and labels.get(LABEL_MANAGED) == "true"
+            and labels.get(LABEL_OWNER) == self.owner_token
+            and labels.get(LABEL_PROJECT) == self.project
+        )
+
+    def _cleanup_owned_docker(self, *, remove_volumes=True):
+        removed = {"containers": [], "networks": [], "volumes": []}
+        preserved_foreign = {"containers": [], "networks": [], "volumes": []}
+
+        # 1. Remove only containers created by this run & matching exact ID + owner_token label
+        for entry in list(self.owned_containers):
+            cname = entry["name"]
+            ident = self._inspect_resource_identity("container", cname)
+            if ident is None:
+                continue
+            if ident["id"] != entry["id"] or not self._is_owned_by_self(ident["labels"]):
+                preserved_foreign["containers"].append(cname)
+                continue
+            r = sh(["docker", "rm", "-f", entry["id"]], check=False, timeout=30)
+            if r.returncode == 0:
+                removed["containers"].append(cname)
+        self.owned_containers = []
+
+        # 2. Remove only volumes created by this run & matching exact owner_token label
+        if remove_volumes:
+            for entry in list(self.owned_volumes):
+                vname = entry["name"]
+                ident = self._inspect_resource_identity("volume", vname)
+                if ident is None:
+                    continue
+                if not self._is_owned_by_self(ident["labels"]):
+                    preserved_foreign["volumes"].append(vname)
+                    continue
+                r = sh(["docker", "volume", "rm", "-f", vname], check=False, timeout=20)
+                if r.returncode == 0:
+                    removed["volumes"].append(vname)
+            self.owned_volumes = []
+
+        # 3. Remove only networks created by this run & matching exact ID + owner_token label
+        for entry in list(self.owned_networks):
+            nname = entry["name"]
+            ident = self._inspect_resource_identity("network", nname)
+            if ident is None:
+                continue
+            if ident["id"] != entry["id"] or not self._is_owned_by_self(ident["labels"]):
+                preserved_foreign["networks"].append(nname)
+                continue
+            r = sh(["docker", "network", "rm", entry["id"]], check=False, timeout=20)
+            if r.returncode == 0:
+                removed["networks"].append(nname)
+        self.owned_networks = []
+
+        # Report remaining resources owned by THIS owner_token (never falsely blaming foreign resources)
+        remaining_owned = {"containers": [], "networks": [], "volumes": []}
+        if self.project:
+            for kind, cmd in [
+                ("containers", ["docker", "ps", "-a", "--filter", f"label={LABEL_OWNER}={self.owner_token}", "--format", "{{.Names}}"]),
+                ("networks", ["docker", "network", "ls", "--filter", f"label={LABEL_OWNER}={self.owner_token}", "--format", "{{.Name}}"]),
+                ("volumes", ["docker", "volume", "ls", "--filter", f"label={LABEL_OWNER}={self.owner_token}", "--format", "{{.Name}}"]),
+            ]:
+                out = sh(cmd, check=False).stdout.strip()
+                remaining_owned[kind] = [x for x in out.splitlines() if x]
+
+        return {
+            "ownerToken": self.owner_token,
+            "removed": removed,
+            "preservedForeign": preserved_foreign,
+            "remainingContainers": remaining_owned["containers"],
+            "remainingNetworks": remaining_owned["networks"],
+            "remainingVolumes": remaining_owned["volumes"],
+        }
+
+    def _cleanup_owned_run_dir(self, *, remove_run_dir=True):
+        if not remove_run_dir or not self.owns_run_dir or not self.run_dir:
+            return False
+        owner_file = self.run_dir / "owner.json"
+        if not owner_file.is_file():
+            return False
+        try:
+            meta = json.loads(owner_file.read_text("utf-8"))
+        except Exception:
+            return False
+        if meta.get("ownerToken") != self.owner_token or meta.get("project") != self.project:
+            return False
+        shutil.rmtree(self.run_dir, ignore_errors=False)
+        self.owns_run_dir = False
+        return True
+
+    def _admin_req(self, method, path, body=None, timeout=60):
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        if method != "GET":
+            headers["x-grokbot-csrf"] = "1"
+        req = urllib.request.Request(f"{self.host_origin}{path}", data=data, method=method, headers=headers)
+        try:
+            with self.admin_opener.open(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", "replace")
+            raise RuntimeError(f"PROKBOT_ADMIN_HTTP_{e.code} ({method} {path}): {err_body[:300]}") from None
+
+    def _api_call(self, method, args=None, timeout=60):
+        req = urllib.request.Request(
+            f"{self.host_origin}/api/{method}",
+            method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.device_token}"},
+            data=json.dumps(args or {}).encode("utf-8"),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", "replace")
+            raise RuntimeError(f"PROKBOT_API_HTTP_{e.code} (/api/{method}): {err_body[:300]}") from None
+
+    def _verify_device_status(self):
+        req = urllib.request.Request(
+            f"{self.host_origin}/connect/status",
+            headers={"Authorization": f"Bearer {self.device_token}"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _inspect_host_container(self):
+        info = json.loads(sh(["docker", "inspect", f"{self.project}-host"]).stdout)[0]
+        net = info["NetworkSettings"]["Networks"].get(f"{self.project}_broker", {})
+        return {
+            "containerId": info["Id"],
+            "pid": info["State"]["Pid"],
+            "status": info["State"]["Status"],
+            "startedAt": info["State"]["StartedAt"],
+            "restartCount": info.get("RestartCount", 0),
+            "brokerIp": net.get("IPAddress"),
+            "networks": sorted(info["NetworkSettings"]["Networks"].keys()),
+        }
+
+    def _inspect_box_mounts_and_isolation(self):
+        info = json.loads(sh(["docker", "inspect", f"{self.project}-box"]).stdout)[0]
+        mounts = []
+        for m in info.get("Mounts") or []:
+            sub = None
+            for hc_m in info.get("HostConfig", {}).get("Mounts") or []:
+                if hc_m.get("Target") == m.get("Destination"):
+                    sub = (hc_m.get("VolumeOptions") or {}).get("Subpath")
+            mounts.append({
+                "type": m.get("Type"),
+                "source": m.get("Name") or m.get("Source") or "",
+                "destination": m.get("Destination") or "",
+                "readOnly": not bool(m.get("RW", True)),
+                "subpath": sub,
+            })
+        nets = sorted(info["NetworkSettings"]["Networks"].keys())
+        ro_check = sh([
+            "docker", "exec", f"{self.project}-box", "sh", "-c",
+            "touch /data/runtime/host-data/agents/.ro-canary 2>&1 || echo RO_DENIED"
+        ], timeout=15)
+        box_ro_enforced = "RO_DENIED" in ro_check.stdout
+        secret_check = sh([
+            "docker", "exec", f"{self.project}-box", "sh", "-c",
+            "for p in /data/model.env /data/setup-key /data/internal-host-token /var/run/docker.sock; do "
+            "if [ -e \"$p\" ]; then echo EXPOSED:$p; fi; done; echo CHECK_DONE"
+        ], timeout=15)
+        box_no_secrets = "EXPOSED:" not in secret_check.stdout
+        broker_probe_url = self.effective_broker_url or "http://127.0.0.1:1/v1"
+        box_net_check = sh([
+            "docker", "exec", f"{self.project}-box", "/exec-daemon/node", "-e",
+            "Promise.all(["
+            "fetch('https://1.1.1.1',{signal:AbortSignal.timeout(2500)}).then(()=>'INTERNET_ALLOWED',e=>'INTERNET_BLOCKED:'+(e.cause?.code||e.code||e.name)),"
+            f"fetch({json.dumps(broker_probe_url + '/models')},{{signal:AbortSignal.timeout(2500)}}).then(()=>'BROKER_ALLOWED',e=>'BROKER_BLOCKED:'+(e.cause?.code||e.code||e.name))"
+            "]).then(r=>console.log(JSON.stringify(r)))"
+        ], timeout=15)
+        box_egress = json.loads(box_net_check.stdout.strip())
+        host_net_check = sh([
+            "docker", "exec", f"{self.project}-host", "/exec-daemon/node", "-e",
+            "fetch('https://1.1.1.1',{signal:AbortSignal.timeout(2500)}).then(()=>console.log('INTERNET_ALLOWED'),e=>console.log('INTERNET_BLOCKED:'+(e.cause?.code||e.code||e.name)))"
+        ], timeout=15)
+        host_egress = host_net_check.stdout.strip()
+        return {
+            "boxMounts": mounts,
+            "boxNetworks": nets,
+            "boxReadOnlyMemoryEnforced": box_ro_enforced,
+            "boxNoHostSecretsOrDockerSocket": box_no_secrets,
+            "boxEgressProbes": box_egress,
+            "hostInternetEgressProbe": host_egress,
+            "boxInternetBlocked": box_egress[0].startswith("INTERNET_BLOCKED"),
+            "boxBrokerBlocked": box_egress[1].startswith("BROKER_BLOCKED"),
+            "hostInternetBlocked": host_egress.startswith("INTERNET_BLOCKED"),
+        }
+
+    def _snapshot_memory_store(self):
+        if not self.agent_id:
+            return {"agentMemoryFiles": [], "userMemoryFiles": [], "apiMemories": [], "digest": sha256_text("[]")}
+        out = sh([
+            "docker", "exec", f"{self.project}-host", "/exec-daemon/node", "-e",
+            f"""
+            const fs = require('fs'), path = require('path'), crypto = require('crypto');
+            function scan(root) {{
+              const res = [];
+              if (!fs.existsSync(root)) return res;
+              function walk(d) {{
+                for (const name of fs.readdirSync(d).sort()) {{
+                  const full = path.join(d, name);
+                  const st = fs.lstatSync(full);
+                  if (st.isDirectory()) walk(full);
+                  else if (st.isFile()) {{
+                    const raw = fs.readFileSync(full);
+                    res.push({{
+                      rel: path.relative(root, full),
+                      bytes: raw.length,
+                      sha256: crypto.createHash('sha256').update(raw).digest('hex'),
+                      preview: raw.toString('utf8').slice(0, 500),
+                    }});
+                  }}
+                }}
+              }}
+              walk(root);
+              return res;
+            }}
+            console.log(JSON.stringify({{
+              agentMemoryFiles: scan('/data/runtime/host-data/agents/{self.agent_id}/memory'),
+              userMemoryFiles: scan('/data/runtime/host-data/user-memory'),
+            }}));
+            """
+        ], timeout=20)
+        disk = json.loads(out.stdout.strip())
+        box_out = sh([
+            "docker", "exec", f"{self.project}-box", "/exec-daemon/node", "-e",
+            f"""
+            const fs = require('fs'), path = require('path');
+            function list(root) {{
+              const res = [];
+              if (!fs.existsSync(root)) return res;
+              function walk(d) {{
+                for (const n of fs.readdirSync(d).sort()) {{
+                  const f = path.join(d, n);
+                  if (fs.lstatSync(f).isDirectory()) walk(f);
+                  else res.push(path.relative(root, f));
+                }}
+              }}
+              walk(root);
+              return res;
+            }}
+            console.log(JSON.stringify(list('/data/runtime/host-data/agents/{self.agent_id}/memory')));
+            """
+        ], timeout=15)
+        box_visible = json.loads(box_out.stdout.strip())
+        api_mems = self._api_call("getAgentMemories", {"id": self.agent_id}) or []
+        digest = sha256_text(json.dumps({"files": disk, "api": api_mems}, sort_keys=True))
+        return {
+            "agentMemoryFiles": disk["agentMemoryFiles"],
+            "userMemoryFiles": disk["userMemoryFiles"],
+            "boxVisibleAgentMemoryFiles": box_visible,
+            "apiMemories": api_mems,
+            "digest": digest,
+        }
+
+    def _wait_for_host_ready(self, timeout_s=90):
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            try:
+                st = self._admin_req("GET", "/admin/api/status", timeout=10)
+                if st.get("model", {}).get("reload", {}).get("status") == "applied" and st.get("host", {}).get("connected"):
+                    return st
+            except Exception:
+                pass
+            time.sleep(1)
+        logs = sh(["docker", "logs", "--tail", "40", f"{self.project}-host"], check=False).stdout
+        raise RuntimeError(f"PROKBOT_HOST_STARTUP_TIMEOUT ({timeout_s}s): {logs[-500:]}")
+
+    def handle_start(self, data):
+        if self.started or self.lock_fd is not None:
+            raise RuntimeError("TARGET_ALREADY_STARTED")
+
+        # Phase 0: Validate ALL parameters & explicit brokerMode BEFORE touching locks, filesystem, or Docker!
+        project = data.get("project") or f"prokb-{uuid4().hex[:8]}"
+        if not isinstance(project, str) or not PROJECT_RE.match(project):
+            raise RuntimeError(f"PROKBOT_INVALID_PROJECT_NAME: {project}")
+        broker_mode, ext_url, ext_cap, route_meta = validate_broker_config(data)
+        host_image_id = data.get("hostImageId")
+        box_image_id = data.get("boxImageId")
+        if not isinstance(host_image_id, str) or not host_image_id or not isinstance(box_image_id, str) or not box_image_id:
+            raise RuntimeError("PROKBOT_IMAGE_IDS_REQUIRED")
+
+        model_id = data.get("model", "deepseek-flash")
+        effort = data.get("effort", "low")
+        context_window = int(data.get("contextWindowTokens", 32768))
+        summary_threshold = int(data.get("summaryThresholdTokens", 24000))
+        startup_timeout = int(data.get("startupTimeoutSec", 90))
+        tz = data.get("tz", "UTC")
+        runs_root = Path(data.get("runsRoot") or "~/prokbot-runs").expanduser().resolve()
+
+        # Phase 1: Acquire exclusive non-blocking per-project lock BEFORE any collision check or mutation!
+        self._acquire_project_lock(runs_root, project)
+
+        try:
+            # Phase 2: Strict non-destructive collision checks (filesystem + containers + networks + volumes)
+            candidate_run_dir = runs_root / project
+            if os.path.lexists(candidate_run_dir):
+                raise RuntimeError(
+                    f"PROKBOT_RUN_DIR_ALREADY_EXISTS: refusing to adopt or mutate existing directory {candidate_run_dir}"
+                )
+            self._check_docker_collisions(project)
+
+            # Only now commit ownership of project name and atomically create run_dir (mode 0700, never exist_ok!)
+            self.project = project
+            self.host_image_id = host_image_id
+            self.box_image_id = box_image_id
+            self.broker_mode = broker_mode
+            self.route_metadata = dict(route_meta)
+
+            try:
+                os.mkdir(candidate_run_dir, 0o700)
+            except FileExistsError:
+                raise RuntimeError(
+                    f"PROKBOT_RUN_DIR_ALREADY_EXISTS: concurrent directory creation at {candidate_run_dir}"
+                ) from None
+            self.run_dir = candidate_run_dir
+            self.owns_run_dir = True
+
+            owner_file = self.run_dir / "owner.json"
+            owner_file.write_text(json.dumps({
+                "ownerToken": self.owner_token,
+                "project": project,
+                "pid": os.getpid(),
+                "createdAt": now_iso(),
+                "brokerMode": broker_mode,
+            }, indent=2) + "\n", encoding="utf-8")
+            os.chmod(owner_file, 0o600)
+
+            label_args = [
+                "--label", f"{LABEL_MANAGED}=true",
+                "--label", f"{LABEL_PROJECT}={project}",
+                "--label", f"{LABEL_OWNER}={self.owner_token}",
+            ]
+
+            # Phase 3: Create labeled --internal networks and labeled fresh run volumes
+            for net_suffix in ("exec", "broker"):
+                nname = f"{project}_{net_suffix}"
+                nid = sh(["docker", "network", "create", "--internal", *label_args, nname]).stdout.strip()
+                self.owned_networks.append({"name": nname, "id": nid})
+
+            net_info = json.loads(sh(["docker", "network", "inspect", f"{project}_broker"]).stdout)[0]
+            broker_gw = net_info["IPAM"]["Config"][0]["Gateway"]
+
+            for vol_suffix in ("host-data", "box-home", "box-workspace"):
+                vname = f"{project}_{vol_suffix}"
+                sh(["docker", "volume", "create", *label_args, vname])
+                vol_ident = self._inspect_resource_identity("volume", vname)
+                if not vol_ident or not self._is_owned_by_self(vol_ident["labels"]):
+                    raise RuntimeError(
+                        f"PROKBOT_VOLUME_OWNERSHIP_CONFLICT: volume {vname!r} was not freshly created with owner {self.owner_token}"
+                    )
+                self.owned_volumes.append({"name": vname})
+
+            # Initialize approved Host-data subpaths (UID 1000, GID 1000, mode 0750)
+            sh([
+                "docker", "run", "--rm", "--network", "none",
+                "-v", f"{project}_host-data:/data",
+                "--entrypoint", "/exec-daemon/node", self.host_image_id, "-e",
+                'const fs=require("fs");'
+                'for(const d of ["/data/runtime","/data/runtime/host-data",'
+                '"/data/runtime/host-data/agents","/data/runtime/host-data/user-memory",'
+                '"/data/runtime/host-data/workflows","/data/runtime/host-data/plugins",'
+                '"/data/runtime/host-data/managed-skills"]){'
+                'fs.mkdirSync(d,{recursive:true,mode:0o750});fs.chownSync(d,1000,1000);fs.chmodSync(d,0o750);}',
+            ])
+
+            # Phase 4: Bind explicitly requested broker route (external vs offline_fixture)
+            if broker_mode == "external":
+                parsed_ext = urllib.parse.urlsplit(ext_url)
+                if parsed_ext.hostname in ("127.0.0.1", "localhost"):
+                    ext_port = parsed_ext.port or (443 if parsed_ext.scheme == "https" else 80)
+                    self.forwarder = LoopbackTcpForwarder(broker_gw, "127.0.0.1", ext_port)
+                    path_part = parsed_ext.path.rstrip("/")
+                    broker_url = f"{parsed_ext.scheme}://{broker_gw}:{self.forwarder.port}{path_part}"
+                    self.route_metadata["externalForwardedViaInternalGateway"] = True
+                else:
+                    broker_url = ext_url
+                broker_cap = ext_cap
+            else:
+                self.broker = LocalMockBroker(broker_gw, self.run_dir / "broker", {
+                    "model": model_id,
+                    "effort": effort,
+                    "maxCallsPerEpoch": data.get("maxCallsPerEpoch", 8),
+                    "maxTotalCalls": data.get("maxTotalCalls", 48),
+                    "scenario": data.get("scenario", "smoke"),
+                    "smokeToken": data.get("smokeToken", "PROKBOT-SMOKE-TOKEN"),
+                    "blockedSubstrings": data.get("blockedSubstrings") or [],
+                    "faultMode": data.get("faultMode"),
+                    "faultEpoch": data.get("faultEpoch"),
+                })
+                broker_url = self.broker.url
+                broker_cap = self.broker.capability
+                self.route_metadata["brokerOrigin"] = f"http://{broker_gw}:{self.broker.port}"
+                self.route_metadata["capabilitySha256Prefix"] = sha256_text(broker_cap)[:12]
+
+            self.effective_broker_url = broker_url
+            cap_file = self.run_dir / "broker-capability.secret"
+            cap_file.write_text(broker_cap + "\n", encoding="utf-8")
+            os.chmod(cap_file, 0o600)
+
+            # Phase 5: Launch labeled amd64 executor box with ONLY scoped read-only subpath mounts
+            box_cmd = [
+                "docker", "run", "-d", "--name", f"{project}-box",
+                *label_args,
+                "--platform", "linux/amd64",
+                "--network", f"{project}_exec", "--network-alias", "box",
+                "--shm-size", "1g",
+                "-v", f"{project}_box-home:/home/box",
+                "-v", f"{project}_box-workspace:/workspace",
+            ]
+            for _tree, subpath, target in SCOPED_MEMORY_SUBPATHS:
+                box_cmd.extend([
+                    "--mount",
+                    f"type=volume,src={project}_host-data,dst={target},readonly,volume-subpath={subpath}",
+                ])
+            box_cmd.append(self.box_image_id)
+            box_cid = sh(box_cmd).stdout.strip()
+            self.owned_containers.append({"name": f"{project}-box", "id": box_cid})
+
+            # Phase 6: Launch labeled arm64 Host on private --internal broker + exec networks
+            host_cid = sh([
+                "docker", "run", "-d", "--init", "--name", f"{project}-host",
+                *label_args,
+                "--network", f"{project}_broker",
+                "-e", "GROKBOT_BOX_HOST=box",
+                "-e", "GROKBOT_VNC_URL=http://box:6080",
+                "-e", "GROKBOT_FORK_VNC_URL=http://box:6081",
+                "-e", "GROKBOT_HOST_MEMORY_MOUNTS=1",
+                "-e", f"TZ={tz}",
+                "-v", f"{project}_host-data:/data",
+                self.host_image_id,
+            ]).stdout.strip()
+            self.owned_containers.append({"name": f"{project}-host", "id": host_cid})
+            sh(["docker", "network", "connect", f"{project}_exec", f"{project}-host"])
+
+            host_info = self._inspect_host_container()
+            self.host_boot_before = host_info
+            self.host_origin = f"http://{host_info['brokerIp']}:8000"
+
+            for _ in range(40):
+                try:
+                    urllib.request.urlopen(f"{self.host_origin}/admin/api/session", timeout=3).read()
+                    break
+                except Exception:
+                    time.sleep(0.5)
+            else:
+                raise RuntimeError("PROKBOT_ADMIN_HTTP_NOT_READY")
+
+            if data.get("simulateFailDuringStart"):
+                raise RuntimeError(f"PROKBOT_SIMULATED_START_FAILURE: {data['simulateFailDuringStart']}")
+
+            # Phase 7: Private admin bootstrap & model verification
+            setup_key = sh(["docker", "exec", f"{project}-host", "cat", "/data/setup-key"]).stdout.strip()
+            self.admin_password = "ProkB-" + secrets.token_urlsafe(18)
+            pw_file = self.run_dir / "admin-password.secret"
+            pw_file.write_text(self.admin_password + "\n", encoding="utf-8")
+            os.chmod(pw_file, 0o600)
+
+            cj = http.cookiejar.CookieJar()
+            self.admin_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+            self._admin_req("POST", "/admin/api/setup", {"setupKey": setup_key, "password": self.admin_password})
+            self._admin_req("POST", "/admin/api/login", {"password": self.admin_password})
+            harness = self._admin_req("PUT", "/admin/api/harness", FROZEN_HARNESS)
+
+            model_cfg = {
+                "version": 1,
+                "migrateLegacyRouting": True,
+                "providers": [{
+                    "id": "deepseek",
+                    "name": "External Broker Route" if broker_mode == "external" else "Private Offline Fixture Broker",
+                    "apiFormat": "openai",
+                    "baseUrl": broker_url,
+                    "apiKey": broker_cap,
+                }],
+                "profiles": [{
+                    "id": "work",
+                    "name": "Pinned Work Model",
+                    "providerId": "deepseek",
+                    "model": model_id,
+                    "efforts": ["none", "low", "high", "max"],
+                    "contextWindowTokens": context_window,
+                    "summaryThresholdTokens": summary_threshold,
+                }],
+                "defaultRoute": {"profileId": "work", "effort": effort, "fallbacks": []},
+                "botRoutes": {},
+            }
+            model_test = self._admin_req("POST", "/admin/api/model/test", model_cfg, timeout=45)
+            if not model_test.get("ok"):
+                raise RuntimeError(f"PROKBOT_MODEL_TEST_FAILED: {model_test}")
+            self._admin_req("PUT", "/admin/api/model", model_cfg)
+            self._wait_for_host_ready(timeout_s=startup_timeout)
+
+            # Phase 8: Pair truthfully named headless desktop client
+            pk = self._admin_req("POST", "/admin/api/pairing-keys", {})
+            pairing_code = pk.get("pairingKey") or pk.get("key") or ""
+            pair_file = self.run_dir / "pairing-code.secret"
+            pair_file.write_text(pairing_code + "\n", encoding="utf-8")
+            os.chmod(pair_file, 0o600)
+
+            pair_req = urllib.request.Request(
+                f"{self.host_origin}/connect/pair",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                data=json.dumps({
+                    "pairingKey": pairing_code,
+                    "deviceName": "secretary-benchmark-headless-desktop",
+                    "platform": "desktop",
+                }).encode("utf-8"),
+            )
+            paired = json.loads(urllib.request.urlopen(pair_req, timeout=15).read().decode("utf-8"))
+            self.device_id = paired["deviceId"]
+            self.device_token = paired["token"]
+            cred_file = self.run_dir / "device-credentials.json"
+            cred_file.write_text(json.dumps({
+                "deviceId": self.device_id,
+                "token": self.device_token,
+                "server": self.host_origin,
+            }, indent=2) + "\n", encoding="utf-8")
+            os.chmod(cred_file, 0o600)
+            verified_dev = self._verify_device_status()
+
+            self.sse = SseTracker(self.host_origin, self.device_token)
+            time.sleep(0.3)
+
+            created = self._api_call("createAgent", {
+                "name": data.get("botName", "BenchmarkBot"),
+                "description": "Issue 122 Package B headless native ProkBot",
+                "isIntroductionSuppressed": True,
+                "isKickstartRequested": False,
+            })
+            agent = created.get("agent") if isinstance(created, dict) else created
+            self.agent_id = agent["id"]
+            self.agent_store_path = agent.get("path")
+
+            isolation = self._inspect_box_mounts_and_isolation()
+            if not (isolation["boxReadOnlyMemoryEnforced"] and isolation["boxNoHostSecretsOrDockerSocket"]
+                    and isolation["boxInternetBlocked"] and isolation["boxBrokerBlocked"] and isolation["hostInternetBlocked"]):
+                raise RuntimeError(f"PROKBOT_ISOLATION_AUDIT_FAILED: {json.dumps(isolation)}")
+
+            self.started = True
+            return {
+                "ready": True,
+                "project": project,
+                "ownerToken": self.owner_token,
+                "routeMetadata": dict(self.route_metadata),
+                "hostContainer": host_info,
+                "device": {
+                    "deviceId": self.device_id,
+                    "deviceName": verified_dev.get("deviceName"),
+                    "platform": verified_dev.get("platform"),
+                    "connected": verified_dev.get("connected"),
+                },
+                "bot": {
+                    "agentId": self.agent_id,
+                    "storePath": self.agent_store_path,
+                },
+                "harness": harness,
+                "modelTest": model_test,
+                "isolation": isolation,
+                "sse": self.sse.status(),
+            }
+        except Exception as err:
+            first_error = str(err)
+            had_owned = bool(
+                self.owns_run_dir
+                or self.owned_containers
+                or self.owned_networks
+                or self.owned_volumes
+                or self.broker
+                or self.forwarder
+                or self.sse
+            )
+            if self.sse:
+                self.sse.close()
+                self.sse = None
+            if self.broker:
+                self.broker.close()
+                self.broker = None
+            if self.forwarder:
+                self.forwarder.close()
+                self.forwarder = None
+            if not had_owned:
+                self.project = None
+                self.run_dir = None
+                self._release_project_lock()
+                raise RuntimeError(first_error) from None
+            # Only clean up resources actually created and label-owned by THIS run!
+            cleanup = self._cleanup_owned_docker(remove_volumes=True)
+            self._cleanup_owned_run_dir(remove_run_dir=True)
+            self.project = None
+            self.run_dir = None
+            self._release_project_lock()
+            raise RuntimeError(
+                f"PROKBOT_START_FAILED_CLEANED: {first_error} | cleanup={json.dumps(cleanup)}"
+            ) from None
+
+    def _assert_admissible(self):
+        if not self.started:
+            raise RuntimeError("TARGET_NOT_STARTED")
+        if self.terminal_failure:
+            raise RuntimeError(f"PROKBOT_RUN_FAILED_CLOSED: {self.terminal_failure['code']} ({self.terminal_failure['reason']})")
+
+    def handle_deliver(self, data):
+        self._assert_admissible()
+        seq = data.get("sequence")
+        text = data.get("text")
+        event_id = data.get("id") or f"ev-{seq}"
+        if not isinstance(text, str) or seq != len(self.observations) + 1:
+            raise RuntimeError("TARGET_EVENT_SEQUENCE")
+        timeout_s = float(data.get("timeoutSec", 90))
+        blocked = data.get("blockedSubstrings") or []
+
+        if self.broker:
+            self.broker.set_epoch(seq, blocked)
+
+        pre_transcript = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+        pre_ids = {item.get("id") for item in pre_transcript if isinstance(item, dict)}
+        pre_mem = self._snapshot_memory_store()
+        pre_req_count = len(self.broker.records) if self.broker else 0
+        pre_sse_count = self.sse.status()["frameCount"] if self.sse else 0
+
+        self._api_call("sendPrompt", {"agentId": self.agent_id, "prompt": text})
+
+        deadline = time.monotonic() + timeout_s
+        saw_running = False
+        idle = False
+        while time.monotonic() < deadline:
+            agents = self._api_call("listAgents", {}) or []
+            cur = next((a for a in agents if a.get("id") == self.agent_id), None)
+            running = bool(cur and cur.get("isRunning"))
+            if running:
+                saw_running = True
+            cur_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+            has_new_reply = any(
+                isinstance(item, dict)
+                and item.get("id") not in pre_ids
+                and item.get("kind") == "send-message"
+                for item in cur_tr
+            )
+            sealed = bool(self.broker and str(seq) in self.broker.sealed_epochs)
+            if not running and (
+                has_new_reply
+                or sealed
+                or (saw_running and (self.broker is None or len(self.broker.records) > pre_req_count))
+            ):
+                idle = True
+                break
+            time.sleep(0.4)
+
+        post_transcript = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+        new_entries = [item for item in post_transcript if isinstance(item, dict) and item.get("id") not in pre_ids]
+        messages = []
+        for item in new_entries:
+            if item.get("kind") == "send-message":
+                msg_obj = item.get("message") or {}
+                messages.append({
+                    "id": item.get("id"),
+                    "type": msg_obj.get("type"),
+                    "text": msg_obj.get("content", ""),
+                    "timestampMs": item.get("timestampMs"),
+                })
+        broker_snap = self.broker.snapshot(epoch=seq) if self.broker else None
+        epoch_sealed = bool(broker_snap and str(seq) in broker_snap["sealedEpochs"])
+        post_mem = self._snapshot_memory_store()
+
+        if not idle or epoch_sealed:
+            reason = (
+                f"EPOCH_SEALED:{broker_snap['sealedEpochs'][str(seq)]['reason']}"
+                if epoch_sealed
+                else f"TURN_TIMEOUT_{timeout_s}s"
+            )
+            self.terminal_failure = {
+                "code": "PROKBOT_RUN_FAILED_CLOSED",
+                "reason": reason,
+                "sequence": seq,
+                "at": now_iso(),
+            }
+
+        obs = {
+            "id": event_id,
+            "sequence": seq,
+            "inputId": f"prokbot-{self.agent_id}-seq-{seq}",
+            "agentId": self.agent_id,
+            "routeMetadata": dict(self.route_metadata) if self.route_metadata else None,
+            "idle": idle,
+            "epochSealed": epoch_sealed,
+            "seal": broker_snap["sealedEpochs"].get(str(seq)) if broker_snap else None,
+            "messages": messages,
+            "newTranscriptEntriesCount": len(new_entries),
+            "sseDeltaFrames": (self.sse.status()["frameCount"] - pre_sse_count) if self.sse else 0,
+            "sse": self.sse.status() if self.sse else None,
+            "brokerRequests": broker_snap["records"] if broker_snap else [],
+            "memoryDelta": {
+                "beforeDigest": pre_mem["digest"],
+                "afterDigest": post_mem["digest"],
+                "changed": pre_mem["digest"] != post_mem["digest"],
+                "agentMemoryFiles": post_mem["agentMemoryFiles"],
+                "boxVisibleAgentMemoryFiles": post_mem["boxVisibleAgentMemoryFiles"],
+                "apiMemories": post_mem["apiMemories"],
+            },
+            "terminalFailure": self.terminal_failure,
+        }
+        self.observations.append(obs)
+        return obs
+
+    def handle_wait_memory(self, data):
+        self._assert_admissible()
+        timeout_s = float(data.get("timeoutSec", 35))
+        token = data.get("expectToken")
+        pre_mem = self._snapshot_memory_store()
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            cur_mem = self._snapshot_memory_store()
+            broker_recs = self.broker.snapshot()["records"] if self.broker else []
+            mem_reqs = [r for r in broker_recs if r["role"] == "memory_extraction" and r["state"] == "completed"]
+            has_token_in_store = (
+                (not token)
+                or any(token in f.get("preview", "") for f in cur_mem["agentMemoryFiles"])
+                or any(token in json.dumps(m) for m in cur_mem["apiMemories"])
+            )
+            has_synthesized_entry = (
+                len(cur_mem["apiMemories"]) > 0
+                or any("synthesized" in f.get("rel", "") or f.get("rel", "").endswith(".md") for f in cur_mem["agentMemoryFiles"])
+            )
+            broker_ok = (len(mem_reqs) > 0) if self.broker is not None else True
+            if broker_ok and has_synthesized_entry and has_token_in_store:
+                return {
+                    "observed": True,
+                    "memoryModelRequestsCount": len(mem_reqs) if self.broker is not None else None,
+                    "memoryModelRequests": mem_reqs,
+                    "externalReceiptVisibility": self.route_metadata["externalReceiptVisibility"] if self.route_metadata else None,
+                    "storeChanged": cur_mem["digest"] != pre_mem["digest"] or len(cur_mem["agentMemoryFiles"]) > 0,
+                    "tokenLinkedInStore": has_token_in_store,
+                    "memorySnapshot": cur_mem,
+                }
+            time.sleep(0.5)
+        cur_mem = self._snapshot_memory_store()
+        broker_recs = self.broker.snapshot()["records"] if self.broker else []
+        mem_reqs = [r for r in broker_recs if r["role"] == "memory_extraction"]
+        return {
+            "observed": False,
+            "memoryModelRequestsCount": len(mem_reqs) if self.broker is not None else None,
+            "memoryModelRequests": mem_reqs,
+            "externalReceiptVisibility": self.route_metadata["externalReceiptVisibility"] if self.route_metadata else None,
+            "storeChanged": cur_mem["digest"] != pre_mem["digest"],
+            "tokenLinkedInStore": False,
+            "memorySnapshot": cur_mem,
+        }
+
+    def handle_compact(self, data):
+        self._assert_admissible()
+        timeout_s = float(data.get("timeoutSec", 60))
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            agents = self._api_call("listAgents", {}) or []
+            cur = next((a for a in agents if a.get("id") == self.agent_id), None)
+            if cur and not cur.get("isRunning"):
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("PROKBOT_COMPACT_BOT_NOT_IDLE")
+
+        if self.broker and data.get("epoch") is not None:
+            self.broker.set_epoch(data["epoch"])
+
+        pre_reqs = len(self.broker.records) if self.broker else 0
+        res = self._admin_req("POST", f"/admin/api/agents/{self.agent_id}/summarize", {}, timeout=timeout_s)
+        post_recs = self.broker.snapshot()["records"][pre_reqs:] if self.broker else []
+        comp_reqs = [r for r in post_recs if r["role"] == "compaction_summary"]
+        return {
+            "ok": bool(res.get("ok")),
+            "agentId": self.agent_id,
+            "status": res.get("status"),
+            "compactionRequests": comp_reqs,
+            "compactionRequestObserved": (len(comp_reqs) > 0) if self.broker is not None else None,
+            "externalReceiptVisibility": self.route_metadata["externalReceiptVisibility"] if self.route_metadata else None,
+            "sse": self.sse.status() if self.sse else None,
+        }
+
+    def handle_restart_host(self, data):
+        self._assert_admissible()
+        before_host = self._inspect_host_container()
+        before_sse = self.sse.status() if self.sse else None
+        before_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+        before_mem = self._snapshot_memory_store()
+
+        saved_cursor = before_sse["lastEventId"] if before_sse else ""
+        if self.sse:
+            self.sse.close()
+            self.sse = None
+
+        sh(["docker", "stop", "-t", "25", f"{self.project}-host"], timeout=40)
+        sh(["docker", "start", f"{self.project}-host"], timeout=30)
+        self.restart_count += 1
+
+        after_host = self._inspect_host_container()
+        self.host_origin = f"http://{after_host['brokerIp']}:8000"
+
+        for _ in range(40):
+            try:
+                urllib.request.urlopen(f"{self.host_origin}/admin/api/session", timeout=3).read()
+                break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("PROKBOT_HOST_RESTART_HTTP_NOT_READY")
+
+        self._admin_req("POST", "/admin/api/login", {"password": self.admin_password})
+        self._wait_for_host_ready(timeout_s=int(data.get("startupTimeoutSec", 90)))
+
+        verified_dev = self._verify_device_status()
+        if verified_dev.get("deviceId") != self.device_id:
+            raise RuntimeError("PROKBOT_RESTART_DEVICE_ID_MISMATCH")
+
+        self.sse = SseTracker(self.host_origin, self.device_token, last_event_id=saved_cursor)
+        time.sleep(0.5)
+        after_sse = self.sse.status()
+
+        agents = self._api_call("listAgents", {}) or []
+        same_bot = next((a for a in agents if a.get("id") == self.agent_id), None)
+        if not same_bot:
+            raise RuntimeError(f"PROKBOT_RESTART_LOST_BOT: {self.agent_id}")
+        after_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+        after_mem = self._snapshot_memory_store()
+
+        return {
+            "restarted": True,
+            "restartCount": self.restart_count,
+            "beforeHost": before_host,
+            "afterHost": after_host,
+            "distinctHostStartTime": before_host["startedAt"] != after_host["startedAt"],
+            "sameDeviceId": verified_dev.get("deviceId") == self.device_id,
+            "deviceId": self.device_id,
+            "sameBotId": same_bot["id"] == self.agent_id,
+            "agentId": self.agent_id,
+            "sseCursorBefore": saved_cursor,
+            "sseAfterReconnect": after_sse,
+            "transcriptEntriesBefore": len(before_tr),
+            "transcriptEntriesAfter": len(after_tr),
+            "memoryDigestBefore": before_mem["digest"],
+            "memoryDigestAfter": after_mem["digest"],
+            "memoryRetained": before_mem["digest"] == after_mem["digest"],
+        }
+
+    def handle_stop(self, data):
+        if self.sse:
+            self.sse.close()
+            self.sse = None
+        broker_summary = self.broker.snapshot() if self.broker else None
+        if self.broker:
+            self.broker.close()
+            self.broker = None
+        if self.forwarder:
+            self.forwarder.close()
+            self.forwarder = None
+
+        cleanup = None
+        retained_volumes = []
+        remove_volumes = data.get("removeVolumes", True) is not False
+        remove_run_dir = data.get("removeRunDir", True) is not False
+        if not remove_volumes and self.owned_volumes and self.project:
+            retained_volumes = [v["name"] for v in self.owned_volumes]
+            if self.lock_path is not None:
+                marker_path = self.lock_path.parent / f".{self.project}.retained.json"
+                marker_path.write_text(
+                    json.dumps(
+                        {
+                            "project": self.project,
+                            "ownerToken": self.owner_token,
+                            "retainedAt": now_iso(),
+                            "volumes": retained_volumes,
+                        },
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                os.chmod(marker_path, 0o600)
+            if self.run_dir and (self.run_dir / "owner.json").is_file() and not remove_run_dir:
+                try:
+                    meta = json.loads((self.run_dir / "owner.json").read_text("utf-8"))
+                    meta["retained"] = True
+                    meta["retainedAt"] = now_iso()
+                    meta["retainedVolumes"] = retained_volumes
+                    (self.run_dir / "owner.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+                    os.chmod(self.run_dir / "owner.json", 0o600)
+                except Exception:
+                    pass
+        if self.owned_containers or self.owned_networks or self.owned_volumes:
+            cleanup = self._cleanup_owned_docker(remove_volumes=remove_volumes)
+            if not remove_volumes:
+                # Explicitly retained volumes are no longer pending cleanup on stdin EOF.
+                self.owned_volumes = []
+
+        run_dir_removed = self._cleanup_owned_run_dir(
+            remove_run_dir=remove_run_dir
+        )
+        proj = self.project
+        self.started = False
+        self.project = None
+        self.run_dir = None
+        self._release_project_lock()
+        return {
+            "stopped": True,
+            "project": proj,
+            "ownerToken": self.owner_token,
+            "routeMetadata": dict(self.route_metadata) if self.route_metadata else None,
+            "restartCount": self.restart_count,
+            "runDirRemoved": run_dir_removed,
+            "retainedVolumes": retained_volumes,
+            "cleanup": cleanup,
+            "brokerSummary": {
+                "upstreamDispatches": broker_summary["upstreamDispatches"],
+                "sealedEpochs": broker_summary["sealedEpochs"],
+                "requestCount": len(broker_summary["records"]),
+            } if broker_summary else None,
+            "terminalFailure": self.terminal_failure,
+        }
+
+
+def main():
+    ctrl = ProkBotRunController()
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except Exception:
+            sys.stdout.write(json.dumps({"id": None, "protocol": 1, "error": "INVALID_JSON"}) + "\n")
+            sys.stdout.flush()
+            continue
+        req_id = req.get("id")
+        cmd = req.get("command")
+        data = req.get("data") or {}
+        try:
+            if cmd == "capabilities":
+                result = {
+                    "protocol": 1,
+                    "target": "prokbot-native-headless",
+                    "commands": [
+                        "capabilities", "start", "deliver", "wait_memory",
+                        "compact", "restart_host", "observe", "export", "broker_snapshot", "stop",
+                    ],
+                }
+            elif cmd == "start":
+                result = ctrl.handle_start(data)
+            elif cmd == "deliver":
+                result = ctrl.handle_deliver(data)
+            elif cmd == "wait_memory":
+                result = ctrl.handle_wait_memory(data)
+            elif cmd == "compact":
+                result = ctrl.handle_compact(data)
+            elif cmd == "restart_host":
+                result = ctrl.handle_restart_host(data)
+            elif cmd == "observe":
+                result = ctrl.observations[-1] if ctrl.observations else None
+            elif cmd == "export":
+                result = {
+                    "project": ctrl.project,
+                    "ownerToken": ctrl.owner_token,
+                    "routeMetadata": dict(ctrl.route_metadata) if ctrl.route_metadata else None,
+                    "agentId": ctrl.agent_id,
+                    "deviceId": ctrl.device_id,
+                    "restartCount": ctrl.restart_count,
+                    "observations": ctrl.observations,
+                    "broker": ctrl.broker.snapshot() if ctrl.broker else None,
+                    "terminalFailure": ctrl.terminal_failure,
+                }
+            elif cmd == "broker_snapshot":
+                result = ctrl.broker.snapshot(epoch=data.get("epoch")) if ctrl.broker else None
+            elif cmd == "stop":
+                result = ctrl.handle_stop(data)
+            else:
+                raise RuntimeError(f"UNSUPPORTED_COMMAND: {cmd}")
+            sys.stdout.write(json.dumps({"id": req_id, "protocol": 1, "result": result}) + "\n")
+            sys.stdout.flush()
+        except Exception as err:
+            sys.stdout.write(json.dumps({"id": req_id, "protocol": 1, "error": str(err)[:1200]}) + "\n")
+            sys.stdout.flush()
+        if cmd == "stop":
+            break
+    # Clean up ONLY resources actually owned by this controller on unexpected stdin EOF!
+    if ctrl.has_owned_resources():
+        try:
+            ctrl.handle_stop({"removeVolumes": True, "removeRunDir": True})
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    main()

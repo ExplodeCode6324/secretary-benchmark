@@ -256,6 +256,101 @@ test("Go rejects wrong wire models/effort, unapproved ProkBot auto_review and id
   }
 });
 
+const paired = "13a489da-3bb4-4b54-9fd3-05759012c5ff";
+const routed = "prokbot-go-auto-review-routed";
+const synthesis = (suffix = "one") => Buffer.from(" \n" + JSON.stringify({ model: goModel, stream: true,
+  stream_options: { include_usage: true }, reasoning_effort: "low", thinking: { type: "enabled" },
+  messages: [{ role: "user", content: `<<SAND_MEMORY_SYNTHESIS_V1>> ${suffix}` }],
+}) + "\r\n");
+
+test("routed ProkBot is an opt-in frozen condition with UUID isolated by run, cohort and paired Bot", () => {
+  const config = liveConfig(sandbox(), goModel, routed);
+  const older = liveConfig(sandbox(), goModel, "prokbot-go-auto-review");
+  assert.equal(config.comparison.nativeCondition, prokGoRoutingCondition);
+  assert.notEqual(older.comparison.nativeCondition, config.comparison.nativeCondition);
+  assert.deepEqual(config.comparison.roles, older.comparison.roles);
+  const run = randomUUID(), id = (r: string, cohort: string, bot = paired) => prokGoRoutingBinding(r, cohort, bot).headers["x-opencode-session"];
+  const base = id(run, "one");
+  assert.equal(base, id(run, "one"));
+  assert.match(base, /^[a-f0-9-]{14}8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert.equal(new Set([base, id(run, "two"), id(randomUUID(), "one"), id(run, "one", randomUUID())]).size, 4);
+  assert.throws(() => id("pasted-id", "one"), /Invalid isolated run/);
+  assert.throws(() => prokGoInbound({ "user-agent": ["node", "undici"] }), /USER_AGENT_REFUSED/);
+});
+
+test("live-shaped Go transport preserves old missing-session HTTP receipt and only v2 attaches the truthful binding", async (t) => {
+  const seen: Request[] = [], replyBody = ' {"error":{"type":"MissingSessionID","message":"synthetic missing session"}}\r\n';
+  egress(t.mock, (req) => {
+    assert.equal(req.url, goWorkRoute.endpoint);
+    assert.equal(req.redirect, "manual");
+    assert.equal(req.headers.get("authorization"), `Bearer ${fakeKey}`);
+    seen.push(req);
+    return req.headers.has("x-opencode-session")
+      ? new Response(terminalSse(goModel), { headers: { "content-type": "text/event-stream" } })
+      : new Response(replyBody, { status: 400, headers: { "content-type": "application/json; charset=utf-8" } });
+  });
+  for (const system of ["prokbot-go-auto-review", routed] as const) {
+    const base = sandbox(), c = liveConfig(base, goModel, system), id = randomUUID(), root = path.join(base, id);
+    const gate = await deepSeekGateway(root, { config: c, maxWireBytes: 524288 }, abortSignal(), fakeKey, async (healthy) => healthy());
+    try {
+      gate.bindProkAgent(paired);
+      await gate.admit();
+      gate.begin(1, []);
+      const bytes = synthesis();
+      const result = await send(gate.roles.native, bytes, { "User-Agent": "node" });
+      const request = seen.at(-1)!;
+      assert.deepEqual(Buffer.from(await request.arrayBuffer()), bytes);
+      assert.deepEqual(fs.readFileSync(receipt(root, ".wire")), bytes);
+      if (system === routed) {
+        const binding = prokGoRoutingBinding(id, c.cohort, paired);
+        assert.equal(request.headers.get("user-agent"), prokGoRoutingPolicy.userAgent);
+        assert.equal(request.headers.get("x-opencode-session"), binding.headers["x-opencode-session"]);
+        assert.deepEqual(gate.confirmProkConversation(paired), binding);
+        assert.deepEqual(load(receipt(root, ".request.json")).goRouting.outbound, binding.headers);
+        assert.equal(result.status, 200);
+        await result.text();
+        assert.throws(() => gate.confirmProkConversation(randomUUID()), /CONVERSATION_DRIFT/);
+      } else {
+        assert.equal(request.headers.get("user-agent"), "node");
+        assert.equal(request.headers.get("x-opencode-session"), null);
+        assert.equal(result.status, 400);
+        assert.equal(result.headers.get("content-type"), "application/json; charset=utf-8");
+        assert.equal(await result.text(), replyBody);
+        assert.equal(fs.readFileSync(receipt(root, ".sse"), "utf8"), replyBody);
+        assert.equal(load(receipt(root, ".response.json")).usage, null);
+        assert.equal(load(receipt(root, ".request.json")).goRouting, undefined);
+      }
+      assert.equal((await send(gate.roles.native, synthesis("retry"), { "User-Agent": "node" })).status, 409);
+    } finally { await gate.close(); }
+  }
+  assert.equal(seen.length, 2);
+});
+
+test("routed broker rejects pasted session and spoofed client before an upstream attempt", async (t) => {
+  let sent = 0;
+  egress(t.mock, () => { sent++; throw Error("No network egress is permitted here"); });
+  for (const [header, value, refusal] of [
+    ["x-opencode-session", "minted", /CALLER_SESSION_HEADER_REFUSED/],
+    ["User-Agent", "opencode/1.0", /CALLER_USER_AGENT_REFUSED/],
+    ["User-Agent", prokGoRoutingPolicy.userAgent, /CALLER_USER_AGENT_REFUSED/],
+  ] as const) {
+    const base = sandbox(), c = liveConfig(base, goModel, routed), id = randomUUID(), root = path.join(base, id);
+    const gate = await deepSeekGateway(root, { config: c, maxWireBytes: 524288 }, abortSignal(), fakeKey, async (healthy) => healthy());
+    try {
+      gate.bindProkAgent(paired);
+      await gate.admit();
+      gate.begin(1, []);
+      const response = await send(gate.roles.native, synthesis(), { [header]: value === "minted" ?
+        prokGoRoutingBinding(id, c.cohort, paired).headers["x-opencode-session"] : value });
+      assert.equal(response.status, 409);
+      assert.equal(response.headers.get("x-should-retry"), "false");
+      assert.match(gate.firstFailure ?? "", refusal);
+      assert.deepEqual(fs.readdirSync(path.join(root, "transport")), []);
+    } finally { await gate.close(); }
+  }
+  assert.equal(sent, 0);
+});
+
 test("a live Go formal freeze cannot use a direct smoke, rehearsal smoke, or a different frozen returned ID", () => {
   const own = sandbox();
   const config = liveConfig(own, goModel);

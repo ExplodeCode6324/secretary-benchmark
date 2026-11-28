@@ -1031,9 +1031,11 @@ export function seriesMarkdown(record: ReturnType<typeof seriesRecord>) {
             " · " +
             record.comparison.mode,
           "Boundary: " + (record.comparison.boundary?.kind ?? "UNOBSERVED"),
+          ...(record.comparison.nativeOutputPolicy ? [record.comparison.outputLimit] : []),
           ...record.comparison.roles.map(
             (r: any) =>
-              `${r.role}: ${r.settled}/${r.reserved} usable/reserved · ${r.models.join(", ") || "identity unknown"} · list cost ${r.listCostUSD.known ?? "unknown"} · cash ${r.cashUSD.known ?? "unknown"}`,
+              `${r.role}: ${r.settled}/${r.reserved} usable/reserved · ${r.models.join(", ") || "identity unknown"} · list cost ${r.listCostUSD.known ?? "unknown"} · cash ${r.cashUSD.known ?? "unknown"}` +
+              (record.comparison.nativeOutputPolicy ? ` · ${r.aboveMatchedOutputCap} over matched output limit` : ""),
           ),
           record.comparison.limitation,
           "",

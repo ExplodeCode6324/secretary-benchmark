@@ -92,6 +92,7 @@ import { deepSeekGateway } from "./deepseek.ts";
 import { nativeSourceDigests, prepareNativeProject, verifiedNative } from "./native-runtime.ts";
 import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
 import { prokNativeContract } from "./prok-native-wire-pin.ts";
+import { prokNativeOutputPolicy } from "./prok-native-wire.ts";
 import { snapshotPiStore } from "../pi/store.ts";
 
 function wireVisibility(root: string, sequence: number, delivered: string[]) {
@@ -150,7 +151,8 @@ function meter(root: string) {
         servedIdentity: r?.billing?.identity ?? null,
         reportedVersion: r?.billing?.identity?.version ?? null,
         billingSource: r?.billing?.billing_source ?? null,
-        usage: r?.usage ?? null,
+        ...(req.data.nativeOutputLimit ? { nativeOutputLimit: req.data.nativeOutputLimit, nativeOutput: r?.nativeOutput ?? null } : {}),
+        usage: req.data.nativeOutputLimit && !r?.nativeOutput?.usageSource ? null : r?.usage ?? null,
         cost: r?.billing?.list_cost ?? null,
         cash: r?.billing?.cash_debit_usd ?? null,
         elapsedMs: r?.elapsedMs ?? null,
@@ -197,7 +199,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
     mode: m.config.workload === "deepseek" ? "LIVE" : "REHEARSAL",
     phase: m.config.comparison.phase,
     target: m.config.target,
-    limits: m.workLimits,
+    limits: m.nativeOutputPolicy ? { ...m.workLimits, outputTokens: null } : m.workLimits,
     judgeAllowances: m.judgeAllowances,
     release: m.config.comparison.release,
     identityBasis:
@@ -210,7 +212,12 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
     ...(m.config.comparison.nativeCondition ? { nativeCondition: m.config.comparison.nativeCondition,
       nativeWirePolicy: m.nativeWirePolicy ?? null,
       nativeRefusals,
-      outputLimit: "Native output cap differs by role (absent for chat and synthesis, 32000 for native compaction); broker output-usage limit controls forwarding, not upstream generation or spend" } : {}),
+      ...(m.nativeOutputPolicy ? {
+        nativeOutputPolicy: m.nativeOutputPolicy,
+        outputLimit: "Native role caps differ from the matched 4096-token wire. Omitted caps use the documented provider default; usage checks do not set an upstream budget.",
+      } : {
+        outputLimit: "Native output cap differs by role (absent for chat and synthesis, 32000 for native compaction); broker output-usage limit controls forwarding, not upstream generation or spend",
+      }) } : {}),
     ...(m.nativeRuntime ? { runtime: m.nativeRuntime } : {}),
     events: (m.suite.timeline as unknown[]).map((_, i) => {
       const sequence = i + 1;
@@ -237,6 +244,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         models: [...new Set(rows.flatMap((q) => q.models))].sort(),
         promptTokens: totals(rows, (q) => q.usage?.prompt_tokens),
         outputTokens: totals(rows, (q) => q.usage?.completion_tokens),
+        ...(m.nativeOutputPolicy ? { aboveMatchedOutputCap: rows.filter((q) => q.nativeOutput?.exceedsMatched4096 === true).length } : {}),
         listCostUSD: totals(rows, (q) => q.cost),
         cashUSD: totals(rows, (q) => q.cash),
         elapsedMs: totals(rows, (q) => q.elapsedMs),
@@ -480,6 +488,7 @@ function incomplete(
     "",
     record.status,
     "",
+    ...(record.comparison?.nativeOutputPolicy ? [record.comparison.outputLimit, ""] : []),
     ...(record.recoveryFormat === 2 ? record.questions : []).map(
       (row: any) =>
         row.id + " · " + row.verdict + (row.reason ? " · " + row.reason : ""),
@@ -537,7 +546,8 @@ function writeSmoke(root: string, output = path.join(root, "reports")) {
   emitReports(
     output,
     r,
-    `# Benchmark smoke (unscored)\n\n${r.status} · ${r.coverage.observed}/${r.coverage.planned} observed\n`,
+    `# Benchmark smoke (unscored)\n\n${r.status} · ${r.coverage.observed}/${r.coverage.planned} observed\n` +
+      (r.comparison?.nativeOutputPolicy ? `\n${r.comparison.outputLimit}\n` : ""),
   );
   return {
     run: r.run,
@@ -582,6 +592,7 @@ function verifySmoke(m: any) {
       now.boundary === then.boundary &&
       now.nativeRuntime === then.nativeRuntime &&
       now.nativeCondition === then.nativeCondition &&
+      bound(m.nativeOutputPolicy ?? null) === bound(earlier.nativeOutputPolicy ?? null) &&
       bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
       bound(now.release) === bound(then.release) &&
@@ -1250,7 +1261,7 @@ export async function operatorCommand(command: string, args: string[]) {
     const installed = integration ? verifiedNative(integration) : undefined;
     if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
     const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
-      ...(c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract } : {}) };
+      ...(c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}) };
     verifySmoke(m);
     if (command === "freeze") {
       const model =
@@ -1538,6 +1549,11 @@ export async function operatorCommand(command: string, args: string[]) {
       ];
       return {
         sameContract: bound(x.manifest) === bound(y.manifest),
+        ...([x, y].some((e) => e.manifest.config.comparison?.nativeCondition) ? {
+          outputConditions: [x, y].map((e) => ({ nativeCondition: e.manifest.config.comparison?.nativeCondition ?? null,
+            nativeOutputPolicy: e.manifest.nativeOutputPolicy ?? null })),
+          matched4096Comparison: false,
+        } : {}),
         sameCase:
           bound([x.manifest.config.caseVersion, x.manifest.suite]) ===
           bound([y.manifest.config.caseVersion, y.manifest.suite]),

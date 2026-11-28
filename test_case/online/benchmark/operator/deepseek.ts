@@ -9,7 +9,7 @@ import { noLinks, requireThat, sha, syncDir } from "../io.ts";
 import { bound, dir, put, save, seal } from "./files.ts";
 import { classifyRequestKind, parseSseOutcome } from "../pi/broker.ts";
 import { classifyProkBotRequestRole } from "../prokbot/broker.ts";
-import { nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
+import { nativeProkOutputLimit, nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
 import {
   comparisonCeiling,
   directEndpoint,
@@ -227,6 +227,8 @@ export async function streamDeepSeek(options: {
     model: string | null = null,
     fingerprint: string | null = null,
     usage: any = null,
+    usageFrames = 0,
+    terminalUsage = false,
     reasoning = "",
     done: Buffer | undefined,
     hold: string | null = null;
@@ -323,7 +325,11 @@ export async function streamDeepSeek(options: {
         }
         requireThat(model, "Missing DeepSeek stream model identity");
         options.observeIdentity(model, fingerprint);
-        if (event.usage != null) usage = event.usage;
+        if (event.usage != null) {
+          usage = event.usage;
+          usageFrames++;
+          terminalUsage = event.choices.length === 0 ? finish !== null : event.choices[0]?.finish_reason != null;
+        }
         requireThat(
           event.choices.length <= 1,
           "Unexpected DeepSeek choice count",
@@ -429,6 +435,7 @@ export async function streamDeepSeek(options: {
     fingerprint,
     elapsedMs,
     usage,
+    usageSource: usageFrames === 1 && terminalUsage && finish && done ? "TERMINAL_SSE_USAGE" : null,
     calls,
     reasoning,
     done,
@@ -622,6 +629,7 @@ export async function deepSeekGateway(
         "Capability in outbound body",
       );
       validateWire(body, policy, started.blocked, replay, !!pin);
+      const nativeLimit = pin && nativeProkOutputLimit(body, pin.maxTokens);
       const used = started.used.get(role) ?? 0;
       requireThat(
         used < policy.allocations[started.sequence - 1] &&
@@ -638,7 +646,7 @@ export async function deepSeekGateway(
       // Save exact request and synchronous durable reservation before first send.
       put(reqPath + ".wire", bytes);
       save(reqPath + ".request.json", {
-        ...(pin ? { nativeCondition: prokNativeCondition, nativeWire: wire, executableTools: pin.executable } : {}),
+        ...(pin ? { nativeCondition: prokNativeCondition, nativeWire: wire, executableTools: pin.executable, nativeOutputLimit: nativeLimit } : {}),
         kind: "workload",
         at,
         role,
@@ -706,8 +714,18 @@ export async function deepSeekGateway(
       const { usage, hold, raw } = outcome;
       // Seal refusal before returning a terminal status or severing a partial stream.
       let failure = hold;
-      if (!failure && nativeProk && (!validCount(usage?.completion_tokens) || usage.completion_tokens > workLimits.outputTokens))
-        failure = "PROKBOT_OUTPUT_USAGE_UNPROVEN_OR_EXCEEDED";
+      const verifiedUsage = !!outcome.usageSource && !hold && validCount(usage?.prompt_tokens) &&
+        validCount(usage?.completion_tokens) && validCount(usage?.total_tokens) &&
+        usage.total_tokens === usage.prompt_tokens + usage.completion_tokens;
+      const nativeOutput = nativeLimit && {
+        ...nativeLimit, matchedReferenceTokens: workLimits.outputTokens, comparableToMatchedOutputCap: false,
+        completionTokens: verifiedUsage ? usage.completion_tokens : null,
+        exceedsMatched4096: verifiedUsage ? usage.completion_tokens > workLimits.outputTokens : null,
+        exceedsNativeLimit: verifiedUsage ? usage.completion_tokens > nativeLimit.effectiveTokens : null,
+        usageSource: verifiedUsage ? outcome.usageSource : null,
+      };
+      if (!failure && nativeOutput && !verifiedUsage) failure = "PROKBOT_OUTPUT_USAGE_UNPROVEN";
+      if (!failure && nativeOutput?.exceedsNativeLimit) failure = "PROKBOT_NATIVE_OUTPUT_LIMIT_EXCEEDED";
       if (!failure && nativeProk && outcome.calls.size > 1)
         failure = "PROKBOT_PARALLEL_TOOL_CALL_REFUSED";
       if (
@@ -733,17 +751,18 @@ export async function deepSeekGateway(
         failure = "DeepSeek prompt exceeded offered context";
       if (failure) refuse(failure);
       const tariff = comparison.tariff;
+      const billedUsage = nativeOutput && !verifiedUsage ? null : usage;
       const cost =
         live &&
         tariff &&
-        validCount(usage?.prompt_cache_hit_tokens) &&
-        validCount(usage?.prompt_cache_miss_tokens) &&
-        validCount(usage?.completion_tokens) &&
-        usage.prompt_tokens ===
-          usage.prompt_cache_hit_tokens + usage.prompt_cache_miss_tokens
-          ? (usage.prompt_cache_hit_tokens * tariff.cacheHit +
-              usage.prompt_cache_miss_tokens * tariff.cacheMiss +
-              usage.completion_tokens * tariff.output) /
+        validCount(billedUsage?.prompt_cache_hit_tokens) &&
+        validCount(billedUsage?.prompt_cache_miss_tokens) &&
+        validCount(billedUsage?.completion_tokens) &&
+        billedUsage.prompt_tokens ===
+          billedUsage.prompt_cache_hit_tokens + billedUsage.prompt_cache_miss_tokens
+          ? (billedUsage.prompt_cache_hit_tokens * tariff.cacheHit +
+              billedUsage.prompt_cache_miss_tokens * tariff.cacheMiss +
+              billedUsage.completion_tokens * tariff.output) /
             1e6
           : null;
       put(reqPath + ".sse", raw);
@@ -762,6 +781,7 @@ export async function deepSeekGateway(
         finishReason: outcome.finish,
         models: outcome.model ? [outcome.model] : [],
         usage: usage ?? null,
+        ...(nativeOutput ? { nativeOutput } : {}),
         hold: failure,
         disposition: !failure
           ? "SETTLED"

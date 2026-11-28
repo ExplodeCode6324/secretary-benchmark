@@ -1,8 +1,29 @@
 import { requireThat } from "../io.ts";
 import { bound } from "./files.ts";
 import { prokNativeContract } from "./prok-native-wire-pin.ts";
+import { directModel, workLimits } from "./comparison.ts";
 
 export const prokNativeCondition = "prokbot-native-wire-v1";
+export const prokNativeOutputPolicy = Object.freeze({
+  matchedReferenceTokens: workLimits.outputTokens,
+  omittedCap: {
+    model: directModel,
+    thinking: "enabled",
+    effort: "low",
+    tokens: 65_536,
+    source: "https://api-docs.deepseek.com/api/create-chat-completion",
+    checkedDate: "2026-11-28",
+  },
+  comparableToMatchedOutputCap: false,
+});
+
+export function nativeProkOutputLimit(body: any, wireCap: number | null) {
+  if (wireCap !== null) return { maxTokensOnWire: wireCap, effectiveTokens: wireCap, basis: "NATIVE_REQUEST" } as const;
+  const defaults = prokNativeOutputPolicy.omittedCap;
+  requireThat(body.model === defaults.model && body.thinking?.type === defaults.thinking && body.reasoning_effort === defaults.effort,
+    "PROKBOT_OUTPUT_DEFAULT_NOT_DOCUMENTED_FOR_WIRE");
+  return { maxTokensOnWire: null, effectiveTokens: defaults.tokens, basis: "DOCUMENTED_PROVIDER_DEFAULT" } as const;
+}
 
 export function nativeProkWire(role: string, body: any) {
   const pin = Object.hasOwn(prokNativeContract, role) ? prokNativeContract[role] : undefined;

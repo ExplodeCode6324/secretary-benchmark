@@ -2,6 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { prokGoRoutingCondition } from "./prok-go-routing.ts";
+import {
+  checkCapacityWitness,
+  secretaryWideContextCondition,
+  type SecretaryCapacityCondition,
+  type SecretaryCapacityPolicy,
+  type SecretaryCapacityWitness,
+} from "./secretary-capacity.ts";
 import { noLinks, repository, requireThat, sha } from "../io.ts";
 import { goAPI, goBaseRates, goCanonicalModel, goCatalogue, goModel, goVersion } from "../stage-c-go-provider.ts";
 
@@ -66,6 +73,7 @@ export type TargetStart = {
   dsn: string | null;
   roles: Record<string, WorkCapability>;
   workModel?: { provider: typeof goWorkRoute.provider; id: typeof goModel };
+  capacityPolicy?: SecretaryCapacityPolicy;
   ingress?: string;
   nativeRun?: { runtimeDir?: string; projectDir?: string; smokeToken?: string; ingressToken?: string };
   resume?: { nextSequence: number; identity: TargetIdentity };
@@ -75,6 +83,7 @@ export type TargetReady = {
   denied: number;
   isolation: { positive: true; denied: true; evidence: unknown };
   identity: TargetIdentity;
+  capacity?: SecretaryCapacityWitness;
 };
 export type WorkRole = {
   effort: "low" | "medium" | "high" | "max";
@@ -106,6 +115,7 @@ export type Comparison = {
   smoke?: { run: string; sha256: string };
   nativeRuntime?: string;
   nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition;
+  capacityCondition?: SecretaryCapacityCondition;
 };
 
 export function nativeIntegration(entry?: string) {
@@ -209,6 +219,7 @@ export function checkIdentity(value: any): asserts value is TargetIdentity {
 export function checkReady(
   value: any,
   denied: number,
+  capacity?: SecretaryCapacityPolicy,
 ): asserts value is TargetReady {
   requireThat(
     value?.ready === true &&
@@ -219,6 +230,8 @@ export function checkReady(
     "Missing target isolation witness",
   );
   checkIdentity(value.identity);
+  if (capacity) checkCapacityWitness(value.capacity, capacity);
+  else requireThat(!Object.hasOwn(value, "capacity"), "Unexpected target capacity witness");
 }
 export function checkDrain(
   value: any,
@@ -330,6 +343,7 @@ export function validateComparison(c: any) {
       ...(c.target === "native" ? ["adapter"] : []),
       ...(native ? ["nativeRuntime"] : []),
       ...(Object.hasOwn(x ?? {}, "nativeCondition") ? ["nativeCondition"] : []),
+      ...(Object.hasOwn(x ?? {}, "capacityCondition") ? ["capacityCondition"] : []),
       ...(!live ? ["rehearsalEndpoint"] : smoke ? [] : ["smoke"]),
     ]) &&
       (smoke || x.phase === "formal") &&
@@ -395,6 +409,16 @@ export function validateComparison(c: any) {
     x.boundary === "same-conversation-reconnect" && (x.workProfile === goWorkRoute.profile
       ? isProkGoReview(x.nativeCondition) : x.nativeCondition === "prokbot-native-wire-v1"),
     "Invalid distinct ProkBot native wire condition");
+  if (Object.hasOwn(x, "capacityCondition"))
+    requireThat(
+      c.target === "secretary" &&
+        x.boundary === "secretary-reopen" &&
+        !Object.hasOwn(x, "adapter") &&
+        !Object.hasOwn(x, "nativeRuntime") &&
+        !Object.hasOwn(x, "nativeCondition") &&
+        x.capacityCondition === secretaryWideContextCondition,
+      "Invalid Secretary capacity condition",
+    );
   if (!live && x.adapter?.ingressPort)
     requireThat(
       x.adapter.ingressPort !== Number(new URL(x.rehearsalEndpoint).port),

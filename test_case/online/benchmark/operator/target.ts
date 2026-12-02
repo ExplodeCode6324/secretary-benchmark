@@ -15,6 +15,10 @@ import { getModel } from "@earendil-works/pi-ai/compat";
 
 import { coreIdentity } from "../../../../sut/secretary/src/pi_secretary/src/core-identity.ts";
 import type { TargetIdentity, TargetStart } from "./comparison.ts";
+import {
+  assertSecretaryCapacityPolicy,
+  type SecretaryCapacityWitness,
+} from "./secretary-capacity.ts";
 
 let app: App | undefined;
 let service: ApplicationService | undefined;
@@ -83,12 +87,18 @@ async function handle(command: string, data: any) {
     target = data.target;
     questionSeries = data.questionSeries === true;
     directWork = ["deepseek", "deepseek-rehearsal"].includes(data.workload);
+    let capacityWitness: SecretaryCapacityWitness | undefined;
     if (target === "secretary") {
       let config;
+      let capacity: TargetStart["capacityPolicy"];
       if (data.workload === "fixture") {
         config = { model: fixtureModel, stream: fixtureStream };
       } else if (directWork) {
         const selected = data.workModel as TargetStart["workModel"];
+        capacity = data.capacityPolicy as TargetStart["capacityPolicy"];
+        if (capacity !== undefined) assertSecretaryCapacityPolicy(capacity);
+        const contextWindow = capacity ? capacity.contextTokens : 32768;
+        const maxTokens = capacity ? capacity.outputTokens : 4096;
         const model = selected ? getModel(selected.provider, selected.id) : getModel("deepseek", "deepseek-flash");
         if (!model || (selected && (model.id !== selected.id || model.provider !== selected.provider || model.api !== "openai-completions")))
           throw Error("PINNED_DEEPSEEK_MODEL_UNAVAILABLE");
@@ -97,8 +107,8 @@ async function handle(command: string, data: any) {
             {
               ...model,
               baseUrl: data.roles[name].baseUrl,
-              maxTokens: 4096,
-              contextWindow: 32768,
+              maxTokens,
+              contextWindow,
             },
             data.roles[name].token,
             name,
@@ -116,6 +126,26 @@ async function handle(command: string, data: any) {
       }
       app = await App.open(path.join(home, "core"), config, data.dsn);
       service = new ApplicationService(app);
+      if (capacity) {
+        const roles = {
+          main: {
+            contextWindow: app.host.model.contextWindow,
+            maxTokens: app.host.model.maxTokens,
+          },
+          task: {
+            contextWindow: app.scheduler.model.contextWindow,
+            maxTokens: app.scheduler.model.maxTokens,
+          },
+        };
+        if (
+          roles.main.contextWindow !== capacity.contextTokens ||
+          roles.main.maxTokens !== capacity.outputTokens ||
+          roles.task.contextWindow !== capacity.contextTokens ||
+          roles.task.maxTokens !== capacity.outputTokens
+        )
+          throw Error("SECRETARY_CAPACITY_MISMATCH");
+        capacityWitness = { condition: capacity.condition, roles };
+      }
     }
     if (directWork) {
       const state = await identity();
@@ -139,6 +169,7 @@ async function handle(command: string, data: any) {
           evidence: { fileCanaries: data.denied.length },
         },
         identity: state,
+        ...(capacityWitness ? { capacity: capacityWitness } : {}),
       };
     }
     return { ready: true, denied: data.denied.length };

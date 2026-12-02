@@ -7,6 +7,7 @@ import { eventTexts, questions } from "./questions.ts";
 import { providerContent } from "./grading.ts";
 import { bound, dir, openSeal, put, seal, load } from "./files.ts";
 import { isProkGoReview } from "./comparison.ts";
+import { checkCapacityWitness, secretaryCapacityPolicy } from "./secretary-capacity.ts";
 import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
 import { prokGoRoutingBinding, prokGoRoutingCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
@@ -170,10 +171,37 @@ export function verifyBundle(root: string) {
   if (e.manifest.config.comparison) {
     const workRoute = e.manifest.workRoute;
     const condition = e.manifest.config.comparison.nativeCondition;
+    const capacity = secretaryCapacityPolicy(e.manifest.config.comparison.capacityCondition);
     const goReview = isProkGoReview(condition);
     const routed = condition === prokGoRoutingCondition;
     const member = (name: string) => Object.hasOwn(index.members, name) ? openSeal(path.join(root, name)) : null;
     const routing = routed ? member("native/go-routing.json") : null;
+    if (capacity) {
+      requireThat(
+        e.manifest.config.target === "secretary" &&
+          e.manifest.config.comparison.boundary === "secretary-reopen" &&
+          !e.manifest.config.comparison.nativeCondition &&
+          !e.manifest.config.comparison.adapter &&
+          e.manifest.workLimits?.contextTokens === capacity.contextTokens &&
+          e.manifest.workLimits?.outputTokens === capacity.outputTokens,
+        "Secretary wide-context manifest or workLimits differs from frozen condition",
+      );
+      const start1 = member("native/start-1.json");
+      const start2 = member("native/start-2.json");
+      const boundary = member("native/boundary.json");
+      if (start1) checkCapacityWitness(start1.capacity, capacity);
+      if (start2) checkCapacityWitness(start2.capacity, capacity);
+      if (boundary)
+        requireThat(
+          Boolean(start1 && start2),
+          "Secretary wide-context boundary requires both startup and reopen witnesses",
+        );
+      if (!e.partial)
+        requireThat(
+          Boolean(start1 && start2 && boundary),
+          "Complete Secretary wide-context bundle requires startup, boundary, and reopen witnesses",
+        );
+    }
     if (routed) {
       requireThat(bound(e.manifest.goRoutingPolicy ?? null) === bound(prokGoRoutingPolicy), "ProkBot Go routing policy differs from freeze");
       const startup = member("native/start-1.json"), boundary = member("native/boundary.json");
@@ -197,6 +225,12 @@ export function verifyBundle(root: string) {
       );
       if (workRoute) requireThat(bound(r.workRoute ?? null) === bound(workRoute) && r.body?.model === workRoute.model,
         "Work request differs from the frozen route");
+      if (capacity)
+        requireThat(
+          r.body?.max_tokens === capacity.outputTokens &&
+            bound(JSON.parse(fs.readFileSync(path.join(root, stem + ".wire"), "utf8"))) === bound(r.body),
+          "Wide-context work wire differs from frozen 4096 output cap or exact request",
+        );
       const json = goReview && r.role === "auto_review";
       if (goReview) requireThat(r.nativeCondition === condition && r.responseFormat === (json ? "json" : "sse") &&
         r.body?.stream === !json && bound(JSON.parse(fs.readFileSync(path.join(root, stem + ".wire"), "utf8"))) === bound(r.body),
@@ -249,6 +283,12 @@ export function verifyBundle(root: string) {
       );
       const smoke = openSeal(path.join(root, "smoke.json"));
       if (workRoute) requireThat(bound(smoke.comparison?.workRoute ?? null) === bound(workRoute), "Smoke work route mismatch");
+      if (capacity)
+        requireThat(
+          smoke.comparison?.capacityCondition === capacity.condition &&
+            bound(smoke.comparison?.limits ?? null) === bound(e.manifest.workLimits),
+          "Smoke capacity condition or limits mismatch",
+        );
       if (routed) requireThat(bound(smoke.comparison?.goRouting ?? null) === bound({ policy: prokGoRoutingPolicy, binding: routing }),
         "Smoke routing differs from the sealed ProkBot Go binding");
       requireThat(

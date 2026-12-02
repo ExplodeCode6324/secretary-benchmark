@@ -23,6 +23,7 @@ import {
   validateComparison,
   workLimits,
 } from "./comparison.ts";
+import { secretaryCapacityPolicy } from "./secretary-capacity.ts";
 
 export const rootFor = (id: string) => {
   requireThat(gradeUUID(id), "Expected the run UUID printed by evaluate");
@@ -221,6 +222,16 @@ export function manifest(c: any, native?: { pin: unknown; sources: Record<string
     .readdirSync(source)
     .filter((f) => /\.(?:ts|py|mjs|txt|json)$/.test(f))
     .sort();
+  const capacity = c.comparison
+    ? secretaryCapacityPolicy(c.comparison.capacityCondition)
+    : undefined;
+  const resolvedWorkLimits = capacity
+    ? {
+        ...workLimits,
+        contextTokens: capacity.contextTokens,
+        outputTokens: capacity.outputTokens,
+      }
+    : workLimits;
   return {
     version: 1,
     config: c,
@@ -277,7 +288,7 @@ export function manifest(c: any, native?: { pin: unknown; sources: Record<string
     attempts: 1,
     ...(c.comparison
       ? {
-          workLimits,
+          workLimits: resolvedWorkLimits,
           targetContract: 2,
           judgeAllowances:
             c.comparison.phase === "formal"

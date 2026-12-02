@@ -26,6 +26,7 @@ import {
   type Comparison,
   type WorkRole,
 } from "./comparison.ts";
+import { secretaryCapacityPolicy } from "./secretary-capacity.ts";
 
 const allowedFields = new Set([
   "model",
@@ -104,6 +105,7 @@ function validateWire(
   modelId: string,
   nativeWire = false,
   review = false,
+  exactOutputTokens?: number,
 ) {
   const blockedValue = (v: any): boolean =>
     typeof v === "string"
@@ -127,8 +129,9 @@ function validateWire(
         ? !Object.hasOwn(body, "temperature")
         : body.temperature === policy.temperature) &&
       (nativeWire || (validCount(body.max_tokens) &&
-      body.max_tokens > 0 &&
-      body.max_tokens <= workLimits.outputTokens)) &&
+        (exactOutputTokens !== undefined
+          ? body.max_tokens === exactOutputTokens
+          : body.max_tokens > 0 && body.max_tokens <= workLimits.outputTokens))) &&
       (!Object.hasOwn(body, "stream_options") ||
         (Object.keys(body.stream_options ?? {}).length === 1 &&
           body.stream_options.include_usage === true)),
@@ -568,6 +571,19 @@ export async function deepSeekGateway(
   const live = m.config.workload === "deepseek";
   const go = Object.hasOwn(comparison, "workProfile");
   if (go) validateGoWork(comparison, live);
+  const capacity = secretaryCapacityPolicy(comparison.capacityCondition);
+  if (m.workLimits) {
+    const expectedContext = capacity ? capacity.contextTokens : workLimits.contextTokens;
+    const expectedOutput = capacity ? capacity.outputTokens : workLimits.outputTokens;
+    requireThat(
+      m.workLimits.contextTokens === expectedContext &&
+        m.workLimits.outputTokens === expectedOutput,
+      "Frozen workLimits disagrees with comparison capacity condition",
+    );
+  }
+  const contextLimit =
+    m.workLimits?.contextTokens ?? (capacity ? capacity.contextTokens : workLimits.contextTokens);
+  const exactOutputTokens = capacity ? capacity.outputTokens : undefined;
   const workModel = go ? { provider: goWorkRoute.provider, id: goWorkRoute.model } : undefined;
   const routeReceipt = go ? { workRoute: goWorkRoute } : {};
   requireThat(live ? !!key : !key, "DeepSeek work authentication mismatch");
@@ -706,7 +722,7 @@ export async function deepSeekGateway(
         ![...capabilities.values()].some((s) => bytes.includes(s)),
         "Capability in outbound body",
       );
-      validateWire(body, policy, started.blocked, replay, workModel?.id ?? directModel, !!pin, review);
+      validateWire(body, policy, started.blocked, replay, workModel?.id ?? directModel, !!pin, review, exactOutputTokens);
       const action = started.reviewAction;
       const reviewWitness = review ? bindReviewAction(body, action) : undefined;
       const currentResults = goReview && role === "main_chat" ? body.messages.slice(body.messages.findLastIndex((m: any) => m.role === "user") + 1) : [];
@@ -866,7 +882,7 @@ export async function deepSeekGateway(
       if (
         !failure &&
         validCount(usage?.prompt_tokens) &&
-        usage.prompt_tokens > workLimits.contextTokens
+        usage.prompt_tokens > contextLimit
       )
         failure = "DeepSeek prompt exceeded offered context";
       if (failure) refuse(failure);

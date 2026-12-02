@@ -31,7 +31,12 @@ export function startTarget(
   const allowed = [
     program,
     ...(options?.readOnly ?? []),
-    ...(options?.program ? [] : [path.join(directory, "answer.ts")]),
+    ...(options?.program
+      ? []
+      : [
+          path.join(directory, "answer.ts"),
+          path.join(directory, "secretary-capacity.ts"),
+        ]),
     path.join(repository, "package.json"),
     path.join(repository, "node_modules"),
     ...(options?.program

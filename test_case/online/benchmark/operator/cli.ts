@@ -92,6 +92,10 @@ import {
   workLimits,
   type TargetStart,
 } from "./comparison.ts";
+import {
+  checkCapacityWitness,
+  secretaryCapacityPolicy,
+} from "./secretary-capacity.ts";
 import { deepSeekGateway } from "./deepseek.ts";
 import { nativeSourceDigests, prepareNativeProject, verifiedNative } from "./native-runtime.ts";
 import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
@@ -223,6 +227,10 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         : "RETURNED_ALIAS_OR_DIFFERENT_ID; RELEASE_NOT_ATTESTED_BY_RESPONSE",
     tariff: m.config.comparison.tariff,
     rolePolicy: m.config.comparison.roles,
+    ...(m.config.comparison.capacityCondition ? {
+      capacityCondition: m.config.comparison.capacityCondition,
+      contextLimit: `Secretary wide-context condition (${m.config.comparison.capacityCondition}): ${m.workLimits.contextTokens} context tokens for Main and Task, ${m.workLimits.outputTokens} max_tokens output cap. Not matched to the 32768-context condition.`,
+    } : {}),
     ...(m.config.comparison.nativeCondition ? { nativeCondition: m.config.comparison.nativeCondition,
       nativeWirePolicy: m.nativeWirePolicy ?? null,
       nativeRefusals,
@@ -509,6 +517,7 @@ function incomplete(
     record.status,
     "",
     ...(record.comparison?.workRoute ? [`Work route: ${record.comparison.workRoute.profile} · ${record.comparison.mode}`, ""] : []),
+    ...(record.comparison?.capacityCondition ? [`Capacity condition: ${record.comparison.capacityCondition} · context ${record.comparison.limits?.contextTokens} · output ${record.comparison.limits?.outputTokens}`, ""] : []),
     ...(record.comparison?.nativeOutputPolicy ? [record.comparison.outputLimit, ""] : []),
     ...(record.recoveryFormat === 2 ? record.questions : []).map(
       (row: any) =>
@@ -569,6 +578,7 @@ function writeSmoke(root: string, output = path.join(root, "reports")) {
     r,
     `# Benchmark smoke (unscored)\n\n${r.status} · ${r.coverage.observed}/${r.coverage.planned} observed\n` +
       (r.comparison?.workRoute ? `\nWork route: ${r.comparison.workRoute.profile} · ${r.comparison.mode}\n` : "") +
+      (r.comparison?.capacityCondition ? `\nCapacity condition: ${r.comparison.capacityCondition} · context ${r.comparison.limits?.contextTokens} · output ${r.comparison.limits?.outputTokens}\n` : "") +
       (r.comparison?.nativeOutputPolicy ? `\n${r.comparison.outputLimit}\n` : ""),
   );
   return {
@@ -614,7 +624,9 @@ export function verifySmoke(m: any) {
       now.boundary === then.boundary &&
       now.nativeRuntime === then.nativeRuntime &&
       now.nativeCondition === then.nativeCondition &&
+      now.capacityCondition === then.capacityCondition &&
       now.workProfile === then.workProfile &&
+      bound(m.workLimits ?? null) === bound(earlier.workLimits ?? null) &&
       bound(m.workRoute ?? null) === bound(earlier.workRoute ?? null) &&
       bound(m.nativeOutputPolicy ?? null) === bound(earlier.nativeOutputPolicy ?? null) &&
       bound(m.goRoutingPolicy ?? null) === bound(earlier.goRoutingPolicy ?? null) &&
@@ -628,6 +640,26 @@ export function verifySmoke(m: any) {
       ),
     "Live formal admission needs a stopped, matching smoke with separate inputs",
   );
+  const capacity = secretaryCapacityPolicy(now.capacityCondition);
+  if (capacity) {
+    requireThat(
+      m.workLimits?.contextTokens === capacity.contextTokens &&
+        m.workLimits?.outputTokens === capacity.outputTokens &&
+        report.comparison?.capacityCondition === capacity.condition &&
+        bound(report.comparison?.limits ?? null) === bound(m.workLimits) &&
+        Array.isArray(report.requests) &&
+        report.requests.some(
+          (r: any) => r.kind === "workload" && r.mode === "LIVE" && r.settled,
+        ) &&
+        fs.existsSync(path.join(root, "native/start-1.json")) &&
+        fs.existsSync(path.join(root, "native/start-2.json")),
+      "Live wide-context smoke lacks matching frozen capacity limits or startup witnesses",
+    );
+    for (const name of ["native/start-1.json", "native/start-2.json"]) {
+      const startup = openSeal(path.join(root, name));
+      checkCapacityWitness(startup.capacity, capacity);
+    }
+  }
   if (now.workProfile === goWorkRoute.profile)
     requireThat(report.comparison.catalogueCheck && bound(report.comparison.workRoute) === bound(m.workRoute) &&
       report.requests.some((r: any) => r.kind === "workload" && r.mode === "LIVE" && r.settled &&
@@ -907,6 +939,15 @@ async function execute(
       gateway: gate?.url,
       capability: gate?.capability,
     };
+    const capacityPolicy = comparison
+      ? secretaryCapacityPolicy(comparison.capacityCondition)
+      : undefined;
+    if (capacityPolicy)
+      requireThat(
+        m.workLimits?.contextTokens === capacityPolicy.contextTokens &&
+          m.workLimits?.outputTokens === capacityPolicy.outputTokens,
+        "Frozen workLimits disagrees with Secretary capacity condition",
+      );
     if (installed?.native === "pi") project = prepareNativeProject();
     if (installed?.native === "prokbot")
       companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, signal: lifetime });
@@ -975,6 +1016,7 @@ async function execute(
               dsn: startData.dsn,
               roles: companion ? {} : direct.roles,
               ...(direct.workModel && !companion ? { workModel: direct.workModel } : {}),
+              ...(capacityPolicy ? { capacityPolicy } : {}),
               ...(companion ? { nativeRun: { ingressToken: companion.token } } : {}),
               ...(project && installed?.native === "pi" ? { nativeRun: { runtimeDir: installed.runtime.runtimeDir,
                 projectDir: project.path, ...(smokeToken ? { smokeToken } : {}) } } : {}),
@@ -987,7 +1029,7 @@ async function execute(
         limit,
       );
       if (comparison) {
-        checkReady(ready, denied.length);
+        checkReady(ready, denied.length, capacityPolicy);
         seal(path.join(root, "native", `start-${generation}.json`), ready);
       } else
         requireThat(
@@ -1594,6 +1636,18 @@ export async function operatorCommand(command: string, args: string[]) {
           outputConditions: [x, y].map((e) => ({ nativeCondition: e.manifest.config.comparison?.nativeCondition ?? null,
             nativeOutputPolicy: e.manifest.nativeOutputPolicy ?? null })),
           matched4096Comparison: false,
+        } : {}),
+        ...([x, y].some((e) => e.manifest.config.comparison?.capacityCondition) ? {
+          capacityConditions: [x, y].map((e) => ({
+            capacityCondition: e.manifest.config.comparison?.capacityCondition ?? null,
+            contextTokens: e.manifest.workLimits?.contextTokens ?? null,
+            outputTokens: e.manifest.workLimits?.outputTokens ?? null,
+          })),
+          matchedContextComparison:
+            (x.manifest.config.comparison?.capacityCondition ?? null) ===
+              (y.manifest.config.comparison?.capacityCondition ?? null) &&
+            (x.manifest.workLimits?.contextTokens ?? null) ===
+              (y.manifest.workLimits?.contextTokens ?? null),
         } : {}),
         sameCase:
           bound([x.manifest.config.caseVersion, x.manifest.suite]) ===

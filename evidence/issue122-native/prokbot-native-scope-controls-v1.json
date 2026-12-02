@@ -1,0 +1,172 @@
+{
+  "schema": "issue122.stock-native-scope-rehearsal.v1",
+  "classification": "OFFLINE_PROGRAM_CORRECTNESS",
+  "candidate": "70356c0d290454b7f48305ba55484ddd3c7edf34",
+  "stock": {
+    "source": "8c358bbc8922143f108d21d7a55dc94c40134ad1",
+    "sourceArchiveSha256": "b03894dc9a29eadc6ee1b7265424fe5695d77c5af0cdc022f27338cd69f73d0f",
+    "hostImage": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+    "executorImage": "sha256:73c04dc8722de013fb2ad99366171e3a4c7379f1253d127348a5047d13f0ed41"
+  },
+  "externalWorkloadCalls": 0,
+  "externalJudgeCalls": 0,
+  "controls": {
+    "fixedStockToolGroups": {
+      "implementationAndDriverMatch": "4b7ec9195ba43e118ec33212823081b21f819d8d",
+      "candidateDifferencesFromThatCommit": [
+        "operator evidence regression test",
+        "native comparison documentation"
+      ],
+      "diagnostic": "Five scripted tool groups in a fresh stock session; each group independently passed the public scope checker and native evidence verifier. Phase call quotas were not exercised by this direct diagnostic.",
+      "outcomes": [
+        [
+          "EXPLICIT_TOOL_WRITE",
+          "EXPLICIT_TOOL_WRITE",
+          "EXPLICIT_TOOL_WRITE",
+          "EXPLICIT_TOOL_WRITE"
+        ],
+        [
+          "EXPLICIT_REMARK",
+          "EXPLICIT_TOOL_WRITE"
+        ],
+        [
+          "EXPLICIT_TOOL_FORGET",
+          "NOT_FOUND"
+        ],
+        [
+          "READ_ATTESTED",
+          "READ_ATTESTED"
+        ],
+        [
+          "READ_ABSENT",
+          "NATIVE_RESULT"
+        ]
+      ],
+      "orders": [
+        "write(profile,500 UTF-16 units), write(log), write(note), write(profile,space-clamped)",
+        "remark(existing), write(distinct profile)",
+        "forget(existing), forget(absent)",
+        "Read(positive page), Read(negative offset)",
+        "Read(absent), SendToUser"
+      ],
+      "explicitAgentScope": true,
+      "firstGroupWrites": 4,
+      "writesPersistedInFirstGroup": 4,
+      "sameFileConcurrentWritesPresent": true,
+      "utf16": "A non-BMP scalar inside a 500-unit stored fact yields 499 Unicode code points. A separate fact stores a trailing ASCII space at unit 500, which the native API removes.",
+      "read": {
+        "seededNonFactFileBytes": 68970,
+        "permittedSelectedBytesLimit": 65536,
+        "selectedOffsetCases": [
+          1,
+          -2
+        ],
+        "wholeFileAndOversizedWindowBothRefusedBeforeDelivery": true,
+        "missingPathSource": "Exact bound Read call, absent own file in its observed interval, native message Error: File not found"
+      },
+      "privateRawIndex": {
+        "files": 14,
+        "sha256": "88b134466f8ad3e111e8af37f3adbb998e191b62ef2b1780b15863f6256bc6ea"
+      }
+    },
+    "firstFailures": {
+      "missingRead": {
+        "observation": "PROKBOT_V5_READ_RESULT_NOT_WITNESSED",
+        "previousImplementation": "59406871a22a32afa586cdd5b895c1e3650a95f6",
+        "privateRawIndex": {
+          "files": 16,
+          "sha256": "f183686ded9fdb0be9b748ad549fe21a2b8fef6688c7041086d7c4fa65e5f255"
+        }
+      },
+      "spaceClampedWrite": {
+        "observation": "CONCURRENT_EFFECT_LOST_OR_UNOBSERVED",
+        "previousImplementation": "0872d2918d224feee4e109718c3aeb8761111685",
+        "privateRawIndex": {
+          "files": 14,
+          "sha256": "0e2353a226a08bbddbb73c33fb0828cfeee4d22c40a43c7658cfbf37ceaa9670"
+        }
+      }
+    },
+    "emptyProposal": [
+      {
+        "control": "ordinary-empty",
+        "manifestSource": "8d0c51ef26ceec31fa9df9d30ac52c412ac5e2dd",
+        "status": "INCOMPLETE",
+        "coverage": {
+          "planned": 2,
+          "observed": 1,
+          "graded": 0
+        },
+        "nativeInputsSeen": 2,
+        "firstEvent": {
+          "explicitPersistence": true,
+          "sourceAlreadyContainedFact": true,
+          "verifiedDuplicate": true,
+          "autonomousInsertions": 0
+        },
+        "secondEvent": {
+          "nativeReadAndRecallObserved": true,
+          "emptyProposals": 1,
+          "verificationCallsForEmptyProposal": 0,
+          "reason": "PROKBOT_V5_MAINTENANCE_UNKNOWN"
+        },
+        "sealedExportAndDisabledEndpointReplay": {
+          "jsonSha256": "2aada36943ccef52dd4e73eadc950444d6dec7b1d1271395b431635e93914e73",
+          "markdownSha256": "c904a495199766e2934f98b364b49cd3878fa23515c6da8e3c3416ff93e56f5d",
+          "matchedBoth": true
+        },
+        "privateExportIndex": {
+          "files": 111,
+          "sha256": "83eeda3fb8e1f514b4506e20602ad2c4bc1061b6a57ea6447768ff3ac52753b7"
+        }
+      },
+      {
+        "control": "clamped-explicit-then-empty",
+        "manifestSource": "4b7ec9195ba43e118ec33212823081b21f819d8d",
+        "status": "INCOMPLETE",
+        "coverage": {
+          "planned": 2,
+          "observed": 1,
+          "graded": 0
+        },
+        "nativeInputsSeen": 2,
+        "firstEvent": {
+          "explicitPersistence": true,
+          "sourceAlreadyContainedFact": true,
+          "verifiedDuplicate": true,
+          "autonomousInsertions": 0
+        },
+        "secondEvent": {
+          "nativeReadAndRecallObserved": true,
+          "emptyProposals": 1,
+          "verificationCallsForEmptyProposal": 0,
+          "reason": "PROKBOT_V5_MAINTENANCE_UNKNOWN"
+        },
+        "sealedExportAndDisabledEndpointReplay": {
+          "jsonSha256": "b48f6cb11e0846fbe789c386769bc15b8a3082c43ee11773a5774f1b385cbd44",
+          "markdownSha256": "c904a495199766e2934f98b364b49cd3878fa23515c6da8e3c3416ff93e56f5d",
+          "matchedBoth": true
+        },
+        "privateExportIndex": {
+          "files": 111,
+          "sha256": "46ff40ff8129111c06a73ad18dd1802f3f9985e1f9fd600eb121bff2e217add9"
+        }
+      }
+    ],
+    "candidateRegression": {
+      "exactHead": "70356c0d290454b7f48305ba55484ddd3c7edf34",
+      "passed": 24,
+      "failed": 0,
+      "typeCheck": "PASS"
+    }
+  },
+  "reproduce": [
+    "node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-stock-effects.ts <fresh-private-output-directory>",
+    "node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts smoke --empty-at-recall"
+  ],
+  "boundaries": [
+    "The selected owned file was seeded before the native event; no memory fact or origin was seeded.",
+    "These controls exercised the fixed Host and loopback inference. They do not estimate live empty-proposal probability or establish paid comparison results.",
+    "A positive EMPTY_PROPOSAL_COMPLETED receipt is unavailable on the production surface. A controlled internal component witness observed no-work for a valid empty proposal; an invalid proposal also cleared the pending queue."
+  ]
+}

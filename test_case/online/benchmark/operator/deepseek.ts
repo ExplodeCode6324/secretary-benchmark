@@ -805,6 +805,17 @@ export async function deepSeekGateway(
           newlyObserved.push(request);
         }
       }
+      const digest = sha(bytes);
+      const admittedUse = () => {
+        const used = started.used.get(role) ?? 0;
+        requireThat(used < policy.allocations[started.sequence - 1] && total < comparisonCeiling(m.config),
+          "DeepSeek role/epoch allowance exhausted");
+        requireThat(!started.wireDigests.has(digest), "Repeated DeepSeek wire in the same epoch");
+        return used;
+      };
+      // A native snapshot can await another role. Check the real budget both
+      // before recording a prospective writer and immediately before reservation.
+      if (v5 && (role === "memory_extraction" || review)) admittedUse();
       const probeInput = v5 && (role === "memory_extraction" || review) ?
         await observe({ ...baseProbe, stage: "request", calls: [] }) : undefined;
       attemptSignal.throwIfAborted();
@@ -817,25 +828,16 @@ export async function deepSeekGateway(
         : currentResults.flatMap((m: any) => m.tool_calls ?? []).filter((c: any) => c.function?.name === "Shell");
       const shellResult = v5 ? resultRows[shellRow] : currentResults.find((m: any) => m.role === "tool" && m.tool_call_id === action?.callId);
       const shellRan = !!shellResult && /^<cursor_untrusted_data_1337 source="Shell">\nExit code: 0\n\nCommand output:\n\n```\nx86_64\n+```\n/.test(shellResult.content);
-      if (shellCalls.length || (goReview && role === "main_chat" && action && !action.resultSeen)) {
+      const checkShell = shellCalls.length > 0 || !!(goReview && role === "main_chat" && action && !action.resultSeen);
+      if (checkShell) {
         const call = shellCalls[0];
         requireThat(action && shellCalls.length === 1 && call.id === action.callId && shellResult && action.review?.verdict &&
           isDeepStrictEqual(JSON.parse(call.function.arguments), JSON.parse(action.argumentsJson)) && (!shellRan || action.review.verdict === "ALLOW"),
           "PROKBOT_REVIEW_MISSING_SHELL_RESULT_WITNESS");
-        action.resultSeen = true;
+        if (!v5) action.resultSeen = true;
       }
       const nativeLimit = pin && (goReview ? prokGoOutputLimit(pin.maxTokens) : nativeProkOutputLimit(body, pin.maxTokens));
-      const used = started.used.get(role) ?? 0;
-      requireThat(
-        used < policy.allocations[started.sequence - 1] &&
-          total < comparisonCeiling(m.config),
-        "DeepSeek role/epoch allowance exhausted",
-      );
-      const digest = sha(bytes);
-      requireThat(
-        !started.wireDigests.has(digest),
-        "Repeated DeepSeek wire in the same epoch",
-      );
+      const used = admittedUse();
       const at = new Date().toISOString();
       const meter = go && live ? goResponseMeter() : undefined;
       const routing: { "x-opencode-session"?: string; "User-Agent"?: string } = {};
@@ -874,6 +876,7 @@ export async function deepSeekGateway(
       });
       reserved = true;
       prepared?.commit();
+      if (v5 && checkShell) action!.resultSeen = true;
       for (const request of newlyObserved) pendingEffects.delete(request);
       started.wireDigests.add(digest);
       started.used.set(role, used + 1);

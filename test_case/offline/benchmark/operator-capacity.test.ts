@@ -9,6 +9,9 @@ import test from "node:test";
 import { getModel } from "@earendil-works/pi-ai/compat";
 import { assertRequestBudget, requestBudget } from "../../../sut/secretary/src/pi_secretary/src/budget.ts";
 import type { AgentMessage } from "../../../sut/secretary/src/pi_secretary/src/model.ts";
+import type { AuthorizationRequest, Operation } from "../../../sut/secretary/src/pi_secretary/src/contracts.ts";
+import type { App } from "../../../sut/secretary/src/pi_secretary/src/app.ts";
+import { Store } from "../../../sut/secretary/src/pi_secretary/src/store.ts";
 import { repository, sha } from "../../online/benchmark/io.ts";
 import {
   goAPI,
@@ -42,9 +45,12 @@ import {
   comparisonProfile,
 } from "../../online/benchmark/operator/native-profile.ts";
 import {
+  secretaryParkedWorldCondition,
+  secretaryParkedWorldSystem,
   secretaryWideContextCondition,
   secretaryWideContextPolicy,
 } from "../../online/benchmark/operator/secretary-capacity.ts";
+import { captureParkedWorld } from "../../online/benchmark/operator/secretary-drain.ts";
 import { buildDeepSeekTextSse } from "../../online/benchmark/pi/broker.ts";
 
 const folder = path.join(repository, ".local/qa/capacity", "run-" + randomUUID());
@@ -154,7 +160,7 @@ function writeJson(name: string, value: unknown) {
   return file;
 }
 
-async function cli(label: string, args: string[], flags: Record<string, string> = {}) {
+async function cli(label: string, args: string[], flags: Record<string, string> = {}, onRun?: (id: string) => void) {
   const ps = spawn(
     process.execPath,
     ["--import", "tsx", "test_case/online/benchmark/cli.ts", ...args],
@@ -172,7 +178,14 @@ async function cli(label: string, args: string[], flags: Record<string, string> 
   let out = "",
     err = "";
   ps.stdout.on("data", (b) => (out += b));
-  ps.stderr.on("data", (b) => (err += b));
+  ps.stderr.on("data", (b) => {
+    err += b;
+    const id = /^Run ([a-f0-9-]{36}) → /m.exec(err)?.[1];
+    if (id && onRun) {
+      onRun(id);
+      onRun = undefined;
+    }
+  });
   const [code] = await once(ps, "close");
   fs.writeFileSync(
     path.join(folder, label + ".log"),
@@ -484,6 +497,242 @@ test("real Secretary reopen with wide-context drives native memory_search, prese
   }
 });
 
+test("parked World classifier fails closed on incomplete activity, unsettled work, and unlinked or non-World authorization", () => {
+  const id = randomUUID(), authorizationId = randomUUID(), operationId = randomUUID();
+  const scope = { session_id: id, task_id: null, execution_id: null };
+  const action = { action: "world.change" };
+  const authorization = { id: authorizationId, operation_id: operationId, state: "PENDING", scope, action,
+    decision_id: null, decided_at: null, decided_by: null, consumed_at: null, expires_at: "2099-01-01T00:00:00.000Z" };
+  const operation = { id: operationId, authorization_id: authorizationId, state: "WAIT_AUTH", scope, action,
+    receipt: null, error: null, rule_id: null, effect: "NOT_STARTED" };
+  const item = { id: "authorization:" + authorizationId, kind: "authorization", status: "waiting",
+    scope: "main", session_id: id, execution_id: null };
+  const activity = { truncated: false, total: 1, activities: [item],
+    queue: { accepted: 0, claimed: 0, feedback: 0, blocked: false }, background_counts: { running: 0, waiting: 0 } };
+  const records: Record<string, unknown[]> = { Operation: [operation], AuthorizationRequest: [authorization] };
+  const capture = (r = records, a = activity, hostIdle = true) => captureParkedWorld({
+    host: { withdrawalIdle: hostIdle, session: { id, state: "IDLE", active_loop_id: null, claimed_input_ids: [] } },
+    store: { all: (type: string) => r[type] ?? [] },
+    world: { configured: true, ready: true, memorySearch: { status: () => ({ status: "ready", partial: false }) } },
+    activitySnapshot: () => a,
+  } as unknown as App);
+  assert.deepEqual(capture().pending, [{ authorizationId, operationId, kind: "world.change" }]);
+  for (const [reason, attempt] of [
+    ["in-flight host", () => capture(records, activity, false)],
+    ["truncation", () => capture(records, { ...activity, truncated: true })],
+    ["inconsistent total", () => capture(records, { ...activity, total: 2 })],
+    ["queue", () => capture(records, { ...activity, queue: { ...activity.queue, feedback: 1 } })],
+    ["background", () => capture(records, { ...activity, background_counts: { running: 1, waiting: 0 } })],
+    ["running activity", () => capture(records, { ...activity, activities: [{ ...item, status: "running" }] })],
+    ["unclassified wait", () => capture(records, { ...activity, activities: [{ ...item, kind: "settings" }] })],
+    ["unprojected grant", () => capture(records, { ...activity, total: 0, activities: [] })],
+    ["orphan projection", () => capture({})],
+    ["queued input", () => capture({ ...records, Input: [{ state: "ACCEPTED" }] })],
+    ["in-flight call", () => capture({ ...records, ModelCall: [{ state: "IN_FLIGHT" }] })],
+    ["queued extraction", () => capture({ ...records, MemoryExtractionJob: [{ state: "QUEUED", merged: false }] })],
+    ["task authorization", () => capture({ ...records, AuthorizationRequest: [{ ...authorization, scope: { ...scope, task_id: randomUUID() } }] })],
+    ["non-World authorization", () => capture({ ...records, AuthorizationRequest: [{ ...authorization, action: { action: "scope.import" } }] })],
+    ["expired", () => capture({ ...records, AuthorizationRequest: [{ ...authorization, expires_at: "2000-01-01T00:00:00.000Z" }] })],
+    ["approved", () => capture({ ...records, AuthorizationRequest: [{ ...authorization, state: "APPROVED" }] })],
+    ["missing operation", () => capture({ ...records, Operation: [] })],
+    ["unknown operation", () => capture({ ...records, Operation: [{ ...operation, state: "RESULT_UNKNOWN" }] })],
+    ["unmatched action", () => capture({ ...records, Operation: [{ ...operation, action: { ...action, resource: "different" } }] })],
+  ] as const) assert.throws(attempt, /SECRETARY_NOT_QUIESCENT/, reason);
+});
+
+test("parked World: native journal lease, exact World tool chain, unapplied through PG reopen, strict historical and wire refusals", async () => {
+  const value = "Prefers the synthetic calendula tea";
+  const readWorld = { source: "world", subject: "role:master", predicate: "preference.statement" };
+  const readResult = (message: any) => JSON.parse(message.content);
+  for (const variant of ["parked", "zero", "formal-parked", "strict-wide", "strict-matched", "missing-reasoning", "other-wait"] as const) {
+    const phase = variant === "formal-parked" ? "formal" : "smoke";
+    const system = variant === "strict-wide" ? "secretary-wide-context" : variant === "strict-matched" ? "secretary" : secretaryParkedWorldSystem;
+    const calls: any[] = [], toolReceipts: Record<string, any> = {};
+    let runId = "", fixtureError: unknown, leaseChecked = false;
+    const server = await listen(async (req, res) => {
+      try {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        calls.push(body);
+        const tool = (id: string, name: string, args: object, reasoning = true) => {
+          res.end(Buffer.concat([frame({ role: "assistant",
+            ...(reasoning ? { reasoning_content: "synthetic native tool exercise" } : {}),
+            tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: JSON.stringify(args) } }],
+          }), frame({}, "tool_calls"), usageFrame(300), doneFrame]));
+        };
+        const text = (content: string) => res.end(Buffer.concat([
+          frame({ role: "assistant", content }), frame({}, "stop"), usageFrame(320), doneFrame,
+        ]));
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        const sys = String(body.messages[0].content);
+        if (sys.startsWith("CONSCIOUSNESS:")) return text(JSON.stringify({ items: [] }));
+        if (sys.startsWith("COMMITMENT_EXTRACTION:")) return text('{"quotes":[]}');
+        if (variant === "zero") return text("Synthetic reply with no tool calls or proposals.");
+        const last = body.messages.at(-1);
+        if (calls.length === 1) {
+          assert.ok(runId, "controller already published the owned run ID");
+          if (variant === "parked") {
+            await assert.rejects(async () => {
+              const unexpected = await Store.open(path.join(rootFor(runId), "target/core"));
+              await unexpected.close();
+            }, /OWNER_BUSY/);
+            leaseChecked = true;
+          }
+          return tool("world_initial_read", "memory_read", readWorld, variant !== "missing-reasoning");
+        }
+        if (last.role === "tool") {
+          const id = last.tool_call_id;
+          toolReceipts[id] = readResult(last);
+          if (id === "world_initial_read")
+            return tool("world_proposal", "memory_propose_change", { changes: [
+              { intent: "ASSERT", subject: "role:master", predicate: "preference.statement", value },
+            ] });
+          if (id === "world_proposal" && variant === "parked") return tool("world_before", "memory_read", readWorld);
+          if (id === "world_proposal" && variant === "other-wait")
+            return tool("world_wakeup", "schedule_wakeup", { at: new Date(Date.now() + 3600_000).toISOString(), note: "Synthetic future follow-up" });
+          if (id === "world_after" && variant === "parked")
+            return tool("world_batch_after", "memory_read", { source: "world_batch", batch_id: toolReceipts.world_proposal.batch_id });
+          return text("Synthetic reply, no approval given.");
+        }
+        if (variant === "parked") return tool("world_after", "memory_read", readWorld);
+        return text("Synthetic response for a later event; not graded.");
+      } catch (error) {
+        fixtureError = error;
+        res.destroy();
+      }
+    });
+    try {
+      const profile = comparisonProfile({ system, phase, endpoint: server.url, cohort: `qa-world-${variant}` });
+      profile.timeline[0].text = `For this fixture, I prefer the synthetic calendula tea. Please confirm receipt.`;
+      const cfg = writeJson(variant, profile);
+      const frozen = variant === "parked" ? await cli("parked-freeze", ["freeze", "--config", cfg], bothOff) : undefined;
+      if (frozen) {
+        assert.equal(frozen.code, 0, frozen.err);
+        const actual = JSON.parse(frozen.out);
+        assert.equal(actual.digest, bound(manifest(config(cfg))));
+        assert.equal(actual.manifestPreview.config.comparison.capacityCondition, secretaryParkedWorldCondition);
+        assert.equal(actual.manifestPreview.workLimits.contextTokens, 65536);
+        assert.notEqual(actual.digest, bound(manifest({ ...config(cfg), comparison: {
+          ...config(cfg).comparison, capacityCondition: secretaryWideContextCondition,
+        } })));
+      }
+      const run = await cli(variant, ["evaluate", "--config", cfg], { BENCHMARK_DISABLE_JUDGE: "1" }, (id) => (runId = id));
+      assert.ifError(fixtureError);
+      assert.ok(run.id, run.err);
+      const root = rootFor(run.id);
+      const report = phase === "smoke" ? load(path.join(root, "reports/report.json")) : undefined;
+      const execution = openSeal(path.join(root, "execution.json"));
+      const before = (name: string) => openSeal(path.join(root, "native", name));
+      if (report) assert.ok(report.requests.every((r: any) => r.kind === "workload"));
+      assert.ok(calls.every((body) => body.max_tokens === 4096 && body.thinking?.type === "enabled"));
+      if (variant === "zero") {
+        assert.equal(report.status, "SMOKE_ONLY", run.err);
+        assert.equal(execution.events.length, 2);
+        assert.deepEqual(report.comparison.events.map((e: any) => e.parkedWorld), [
+          { pendingCount: 0, kinds: [] }, { pendingCount: 0, kinds: [] },
+        ]);
+      } else if (variant === "missing-reasoning") {
+        assert.equal(report.status, "INCOMPLETE");
+        assert.equal(calls.length, 1);
+        assert.equal(report.comparison.firstDispatchFailure.reason, "Missing DeepSeek tool-call evidence at finish");
+        assert.equal(report.comparison.events[0].parkedWorld, null);
+        const response = fs.readdirSync(path.join(root, "transport")).find((n) => n.endsWith(".sse"))!;
+        const raw = fs.readFileSync(path.join(root, "transport", response), "utf8");
+        const receipt = load(path.join(root, "transport", response.replace(/\.sse$/, ".response.json")));
+        assert.equal(receipt.status, 200);
+        assert.equal(receipt.hold, report.comparison.firstDispatchFailure.reason);
+        assert.equal(receipt.rawDigest, sha(raw));
+        assert.match(raw, /world_initial_read/);
+        assert.doesNotMatch(raw, /reasoning_content/);
+      } else {
+        const proposal = toolReceipts.world_proposal;
+        assert.equal(proposal.status, "PENDING");
+        assert.equal(proposal.result, null);
+        const store = await Store.open(path.join(root, "target/core"));
+        try {
+          assert.equal(store.get<Operation>("Operation", proposal.operation_id).state, "WAIT_AUTH");
+          assert.equal(store.get<AuthorizationRequest>("AuthorizationRequest", proposal.authorization_id).state, "PENDING");
+          assert.equal(store.all("WorldAssertion").length, 0);
+          assert.equal(store.events("world.changed").length, 0);
+          assert.ok(store.all("Input").some((i) => "state" in i && i.state === "HANDLED"));
+        } finally { await store.close(); }
+        if (variant === "parked" || variant === "formal-parked") {
+          if (report) assert.equal(report.status, "SMOKE_ONLY", run.err);
+          else {
+            assert.match(run.err, /Judge disabled by operator/);
+            // The legacy timeline-head check is independent of the drain exception.
+            // A live authorization projection can move the head on reopen; do not waive it.
+            assert.equal(execution.partial, true);
+            assert.equal(load(path.join(root, "dispatch-closed.json")).reason, "SECRETARY_REOPEN_DOMAIN_OR_CURSOR_CHANGED");
+            assert.ok(!fs.existsSync(path.join(root, "events/4.input.json")));
+            assert.ok(!fs.existsSync(path.join(root, "grades/original/grade.json")));
+            assert.ok(!fs.readdirSync(path.join(root, "transport")).some((name) =>
+              name.endsWith(".request.json") && load(path.join(root, "transport", name)).kind !== "workload"));
+          }
+          assert.equal(execution.events.length, phase === "smoke" ? 2 : 4);
+          for (const [i] of execution.events.entries()) {
+            const proof = before(`drain-${i + 1}.json`).evidence.parkedWorld;
+            assert.equal(proof.pendingCount, 1);
+            assert.deepEqual(proof.kinds, ["world.change"]);
+            if (report) assert.deepEqual(report.comparison.events[i].parkedWorld, { pendingCount: 1, kinds: ["world.change"] });
+          }
+          assert.deepEqual(before("drain-1.json").evidence.parkedWorld.pending, [{
+            kind: "world.change", authorizationId: proposal.authorization_id, operationId: proposal.operation_id,
+          }]);
+          if (variant === "parked") {
+            assert.ok(before("boundary.json").evidence.database, "expected owned PG cluster witness");
+            assert.equal(openSeal(path.join(root, "stopped.json")).systemID, before("boundary.json").evidence.database);
+            assert.deepEqual(before("start-2.json").parkedWorld, before("drain-1.json").evidence.parkedWorld);
+            assert.equal(leaseChecked, true);
+            assert.equal(toolReceipts.world_before.status, "ready");
+            assert.equal(toolReceipts.world_after.status, "ready");
+            assert.deepEqual(toolReceipts.world_after, toolReceipts.world_before);
+            assert.doesNotMatch(JSON.stringify(toolReceipts.world_before), /calendula/);
+            assert.deepEqual(toolReceipts.world_batch_after, proposal);
+          }
+        } else {
+          assert.equal(report.status, "INCOMPLETE");
+          assert.equal(execution.events.length, 0);
+          assert.ok(!fs.existsSync(path.join(root, "native/start-2.json")));
+          assert.match(JSON.stringify(report), /SECRETARY_NOT_QUIESCENT/);
+          if (variant === "other-wait") {
+            assert.equal(toolReceipts.world_wakeup.state, "PENDING");
+            assert.match(JSON.stringify(report), /other outstanding native work/);
+          } else {
+            assert.equal(calls.filter((body) => !/^(CONSCIOUSNESS|COMMITMENT_EXTRACTION):/.test(String(body.messages[0].content))).length, 3);
+            assert.equal(report.requests.length, calls.length);
+            assert.ok(report.requests.every((r: any) => r.settled && r.sequence === 1));
+            assert.ok(!Object.hasOwn(report.comparison.events[0], "parkedWorld"));
+          }
+        }
+      }
+      if (report) {
+        assert.equal(report.coverage.graded, 0);
+        const bundle = await replay(variant, run.id);
+        if (variant === "parked") {
+          const changed = path.join(folder, "parked-tampered");
+          fs.cpSync(bundle, changed, { recursive: true });
+          const member = "native/start-2.json", witnessPath = path.join(changed, member);
+          const ready = openSeal(witnessPath);
+          fs.unlinkSync(witnessPath);
+          seal(witnessPath, { ...ready, parkedWorld: { pending: [], pendingCount: 0, kinds: [] } });
+          const indexPath = path.join(changed, "bundle.json"), index = openSeal(indexPath);
+          index.members[member] = sha(fs.readFileSync(witnessPath));
+          fs.unlinkSync(indexPath);
+          seal(indexPath, index);
+          assert.throws(() => verifyBundle(changed), /changed across Secretary reopen/);
+        }
+      } else {
+        const bundle = path.join(folder, "formal-parked-bundle");
+        const exported = await cli("formal-parked-export", ["export-run", "--run", run.id, "--output", bundle], bothOff);
+        assert.equal(exported.code, 0, exported.err);
+        assert.equal(verifyBundle(bundle).events.length, 4);
+      }
+    } finally { await server.close(); }
+  }
+});
+
 test("broker boundaries enforce 32768 vs 65536 prompt cutoffs, exact 4096 wire cap, and unknown-usage semantics", async () => {
   let upstreamSends = 0;
   let nextPromptUsage: number | null = 100;
@@ -763,6 +1012,8 @@ test("verifySmoke accepts matching synthetic live-shaped wide-context smoke and 
       | "matching-direct"
       | "matching-go"
       | "old-32k-smoke"
+      | "old-wide-smoke-for-parked-formal"
+      | "parked-smoke-for-old-wide-formal"
       | "direct-vs-go"
       | "rehearsal-smoke"
       | "budget-drift"
@@ -772,7 +1023,7 @@ test("verifySmoke accepts matching synthetic live-shaped wide-context smoke and 
   ) => {
     const isGoFormal = variant === "matching-go" || variant === "direct-vs-go";
     const formalBase = comparisonProfile({
-      system: "secretary-wide-context",
+      system: variant === "old-wide-smoke-for-parked-formal" ? secretaryParkedWorldSystem : "secretary-wide-context",
       phase: "smoke",
       liveSettings: isGoFormal ? goFile : directFile,
       cohort: "cap-verify-" + variant,
@@ -797,7 +1048,8 @@ test("verifySmoke accepts matching synthetic live-shaped wide-context smoke and 
     const smokeRoot = rootFor(smokeId);
     const smokeIsGo = variant === "matching-go";
     const smokeConfig = comparisonProfile({
-      system: variant === "old-32k-smoke" ? "secretary" : "secretary-wide-context",
+      system: variant === "old-32k-smoke" ? "secretary" : variant === "parked-smoke-for-old-wide-formal"
+        ? secretaryParkedWorldSystem : "secretary-wide-context",
       phase: "smoke",
       liveSettings: smokeIsGo ? goFile : directFile,
       cohort: "cap-smoke-" + variant,
@@ -897,6 +1149,8 @@ test("verifySmoke accepts matching synthetic live-shaped wide-context smoke and 
   assert.doesNotThrow(() => verifySmoke(makeLiveSmoke("matching-go")));
   for (const bad of [
     "old-32k-smoke",
+    "old-wide-smoke-for-parked-formal",
+    "parked-smoke-for-old-wide-formal",
     "direct-vs-go",
     "rehearsal-smoke",
     "budget-drift",

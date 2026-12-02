@@ -7,7 +7,8 @@ import { eventTexts, questions } from "./questions.ts";
 import { providerContent } from "./grading.ts";
 import { bound, dir, openSeal, put, seal, load } from "./files.ts";
 import { isProkGoReview } from "./comparison.ts";
-import { checkCapacityWitness, secretaryCapacityPolicy } from "./secretary-capacity.ts";
+import { checkCapacityWitness, secretaryCapacityPolicy, secretaryParkedWorldCondition } from "./secretary-capacity.ts";
+import { verifyParkedEvidence } from "./secretary-drain.ts";
 import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
 import { prokGoRoutingBinding, prokGoRoutingCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
@@ -201,6 +202,14 @@ export function verifyBundle(root: string) {
           Boolean(start1 && start2 && boundary),
           "Complete Secretary wide-context bundle requires startup, boundary, and reopen witnesses",
         );
+      if (capacity.condition === secretaryParkedWorldCondition) {
+        const report = member(e.manifest.config.comparison.phase === "smoke" ? "smoke.json" : "incomplete.json");
+        if (report) requireThat(report.comparison?.capacityCondition === capacity.condition,
+          "Parked World report condition differs from freeze");
+        verifyParkedEvidence(e, (name) => name.startsWith("events/")
+          ? Object.hasOwn(index.members, name) ? load(path.join(root, name)) : null
+          : member(name), report?.comparison);
+      }
     }
     if (routed) {
       requireThat(bound(e.manifest.goRoutingPolicy ?? null) === bound(prokGoRoutingPolicy), "ProkBot Go routing policy differs from freeze");

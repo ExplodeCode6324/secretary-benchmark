@@ -17,8 +17,10 @@ import { coreIdentity } from "../../../../sut/secretary/src/pi_secretary/src/cor
 import type { TargetIdentity, TargetStart } from "./comparison.ts";
 import {
   assertSecretaryCapacityPolicy,
+  secretaryParkedWorldCondition,
   type SecretaryCapacityWitness,
 } from "./secretary-capacity.ts";
+import { captureParkedWorld } from "./secretary-drain.ts";
 
 let app: App | undefined;
 let service: ApplicationService | undefined;
@@ -29,6 +31,7 @@ let lastObservedTail: string | undefined;
 let scriptedSetup = "";
 let nextSequence = 1;
 let directWork = false;
+let parkedWorldContinuation = false;
 const commands = [
   "capabilities",
   "start",
@@ -97,6 +100,7 @@ async function handle(command: string, data: any) {
         const selected = data.workModel as TargetStart["workModel"];
         capacity = data.capacityPolicy as TargetStart["capacityPolicy"];
         if (capacity !== undefined) assertSecretaryCapacityPolicy(capacity);
+        parkedWorldContinuation = capacity?.condition === secretaryParkedWorldCondition;
         const contextWindow = capacity ? capacity.contextTokens : 32768;
         const maxTokens = capacity ? capacity.outputTokens : 4096;
         const model = selected ? getModel(selected.provider, selected.id) : getModel("deepseek", "deepseek-flash");
@@ -170,6 +174,7 @@ async function handle(command: string, data: any) {
         },
         identity: state,
         ...(capacityWitness ? { capacity: capacityWitness } : {}),
+        ...(parkedWorldContinuation && data.resume ? { parkedWorld: captureParkedWorld(app!) } : {}),
       };
     }
     return { ready: true, denied: data.denied.length };
@@ -325,6 +330,16 @@ async function handle(command: string, data: any) {
     data.sequence === nextSequence - 1
   ) {
     await app.settle();
+    if (parkedWorldContinuation) {
+      const state = await identity();
+      const activity = app.activitySnapshot();
+      const parkedWorld = captureParkedWorld(app, activity);
+      return {
+        sequence: data.sequence,
+        quiescent: true,
+        evidence: { method: "App.settle", identity: state, activity, inputId: observations.at(-1).inputId, parkedWorld },
+      };
+    }
     const activity = app.activitySnapshot();
     if (
       activity.truncated ||

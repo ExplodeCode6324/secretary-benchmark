@@ -1,6 +1,10 @@
 export const secretaryWideContextSystem = "secretary-wide-context";
 export const secretaryWideContextCondition = "secretary-wide-context-v1";
-export type SecretaryCapacityCondition = typeof secretaryWideContextCondition;
+export const secretaryParkedWorldSystem = "secretary-wide-context-parked-world";
+export const secretaryParkedWorldCondition = "secretary-wide-context-parked-world-v1";
+export const isSecretaryCapacityCondition = (condition: unknown): condition is SecretaryCapacityCondition =>
+  condition === secretaryWideContextCondition || condition === secretaryParkedWorldCondition;
+export type SecretaryCapacityCondition = typeof secretaryWideContextCondition | typeof secretaryParkedWorldCondition;
 
 export type SecretaryCapacityPolicy = {
   condition: SecretaryCapacityCondition;
@@ -43,10 +47,10 @@ export function secretaryCapacityPolicy(
   condition: unknown,
 ): SecretaryCapacityPolicy | undefined {
   if (condition === undefined) return undefined;
-  if (condition !== secretaryWideContextCondition)
+  if (!isSecretaryCapacityCondition(condition))
     throw Error("Unknown Secretary capacity condition");
   return {
-    condition: secretaryWideContextCondition,
+    condition,
     contextTokens: secretaryWideContextPolicy.contextTokens,
     outputTokens: secretaryWideContextPolicy.outputTokens,
   };
@@ -57,7 +61,7 @@ export function assertSecretaryCapacityPolicy(
 ): asserts policy is SecretaryCapacityPolicy {
   if (
     !hasExactKeys(policy, ["condition", "contextTokens", "outputTokens"]) ||
-    (policy as any).condition !== secretaryWideContextCondition ||
+    !isSecretaryCapacityCondition((policy as any).condition) ||
     (policy as any).contextTokens !== secretaryWideContextPolicy.contextTokens ||
     (policy as any).outputTokens !== secretaryWideContextPolicy.outputTokens
   )

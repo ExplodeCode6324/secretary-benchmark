@@ -36,6 +36,7 @@ export function startTarget(
       : [
           path.join(directory, "answer.ts"),
           path.join(directory, "secretary-capacity.ts"),
+          path.join(directory, "secretary-drain.ts"),
         ]),
     path.join(repository, "package.json"),
     path.join(repository, "node_modules"),

@@ -7,9 +7,9 @@ import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } f
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
 import { prokGoRoutingCondition } from "./prok-go-routing.ts";
-import { secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
+import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
 
-const systems = ["pi", "secretary", secretaryWideContextSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed"] as const;
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed"] as const;
 type System = typeof systems[number];
 export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
   system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
@@ -17,7 +17,8 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
 }) {
   requireThat((phase === "formal" || phase === "smoke") && systems.includes(system) && !!endpoint !== !!liveSettings,
     `Use --system ${systems.join("|")} --phase smoke|formal --cohort NAME and exactly one of --rehearsal URL or --live-settings FILE`);
-  const wideContext = system === secretaryWideContextSystem;
+  const parkedWorld = system === secretaryParkedWorldSystem;
+  const wideContext = parkedWorld || system === secretaryWideContextSystem;
   const nativeWire = system === "prokbot-native-wire";
   const routed = system === "prokbot-go-auto-review-routed";
   const goReview = system === "prokbot-go-auto-review" || routed;
@@ -58,7 +59,7 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
       const { effort, temperature, tools, [phase]: allocations } = value as any;
       return [role, { effort, temperature, tools: goReview && role === "auto_review" ? ["classify_auto_review_action"] : tools, allocations }];
     })),
-    ...(wideContext ? { capacityCondition: secretaryWideContextCondition } : {}),
+    ...(wideContext ? { capacityCondition: parkedWorld ? secretaryParkedWorldCondition : secretaryWideContextCondition } : {}),
     ...(nativeWire ? { nativeCondition: "prokbot-native-wire-v1" } : {}),
     ...(goReview ? { nativeCondition: routed ? prokGoRoutingCondition : prokGoReviewCondition } : {}),
     ...(endpoint ? { rehearsalEndpoint: endpoint } : {}),

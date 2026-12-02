@@ -94,8 +94,10 @@ import {
 } from "./comparison.ts";
 import {
   checkCapacityWitness,
+  secretaryParkedWorldCondition,
   secretaryCapacityPolicy,
 } from "./secretary-capacity.ts";
+import { checkParkedDrain, checkParkedReopen, parkedReport, parkedReportLines, verifyParkedEvidence, type ParkedWorld } from "./secretary-drain.ts";
 import { deepSeekGateway } from "./deepseek.ts";
 import { nativeSourceDigests, prepareNativeProject, verifiedNative } from "./native-runtime.ts";
 import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
@@ -212,6 +214,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
       unknown: rows.length - known.length,
     };
   };
+  const parkedWorldContinuation = m.config.comparison.capacityCondition === secretaryParkedWorldCondition;
   return {
     mode: m.config.workload === "deepseek" ? "LIVE" : "REHEARSAL",
     phase: m.config.comparison.phase,
@@ -231,6 +234,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
       capacityCondition: m.config.comparison.capacityCondition,
       contextLimit: `Secretary wide-context condition (${m.config.comparison.capacityCondition}): ${m.workLimits.contextTokens} context tokens for Main and Task, ${m.workLimits.outputTokens} max_tokens output cap. Not matched to the 32768-context condition.`,
     } : {}),
+    ...(parkedWorldContinuation ? { parkedWorldContinuation: true } : {}),
     ...(m.config.comparison.nativeCondition ? { nativeCondition: m.config.comparison.nativeCondition,
       nativeWirePolicy: m.nativeWirePolicy ?? null,
       nativeRefusals,
@@ -252,6 +256,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         reserved: work.length,
         settled: work.filter((r) => r.settled).length,
         wireVisibility: read(`native/visibility-${sequence}.json`, true),
+        ...(parkedWorldContinuation ? { parkedWorld: parkedReport(read(`native/drain-${sequence}.json`, true)) } : {}),
       };
     }),
     isolation: read("native/start-1.json", true),
@@ -518,6 +523,7 @@ function incomplete(
     "",
     ...(record.comparison?.workRoute ? [`Work route: ${record.comparison.workRoute.profile} · ${record.comparison.mode}`, ""] : []),
     ...(record.comparison?.capacityCondition ? [`Capacity condition: ${record.comparison.capacityCondition} · context ${record.comparison.limits?.contextTokens} · output ${record.comparison.limits?.outputTokens}`, ""] : []),
+    ...parkedReportLines(record.comparison),
     ...(record.comparison?.nativeOutputPolicy ? [record.comparison.outputLimit, ""] : []),
     ...(record.recoveryFormat === 2 ? record.questions : []).map(
       (row: any) =>
@@ -579,6 +585,7 @@ function writeSmoke(root: string, output = path.join(root, "reports")) {
     `# Benchmark smoke (unscored)\n\n${r.status} · ${r.coverage.observed}/${r.coverage.planned} observed\n` +
       (r.comparison?.workRoute ? `\nWork route: ${r.comparison.workRoute.profile} · ${r.comparison.mode}\n` : "") +
       (r.comparison?.capacityCondition ? `\nCapacity condition: ${r.comparison.capacityCondition} · context ${r.comparison.limits?.contextTokens} · output ${r.comparison.limits?.outputTokens}\n` : "") +
+      (r.comparison?.parkedWorldContinuation ? `\n${parkedReportLines(r.comparison).join("\n")}\n` : "") +
       (r.comparison?.nativeOutputPolicy ? `\n${r.comparison.outputLimit}\n` : ""),
   );
   return {
@@ -659,6 +666,14 @@ export function verifySmoke(m: any) {
       const startup = openSeal(path.join(root, name));
       checkCapacityWitness(startup.capacity, capacity);
     }
+  }
+  if (capacity?.condition === secretaryParkedWorldCondition) {
+    verifyParkedEvidence(execution, (name) => {
+      const file = path.join(root, name);
+      return fs.existsSync(file) ? (name.startsWith("events/") ? load(file) : openSeal(file)) : null;
+    }, report.comparison);
+    requireThat(bound(report.comparison.boundary) === bound(openSeal(path.join(root, "native/boundary.json"))),
+      "Live parked-World smoke boundary witness changed");
   }
   if (now.workProfile === goWorkRoute.profile)
     requireThat(report.comparison.catalogueCheck && bound(report.comparison.workRoute) === bound(m.workRoute) &&
@@ -942,6 +957,7 @@ async function execute(
     const capacityPolicy = comparison
       ? secretaryCapacityPolicy(comparison.capacityCondition)
       : undefined;
+    const parkedWorldContinuation = capacityPolicy?.condition === secretaryParkedWorldCondition;
     if (capacityPolicy)
       requireThat(
         m.workLimits?.contextTokens === capacityPolicy.contextTokens &&
@@ -951,7 +967,7 @@ async function execute(
     if (installed?.native === "pi") project = prepareNativeProject();
     if (installed?.native === "prokbot")
       companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, signal: lifetime });
-    const launch = async (resume?: TargetStart["resume"], limit?: number) => {
+    const launch = async (resume?: TargetStart["resume"], limit?: number, parkedBefore?: ParkedWorld) => {
       lifetime.throwIfAborted();
       generation++;
       const ingressPort = companion?.port ?? comparison?.adapter?.ingressPort;
@@ -1030,6 +1046,7 @@ async function execute(
       );
       if (comparison) {
         checkReady(ready, denied.length, capacityPolicy);
+        if (parkedWorldContinuation && resume) checkParkedReopen(parkedBefore, ready.parkedWorld);
         seal(path.join(root, "native", `start-${generation}.json`), ready);
       } else
         requireThat(
@@ -1101,6 +1118,7 @@ async function execute(
       const boundaryDeadline = performance.now() + workLimits.boundaryMs;
       const remaining = () =>
         Math.max(1, Math.ceil(boundaryDeadline - performance.now()));
+      let parkedBefore: ParkedWorld | undefined;
       if (direct) {
         let nativeBroker;
         if (installed?.native === "pi") {
@@ -1120,6 +1138,10 @@ async function execute(
           remaining(),
         );
         checkDrain(drained, i + 1);
+        if (parkedWorldContinuation) {
+          parkedBefore = checkParkedDrain(drained, i + 1, value.inputId);
+          requireThat(direct.inspect(i + 1).pending === 0, "SECRETARY_NOT_QUIESCENT: outstanding broker calls");
+        }
         seal(path.join(root, "native", `drain-${i + 1}.json`), drained);
         direct.healthy();
         // Event four is already observable if its boundary fails. It has no
@@ -1156,6 +1178,7 @@ async function execute(
             const after = await launch(
               { nextSequence: i + 2, identity: stop.identity },
               remaining(),
+              parkedBefore,
             );
             requireThat(target, "Missing reopened Secretary");
             segment = i + 1;
@@ -1240,7 +1263,7 @@ async function execute(
       );
       seal(path.join(root, "native", "stop.json"), stop);
       direct!.healthy();
-      if (comparison.phase === "smoke" && (c.workload === "deepseek" || installed))
+      if (comparison.phase === "smoke" && (c.workload === "deepseek" || installed || parkedWorldContinuation))
         seal(
           path.join(root, "native", "mechanism.json"),
           smokeMechanism(

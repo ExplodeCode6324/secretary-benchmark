@@ -4,11 +4,12 @@ import { execFileSync } from "node:child_process";
 import { prokGoRoutingCondition } from "./prok-go-routing.ts";
 import {
   checkCapacityWitness,
-  secretaryWideContextCondition,
+  isSecretaryCapacityCondition,
   type SecretaryCapacityCondition,
   type SecretaryCapacityPolicy,
   type SecretaryCapacityWitness,
 } from "./secretary-capacity.ts";
+import type { ParkedWorld } from "./secretary-drain.ts";
 import { noLinks, repository, requireThat, sha } from "../io.ts";
 import { goAPI, goBaseRates, goCanonicalModel, goCatalogue, goModel, goVersion } from "../stage-c-go-provider.ts";
 
@@ -84,6 +85,7 @@ export type TargetReady = {
   isolation: { positive: true; denied: true; evidence: unknown };
   identity: TargetIdentity;
   capacity?: SecretaryCapacityWitness;
+  parkedWorld?: ParkedWorld;
 };
 export type WorkRole = {
   effort: "low" | "medium" | "high" | "max";
@@ -416,7 +418,7 @@ export function validateComparison(c: any) {
         !Object.hasOwn(x, "adapter") &&
         !Object.hasOwn(x, "nativeRuntime") &&
         !Object.hasOwn(x, "nativeCondition") &&
-        x.capacityCondition === secretaryWideContextCondition,
+        isSecretaryCapacityCondition(x.capacityCondition),
       "Invalid Secretary capacity condition",
     );
   if (!live && x.adapter?.ingressPort)

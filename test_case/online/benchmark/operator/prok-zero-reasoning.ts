@@ -1,13 +1,16 @@
 import { isDeepStrictEqual } from "node:util";
 import { requireThat, sha } from "../io.ts";
 
+import { prokV5Condition } from "./prok-v5-turns.ts";
+export { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, prokV5Condition, prokV5System } from "./prok-v5-turns.ts";
+
 export const prokZeroSystem = "prokbot-go-verified-zero";
 export const prokZeroCondition = "prokbot-go-verified-zero-v4";
 export const prokZeroHighSystem = "prokbot-go-verified-zero-summary-56000";
 export const prokZeroHighCondition = "prokbot-go-verified-zero-summary-56000-v4";
 export function prokZeroSettings(condition: unknown) {
   if (condition === prokZeroCondition) return { contextWindowTokens: 65_536, summaryThresholdTokens: 24_000 };
-  if (condition === prokZeroHighCondition) return { contextWindowTokens: 65_536, summaryThresholdTokens: 56_000 };
+  if (condition === prokZeroHighCondition || condition === prokV5Condition) return { contextWindowTokens: 65_536, summaryThresholdTokens: 56_000 };
   return undefined;
 }
 

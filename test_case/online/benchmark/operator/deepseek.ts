@@ -99,6 +99,19 @@ function piFallbackExpected(content: string) {
   return true;
 }
 
+function assertVisibleWire(body: unknown, blocked: string[]) {
+  const blockedValue = (v: any): boolean =>
+    typeof v === "string"
+      ? blocked.some((s) => (s.length < 8 ? v === s : v.includes(s)))
+      : v !== null &&
+        typeof v === "object" &&
+        Object.values(v).some(blockedValue);
+  requireThat(
+    !blockedValue(body),
+    "Undelivered event or evaluator sentinel in transmitted request",
+  );
+}
+
 function validateWire(
   body: any,
   policy: WorkRole,
@@ -110,16 +123,7 @@ function validateWire(
   exactOutputTokens?: number,
   verifiedToolReplay = false,
 ) {
-  const blockedValue = (v: any): boolean =>
-    typeof v === "string"
-      ? blocked.some((s) => (s.length < 8 ? v === s : v.includes(s)))
-      : v !== null &&
-        typeof v === "object" &&
-        Object.values(v).some(blockedValue);
-  requireThat(
-    !blockedValue(body),
-    "Undelivered event or evaluator sentinel in transmitted request",
-  );
+  assertVisibleWire(body, blocked);
   requireThat(
     body &&
       Object.keys(body).every((k) => allowedFields.has(k) || (review && k === "parallel_tool_calls")) &&
@@ -771,6 +775,10 @@ export async function deepSeekGateway(
         ![...capabilities.values()].some((s) => bytes.includes(s)),
         "Capability in outbound body",
       );
+      if (v5 && (role === "main_chat" || role === "memory_extraction" || review)) {
+        assertVisibleWire(body, [...started.blocked, ...capabilities.values(), ...(key ? [key] : [])]);
+        put(path.join(transport, id + ".native-wire"), bytes);
+      }
       const origin = (prokTurns || groups) && prokAgent ? { run: path.basename(root), agent: prokAgent, role, sequence: started.sequence } : undefined;
       requireThat(!(prokTurns || groups) || origin, "PROKBOT_MISSING_TOOL_ORIGIN");
       const prepared = groups && origin ? groups.prepare(origin, body.messages) : undefined;
@@ -787,7 +795,6 @@ export async function deepSeekGateway(
         requireThat(!started.mainInFlight, "PROKBOT_PARALLEL_MAIN_REQUEST");
         if (v5) started.mainInFlight = true;
       }
-      if (v5 && (role === "main_chat" || role === "memory_extraction" || review)) put(path.join(transport, id + ".native-wire"), bytes);
       const newlyObserved: string[] = [];
       if (groups && turnReceipts) {
         for (const request of new Set(turnReceipts.map(r => r.request))) {

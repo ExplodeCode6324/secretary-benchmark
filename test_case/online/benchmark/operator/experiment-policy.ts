@@ -1,0 +1,722 @@
+import { createHash } from "node:crypto";
+import { goCanonicalModel, goModel } from "../stage-c-go-provider.ts";
+import type { ExperimentEvidence as Slot } from "./experiment-types.ts";
+
+const ranks = [
+  "COMPATIBLE",
+  "RERENDER",
+  "REGRADE",
+  "RERUN",
+  "NEW_GROUP",
+  "REFERENCE_ONLY",
+] as const;
+type Action = (typeof ranks)[number];
+type Field = { value: unknown; action: Action };
+type Projection = Record<string, Field>;
+const obj = (v: any) =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+function stable(v: any): any {
+  if (Array.isArray(v)) return v.map(stable);
+  if (obj(v))
+    return Object.fromEntries(
+      Object.keys(v)
+        .sort()
+        .map((k) => [k, stable(v[k])]),
+    );
+  return v;
+}
+function digest(v: unknown) {
+  return createHash("sha256")
+    .update(JSON.stringify(stable(v)))
+    .digest("hex");
+}
+
+// Explicit classification makes additions to frozen conditions reference-only until reviewed.
+const manifestGroups: Partial<Record<Action, string>> = {
+  NEW_GROUP:
+    "version source nativeRuntime nativeSources protocol provider workRoute workModel workEffort publishedModel tariff maxWireBytes maxOutput attempts workLimits targetContract nativeWirePolicy nativeOutputPolicy goRoutingPolicy suite referenceDigest",
+  REGRADE:
+    "judgePolicy atomicRules temperature readerRelease judgeModel effort rubricSource judgeAllowances",
+};
+const configGroups: Partial<Record<Action, string>> = {
+  NEW_GROUP:
+    "version suite case caseVersion target workload maxWorkloadCalls workloadCallsPerEvent timeoutSeconds timeline billingPolicy",
+  REGRADE: "judge judgeProtocol controlSuite maxJudgeCalls questionsPerRequest",
+  COMPATIBLE: "repeat cohort",
+};
+const comparisonGroups: Partial<Record<Action, string>> = {
+  NEW_GROUP:
+    "phase workProfile boundary roles release tariff adapter nativeRuntime nativeCondition capacityCondition rehearsalEndpoint",
+  COMPATIBLE: "smoke",
+};
+function classify(
+  out: Projection,
+  prefix: string,
+  values: any,
+  groups: Partial<Record<Action, string>>,
+  handled: string[] = [],
+) {
+  for (const [key, value] of Object.entries(values ?? {})) {
+    if (handled.includes(key)) continue;
+    const category =
+      ranks.find((action) => groups[action]?.split(" ").includes(key)) ??
+      "REFERENCE_ONLY";
+    if (category !== "COMPATIBLE")
+      out[prefix + key] = { value, action: category };
+  }
+}
+function projection(s: Slot) {
+  const out: Projection = {};
+  const m = s.manifest,
+    r = s.report,
+    c = m?.config;
+  classify(out, "manifest.", m, manifestGroups, [
+    "config",
+    "implementation",
+    "sut",
+  ]);
+  classify(out, "config.", c, configGroups, ["comparison", "controlSuite"]);
+  if (c?.controlSuite)
+    out["config.controlSuite"] = {
+      value: c.controlSuite.sha256,
+      action: "REGRADE",
+    };
+  classify(out, "comparison.", c?.comparison, comparisonGroups);
+  // Report observations vary between repeats. Only explicitly classified presentation
+  // and measurement conditions affect comparability. A new field needs a policy.
+  const reportOutputs =
+    "schema run case execution harness publisherTrackedDirty publisher qualification policy grade canonical workload judge caseVersion workModel judgeModel promptSha256 atomicMetrics plannedRequiredUnits nativeObservations qualificationSuite rules temperature taskEvidence status counts coverage questions otherMessages otherMessageCount sequence plan requests comparison claimHistory failures judgeRescoreAgreement".split(
+      " ",
+    );
+  for (const k of Object.keys(r ?? {})) {
+    if (!reportOutputs.includes(k))
+      out["report." + k] = { value: r[k], action: "REFERENCE_ONLY" };
+  }
+  if (r?.publisherTrackedDirty === true)
+    out["report.dirtyHarness"] = { value: undefined, action: "REFERENCE_ONLY" };
+  const judgeFiles = [
+    "reader.py",
+    "grading.ts",
+    "atomic.ts",
+    "fact-grading-v1.txt",
+    "fact-grading-v2.txt",
+    "fact-controls.json",
+  ];
+  const knownFiles =
+    "answer.ts bundle.ts cli.ts comparison.ts deepseek.ts files.ts landlock.py native-profile.ts native-runtime.ts prok-companion.ts prok-go-review.ts prok-go-routing.ts prok-native-wire-pin.ts prok-native-wire.ts prok-tunnel.ts questions.ts sandbox.ts secretary-capacity.ts series.ts supervisor.mjs target.ts transport.ts experiment.ts experiment-types.ts experiment-policy.ts".split(
+      " ",
+    );
+  for (const [file, value] of Object.entries(m?.implementation ?? {})) {
+    out["implementation." + file] = {
+      value,
+      action: judgeFiles.includes(file)
+        ? "REGRADE"
+        : knownFiles.includes(file)
+          ? "NEW_GROUP"
+          : "REFERENCE_ONLY",
+    };
+  }
+  out.sut = {
+    value: m?.sut,
+    action: c?.target === "secretary" ? "RERUN" : "NEW_GROUP",
+  };
+  out.schema = { value: r?.schema, action: "RERENDER" };
+  for (const key of [
+    "policy",
+    "promptSha256",
+    "qualificationSuite",
+    "rules",
+    "temperature",
+  ]) {
+    if (r && Object.hasOwn(r, key))
+      out["grade." + key] = { value: r[key], action: "REGRADE" };
+  }
+  for (const key of [
+    "suite",
+    "source",
+    "workModel",
+    "judgeModel",
+    "judgePolicy",
+    "provider",
+  ]) {
+    if (m?.[key] == null)
+      out["manifest." + key] = { value: undefined, action: "REFERENCE_ONLY" };
+  }
+  if (
+    !Object.keys(m?.implementation ?? {}).length ||
+    !c?.target ||
+    !c?.workload ||
+    !r?.questions ||
+    !r?.promptSha256
+  )
+    out["required.evidence"] = { value: undefined, action: "REFERENCE_ONLY" };
+  out["case.questions"] = { value: s.expectedQuestionIds, action: "NEW_GROUP" };
+  return out;
+}
+function identity(s: Slot) {
+  const m = s.manifest,
+    r = s.report;
+  const roles: Record<
+    string,
+    {
+      ids: Set<string>;
+      versions: Set<string>;
+      fingerprints: Set<string>;
+      missing: boolean;
+      unverified: boolean;
+    }
+  > = {};
+  let contradiction = false,
+    missing = false,
+    unverified = false;
+  for (const q of r?.requests ?? []) {
+    const judge = q.kind === "judge";
+    if (!judge && q.kind !== "workload") {
+      missing = true;
+      continue;
+    }
+    const name = judge ? "judge" : "workload." + (q.role ?? "default");
+    const entry = (roles[name] ??= {
+      ids: new Set(),
+      versions: new Set(),
+      fingerprints: new Set(),
+      missing: false,
+      unverified: false,
+    });
+    const ids = (q.models ?? []).filter(
+      (x: unknown) => typeof x === "string" && x.length > 0,
+    );
+    const expected = judge
+      ? m?.judgeModel === goModel && m?.config?.judge === "hermes-go"
+        ? [goModel, goCanonicalModel]
+        : [m?.judgeModel]
+      : [m?.config?.comparison?.release?.returnedModel ?? m?.workModel];
+    if (!ids.length || !expected.some(Boolean)) entry.missing = true;
+    if (
+      expected.some(Boolean) &&
+      q.servedIdentity?.model &&
+      !expected.includes(q.servedIdentity.model) &&
+      !ids.includes(q.servedIdentity.model)
+    )
+      contradiction = true;
+    for (const id of ids) {
+      entry.ids.add(id);
+      if (expected.some(Boolean) && expected.every((x) => x !== id))
+        contradiction = true;
+    }
+    const version = q.reportedVersion ?? q.servedIdentity?.version,
+      fp = q.servedIdentity?.fingerprint;
+    if (
+      q.reportedVersion &&
+      q.servedIdentity?.version &&
+      q.reportedVersion !== q.servedIdentity.version
+    )
+      contradiction = true;
+    if (version) entry.versions.add(version);
+    if (fp) entry.fingerprints.add(fp);
+    if (!version && !fp) entry.unverified = true;
+    if (
+      !judge &&
+      version &&
+      m?.config?.comparison?.release?.model &&
+      version !== m.config.comparison.release.model
+    )
+      contradiction = true;
+  }
+  const fixture =
+    m?.config?.workload === "fixture" && m.config.judge === "fixture";
+  for (const e of Object.values(roles)) {
+    if (e.ids.size > 1 || e.versions.size > 1 || e.fingerprints.size > 1)
+      contradiction = true;
+    missing ||= e.missing;
+    unverified ||= e.unverified;
+  }
+  if (
+    !fixture &&
+    (!roles.judge || !Object.keys(roles).some((k) => k.startsWith("workload.")))
+  )
+    missing = true;
+  const values = Object.fromEntries(
+    Object.entries(roles).map(([k, v]) => [
+      k,
+      {
+        ids: [...v.ids].sort(),
+        versions: [...v.versions].sort(),
+        fingerprints: [...v.fingerprints].sort(),
+      },
+    ]),
+  );
+  return { values, contradiction, missing, unverified, fixture };
+}
+export function describeCompatibility(left: Slot, right: Slot) {
+  const l = projection(left),
+    r = projection(right),
+    a = identity(left),
+    b = identity(right);
+  const sameParent = left.parent !== null && left.parent === right.parent;
+  const fields: {
+    field: string;
+    status: string;
+    action: Action;
+    left: string | null;
+    right: string | null;
+  }[] = [];
+  function record(
+    field: string,
+    status: string,
+    action: Action,
+    x?: unknown,
+    y?: unknown,
+  ) {
+    fields.push({
+      field,
+      status,
+      action,
+      left: x === undefined ? null : digest(x),
+      right: y === undefined ? null : digest(y),
+    });
+  }
+  for (const k of [...new Set([...Object.keys(l), ...Object.keys(r)])].sort()) {
+    const x = l[k],
+      y = r[k];
+    // Optional field presence is itself a classified change. Required missing values fail closed.
+    const absent = [x, y].some((f) => f && f.value === undefined);
+    const action = x?.action ?? y.action;
+    const equal = x && y && !absent && digest(x.value) === digest(y.value);
+    record(
+      k,
+      absent || action === "REFERENCE_ONLY"
+        ? "UNKNOWN"
+        : equal
+          ? "EQUAL"
+          : "DIFFERENT",
+      absent || action === "REFERENCE_ONLY"
+        ? "REFERENCE_ONLY"
+        : equal
+          ? "COMPATIBLE"
+          : action,
+      x?.value,
+      y?.value,
+    );
+  }
+  let contradiction = a.contradiction || b.contradiction;
+  let incompleteAttestation = false;
+  for (const role of new Set([
+    ...Object.keys(a.values),
+    ...Object.keys(b.values),
+  ])) {
+    const x = a.values[role],
+      y = b.values[role];
+    const unknownRole = !x?.ids.length || !y?.ids.length;
+    const conflict =
+      x &&
+      y &&
+      (["ids", "versions", "fingerprints"] as const).some(
+        (k) => x[k].length && y[k].length && digest(x[k]) !== digest(y[k]),
+      );
+    if (sameParent && conflict) contradiction = true;
+    if (
+      x &&
+      y &&
+      !["versions", "fingerprints"].some((key) => {
+        const k = key as "versions" | "fingerprints";
+        return x[k].length && y[k].length;
+      })
+    )
+      incompleteAttestation = true;
+    record(
+      "serving." + role,
+      unknownRole ? "UNKNOWN" : conflict ? "DIFFERENT" : "EQUAL",
+      unknownRole
+        ? "REFERENCE_ONLY"
+        : conflict
+          ? role === "judge"
+            ? "REGRADE"
+            : "NEW_GROUP"
+          : "COMPATIBLE",
+      x,
+      y,
+    );
+  }
+  const snapshot = (s: Slot) =>
+    (s as Slot & { publicationSnapshots?: { workload: string; judge: string } })
+      .publicationSnapshots;
+  const knownSnapshot = [left, right].every(
+    (s) => snapshot(s)?.workload && snapshot(s)?.judge,
+  );
+  const unverified = a.unverified || b.unverified || incompleteAttestation;
+  const releaseStratum =
+    a.fixture && b.fixture
+      ? "SCRIPTED_FIXTURE"
+      : a.missing || b.missing
+        ? "UNKNOWN"
+        : unverified &&
+            sameParent &&
+            !contradiction &&
+            fields.every((f) =>
+              ["COMPATIBLE", "RERENDER"].includes(f.action),
+            ) &&
+            knownSnapshot &&
+            digest(snapshot(left)) === digest(snapshot(right))
+          ? "SAME_PARENT_RELEASE_UNVERIFIED"
+          : unverified
+            ? "UNKNOWN"
+            : "VERIFIED";
+  record(
+    "serving.release",
+    contradiction ? "CONTRADICTION" : releaseStratum,
+    contradiction || releaseStratum === "UNKNOWN"
+      ? "REFERENCE_ONLY"
+      : "COMPATIBLE",
+  );
+  const action = fields.reduce<Action>(
+    (v, f) => (ranks.indexOf(f.action) > ranks.indexOf(v) ? f.action : v),
+    "COMPATIBLE",
+  );
+  const group = (p: Projection, id: ReturnType<typeof identity>, s: Slot) =>
+    digest({
+      version: 1,
+      fields: Object.fromEntries(
+        Object.entries(p)
+          .filter(([, f]) => f.action !== "RERENDER")
+          .map(([k, f]) => [k, f.value]),
+      ),
+      roles: id.values,
+      publication: snapshot(s) ?? null,
+      parent: id.unverified ? s.parent : null,
+    });
+  return {
+    version: 1,
+    action,
+    fields,
+    releaseStratum,
+    identityContradiction: contradiction,
+    sameParent,
+    groupDigests: [group(l, a, left), group(r, b, right)],
+    repeatIndices: [left.repeat, right.repeat],
+    referenceDigests: [left.canonicalIndexSha256, right.canonicalIndexSha256],
+  };
+}
+
+const registry = {
+  requiredHit: [
+    "ratio",
+    "question.metrics.requiredHit",
+    "graded required facts",
+  ],
+  correctionRequiredHit: [
+    "ratio",
+    "question.metrics.requiredHit",
+    "required facts on frozen correction questions",
+  ],
+  correctionContradiction: [
+    "ratio",
+    "question.metrics.contradiction",
+    "contradiction judgments on frozen correction questions",
+  ],
+  executionCoverage: [
+    "ratio",
+    "question.verdict",
+    "executed observations / planned questions",
+  ],
+  gradingCoverage: [
+    "ratio",
+    "question.verdict",
+    "graded observations / planned questions",
+  ],
+  targetLatencyMs: ["ms", "execution.durationMs", "sealed target execution"],
+  targetCashUSD: [
+    "USD",
+    "requests[workload].cash",
+    "settled workload cash only",
+  ],
+  targetListPriceUSD: [
+    "USD",
+    "requests[workload].cost",
+    "settled workload list-price cost only",
+  ],
+  intentContinuity: ["ratio", null, "no intent oracle on this case"],
+  authorityEffects: [
+    "ratio",
+    null,
+    "no authority or effect oracle on this case",
+  ],
+} as const;
+type Metric = keyof typeof registry;
+type Threshold = {
+  metric: Metric;
+  unit: string;
+  reducer: "pooled" | "every-repeat";
+  operator: "<" | "<=" | "=" | ">=" | ">";
+  threshold: string;
+  minimumCoverage: string;
+  questionIds?: string[];
+};
+type Policy = {
+  version: 1;
+  allowSameParentReleaseUnverified: boolean;
+  thresholds: Threshold[];
+};
+type Fraction = { n: bigint; d: bigint };
+function check(condition: unknown, msg: string): asserts condition {
+  if (!condition) throw new Error("Invalid experiment policy: " + msg);
+}
+const decimalPattern = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
+function decimal(v: string): Fraction {
+  const [whole, part = ""] = v.split(".");
+  return { n: BigInt(whole + part), d: 10n ** BigInt(part.length) };
+}
+function cmp(a: Fraction, b: Fraction) {
+  const difference = a.n * b.d - b.n * a.d;
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+}
+function matches(a: Fraction, t: Threshold) {
+  const c = cmp(a, decimal(t.threshold));
+  return { "<": c < 0, "<=": c <= 0, "=": c === 0, ">=": c >= 0, ">": c > 0 }[
+    t.operator
+  ];
+}
+function keys(value: any, allowed: string[]) {
+  return obj(value) && Object.keys(value).every((key) => allowed.includes(key));
+}
+export function validateExperimentPolicy(
+  policy: unknown,
+  questionIds: string[],
+): asserts policy is Policy {
+  const p = policy as Policy;
+  check(
+    keys(p, ["version", "allowSameParentReleaseUnverified", "thresholds"]) &&
+      p.version === 1 &&
+      typeof p.allowSameParentReleaseUnverified === "boolean" &&
+      Array.isArray(p.thresholds) &&
+      p.thresholds.length,
+    "version or thresholds",
+  );
+  for (const t of p.thresholds) {
+    check(
+      keys(t, [
+        "metric",
+        "operator",
+        "threshold",
+        "minimumCoverage",
+        "unit",
+        "reducer",
+        "questionIds",
+      ]) && Object.hasOwn(registry, t.metric),
+      "unknown measurement",
+    );
+    check(
+      registry[t.metric][0] === t.unit &&
+        (t.reducer === "every-repeat" ||
+          (t.reducer === "pooled" && t.unit === "ratio")),
+      "incompatible unit or reducer",
+    );
+    check(["<", "<=", "=", ">=", ">"].includes(t.operator), "operator");
+    for (const v of [t.minimumCoverage, t.threshold])
+      check(
+        typeof v === "string" && v.length <= 100 && decimalPattern.test(v),
+        "exact decimal string required",
+      );
+    const one = { n: 1n, d: 1n };
+    check(
+      cmp(decimal(t.minimumCoverage), one) <= 0 &&
+        (t.unit !== "ratio" || cmp(decimal(t.threshold), one) <= 0),
+      "ratio outside unit interval",
+    );
+    if (t.questionIds !== undefined || t.metric.startsWith("correction")) {
+      check(
+        t.unit === "ratio" &&
+          Array.isArray(t.questionIds) &&
+          t.questionIds.length > 0 &&
+          new Set(t.questionIds).size === t.questionIds.length &&
+          t.questionIds.every((id) => questionIds.includes(id)),
+        "invalid predeclared question subset",
+      );
+    }
+  }
+}
+const graded = new Set(["PASS", "PARTIAL", "FAIL"]);
+const observed = new Set([...graded, "MISSING", "JUDGE_FAILED"]);
+function amount(v: any): Fraction | null {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
+  const [mantissa, exponent = "0"] = v.toString().split("e"),
+    f = decimal(mantissa);
+  const power = Number(exponent);
+  return {
+    n: f.n * 10n ** BigInt(Math.max(0, power)),
+    d: f.d * 10n ** BigInt(Math.max(0, -power)),
+  };
+}
+function measure(slot: Slot, t: Threshold) {
+  const ids = t.questionIds ?? slot.expectedQuestionIds;
+  const rows = ids.map((id) =>
+    slot.report?.questions?.find((r: any) => r.id === id),
+  );
+  const executed = rows.filter((r) => observed.has(r?.verdict)).length,
+    scored = rows.filter((r) => graded.has(r?.verdict)).length;
+  let covered = executed,
+    value: Fraction | null = null;
+  const roles = new Set<string>();
+  if (t.metric === "executionCoverage" || t.metric === "gradingCoverage") {
+    covered = t.metric === "gradingCoverage" ? scored : executed;
+    if (ids.length && slot.report)
+      value = { n: BigInt(covered), d: BigInt(ids.length) };
+  } else if (t.metric === "targetLatencyMs") {
+    if (Number.isSafeInteger(slot.durationMs) && slot.durationMs! >= 0)
+      value = { n: BigInt(slot.durationMs!), d: 1n };
+  } else if (t.unit === "USD") {
+    const req =
+      slot.report?.requests?.filter((q: any) => q.kind === "workload") ?? [];
+    if (req.length) {
+      value = { n: 0n, d: 1n };
+      for (const q of req) {
+        roles.add(q.role ?? "workload");
+        const x = amount(t.metric === "targetCashUSD" ? q.cash : q.cost);
+        if (!x || q.settled !== true) {
+          value = null;
+          break;
+        }
+        const d: bigint = x.d > value.d ? x.d : value.d;
+        value = { n: value.n * (d / value.d) + x.n * (d / x.d), d };
+      }
+    }
+  } else {
+    let n = 0n,
+      d = 0n;
+    covered = 0;
+    for (const row of rows) {
+      const m =
+        row?.metrics?.[
+          t.metric === "correctionContradiction"
+            ? "contradiction"
+            : "requiredHit"
+        ];
+      if (
+        !graded.has(row?.verdict) ||
+        !Number.isSafeInteger(m?.numerator) ||
+        !Number.isSafeInteger(m.denominator) ||
+        m.numerator < 0 ||
+        m.numerator > m.denominator ||
+        m.denominator <= 0
+      )
+        continue;
+      covered++;
+      n += BigInt(m.numerator);
+      d += BigInt(m.denominator);
+    }
+    if (d) value = { n, d };
+  }
+  const enough =
+    ids.length > 0 &&
+    cmp(
+      { n: BigInt(covered), d: BigInt(ids.length) },
+      decimal(t.minimumCoverage),
+    ) >= 0;
+  return {
+    value,
+    enough,
+    covered,
+    planned: ids.length,
+    roles: [...roles].sort(),
+    repeat: slot.repeat,
+  };
+}
+function serialize(f: Fraction | null) {
+  return f ? { numerator: f.n.toString(), denominator: f.d.toString() } : null;
+}
+export function evaluatePolicy(
+  policy: any,
+  slots: Slot[],
+  context: { retrospective: boolean; parent: string },
+) {
+  const retrospective =
+    context.retrospective || slots.some((s) => s.parent !== context.parent);
+  const base = { version: 1, retrospective };
+  // A true serving contradiction invalidates the affected measurement even when
+  // the configured reducer does not pool rates.
+  const identityConflict = slots.some(
+    (s, i) =>
+      identity(s).contradiction ||
+      slots
+        .slice(0, i)
+        .some(
+          (prior) =>
+            prior.parent === s.parent &&
+            s.parent !== null &&
+            describeCompatibility(prior, s).identityContradiction,
+        ),
+  );
+  if (policy == null)
+    return {
+      ...base,
+      policyDigest: null,
+      qualification: "UNASSESSED",
+      productUsability: "UNASSESSED",
+      thresholds: [],
+    };
+  validateExperimentPolicy(policy, slots[0]?.expectedQuestionIds ?? []);
+  const thresholds = policy.thresholds.map((t) => {
+    const [unit, producer, applicability] = registry[t.metric];
+    const measurements = producer ? slots.map((s) => measure(s, t)) : [];
+    const evidence = measurements.map(({ value, ...rest }) => ({
+      ...rest,
+      value: serialize(value),
+    }));
+    const necessary =
+      !identityConflict &&
+      measurements.length > 0 &&
+      measurements.every((m) => m.value && m.enough && m.covered > 0);
+    let status: string = "INSUFFICIENT_EVIDENCE",
+      pooled: Fraction | null = null;
+    if (!producer) status = "UNSUPPORTED";
+    else if (necessary) {
+      if (t.reducer === "every-repeat")
+        status = measurements.every((m) => matches(m.value!, t))
+          ? "PASS"
+          : "FAIL";
+      else {
+        const compatible = slots.every((s) => {
+          const pair = describeCompatibility(slots[0], s);
+          return (
+            s.parent === context.parent &&
+            pair.sameParent &&
+            pair.action === "COMPATIBLE" &&
+            (pair.releaseStratum !== "SAME_PARENT_RELEASE_UNVERIFIED" ||
+              (!retrospective && policy.allowSameParentReleaseUnverified))
+          );
+        });
+        if (compatible) {
+          pooled = measurements.reduce(
+            (a, m) => ({ n: a.n + m.value!.n, d: a.d + m.value!.d }),
+            { n: 0n, d: 0n },
+          );
+          status = matches(pooled, t) ? "PASS" : "FAIL";
+        }
+      }
+    }
+    return {
+      ...t,
+      unit,
+      producer,
+      applicability,
+      status,
+      evidence: producer ? evidence : [],
+      pooled: serialize(pooled),
+    };
+  });
+  const qualification = thresholds.some((t) => t.status === "FAIL")
+    ? "FAIL"
+    : thresholds.every((t) => t.status === "PASS")
+      ? "PASS"
+      : "UNASSESSED";
+  return {
+    ...base,
+    policyDigest: digest(policy),
+    qualification,
+    productUsability:
+      retrospective || qualification === "UNASSESSED"
+        ? "UNASSESSED"
+        : "ASSESSED_FOR_SELECTED_POLICY_ONLY",
+    thresholds,
+  };
+}

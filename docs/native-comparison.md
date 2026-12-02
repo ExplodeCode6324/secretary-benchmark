@@ -118,19 +118,6 @@ For the main SSE route, a missing tool-turn reasoning field needs a complete HTT
 
 ### ProkBot grouped native calls at 56,000 tokens
 
-Use `comparison-config --system prokbot-go-native-batch-56000` with the same Go work profile and the usual smoke or formal settings. The freeze records `prokbot-go-native-batch-56000-v5`, the exact 35 declarations, the scoped tool rules and the memory attribution policy. Smoke gives main chat three physical sends per event and automatic review one send in event one. Formal retains the existing six event budgets. Actual native off-window synthesis and verification share the two memory extraction calls per event.
-
-A main response may contain four distinct Bot-local memory mutations or two reads of different Bot-local files. Paired text delivery is allowed throughout. The architecture Shell probe is scoped to smoke event one. A single reaction to the current incoming message is eligible on formal information events one, three and four. The maximum is six tools in one provider response, with separate per-tool ownership, review and native effects. Whole responses are verified before their original bytes reach the Host. A declared operation outside this scope stops the stage. Native reads can return up to 65,536 selected source bytes per file. The 56,000-token automatic summary threshold and 65,536-token input ceiling can be reached sooner with large results. The operator retains that stop and its coverage.
-
-With an installed isolated ProkBot runtime, the local fixture below runs the public CLI against a loopback workload simulator and fixture judge. Its delivery uses the stock Host, paired client, native memory and executor. Each invocation creates a fresh private directory with the freeze, execution, export and both-disabled replay. Formal also checks target-disabled diagnostic grading and replay.
-
-```sh
-node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts smoke
-node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts formal
-```
-
-## ProkBot native tool groups at 56,000 tokens
-
 Use the reusable ProkBot runtime and OpenCode Go live settings prepared above. Select the same system ID in the smoke and formal configurations. This command prepares the smoke configuration.
 
 ```sh
@@ -143,4 +130,13 @@ Run the existing freeze and evaluate commands on that file. After a successful r
 
 The stock Host declares 35 tools. This condition admits scoped operations from five declarations. The two smoke events allow at most 12 work requests in total, including the separate native Shell classifier. The six formal events allow up to 48 work requests. One provider response can request several native actions. Count its physical model request once and record each native result independently. The Host can execute admitted actions concurrently. A rejected Shell can coexist with an observed explicit write. Whole-group refusal withholds every action in that response. [Tool declarations](../test_case/online/benchmark/operator/prok-v5-tools.json) · [Arguments and phase limits](../test_case/online/benchmark/operator/prok-v5-arguments.json)
 
+A group admits four different Bot-local fact keys or two distinct Bot-local read paths. Each read can select up to 65,536 source bytes. Paired text is eligible throughout. The architecture probe is eligible in smoke event one. A single reaction may acknowledge the current incoming formal information event one, three or four. Main chat has three sends per smoke event. On-window and off-window synthesis share the existing two-per-event extraction allocation.
+
 The smoke requires an observed architecture probe, source-linked memory maintenance, a persisted fact and genuine recall. Distinguish a newly inserted fact from an existing fact that the native verifier accepted as a duplicate. An empty extraction proposal on a Host that exposes no positive completion witness leaves maintenance unknown and ends this condition. Record a stopped condition with its coverage, actual effects and known or unknown usage. The 56,000 response-time threshold coexists with the native loop's own reserve. The ordinary formal boundary remains after event four. [Memory evidence rules](../test_case/online/benchmark/operator/prok-v5-memory.json)
+
+With an installed isolated ProkBot runtime, the local fixture below runs the public CLI against a loopback workload simulator and fixture judge. Its delivery uses the stock Host, paired client, native memory and executor. Each invocation creates a fresh private directory with the freeze, execution, export and both-disabled replay. Formal also checks target-disabled diagnostic grading and replay.
+
+```sh
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts smoke
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts formal
+```

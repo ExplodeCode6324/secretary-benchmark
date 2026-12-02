@@ -1,0 +1,200 @@
+import fs from "node:fs";
+import path from "node:path";
+import { isDeepStrictEqual as equal } from "node:util";
+import { requireThat, sha } from "../io.ts";
+import { openSeal } from "./files.ts";
+import { parseSseOutcome } from "../pi/broker.ts";
+import { eventTexts } from "./questions.ts";
+import { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, type ProkV5Call } from "./prok-v5-turns.ts";
+
+type Context = {phase: string; sequence: number; agent: string; incomingAddress?: string};
+type Hooks = {
+  scope(calls: ProkV5Call[], context: Context): void;
+  address(messages: any[], eventText: string): string | undefined;
+  native(rows: any[]): Record<number,unknown>;
+};
+
+export function verifyProkV5Archive(root: string, members: Record<string, string>, execution: any, agent: string | undefined, hooks: Hooks) {
+  const names = Object.keys(members);
+  const read = (name: string) => {
+    requireThat(Object.hasOwn(members, name), "PROKBOT_V5_ARCHIVE_MISSING_MEMBER");
+    const raw = fs.readFileSync(path.join(root, name));
+    requireThat(sha(raw) === members[name], "PROKBOT_V5_ARCHIVE_DIGEST");
+    return raw;
+  };
+  const json = (name: string) => parseProkV5Json(read(name));
+  const has = (name: string) => Object.hasOwn(members, name);
+  const phase = execution.manifest.config.comparison.phase;
+  const texts = eventTexts(execution.manifest.suite);
+  const reservationNames = names.filter(n => /^transport\/[a-f0-9-]+\.request\.json$/.test(n));
+  const sends = reservationNames.map(name => ({stem: name.slice(0,-".request.json".length), req: json(name)}))
+    .filter(({req}) => req.kind === "workload").sort((a,b) => a.req.reservationOrdinal - b.req.reservationOrdinal);
+  const byRequest = new Map(sends.map(send => [path.basename(send.stem), send]));
+  const turns = new ProkV5TurnLedger();
+  const groups = new Map<string, {calls: ProkV5Call[]; before: any; sequence: number; incomingAddress?: string}>();
+  const closed = new Set<number>();
+  const rows = names.filter(n => /^native\/v5-observation-\d+\.json$/.test(n))
+    .map(name => {
+      const row = openSeal(path.join(root,name));
+      requireThat(Number(name.match(/(\d+)\.json$/)![1]) === row.ordinal && row.run === execution.id &&
+        row.agent === agent && Number.isSafeInteger(row.sequence) && row.eventText === texts[row.sequence-1],
+        "PROKBOT_V5_NATIVE_ROW_OWNER");
+      return row;
+    }).sort((a,b) => a.ordinal - b.ordinal);
+  let facts: Record<number,unknown>;
+  try {
+    facts = hooks.native(rows);
+  } catch (error) {
+    // The original failing sample is sealed before the live check. A stopped
+    // export must reproduce that exact last failure and the valid prefix.
+    const last = rows.at(-1);
+    const failures = names.filter(n => /^failures\/\d+\.json$/.test(n)).sort();
+    requireThat(execution.partial && last && !has("epochs/"+last.sequence+".json") && failures.length &&
+      error instanceof Error && json(failures[0]).error === error.message, "PROKBOT_V5_NATIVE_STOP_DIFFERS");
+    facts = hooks.native(rows.slice(0,-1));
+  }
+  const counts = new Map<number, Record<string,number>>();
+  const reacts = new Set<number>();
+  for (const [i,{req,stem}] of sends.entries()) {
+    const request = path.basename(stem);
+    const sequence = req.sequence;
+    const owner = {run:execution.id, agent:agent!, role:req.role, sequence};
+    requireThat(agent && Number.isSafeInteger(sequence) && texts[sequence-1] !== undefined &&
+      req.reservationOrdinal === i+1 && req.role !== "dreaming_consolidation",
+      "PROKBOT_V5_RESERVATION_OR_SCOPE");
+    const tally = counts.get(sequence) ?? {};
+    const allocation = execution.manifest.config.comparison.roles[req.role]?.allocations?.[sequence-1];
+    tally[req.role] = (tally[req.role] ?? 0)+1;
+    requireThat(Number.isSafeInteger(allocation) && tally[req.role] <= allocation, "PROKBOT_V5_ROLE_BUDGET");
+    counts.set(sequence,tally);
+    const body = json(stem+".wire");
+    requireThat(equal(body,req.body) && equal(turns.verify(owner,body.messages),req.nativeTurnReceipts),
+      "PROKBOT_V5_ARCHIVED_REQUEST_DIFFERS");
+    if (req.role === "main_chat" || req.role === "memory_extraction") {
+      requireThat(has(stem+".native-wire") && members[stem+".wire"] === members[stem+".native-wire"],
+        "PROKBOT_V5_NATIVE_REQUEST_DIFFERS");
+    }
+    if (!has(stem+".response.json")) {
+      requireThat(execution.partial && !has(stem+".release.json"),"PROKBOT_V5_MISSING_SETTLEMENT");
+      continue;
+    }
+    const reply = json(stem+".response.json");
+    requireThat(reply.id === request && reply.sequence === sequence && reply.role === req.role,
+      "PROKBOT_V5_RESPONSE_OWNER");
+    if (req.role === "memory_extraction") {
+      const inputs = rows.filter(r => r.probe?.request === request && r.probe.stage === "request");
+      requireThat(inputs.length === 1 && equal(req.v5ExtractionInput,{ordinal:inputs[0].ordinal}),
+        "PROKBOT_V5_EXTRACTION_INPUT_WITNESS");
+      if (!reply.hold) {
+        const applications = rows.filter(r => r.probe?.request === request && r.probe.stage === "before-release");
+        const originalText = parseSseOutcome(read(stem+".sse").toString("utf8"), "main").assistantText;
+        requireThat(applications.length === 1 && equal(reply.v5ExtractionRelease,{ordinal:applications[0].ordinal}) &&
+          applications[0].probe.modelText === originalText, "PROKBOT_V5_EXTRACTION_OUTPUT_WITNESS");
+      }
+    }
+    if (reply.hold || req.role !== "main_chat") {
+      requireThat(!reply.v5Group && !has(stem+".release.json"), "PROKBOT_V5_FALSE_RELEASE");
+      continue;
+    }
+    const bytes = read(stem+".sse");
+    const parsed = archivedProkV5Turn(bytes, execution.manifest.config.comparison.release.returnedModel);
+    if (!parsed) {
+      requireThat(!reply.v5Group && !has(stem+".release.json") && !reply.reasoningEvidence &&
+        !reply.reviewProposal, "PROKBOT_V5_FALSE_GROUP");
+      continue;
+    }
+    const incomingAddress = hooks.address(body.messages,texts[sequence-1]);
+    hooks.scope(parsed.calls,{phase,sequence,agent:agent!,incomingAddress});
+    requireThat(reply.disposition === "SETTLED" && reply.finishReason === "tool_calls" && reply.rawDigest === sha(bytes) &&
+      equal(reply.usage,parsed.usage) && reply.reasoningEvidence === (parsed.reasoning === null ? "VERIFIED_ABSENT" : "PRESENT") &&
+      reply.v5Group?.request === request && equal(reply.v5Group.calls,parsed.calls) && reply.v5Group.incomingAddress === incomingAddress &&
+      reply.v5Group.before, "PROKBOT_V5_GROUP_SOURCE_DIFFERS");
+    const shell = parsed.calls.find(c => c.name === "Shell");
+    requireThat(equal(reply.reviewProposal, shell ? {callId:shell.id,agent,argumentsJson:shell.argumentsJson} : undefined),
+      "PROKBOT_V5_SHELL_PARENT_DIFFERS");
+    groups.set(request,{calls:parsed.calls,before:reply.v5Group.before,sequence,incomingAddress});
+    if (has(stem+".release.json")) {
+      requireThat(equal(json(stem+".release.json"),{request,rawDigest:sha(bytes),sequence,agent,outcome:"DELIVERED"}),
+        "PROKBOT_V5_DELIVERY_MARKER_DIFFERS");
+      if (parsed.calls.some(c => c.name === "ReactToMessage")) {
+        requireThat(!reacts.has(sequence), "PROKBOT_V5_REPEATED_EVENT_REACTION");
+        reacts.add(sequence);
+      }
+    } else requireThat(execution.partial, "PROKBOT_V5_DELIVERY_UNKNOWN");
+    turns.recordTurn(owner,request,parsed.calls,parsed.reasoning,parsed.content);
+  }
+  for (const name of names) {
+    if (/^transport\/[^/]+\.(?:release|effects)\.json$/.test(name)) {
+      requireThat(groups.has(path.basename(name).split(".")[0]), "PROKBOT_V5_ORPHAN_GROUP_RECEIPT");
+    }
+    const match = /^epochs\/(\d+)\.json$/.exec(name);
+    if (match) {
+      const sequence = Number(match[1]);
+      const epoch = json(name);
+      requireThat(epoch.sequence === sequence && has("epochs/"+sequence+".opened.json") &&
+        equal(epoch.sends,counts.get(sequence) ?? {}), "PROKBOT_V5_EPOCH_RESERVATIONS_DIFFER");
+      const settlements = rows.filter(r => r.probe?.stage === "settled" && r.sequence === sequence);
+      const settlement = json("epochs/"+sequence+".v5-settlement.json");
+      requireThat(settlements.length === 1 && equal(settlement,{sequence,witness:{ordinal:settlements[0].ordinal}}),
+        "PROKBOT_V5_NATIVE_SETTLEMENT_MISSING");
+      turns.verifyClosed(sequence);
+      closed.add(sequence);
+    }
+  }
+  if (!execution.partial) for (let seq=1; seq<=texts.length; seq++)
+    requireThat(closed.has(seq), "PROKBOT_V5_MISSING_EPOCH_CLOSE");
+  for (const row of rows) {
+    if (row.kind !== "probe") continue;
+    const p = row.probe;
+    requireThat(p && p.run === row.run && p.agent === agent && p.sequence === row.sequence &&
+      p.eventText === row.eventText && p.phase === phase && typeof p.request === "string" && Array.isArray(p.calls),
+      "PROKBOT_V5_NATIVE_PROBE_OWNER");
+    if (p.stage === "settled") {
+      requireThat(p.role === "main_chat" && p.request === "" && !p.messages?.length && !p.calls.length,
+        "PROKBOT_V5_SETTLEMENT_ROW_DIFFERS");
+      continue;
+    }
+    const receiving = p.stage === "after-result" ? p.observedRequest : p.request;
+    requireThat(typeof receiving === "string" && /^[a-f0-9-]{36}$/.test(receiving), "PROKBOT_V5_NATIVE_PROBE_REQUEST");
+    const original = byRequest.get(p.request);
+    const wire = "transport/"+receiving+".native-wire";
+    requireThat(equal(p.messages,json(wire).messages), "PROKBOT_V5_NATIVE_MESSAGES_DIFFER");
+    if (p.stage === "after-result") {
+      const resultOwner = byRequest.get(receiving);
+      requireThat(!resultOwner || (resultOwner.req.sequence === p.sequence && resultOwner.req.role === p.role),
+        "PROKBOT_V5_RESULT_RECEIVER_DIFFERS");
+    }
+    if (original) requireThat(original.req.role === p.role && original.req.sequence === p.sequence, "PROKBOT_V5_NATIVE_PROBE_ROLE");
+    if (p.role === "main_chat" && groups.has(p.request)) {
+      const source = groups.get(p.request)!;
+      requireThat(equal(p.calls,source.calls) && p.incomingAddress === source.incomingAddress,
+        "PROKBOT_V5_NATIVE_GROUP_DIFFERS");
+    }
+  }
+  for (const [request,group] of groups) {
+    const probes = rows.filter(r => r.kind === "probe" && r.probe.request === request && r.probe.role === "main_chat");
+    const before = probes.filter(r => r.probe.stage === "before-release");
+    const after = probes.filter(r => r.probe.stage === "after-result");
+    requireThat(before.length === 1 && equal(group.before,{ordinal:before[0].ordinal}) && after.length <= 1, "PROKBOT_V5_GROUP_WITNESS_COUNT");
+    const stem = "transport/"+request;
+    if (has(stem+".effects.json")) {
+      const effects = json(stem+".effects.json");
+      requireThat(after.length === 1 && effects.request === request && effects.sequence === group.sequence &&
+        effects.agent === agent && effects.observedRequest === after[0].probe.observedRequest && equal(effects.witness,{ordinal:after[0].ordinal}),
+        "PROKBOT_V5_EFFECT_LINK_DIFFERS");
+    }
+    if (closed.has(group.sequence)) requireThat(has(stem+".release.json") && has(stem+".effects.json"),
+      "PROKBOT_V5_CLOSED_GROUP_EVIDENCE_MISSING");
+  }
+  for (const name of names) {
+    const match = /^native\/drain-(\d+)\.json$/.exec(name);
+    if (!match) continue;
+    const seq = Number(match[1]), drain = openSeal(path.join(root,name));
+    requireThat(facts[seq] && equal(drain.evidence?.nativeMemory,facts[seq]), "PROKBOT_V5_DRAIN_EFFECT_DIFFERS");
+  }
+  if (phase === "smoke" && has("native/boundary.json")) {
+    const boundary = openSeal(path.join(root,"native/boundary.json"));
+    requireThat(facts[1] && equal(boundary.evidence?.smoke?.nativeMemory,facts[1]),
+      "PROKBOT_V5_SMOKE_PERSISTENCE_DIFFERS");
+  }
+}

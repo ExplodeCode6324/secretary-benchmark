@@ -11,7 +11,10 @@ import { isProkGoReview } from "./comparison.ts";
 import { checkCapacityWitness, secretaryCapacityPolicy, secretaryParkedWorldCondition } from "./secretary-capacity.ts";
 import { verifyParkedEvidence } from "./secretary-drain.ts";
 import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
-import { archivedToolTurn, ProkTurnLedger, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { verifyProkV5Archive } from "./prok-v5-archive.ts";
+import { checkProkV5Group, prokV5IncomingAddress } from "./prok-v5-policy.ts";
+import { verifyProkV5Evidence } from "./prok-v5-evidence.ts";
+import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, prokV5Condition } from "./prok-zero-reasoning.ts";
 import { nativeProkWire, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
@@ -304,7 +307,11 @@ export function verifyBundle(root: string) {
         }
       }
     }
-    if (zero) {
+    if (condition === prokV5Condition) {
+      verifyProkV5Archive(root,index.members,e,routing?.conversation,{
+        scope:checkProkV5Group, address:prokV5IncomingAddress, native:verifyProkV5Evidence,
+      });
+    } else if (zero) {
       const turns = new ProkTurnLedger();
       const sends = Object.keys(index.members).filter(name => /^transport\/[a-f0-9-]+\.request\.json$/.test(name))
         .map(name => ({ name, request: load(path.join(root, name)) }))

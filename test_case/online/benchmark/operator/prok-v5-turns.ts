@@ -19,7 +19,7 @@ function keys(value: any, allowed: string[]) {
 
 /** The platform parser checks JSON grammar. Walk the same tokens before returning its value,
  * so escaped equivalent names at any object depth cannot silently overwrite a member. */
-export function parseProkV5Json(raw: string | Buffer): any {
+export function parseProkV5Json(raw: string | Buffer, integerArguments = false): any {
   const text = typeof raw === "string" ? raw : new TextDecoder("utf-8", { fatal: true }).decode(raw);
   const parsed = JSON.parse(text);
   const tokens = /"(?:\\.|[^"\\])*"|[{}\[\],:]|[^{}\[\],:"\x20\t\r\n]+/gy;
@@ -50,16 +50,27 @@ export function parseProkV5Json(raw: string | Buffer): any {
         if (next() === "]") break;
       }
     } else if (/^-?\d/.test(token)) {
-      requireThat(Number.isFinite(Number(token)), "PROKBOT_V5_NONFINITE_NUMBER");
+      const n = Number(token);
+      requireThat(Number.isFinite(n), "PROKBOT_V5_NONFINITE_NUMBER");
+      if (integerArguments) {
+        // All scoped v5 numeric arguments are integers. Check the decimal value
+        // before the platform can round fractions, huge values or tiny exponents.
+        const [,sign,whole,fraction="",exponent="0"] = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token)!;
+        const digits = (whole+fraction).replace(/^0+/, "");
+        const significant = digits.replace(/0+$/, "");
+        const scale = Number(exponent) - fraction.length + digits.length - significant.length;
+        requireThat(Number.isSafeInteger(n) && (!digits || (scale >= 0 && scale <= 16 &&
+          sign+significant+"0".repeat(scale) === String(n))), "PROKBOT_V5_INEXACT_INTEGER_ARGUMENT");
+      }
     }
   }
   walk(next(), 0);
-  return parsed;
+  return integerArguments ? JSON.parse(JSON.stringify(parsed)) : parsed;
 }
 
 function args(raw: string) {
   requireThat(typeof raw === "string", "PROKBOT_V5_INVALID_ARGUMENTS");
-  const value = parseProkV5Json(raw);
+  const value = parseProkV5Json(raw, true);
   requireThat(object(value), "PROKBOT_V5_INVALID_ARGUMENTS");
   return value;
 }

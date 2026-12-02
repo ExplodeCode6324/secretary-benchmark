@@ -132,3 +132,11 @@ test("v5 stages group closure until native checks pass and resolves exact repeat
   assert.deepEqual(ledger.verify(owner,[...actual,...actual]).map(r => r.request), ["one","two"]);
   ledger.verifyClosed(1);
 });
+
+test("v5 native argument comparison cannot round a nonintegral source into an eligible integer", () => {
+  const ledger = new ProkV5TurnLedger();
+  for (const spelling of ["1.0000000000000000000001","1e-999","9007199254740993"])
+    assert.throws(() => ledger.checkNewTurn([{id:"a",name:"Read",argumentsJson:'{"offset":'+spelling+'}'}]), /INTEGER/);
+  for (const spelling of ["1.00","0.001e3","-0e99","10.000E-1"])
+    assert.doesNotThrow(() => ledger.checkNewTurn([{id:"a",name:"Read",argumentsJson:'{"offset":'+spelling+'}'}]));
+});

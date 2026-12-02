@@ -6,10 +6,10 @@ import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
 import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
-import { prokGoRoutingCondition } from "./prok-go-routing.ts";
+import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition, prokMultitaskOffSystem } from "./prok-go-routing.ts";
 import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
 
-const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed"] as const;
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem] as const;
 type System = typeof systems[number];
 export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
   system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
@@ -20,7 +20,8 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
   const parkedWorld = system === secretaryParkedWorldSystem;
   const wideContext = parkedWorld || system === secretaryWideContextSystem;
   const nativeWire = system === "prokbot-native-wire";
-  const routed = system === "prokbot-go-auto-review-routed";
+  const routed = system === "prokbot-go-auto-review-routed" || system === prokMultitaskOffSystem;
+  const routedCondition = system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
   const goReview = system === "prokbot-go-auto-review" || routed;
   const target = nativeWire || goReview ? "prokbot" : wideContext ? "secretary" : system;
   const master = load(path.join(repository, "examples/issue122-native-profiles.json"));
@@ -61,7 +62,7 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
     })),
     ...(wideContext ? { capacityCondition: parkedWorld ? secretaryParkedWorldCondition : secretaryWideContextCondition } : {}),
     ...(nativeWire ? { nativeCondition: "prokbot-native-wire-v1" } : {}),
-    ...(goReview ? { nativeCondition: routed ? prokGoRoutingCondition : prokGoReviewCondition } : {}),
+    ...(goReview ? { nativeCondition: routed ? routedCondition : prokGoReviewCondition } : {}),
     ...(endpoint ? { rehearsalEndpoint: endpoint } : {}),
     ...(settings && phase === "formal" ? { smoke: settings.smoke } : {}),
   };
@@ -104,6 +105,6 @@ export function comparisonConfigCommand(args: string[]) {
   if (a["--rehearsal"]) config(output);
   return { output, sha256: sha(fs.readFileSync(output)), system: a["--system"], phase: a["--phase"], mode: profile.workload,
     ...(profile.comparison.capacityCondition ? { capacityCondition: profile.comparison.capacityCondition } : {}),
-    ...(system === "prokbot-go-auto-review-routed" ? { nativeCondition: prokGoRoutingCondition } : {}),
+    ...(isProkRouted(profile.comparison.nativeCondition) ? { nativeCondition: profile.comparison.nativeCondition } : {}),
     ...(profile.comparison.workProfile ? { workProfile: profile.comparison.workProfile } : {}) };
 }

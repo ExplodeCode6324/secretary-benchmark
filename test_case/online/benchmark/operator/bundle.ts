@@ -10,7 +10,8 @@ import { isProkGoReview } from "./comparison.ts";
 import { checkCapacityWitness, secretaryCapacityPolicy, secretaryParkedWorldCondition } from "./secretary-capacity.ts";
 import { verifyParkedEvidence } from "./secretary-drain.ts";
 import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
-import { prokGoRoutingBinding, prokGoRoutingCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
+import { nativeProkWire } from "./prok-native-wire.ts";
+import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
 // The execution envelope contains every observation and the first probe wire.
 // Include the source inputs and receipts so a portable copy can also be audited.
@@ -174,7 +175,8 @@ export function verifyBundle(root: string) {
     const condition = e.manifest.config.comparison.nativeCondition;
     const capacity = secretaryCapacityPolicy(e.manifest.config.comparison.capacityCondition);
     const goReview = isProkGoReview(condition);
-    const routed = condition === prokGoRoutingCondition;
+    const routed = isProkRouted(condition);
+    const multitaskOff = condition === prokMultitaskOffCondition;
     const member = (name: string) => Object.hasOwn(index.members, name) ? openSeal(path.join(root, name)) : null;
     const routing = routed ? member("native/go-routing.json") : null;
     if (capacity) {
@@ -214,7 +216,9 @@ export function verifyBundle(root: string) {
     if (routed) {
       requireThat(bound(e.manifest.goRoutingPolicy ?? null) === bound(prokGoRoutingPolicy), "ProkBot Go routing policy differs from freeze");
       const startup = member("native/start-1.json"), boundary = member("native/boundary.json");
-      if (routing) requireThat(bound(routing) === bound(prokGoRoutingBinding(e.id, e.manifest.config.cohort, routing.conversation)),
+      if (multitaskOff && startup) requireThat(startup.isolation?.evidence?.guest?.operatorSettings?.sandMultitask === "0",
+        "ProkBot native multitask gate missing from startup receipt");
+      if (routing) requireThat(bound(routing) === bound(prokGoRoutingBinding(e.id, e.manifest.config.cohort, routing.conversation, condition)),
         "ProkBot Go routing binding differs from run and cohort");
       if (startup) requireThat(routing && startup.identity?.conversation === routing.conversation,
         "ProkBot Go routing is not bound to the startup conversation");
@@ -244,6 +248,7 @@ export function verifyBundle(root: string) {
       if (goReview) requireThat(r.nativeCondition === condition && r.responseFormat === (json ? "json" : "sse") &&
         r.body?.stream === !json && bound(JSON.parse(fs.readFileSync(path.join(root, stem + ".wire"), "utf8"))) === bound(r.body),
         "Work wire differs from the frozen ProkBot Go role or exact request");
+      if (multitaskOff && !json) nativeProkWire(r.role, r.body, true, true);
       if (routed) {
         requireThat(routing && Object.hasOwn(index.members, "native/start-1.json") && r.goRouting?.inbound,
           "Missing paired ProkBot Go routing witness");

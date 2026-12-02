@@ -1469,6 +1469,9 @@ class ProkBotRunController:
             if broker_mode != "external" or not isinstance(operator_owner, str) or not re.fullmatch(r"[a-f0-9]{32}", operator_owner):
                 raise RuntimeError("PROKBOT_INVALID_OPERATOR_OWNER")
             self.owner_token = operator_owner
+        disable_multitask = data.get("disableMultitask", False)
+        if not isinstance(disable_multitask, bool) or (disable_multitask and not operator_owner):
+            raise RuntimeError("PROKBOT_INVALID_MULTITASK_CONDITION")
         host_image_id = data.get("hostImageId")
         box_image_id = data.get("boxImageId")
         if not isinstance(host_image_id, str) or not host_image_id or not isinstance(box_image_id, str) or not box_image_id:
@@ -1620,6 +1623,7 @@ class ProkBotRunController:
                 "-e", "GROKBOT_VNC_URL=http://box:6080",
                 "-e", "GROKBOT_FORK_VNC_URL=http://box:6081",
                 "-e", "GROKBOT_HOST_MEMORY_MOUNTS=1",
+                *(["-e", "SAND_MULTITASK=0"] if disable_multitask else []),
                 "-e", f"TZ={tz}",
                 "-v", f"{project}_host-data:/data",
                 self.host_image_id,
@@ -1707,6 +1711,11 @@ class ProkBotRunController:
                     "contextWindowTokens": profiles[0]["contextWindowTokens"], "summaryThresholdTokens": profiles[0]["summaryThresholdTokens"],
                     "route": {"profileId": "work", "effort": effort, "fallbacks": 0, "adaptiveClassifier": False},
                     "modelReload": "applied"}
+                if disable_multitask:
+                    effective_gate = sh(["docker", "exec", f"{project}-host", "printenv", "SAND_MULTITASK"]).stdout.strip()
+                    if effective_gate != "0":
+                        raise RuntimeError("PROKBOT_MULTITASK_READBACK_MISMATCH")
+                    operator_settings["sandMultitask"] = effective_gate
 
             # Phase 8: Pair truthfully named headless desktop client
             pk = self._admin_req("POST", "/admin/api/pairing-keys", {})

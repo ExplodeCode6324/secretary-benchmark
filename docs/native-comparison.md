@@ -103,3 +103,7 @@ cmp ".local/benchmark/$RUN/reports/report.md" "$REPLAY/report.md"
 Recovery is for interrupted runs and never resumes work dispatch. An authorized original recovery grade can require the frozen approval; a diagnostic regrade is explicit and judge-only, and does not replace the original. For interrupted ProkBot runs, bring back only the original designated guest before `recover-run` so the operator can use the exact sealed project and owner with Package B's checked cleanup. A still-running/locked project or an unavailable/uncertain Docker inventory is a blocker, not an invitation to delete volumes by prefix. Preserve and archive private bundles and receipts under the existing bench operator policy.
 
 [November 28 execution checkpoint and coverage](fix/evidence/issue122-native-20261128.md)
+
+### ProkBot native multitask disabled
+
+Select `--system prokbot-go-multitask-off` for the separately measured `prokbot-go-multitask-off-v3` condition. The pinned Host starts with its native `SAND_MULTITASK=0` setting. This changes dispatcher prompting and the Task subagent declaration and removes TodoWrite. A freshly paired Host emitted 35 main tools on the Go route. Startup records the effective value inside the container. Each main request must match the measured declaration digest before dispatch. The paired-user message, scoped smoke read, and pre-reviewed smoke architecture command retain their existing execution limits. Work, grading, and reconnect policy follow the routed condition.

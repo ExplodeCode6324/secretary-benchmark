@@ -33,3 +33,11 @@ export const prokGoSseContract = Object.freeze({
   main_chat: { ...prokNativeContract.main_chat,
     declarationSha256: "3c4604a1d9fc4f3d01d4b8ff0e9a9b33978f2e2e0f5044007f6c9e87a9ea09b6" },
 });
+
+// Measured from a freshly paired pinned Host with its native SAND_MULTITASK=0.
+// TodoWrite is omitted and the Task declaration describes the reduced subagent set.
+export const prokGoMultitaskOffContract = Object.freeze({
+  ...prokGoSseContract,
+  main_chat: { ...prokGoSseContract.main_chat,
+    declarationSha256: "73e9a9ed52b1babf29d05f7e4837d57aa6692e940155b2ab0de01741e7e2d2bf" },
+});

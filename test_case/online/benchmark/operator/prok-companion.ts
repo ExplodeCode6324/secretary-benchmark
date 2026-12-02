@@ -39,8 +39,8 @@ export function recoverProkCompanion(root: string) {
   seal(stopFile(root), { recovered: true, at: stamp(), result });
 }
 
-export async function prokCompanion({ root, broker, runtime, smokeToken, signal }: {
-  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; signal: AbortSignal;
+export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, signal }: {
+  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; signal: AbortSignal;
 }) {
   const executor = resolveProkBotExecutor();
   const vm = isolatedLima(executor);
@@ -81,7 +81,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, signal 
       tunnel = await reverseBroker(vm, Number(base.port), signal);
       seal(ownershipFile(root), { vm: vm.name, project, owner, at: stamp() });
       started = true;
-      start = await session.start({ project, operatorOwner: owner, preVerifiedRuntime: runtime,
+      start = await session.start({ project, operatorOwner: owner, ...(multitaskOff ? { disableMultitask: true } : {}), preVerifiedRuntime: runtime,
         brokerMode: "external", externalBrokerCapability: cap.token,
         ...(broker.workModel ? { model: broker.workModel.id } : {}),
         externalBrokerUrl: `http://127.0.0.1:${tunnel.guestPort}${base.pathname}`, startupTimeoutSec: 90 });
@@ -89,6 +89,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, signal 
         start.routeMetadata.externalForwardedViaInternalGateway && start.isolation.boxReadOnlyMemoryEnforced &&
         start.isolation.boxNoHostSecretsOrDockerSocket && start.isolation.boxInternetBlocked && start.isolation.boxBrokerBlocked &&
         start.isolation.hostInternetBlocked && start.isolation.verifiedSubpaths.length === 5, "ProkBot native isolation proof failed");
+      if (multitaskOff) requireThat(start.operatorSettings?.sandMultitask === "0", "ProkBot native multitask gate was not disabled");
       broker.bindProkAgent(start.bot.agentId);
       return { identity: identify(start, start.hostContainer, start.sse), evidence: { ...start, runtime: { images: runtime.images,
         upstream: runtime.upstream, emulation: runtime.emulation }, tunnel: { guestLoopback: true, hostLoopback: true, vmImageDigests: vm.imageDigests }, at: stamp() } };

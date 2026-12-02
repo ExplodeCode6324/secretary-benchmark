@@ -43,6 +43,7 @@ export interface ProkBotStartOptions {
   project?: string;
   /** Shared operator gates inference until its event epoch is open. */
   operatorOwner?: string;
+  disableMultitask?: true;
   /**
    * Explicit broker mode. Defaults to "external" (measured/external route; fails closed unless
    * valid externalBrokerUrl and externalBrokerCapability are provided). Pass "offline_fixture"
@@ -108,6 +109,7 @@ export interface ProkBotStartReceipt {
     summaryThresholdTokens: number;
     route: { profileId: string; effort: string; fallbacks: number; adaptiveClassifier: boolean };
     modelReload: string;
+    sandMultitask?: "0";
   };
   isolation: {
     boxMounts: EffectiveMountEntry[];
@@ -367,6 +369,7 @@ export class ProkBotRuntimeSession {
         {
           project,
           operatorOwner: options.operatorOwner === undefined ? undefined : assertOwnerTokenSafe(options.operatorOwner),
+          disableMultitask: options.disableMultitask,
           brokerMode: route.brokerMode,
           hostImageId: runtime.images.hostImageId,
           boxImageId: runtime.images.boxImageId,

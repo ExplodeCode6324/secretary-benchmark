@@ -8,10 +8,27 @@ import { goResponseMeter } from "../../online/benchmark/stage-c-go-provider.ts";
 import { buildDeepSeekTextSse } from "../../online/benchmark/pi/broker.ts";
 import { syntheticClassifier } from "./fixtures/d-rehearsal.ts";
 
+import { prokMultitaskOffCondition, prokMultitaskOffSystem, prokGoRoutingBinding } from "../../online/benchmark/operator/prok-go-routing.ts";
+import { prokGoMultitaskOffContract, prokGoSseContract } from "../../online/benchmark/operator/prok-native-wire-pin.ts";
+
 const model = goWorkRoute.model;
 const endpoint = "http://127.0.0.1:23612/chat/completions";
 const options = { phase: "smoke", cohort: "prok-review-unit", runtimeDigest: "a".repeat(64), endpoint } as const;
 const go = { rehearsalWorkProfile: goWorkRoute.profile };
+
+test("native multitask-off is a separately frozen routed condition with existing executable permissions", () => {
+  const old = comparisonProfile({ system: "prokbot-go-auto-review-routed", ...options, ...go });
+  const next = comparisonProfile({ system: prokMultitaskOffSystem, ...options, ...go });
+  assert.equal(next.comparison.nativeCondition, prokMultitaskOffCondition);
+  assert.doesNotThrow(() => validateComparison(next));
+  assert.deepEqual(next.comparison.roles, old.comparison.roles);
+  assert.equal(next.workloadCallsPerEvent, old.workloadCallsPerEvent);
+  assert.equal(next.maxJudgeCalls, old.maxJudgeCalls);
+  assert.deepEqual(prokGoMultitaskOffContract.main_chat.executable, prokGoSseContract.main_chat.executable);
+  assert.notEqual(prokGoMultitaskOffContract.main_chat.declarationSha256, prokGoSseContract.main_chat.declarationSha256);
+  const id = "12345678-1234-1234-1234-123456789012";
+  assert.notDeepEqual(prokGoRoutingBinding(id, "cohort", id), prokGoRoutingBinding(id, "cohort", id, prokMultitaskOffCondition));
+});
 
 test("only the separately selected Go condition admits the review contract, without reallocating calls", () => {
   const system = "prokbot-go-auto-review";

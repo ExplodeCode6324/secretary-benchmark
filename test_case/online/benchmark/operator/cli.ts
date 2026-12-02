@@ -101,10 +101,10 @@ import { checkParkedDrain, checkParkedReopen, parkedReport, parkedReportLines, v
 import { deepSeekGateway } from "./deepseek.ts";
 import { nativeSourceDigests, prepareNativeProject, verifiedNative } from "./native-runtime.ts";
 import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
-import { prokGoSseContract, prokNativeContract } from "./prok-native-wire-pin.ts";
+import { prokGoMultitaskOffContract, prokGoSseContract, prokNativeContract } from "./prok-native-wire-pin.ts";
 import { prokNativeOutputPolicy } from "./prok-native-wire.ts";
 import { prokGoOutputPolicy, prokGoReviewPin } from "./prok-go-review.ts";
-import { prokGoRoutingCondition, prokGoRoutingPolicy } from "./prok-go-routing.ts";
+import { isProkRouted, prokMultitaskOffCondition, prokGoRoutingPolicy } from "./prok-go-routing.ts";
 
 import { snapshotPiStore } from "../pi/store.ts";
 
@@ -263,7 +263,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
     boundary: read("native/boundary.json", true),
     mechanism: read("native/mechanism.json", true),
     ...(isProkGoReview(m.config.comparison.nativeCondition) ? { autoReview: read("native/auto-review.json", true) } : {}),
-    ...(m.config.comparison.nativeCondition === prokGoRoutingCondition ? {
+    ...(isProkRouted(m.config.comparison.nativeCondition) ? {
       goRouting: { policy: m.goRoutingPolicy, binding: read("native/go-routing.json", true) },
     } : {}),
     stop: read("native/stop.json", true),
@@ -966,7 +966,8 @@ async function execute(
       );
     if (installed?.native === "pi") project = prepareNativeProject();
     if (installed?.native === "prokbot")
-      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, signal: lifetime });
+      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken,
+        multitaskOff: comparison?.nativeCondition === prokMultitaskOffCondition, signal: lifetime });
     const launch = async (resume?: TargetStart["resume"], limit?: number, parkedBefore?: ParkedWorld) => {
       lifetime.throwIfAborted();
       generation++;
@@ -1362,9 +1363,9 @@ export async function operatorCommand(command: string, args: string[]) {
     if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
     const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
       ...(isProkGoReview(c.comparison?.nativeCondition) ? {
-        nativeWirePolicy: { ...prokGoSseContract, auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
+        nativeWirePolicy: { ...(c.comparison.nativeCondition === prokMultitaskOffCondition ? prokGoMultitaskOffContract : prokGoSseContract), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
       } : c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}),
-      ...(c.comparison?.nativeCondition === prokGoRoutingCondition ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
+      ...(isProkRouted(c.comparison?.nativeCondition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
     verifySmoke(m);
     if (command === "freeze") {
       const model =

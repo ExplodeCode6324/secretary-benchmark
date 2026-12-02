@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { prokGoRoutingCondition } from "./prok-go-routing.ts";
+import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition } from "./prok-go-routing.ts";
 import {
   checkCapacityWitness,
   isSecretaryCapacityCondition,
@@ -16,7 +16,7 @@ import { goAPI, goBaseRates, goCanonicalModel, goCatalogue, goModel, goVersion }
 export const directModel = "deepseek-flash";
 export const directEndpoint = "https://api.deepseek.com/chat/completions";
 export const prokGoReviewCondition = "prokbot-go-auto-review-v1";
-export const isProkGoReview = (condition: unknown) => condition === prokGoReviewCondition || condition === prokGoRoutingCondition;
+export const isProkGoReview = (condition: unknown) => condition === prokGoReviewCondition || isProkRouted(condition);
 export const goWorkRoute = Object.freeze({
   profile: "opencode-go-deepseek-v4.1-flash-1017",
   provider: "opencode-go",
@@ -116,7 +116,7 @@ export type Comparison = {
   rehearsalEndpoint?: string;
   smoke?: { run: string; sha256: string };
   nativeRuntime?: string;
-  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition;
+  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition;
   capacityCondition?: SecretaryCapacityCondition;
 };
 

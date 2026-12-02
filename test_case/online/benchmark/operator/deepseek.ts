@@ -13,7 +13,7 @@ import { classifyProkBotRequestRole } from "../prokbot/broker.ts";
 import { goResponseMeter, goTariff } from "../stage-c-go-provider.ts";
 import { nativeProkOutputLimit, nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { bindReviewAction, prokGoOutputLimit, prokGoOutputPolicy, prokGoReviewPin, prokGoReviewWire, validateReviewResult, type PendingProkReview } from "./prok-go-review.ts";
-import { prokGoRoutingBinding, prokGoRoutingCondition, prokGoInbound } from "./prok-go-routing.ts";
+import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoInbound } from "./prok-go-routing.ts";
 import {
   comparisonCeiling,
   directEndpoint,
@@ -596,7 +596,8 @@ export async function deepSeekGateway(
   const url = live ? (go ? goWorkRoute.endpoint : directEndpoint) : comparison.rehearsalEndpoint!;
   const native = nativeIntegration(comparison.adapter?.entry);
   const goReview = go && native === "prokbot" && isProkGoReview(comparison.nativeCondition);
-  const routed = goReview && comparison.nativeCondition === prokGoRoutingCondition;
+  const routed = goReview && isProkRouted(comparison.nativeCondition);
+  const multitaskOff = comparison.nativeCondition === prokMultitaskOffCondition;
   const nativeProk = native === "prokbot" && (comparison.nativeCondition === prokNativeCondition || goReview);
   let prokAgent: string | undefined;
   let prokBinding: ReturnType<typeof prokGoRoutingBinding> | undefined;
@@ -714,7 +715,7 @@ export async function deepSeekGateway(
       const review = goReview && role === "auto_review";
       if (!review && (nativeProk || (go && native === "prokbot")))
         requireThat(body.stream === true, `PROKBOT_UNAPPROVED_NON_STREAM_WIRE: ${role}`);
-      const pin = review ? prokGoReviewWire(body) : nativeProk ? nativeProkWire(role, body, goReview) : undefined;
+      const pin = review ? prokGoReviewWire(body) : nativeProk ? nativeProkWire(role, body, goReview, multitaskOff) : undefined;
       const policy = pin ? { ...frozenPolicy, tools: [...pin.executable] } : frozenPolicy;
       attemptSignal.throwIfAborted();
       requireThat(!key || !bytes.includes(key), "Credential in outbound body");
@@ -1074,7 +1075,7 @@ export async function deepSeekGateway(
       if (routed) {
         healthy();
         requireThat(!epoch && !total, "Cannot establish ProkBot Go routing after work began");
-        prokBinding = prokGoRoutingBinding(path.basename(root), m.config.cohort, agent);
+        prokBinding = prokGoRoutingBinding(path.basename(root), m.config.cohort, agent, isProkRouted(comparison.nativeCondition) ? comparison.nativeCondition : undefined);
         seal(path.join(root, "native", "go-routing.json"), prokBinding);
       }
       prokAgent = agent;

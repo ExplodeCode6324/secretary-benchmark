@@ -146,6 +146,26 @@ function sameFacts(a: ProkV5Snapshot, b: ProkV5Snapshot) {
     .map(([rel,f]) => [rel,f.sha256]).sort();
   return equal(facts(a),facts(b)) && equal(a.api,b.api);
 }
+// Capture the actual stored representation of one native dedupe key. The key
+// spans profile and log. File/API disagreement cannot certify a deletion or a duplicate.
+function factWitness(s:ProkV5Snapshot,id:string) {
+  const records=Object.entries(s.own).flatMap(([rel,file])=>!visible(rel)?[]:
+    decoded(file).split("\n").flatMap(line=>{
+      const content=/^- \(\d{4}-\d{2}-\d{2}\) (.*)$/.exec(line)?.[1];
+      return content!==undefined && factId(content)===id ? [{rel,line,content}] : [];
+    })).sort((a,b)=>a.rel.localeCompare(b.rel)||a.line.localeCompare(b.line));
+  const api=s.api.filter(f=>f.id===id);
+  const markers=Object.fromEntries(["explicit","synthesized","tombstones"].map(k=>[k,origin(s,k,id)]));
+  const coherent=records.length===1 && api.length===1 && api[0].content===records[0].content &&
+    (api[0].kind==="profile" ? records[0].rel==="profile.md" : api[0].kind==="log" && records[0].rel.startsWith("log/"));
+  const markerDigests=["explicit","synthesized","tombstones"].map(k=>
+    s.own[".dreaming/"+k+"/"+id+(k==="tombstones"?".deleted":".memory")]?.sha256??null);
+  return {records,api,markers,markerDigests,coherent};
+}
+function absentFact(witness:ReturnType<typeof factWitness>) {
+  return !witness.records.length && !witness.api.length && !witness.markers.explicit && !witness.markers.synthesized;
+}
+
 function scopeUnchangedExcept(a:ProkV5Snapshot,b:ProkV5Snapshot,allowed:Set<string>){
   const ids=(s:ProkV5Snapshot)=>s.api.filter(f=>!allowed.has(f.id)).sort((l,r)=>l.id.localeCompare(r.id));
   if(!equal(ids(a),ids(b)))return false;
@@ -165,6 +185,48 @@ export function prokV5MemoryJSON(text:string) {
   try{return JSON.parse(text.slice(text.indexOf("{"),text.lastIndexOf("}")+1))}catch{return undefined}
 }
 const refresh = (s: ProkV5Snapshot) => s.own[".dreaming/next-refresh-at"] ? Number(decoded(s.own[".dreaming/next-refresh-at"]).trim()) : undefined;
+
+function hasCurrentApply(begin:ProkV5EvidenceRow, extraction:ProkV5EvidenceRow, post:ProkV5Snapshot) {
+  const nextRefresh=refresh(post);
+  if(nextRefresh===undefined || !Number.isSafeInteger(nextRefresh) || refresh(extraction.snapshot)===nextRefresh) return false;
+  const started=nextRefresh-86_400_000;
+  return started>=Date.parse(begin.snapshot.at) && started<=Date.parse(extraction.snapshot.at);
+}
+
+// Stock Host can still be applying an approved verifier after its HTTP response finishes.
+export function prokV5DrainTerminal(rows:ProkV5EvidenceRow[],sequence:number) {
+  let approved=false;
+  for(const row of rows){
+    const p=row.probe;
+    if(row.sequence!==sequence || p?.role!=="memory_extraction" || p.stage!=="settled") continue;
+    const input=payload(p.messages), output=p.modelText && prokV5MemoryJSON(p.modelText);
+    if(Array.isArray(input.proposedChanges)){
+      if(!equal(output,{approved:true})) return "NO_APPLY";
+      approved=true;
+    } else if(Array.isArray(input.newEvidence) && (!Array.isArray(output?.changes) || !output.changes.length)) {
+      return "NO_APPLY";
+    }
+  }
+  return approved ? "APPROVED" : "PENDING";
+}
+
+export async function prokV5DrainDisposition<T extends {maintenance:string}>(
+  rows:ProkV5EvidenceRow[], sequence:number, sample:()=>Promise<T|undefined>, hostIdle:boolean,
+):Promise<T|undefined> {
+  const terminal=prokV5DrainTerminal(rows,sequence);
+  if(terminal==="PENDING" || terminal==="APPROVED" && !hostIdle) return;
+  const mechanism=await sample();
+  if(mechanism && !["UNKNOWN","AMBIGUOUS"].includes(mechanism.maintenance)) return mechanism;
+  const begin=rows.find(r=>r.sequence===sequence && r.kind==="begin");
+  const post=rows.findLast(r=>r.sequence===sequence && r.kind==="drain");
+  const applied=begin && post && rows.some(r=>r.sequence===sequence && r.probe?.role==="memory_extraction" &&
+    r.probe.stage==="request" && Array.isArray(payload(r.probe.messages).newEvidence) &&
+    hasCurrentApply(begin,r,post.snapshot));
+  if(terminal==="NO_APPLY" || mechanism?.maintenance==="AMBIGUOUS" || applied)
+    throw Error("PROKBOT_V5_MAINTENANCE_"+(mechanism?.maintenance??"UNKNOWN"));
+  // The HTTP verifier has settled, but the owned store has not yet acknowledged
+  // this application. The caller keeps its existing deadline and reports UNKNOWN on expiry.
+}
 function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow) {
   const rows = all.filter(r=>r.sequence===drain.sequence), begin=rows.find(r=>r.kind==="begin")!;
   const requests=rows.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request");
@@ -190,7 +252,7 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow) {
   }
   if(extraction.length!==1) return unknown();
   const extract=extraction[0], model=payload(extract.probe!.messages), source=model.newEvidence;
-  if(source.length!==1 || source[0].user!==begin.eventText || !/^[0-9a-f-]{36}$/.test(source[0].id) ||
+  if(source.length!==1 || !source[0] || !Array.isArray(model.currentMemories) || !Number.isSafeInteger(source[0].occurredAt) || source[0].user!==begin.eventText || !/^[0-9a-f-]{36}$/.test(source[0].id) ||
     source[0].occurredAt<Date.parse(begin.snapshot.at) || source[0].occurredAt>Date.parse(extract.snapshot.at)) return unknown();
   const proposals=rows.filter(r=>r.probe?.request===extract.probe!.request && r.probe.stage==="before-release");
   if(proposals.length!==1 || !proposals[0].probe?.modelText) return unknown();
@@ -198,41 +260,57 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow) {
   // The production entry point exposes no positive completion receipt for an empty proposal.
   if(!Array.isArray(changes)||!changes.length || verification.length!==1) return unknown();
   const v=verification[0], vinput=payload(v.probe!.messages);
-  const expectedChanges=changes.map((c:any)=>typeof c.content==="string"?{...c,content:normalized(c.content)}:c);
+  const expectedChanges=changes.map((c:any)=>c && typeof c.content==="string"?{...c,content:normalized(c.content)}:c);
   if(!equal(vinput.evidence,source)||!equal(vinput.currentMemories,model.currentMemories)||!equal(vinput.proposedChanges,expectedChanges)) return unknown();
   const releases=rows.filter(r=>r.probe?.request===v.probe!.request && r.probe.stage==="before-release");
   if(releases.length!==1 || !releases[0].probe?.modelText || !equal(prokV5MemoryJSON(releases[0].probe.modelText),{approved:true})) return unknown();
-  const pre=extract.snapshot, post=drain.snapshot, now=refresh(post);
+  const pre=extract.snapshot, post=drain.snapshot;
   // Stock applySynthesis alone advances this timestamp for a successful non-temporal application.
   // It records the synthesis start, before the first provider response. Coupled role/actor/turn
   // receipts and the prior file state rule out using a preceding writer's timestamp.
-  if(now===undefined||refresh(pre)===now || now-86400000<Date.parse(begin.snapshot.at) ||
-      now-86400000>Date.parse(extract.snapshot.at)) return unknown();
-  const inserted:string[]=[];
+  if(!hasCurrentApply(begin,extract,post)) return unknown();
+  const written:string[]=[];
+  const allowedIds=new Set<string>();
   for(const c of changes){
-    if(!Array.isArray(c.sourceEvidenceIds)||!c.sourceEvidenceIds.length||!c.sourceEvidenceIds.every((id:string)=>id===source[0].id)) return unknown();
-    const old=pre.api.find(f=>f.id===c.id);
-    if(c.action==="remove"||c.action==="update"){
-      if(!old || !origin(pre,"synthesized",old.id) || !actualFact(pre,old.content) ||
-        (c.action==="remove" || factId(c.content)!==old.id) && (actualFact(post,old.content)||origin(post,"synthesized",old.id))) return unknown();
-      if(c.action==="remove"){effects.push({action:"remove",id:old.id});continue}
+    if(!c || !Array.isArray(c.sourceEvidenceIds)||!c.sourceEvidenceIds.length||!c.sourceEvidenceIds.every((id:string)=>id===source[0].id)) return unknown();
+    if(!["create","update","remove"].includes(c.action)) return unknown();
+    if(c.action!=="remove" && (typeof c.content!=="string" || !normalized(c.content) || !["profile","log"].includes(c.kind))) return unknown();
+    const nextId=c.action==="remove"?undefined:factId(c.content);
+    if(c.action!=="create"){
+      const old=factWitness(pre,c.id);
+      if(!old.coherent || !old.markers.synthesized || old.markers.explicit || old.markers.tombstones ||
+        !Array.isArray(model.currentMemories) || !model.currentMemories.some((m:any)=>m.id===c.id &&
+          m.content===old.api[0].content && m.kind===old.api[0].kind)) return unknown();
+      const after=factWitness(post,c.id);
+      if(nextId!==c.id && (!absentFact(after) || after.markers.tombstones)) return unknown();
+      allowedIds.add(c.id);
+      if(c.action==="remove"){effects.push({action:"remove",id:c.id});continue}
+      // A command and a fresh global timestamp alone do not prove an in-place update.
+      if(nextId===c.id && equal(old.records,after.records) && equal(old.api,after.api)) return unknown();
     }
-    if(!["create","update"].includes(c.action)||typeof c.content!=="string"||!actualFact(post,c.content,c.kind)) return unknown();
-    if(!actualFact(pre,c.content,c.kind)||c.action==="update"){
-      if(!origin(post,"synthesized",factId(c.content))||origin(post,"explicit",factId(c.content))) return unknown();
-      if(c.action==="create"){inserted.push(c.content);effects.push({action:"insert",id:factId(c.content)})}
-      else effects.push({action:"update",id:factId(c.content),previousId:c.id});
-    } else effects.push({action:"dedup",id:factId(c.content)});
+    const next = nextId!;
+    const prior=factWitness(pre,next), after=factWitness(post,next);
+    if(!after.coherent || after.markers.tombstones) return unknown();
+    allowedIds.add(next);
+    if(c.action==="create" && prior.coherent){
+      if(!equal(prior,after) || normalized(prior.api[0].content).toLowerCase()!==normalized(c.content).toLowerCase()) return unknown();
+      effects.push({action:"dedup",id:next});continue;
+    }
+    if((c.action==="create" || c.id!==next) && (!absentFact(prior)||prior.markers.tombstones)) return unknown();
+    if(!after.markers.synthesized || after.markers.explicit || after.api[0].kind!==c.kind ||
+      after.api[0].content!==normalized(c.content)) return unknown();
+    if(c.action==="create" || c.id!==next) written.push(after.api[0].content);
+    effects.push(c.action==="create"?{action:"insert",id:next}:{action:"update",id:next,previousId:c.id});
   }
-  const allowedIds=new Set<string>(changes.flatMap((c:any)=>[c.id,typeof c.content==="string"?factId(c.content):null].filter(Boolean)));
   if(!scopeUnchangedExcept(pre,post,allowedIds)) return unknown("AMBIGUOUS");
-  if(!inserted.length && (effects.some(e=>e.action!=="dedup")||!sameFacts(pre,post))) return unknown();
+  const mutated=effects.some(e=>e.action!=="dedup");
+  if(!mutated && !sameFacts(pre,post)) return unknown();
   const token=drain.smokeToken;
   const explicit=rows.filter(r=>r.probe?.stage==="after-result").flatMap(r=>checkGroup(all.slice(0,all.indexOf(r)),r,begin))
     .some(e=>e.outcome==="EXPLICIT_TOOL_WRITE" && e.content && (!token||e.content.includes(token)) && actualFact(post,e.content));
   const sourceContains=token ? model.currentMemories.some((m:any)=>typeof m.content==="string"&&m.content.includes(token)) : undefined;
-  return {maintenance:inserted.length?"AUTONOMOUS_INSERTED":"VERIFIED_DEDUP",persistence:explicit?"EXPLICIT_TOOL_WRITE":
-    inserted.some(c=>(!token||c.includes(token))&&actualFact(post,c))?"AUTONOMOUS_INSERTED":null,effects,
+  return {maintenance:mutated?"AUTONOMOUS_INSERTED":"VERIFIED_DEDUP",persistence:explicit?"EXPLICIT_TOOL_WRITE":
+    written.some(c=>(!token||c.includes(token))&&actualFact(post,c))?"AUTONOMOUS_INSERTED":null,effects,
     sourceEvidenceIds:[source[0].id],bot:drain.agent,sequence:drain.sequence,
     existingFactInExtractionInput:sourceContains===undefined?"UNKNOWN":sourceContains?"YES":"NO",
     missedExtraction:false,receipt:"native/v5-observation-"+drain.ordinal+".json"};

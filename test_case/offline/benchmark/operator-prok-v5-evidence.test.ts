@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { sha } from "../../online/benchmark/io.ts";
-import { verifyProkV5Evidence, type ProkV5EvidenceRow, type ProkV5Snapshot } from "../../online/benchmark/operator/prok-v5-evidence.ts";
+import { prokV5DrainDisposition, verifyProkV5Evidence, type ProkV5EvidenceRow, type ProkV5Snapshot } from "../../online/benchmark/operator/prok-v5-evidence.ts";
 
 const base=Date.UTC(2026,0,1);
 const sourceId="c83dc9a0-e140-4977-9702-a78f69fa37bf";
@@ -22,7 +22,8 @@ const create=(content:string)=>({action:"create",content,kind:"profile",sourceEv
 const remove={action:"remove",id:id(old),sourceEvidenceIds:[sourceId]};
 const update={action:"update",id:id(old),content:old,kind:"profile",sourceEvidenceIds:[sourceId]};
 
-function disposition(changes:object[],final:string[],verification={approved:true}){
+function disposition(changes:object[],final:string[],verification={approved:true},
+  setup?:(rows:ProkV5EvidenceRow[])=>void){
   const source=[{id:sourceId,user:eventText,assistant:"",occurredAt:base+100}];
   const currentMemories=[fact(old)];
   const initial={newEvidence:source,currentMemories}, verify={evidence:source,currentMemories,proposedChanges:changes};
@@ -38,15 +39,16 @@ function disposition(changes:object[],final:string[],verification={approved:true
   put("probe",240,initial,"proposal",JSON.stringify({changes}));
   if(changes.length){put("probe",260,verify,"verification");put("probe",300,verify,"verification",JSON.stringify(verification));}
   put("drain",500);
+  setup?.(rows);
   return verifyProkV5Evidence(rows)[1];
 }
-test("a verified removal cannot claim insertion or release smoke",()=>{
-  const value=disposition([remove],[]);assert.equal(value.maintenance,"UNKNOWN");assert.equal(value.persistence,null);
+test("a corroborated removal is substantive maintenance without new persistence",()=>{
+  const value=disposition([remove],[]);assert.equal(value.maintenance,"AUTONOMOUS_INSERTED");assert.equal(value.persistence,null);
   assert.deepEqual(value.effects,[{action:"remove",id:id(old)}]);
 });
-test("a verified in-place update stays distinct from insertion",()=>{
+test("a claimed same-label update with no observable item change stays unknown",()=>{
   const value=disposition([update],[old]);assert.equal(value.maintenance,"UNKNOWN");assert.equal(value.persistence,null);
-  assert.deepEqual(value.effects,[{action:"update",id:id(old),previousId:id(old)}]);
+  assert.deepEqual(value.effects,[]);
 });
 test("only an actually new CREATE in a mixed verified batch can establish persistence",()=>{
   const value=disposition([remove,create(fresh)],[fresh]);assert.equal(value.maintenance,"AUTONOMOUS_INSERTED");
@@ -91,4 +93,84 @@ test("a successful reaction on the current item cannot hide a simultaneous chang
   assert.throws(() => verifyProkV5Evidence(rows),/REACTION_UNOBSERVED/);
   delete receipt.resultStart;
   assert.throws(() => verifyProkV5Evidence(rows),/RESULT_GROUP_OFFSET_MISSING/);
+});
+
+test("a source-bound correction becomes verified maintenance with the precise update effect",()=>{
+  const fix={...update,content:fresh};
+  const value=disposition([fix],[fresh]);
+  assert.equal(value.maintenance,"AUTONOMOUS_INSERTED");
+  assert.deepEqual(value.effects,[{action:"update",id:id(fresh),previousId:id(old)}]);
+  assert.equal(value.persistence,"AUTONOMOUS_INSERTED");
+  assert.equal(disposition([fix],[old,fresh]).maintenance,"UNKNOWN");
+  const missingOrigin=disposition([fix],[fresh],{approved:true},rows=>{
+    delete rows.at(-1)!.snapshot.own[".dreaming/synthesized/"+id(fresh)+".memory"];
+  });
+  assert.equal(missingOrigin.maintenance,"UNKNOWN");
+  const missingFile=disposition([remove],[],{approved:true},rows=>{
+    rows.at(-1)!.snapshot.own["profile.md"]=file("- (2026-01-01) "+old+"\n");
+  });
+  assert.equal(missingFile.maintenance,"UNKNOWN");
+});
+
+test("CREATE deduplication verifies the same normalized fact across native tiers",()=>{
+  const duplicate={...create(old.toUpperCase()),kind:"profile"};
+  const value=disposition([duplicate],[old],{approved:true},rows=>{
+    for(const row of rows){
+      const s=row.snapshot;
+      s.own["log/2026-01.md"]=s.own["profile.md"];delete s.own["profile.md"];
+      s.api[0].kind="log";
+      if(row.probe){
+        const msg=row.probe.messages[0], body=JSON.parse(msg.content);
+        body.currentMemories[0].kind="log"; msg.content=JSON.stringify(body);
+      }
+    }
+  });
+  assert.equal(value.maintenance,"VERIFIED_DEDUP");assert.equal(value.persistence,null);
+  assert.deepEqual(value.effects,[{action:"dedup",id:id(old)}]);
+});
+
+test("a confirmed tier-changing update is distinct from a cross-tier duplicate",()=>{
+  const value=disposition([{...update,kind:"log"}],[old],{approved:true},rows=>{
+    for(const r of rows) r.smokeToken=old;
+    const s=rows.at(-1)!.snapshot;
+    s.own["log/2026-01.md"]=s.own["profile.md"];delete s.own["profile.md"];s.api[0].kind="log";
+  });
+  assert.equal(value.maintenance,"AUTONOMOUS_INSERTED");assert.equal(value.persistence,null);
+  assert.deepEqual(value.effects,[{action:"update",id:id(old),previousId:id(old)}]);
+});
+
+test("v5 drain waits for terminal delivery and immediately reports definite UNKNOWN or AMBIGUOUS",async()=>{
+  let rows:ProkV5EvidenceRow[]=[];
+  disposition([create(fresh)],[old,fresh],{approved:true},r=>{rows=structuredClone(r)});
+  let calls=0;
+  async function sample(){calls++;return {maintenance:"UNKNOWN"}}
+  assert.equal(await prokV5DrainDisposition(rows,1,sample,true),undefined);
+  const release=rows.find(r=>r.probe?.request==="verification" && r.probe.stage==="before-release")!;
+  rows.push({...release,probe:{...release.probe!,stage:"settled"}});
+  await assert.rejects(prokV5DrainDisposition(rows,1,sample,true),/PROKBOT_V5_MAINTENANCE_UNKNOWN/);
+  assert.equal(calls,1);
+  await assert.rejects(prokV5DrainDisposition(rows,1,async()=>({maintenance:"AMBIGUOUS"}),true),/PROKBOT_V5_MAINTENANCE_AMBIGUOUS/);
+  assert.deepEqual(await prokV5DrainDisposition(rows,1,async()=>({maintenance:"VERIFIED_DEDUP"}),true),{maintenance:"VERIFIED_DEDUP"});
+  const empty:ProkV5EvidenceRow[]=[];
+  disposition([],[old],{approved:true},r=>empty.push(...r));
+  const end=empty.find(r=>r.probe?.stage==="before-release")!;
+  empty.push({...end,probe:{...end.probe!,stage:"settled"}});
+  await assert.rejects(prokV5DrainDisposition(empty,1,sample,false),/PROKBOT_V5_MAINTENANCE_UNKNOWN/);
+  assert.equal(calls,2);
+});
+
+test("a delivered verifier waits through the gap before the stock store applies its change",async()=>{
+  let rows:ProkV5EvidenceRow[]=[];
+  disposition([create(fresh)],[old,fresh],{approved:true},r=>{rows=structuredClone(r)});
+  const applied=rows.pop()!;
+  const verifier=rows.find(r=>r.probe?.request==="verification" && r.probe.stage==="before-release")!;
+  rows.push({...verifier,ordinal:rows.length+1,probe:{...verifier.probe!,stage:"settled"}});
+  const sample=async(snapshot:ProkV5Snapshot)=>{
+    rows.push({...applied,ordinal:rows.length+1,snapshot});
+    return verifyProkV5Evidence(rows)[1];
+  };
+  assert.equal(await prokV5DrainDisposition(rows,1,()=>sample(snapshot([old],450)),true),undefined);
+  const completed=await prokV5DrainDisposition(rows,1,()=>sample(applied.snapshot),true);
+  assert.equal(completed?.maintenance,"AUTONOMOUS_INSERTED");
+  assert.equal(completed?.persistence,"AUTONOMOUS_INSERTED");
 });

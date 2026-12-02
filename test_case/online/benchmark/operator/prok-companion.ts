@@ -13,7 +13,7 @@ import { openSeal, seal } from "./files.ts";
 import { isolatedLima, reverseBroker } from "./prok-tunnel.ts";
 import type { deepSeekGateway } from "./deepseek.ts";
 import type { Observation, TargetEvent, TargetIdentity } from "./comparison.ts";
-import { prokV5MemoryJSON, prokV5ProbeOutcomes, verifyProkV5Evidence, type ProkV5EvidenceRow, type ProkV5ProbeInput } from "./prok-v5-evidence.ts";
+import { prokV5DrainDisposition, prokV5DrainTerminal, prokV5ProbeOutcomes, verifyProkV5Evidence, type ProkV5EvidenceRow, type ProkV5ProbeInput } from "./prok-v5-evidence.ts";
 
 const stamp = () => new Date().toISOString();
 type Broker = Awaited<ReturnType<typeof deepSeekGateway>>;
@@ -166,17 +166,8 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
           if(v5) {
             // The provider can settle before stock Host has applied its verified change.
             // Never upgrade an empty response based on idle or a disappearing evidence file.
-            const atom=nativeRows.filter(r=>r.sequence===sequence && r.probe?.role==="memory_extraction");
-            const verified=atom.some(r=>r.probe?.stage==="before-release" && r.probe.modelText &&
-              prokV5MemoryJSON(r.probe.modelText)?.approved===true);
-            const empty=atom.some(r=>r.probe?.stage==="before-release" && r.probe.modelText &&
-              (()=>{const c=prokV5MemoryJSON(r.probe!.modelText!)?.changes;return Array.isArray(c)&&c.length===0})());
-            if(!state.idle || !verified && !empty) {await sleep(350,undefined,{signal});continue;}
-            const mechanism=await sample("drain");
-            if(!mechanism || ["UNKNOWN","AMBIGUOUS"].includes(mechanism.maintenance)){
-              if(empty||mechanism?.maintenance==="AMBIGUOUS") throw Error("PROKBOT_V5_MAINTENANCE_"+(mechanism?.maintenance??"UNKNOWN"));
-              await sleep(350,undefined,{signal});continue;
-            }
+            const mechanism=await prokV5DrainDisposition(nativeRows,sequence,()=>sample("drain"),state.idle);
+            if(!mechanism) {await sleep(350,undefined,{signal});continue;}
             requireThat(!smokeToken || sequence!==1 || mechanism.persistence,"PROKBOT_V5_LINKED_PERSISTENCE_UNPROVEN");
             const evidence={idle:true,nativePendingEvidence:state.pendingEvidence,calls:work.calls,memory,newStore,linked,nativeMemory:mechanism,at:stamp()};
             drained={sequence,evidence};
@@ -195,6 +186,8 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
         }
         await sleep(350, undefined, { signal });
       }
+      if(v5 && prokV5DrainTerminal(nativeRows,sequence)!=="PENDING")
+        throw Error("PROKBOT_V5_MAINTENANCE_UNKNOWN");
       throw Error("PROKBOT_NATIVE_DRAIN_UNOBSERVED: no definitive synthesis and store disposition");
     }
     if (command === "boundary") {

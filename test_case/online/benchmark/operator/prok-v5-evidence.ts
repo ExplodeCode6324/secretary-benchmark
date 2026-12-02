@@ -6,7 +6,7 @@ type Call = { id: string; name: string; argumentsJson: string };
 export interface ProkV5ProbeInput {
   stage: "request" | "before-release" | "after-result" | "settled";
   role: string; run: string; agent: string; phase: string; sequence: number; request: string;
-  incomingAddress?: string; modelText?: string; calls: Call[]; messages: any[]; eventText: string;
+  incomingAddress?: string; modelText?: string; resultStart?: number; calls: Call[]; messages: any[]; eventText: string;
 }
 type FileSample = { sha256: string; bytes: number; base64: string; dev: number; ino: number };
 export interface ProkV5Snapshot {
@@ -46,11 +46,13 @@ function incoming(begin: ProkV5EvidenceRow, row: ProkV5EvidenceRow) {
   return candidates[0];
 }
 function resultFor(p: ProkV5ProbeInput, c: Call) {
-  const start=p.messages.findLastIndex(m=>m.role==="assistant" && Array.isArray(m.tool_calls) &&
-    equal(m.tool_calls.map((v:any)=>[v.id,v.function?.name,JSON.parse(v.function?.arguments)]),
-      p.calls.map(v=>[v.id,v.name,JSON.parse(v.argumentsJson)])));
-  must(start>=0,"RESULT_GROUP_NOT_FOUND");
-  const group=p.messages.slice(start+1,start+1+p.calls.length);
+  const start = p.resultStart;
+  must(typeof start === "number" && Number.isSafeInteger(start) && start >= 0, "RESULT_GROUP_OFFSET_MISSING");
+  const assistant = p.messages[start!];
+  must(assistant?.role === "assistant" && Array.isArray(assistant.tool_calls) &&
+    equal(assistant.tool_calls.map((v:any) => [v.id,v.function?.name,JSON.parse(v.function?.arguments)]),
+      p.calls.map(v => [v.id,v.name,JSON.parse(v.argumentsJson)])), "RESULT_GROUP_AT_OFFSET_MISMATCH");
+  const group = p.messages.slice(start! + 1, start! + 1 + p.calls.length);
   const results = group.filter(m => m.role === "tool" && m.tool_call_id === c.id);
   must(results.length === 1 && typeof results[0].content === "string", "TOOL_RESULT_UNBOUND");
   const raw = results[0].content as string;

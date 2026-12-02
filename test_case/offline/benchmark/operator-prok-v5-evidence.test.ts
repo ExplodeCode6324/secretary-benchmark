@@ -78,9 +78,17 @@ test("a successful reaction on the current item cannot hide a simultaneous chang
   const rows: ProkV5EvidenceRow[] = [
     { ...common, ordinal: 1, kind: "begin", snapshot: beforeIncoming },
     { ...common, ordinal: 2, kind: "probe", snapshot: beforeRelease, probe: { ...probe, stage: "before-release", messages: [] } },
-    { ...common, ordinal: 3, kind: "probe", snapshot: afterResult, probe: { ...probe, stage: "after-result", messages } },
+    { ...common, ordinal: 3, kind: "probe", snapshot: afterResult, probe: { ...probe, stage: "after-result", messages, resultStart: 0 } },
   ];
   assert.doesNotThrow(() => verifyProkV5Evidence(rows));
   afterResult.users[0].reactions.push({ by: agent, emoji: "🎉" });
   assert.throws(() => verifyProkV5Evidence(rows), /REACTION_CHANGED_OUTSIDE_CURRENT_ENTRY/);
+  afterResult.users[0].reactions.pop();
+  const receipt=rows[2].probe!;
+  receipt.messages=[...messages,messages[0],{...messages[1],content:"Different result from another parent request"}];
+  assert.doesNotThrow(() => verifyProkV5Evidence(rows));
+  receipt.resultStart=2;
+  assert.throws(() => verifyProkV5Evidence(rows),/REACTION_UNOBSERVED/);
+  delete receipt.resultStart;
+  assert.throws(() => verifyProkV5Evidence(rows),/RESULT_GROUP_OFFSET_MISSING/);
 });

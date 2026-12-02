@@ -5,6 +5,7 @@ import {
   repository,
   deploymentGuard,
   lease,
+  LeaseBusy,
   requireThat,
   noLinks,
   sha,
@@ -1056,6 +1057,13 @@ export async function experimentCommand(
               }
             }
           } catch (e) {
+            if (
+              recovered &&
+              e instanceof LeaseBusy &&
+              e.root === source &&
+              e.lockName === "controller.lock"
+            )
+              throw e;
             exitPending = e instanceof OwnedTargetExitPending;
             if (!exitPending) error = noteFailure(e);
           }

@@ -62,7 +62,11 @@ fs.linkSync=function(from,to) {
   const value=original.apply(this,arguments);
   if(typeof to==="string" && to.endsWith(process.env.TEST_SUFFIX)) {
     fs.writeFileSync(process.env.TEST_WITNESS,String(process.pid));
-    if(process.env.TEST_HOLD==="1") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,12000);
+    if(process.env.TEST_RELEASE) {
+      const deadline = Date.now() + 45000;
+      while (!fs.existsSync(process.env.TEST_RELEASE) && Date.now() < deadline)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);
+    } else if(process.env.TEST_HOLD==="1") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,12000);
     else process.kill(process.pid,'SIGKILL');
   }
   return value;
@@ -496,6 +500,58 @@ test("suspended original target keeps its parent pending until stop-only seals t
       await confirmGroupStopped(suspended.pgid);
     }
   }
+});
+test("concurrent original recover-run keeps its child lease until stop-only finishes; the parent can recover the same prefix", async () => {
+  const a = setup("child-lease");
+  const killed = await launch(
+    evaluate(a.file),
+    {
+      TEST_SUFFIX: "/events/4.ack.json",
+      TEST_WITNESS: path.join(temp, "leased-prefix"),
+    },
+    true,
+  ).done;
+  assert.equal(killed.signal, "SIGKILL", killed.stderr);
+  const [slot, next] = status(a.root).slots;
+  const source = rootFor(slot.id);
+  await confirmGroupStopped(openSeal(path.join(source, "worker.json")).pgid);
+  const witness = path.join(temp, "child-has-lease");
+  const release = path.join(temp, "release-child-lease");
+  const stop = launch(
+    ["recover-run", "--run", slot.id, "--stop-only", "true"],
+    {
+      ...bothOff,
+      TEST_SUFFIX: "/stopped.json",
+      TEST_WITNESS: witness,
+      TEST_RELEASE: release,
+    },
+    true,
+  );
+  try {
+    await until(() => fs.existsSync(witness), 30000);
+    const busy = await cli(evaluate(a.file));
+    assert.equal(busy.code, 1);
+    assert.ok(!fs.existsSync(path.join(a.root, "closed.json")));
+    assert.match(busy.stderr, /CONTROLLER_BUSY/);
+    assert.ok(!fs.existsSync(path.join(a.root, "slots/1/finished.json")));
+    assert.ok(!fs.existsSync(rootFor(next.id)));
+  } finally {
+    fs.writeFileSync(release, "release");
+    assert.equal(expectOK(await stop.done).status, "STOPPED");
+  }
+  const retry = await cli(evaluate(a.file));
+  assert.equal(retry.code, 1, retry.stderr);
+  const r = load(JSON.parse(retry.stdout).json);
+  assert.deepEqual(r.coverage, { planned: 6, executed: 2, graded: 2 });
+  assert.deepEqual(
+    r.slots.map((s: any) => s.run),
+    [slot.id, next.id],
+  );
+  assert.deepEqual(
+    r.slots.map((s: any) => s.status),
+    ["HALTED", "NOT_STARTED"],
+  );
+  assert.ok(!fs.existsSync(rootFor(next.id)));
 });
 test("two normal CLI processes cannot claim an experiment concurrently; crash before dispatch never replaces a slot", async () => {
   const a = setup("concurrent"),

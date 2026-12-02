@@ -77,6 +77,7 @@ interface FinishedSlot {
   requests: ReturnType<typeof meter>;
   manifestDigest: string;
   reportDigest: string | null;
+  executionDigest?: string | null;
 }
 const parentFolder = (id: string) => {
   requireThat(
@@ -296,7 +297,35 @@ function evidence(
   const m = fs.existsSync(manifestFile) ? openSeal(manifestFile) : null;
   requireThat(!m || bound(m) === slot.digest, "Foreign child manifest");
   const execution = path.join(source, "execution.json");
-  const e = fs.existsSync(execution) ? openSeal(execution) : null;
+  let e =
+    result?.executionDigest !== null && fs.existsSync(execution)
+      ? openSeal(execution)
+      : null;
+  if (typeof result?.executionDigest === "string") {
+    requireThat(
+      e && bound(e) === result.executionDigest,
+      "Changed execution at slot closure",
+    );
+  } else if (
+    result &&
+    !result.reportDigest &&
+    result.executionDigest === undefined &&
+    e?.partial &&
+    e.schema === 2
+  ) {
+    // Older receipts omitted the execution binding. A recovered prefix records
+    // its sealing time as the original series start plus its wall-clock duration.
+    const start = openSeal(path.join(source, "series-started.json"));
+    requireThat(
+      start.id === slot.id &&
+        start.manifest === slot.digest &&
+        Number.isFinite(start.at) &&
+        Number.isFinite(e.durationMs),
+      "Foreign recovered prefix",
+    );
+    const sealedAt = start.at + e.durationMs;
+    if (sealedAt > Date.parse(result.endedAt)) e = null;
+  }
   requireThat(
     !e || (e.id === slot.id && bound(e.manifest) === slot.digest),
     "Foreign child execution",
@@ -1135,6 +1164,7 @@ export async function experimentCommand(
               return pendingChildRecovery(root, slot);
             }
           }
+          const executionFile = path.join(source, "execution.json");
           const receipt: FinishedSlot = {
             repeat: slot.repeat,
             id: slot.id,
@@ -1152,6 +1182,15 @@ export async function experimentCommand(
             requests,
             manifestDigest: slot.digest,
             reportDigest,
+            // A later stop-only cleanup may seal a new partial child execution.
+            // Bind what the parent observed when no graded child report binds it.
+            ...(!reportDigest
+              ? {
+                  executionDigest: fs.existsSync(executionFile)
+                    ? bound(openSeal(executionFile))
+                    : null,
+                }
+              : {}),
           };
           ensureLease();
           seal(end, receipt);

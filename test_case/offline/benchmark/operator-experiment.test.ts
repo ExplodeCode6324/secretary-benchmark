@@ -307,11 +307,12 @@ test("public policy fixtures pool actual independent repeats and retain a sealed
   }
 });
 test("sealed partial CLI coverage fails for two or zero of three", async () => {
-  for (const [ackIndex, count] of [
-    [4, 2],
-    [0, 0],
+  for (const [ackIndex, count, repeats] of [
+    [4, 2, 1],
+    [0, 0, 1],
+    [4, 2, 2],
   ]) {
-    const a = setup("partial-" + count);
+    const a = setup("partial-" + count + "-" + repeats);
     const thresholds = ["executionCoverage", "gradingCoverage"].map(
       (metric) => ({
         metric,
@@ -324,7 +325,7 @@ test("sealed partial CLI coverage fails for two or zero of three", async () => {
     );
     json(a.file, {
       ...a.data,
-      repeats: 1,
+      repeats,
       policy: {
         version: 1,
         allowSameParentReleaseUnverified: false,
@@ -344,10 +345,38 @@ test("sealed partial CLI coverage fails for two or zero of three", async () => {
     assert.equal(again.code, 1, again.stderr);
     const report = load(JSON.parse(again.stdout).json);
     assert.deepEqual(report.coverage, {
-      planned: 3,
+      planned: 3 * repeats,
       executed: count,
       graded: count,
     });
+    if (repeats === 2) {
+      const [first, second] = report.slots;
+      assert.equal(first.status, "HALTED");
+      assert.deepEqual(first.coverage, { planned: 3, executed: 2, graded: 2 });
+      assert.equal(second.status, "NOT_STARTED");
+      assert.ok(!fs.existsSync(path.join(a.root, "slots/2/started.json")));
+      assert.ok(!fs.existsSync(rootFor(second.run)));
+      for (const threshold of report.qualification.thresholds)
+        assert.equal(threshold.evidence[1].value, null);
+      const replay = expectOK(
+        await cli(
+          [
+            "report",
+            "--experiment",
+            a.id,
+            "--output",
+            path.join(temp, "two-repeat-replay"),
+          ],
+          bothOff,
+        ),
+      );
+      const closed = JSON.parse(again.stdout);
+      for (const key of ["report", "json"])
+        assert.deepEqual(
+          fs.readFileSync(replay[key]),
+          fs.readFileSync(closed[key]),
+        );
+    }
     assert.equal(report.qualification.qualification, "FAIL");
     for (const threshold of report.qualification.thresholds) {
       assert.equal(threshold.status, "FAIL");
@@ -514,7 +543,37 @@ test("controller death after the local work server receives a request retains th
     assert.match(receipt.error, /uncertain|unsettled/i);
     assert.equal(receipt.requests.length, 1);
     assert.equal(receipt.requests[0].settled, false);
-    assert.ok(!fs.existsSync(rootFor(status(a.root).slots[1].id)));
+    const [original, next] = status(a.root).slots;
+    assert.equal(status(a.root).resumeAfterReconciliation, false);
+    assert.ok(!fs.existsSync(rootFor(next.id)));
+    // A terminal parent can leave the interrupted facility for explicit stop-only recovery.
+    const recovered = expectOK(
+      await cli(
+        ["recover-run", "--run", original.id, "--stop-only", "true"],
+        bothOff,
+      ),
+    );
+    assert.equal(recovered.status, "STOPPED");
+    assert.equal(marked(a.root, 1).status, "HALTED");
+    assert.ok(!fs.existsSync(path.join(a.root, "slots/2/started.json")));
+    const replay = expectOK(
+      await cli(
+        [
+          "report",
+          "--experiment",
+          a.id,
+          "--output",
+          path.join(temp, "default-stop-replay"),
+        ],
+        bothOff,
+      ),
+    );
+    const closed = JSON.parse(again.stdout);
+    for (const key of ["json", "report"])
+      assert.deepEqual(
+        fs.readFileSync(replay[key]),
+        fs.readFileSync(closed[key]),
+      );
     assert.equal(received, 1);
   } finally {
     clearTimeout(timeout);

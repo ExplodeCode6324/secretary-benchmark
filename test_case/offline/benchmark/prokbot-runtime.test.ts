@@ -52,6 +52,7 @@ import {
   classifyProkBotRequestRole,
   startProkBotBroker,
 } from "../../online/benchmark/prokbot/broker.ts";
+import { nativeSourceDigests } from "../../online/benchmark/operator/native-runtime.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
@@ -1569,5 +1570,342 @@ exit 2
     assert.equal(parsedClean.runDirRemoved, true);
     assert.equal(fs.existsSync(runDir), false);
     assert.equal(readCalls().filter(isMutating).length, 0);
+  },
+);
+
+test(
+  "LoopbackTcpForwarder preserves 10s connect deadline, relays >10s delayed first byte and normal responses with orderly half-close/EOF, and deterministically cleans up established unresponsive and pending-connect sessions on close",
+  { timeout: 30_000 },
+  async () => {
+    const daemonPath = path.join(repository, "test_case/online/benchmark/prokbot/run_daemon.py");
+    const expectedSha = createHash("sha256").update(fs.readFileSync(daemonPath)).digest("hex");
+    assert.equal(
+      nativeSourceDigests("prokbot")["prokbot/run_daemon.py"],
+      expectedSha,
+      "nativeSourceDigests must load the current run_daemon.py artifact",
+    );
+
+    const pyScript = `
+import errno
+import hashlib
+import importlib.util
+import json
+import socket
+import sys
+import threading
+import time
+
+daemon_path = sys.argv[1]
+expected_sha = sys.argv[2]
+
+actual_sha = hashlib.sha256(open(daemon_path, "rb").read()).hexdigest()
+assert actual_sha == expected_sha, f"run_daemon.py digest mismatch: {actual_sha} != {expected_sha}"
+
+spec = importlib.util.spec_from_file_location("prokbot_run_daemon", daemon_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+LoopbackTcpForwarder = mod.LoopbackTcpForwarder
+
+def recv_all(sock, timeout=15.0):
+    sock.settimeout(timeout)
+    chunks = []
+    while True:
+        data = sock.recv(65536)
+        if not data:
+            break
+        chunks.append(data)
+    return b"".join(chunks)
+
+def wait_until(pred, timeout=2.0, step=0.02):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pred():
+            return True
+        time.sleep(step)
+    return pred()
+
+def assert_listener_stopped(port):
+    refused = False
+    try:
+        probe = socket.create_connection(("127.0.0.1", port), timeout=1.0)
+        probe.close()
+    except OSError:
+        refused = True
+    assert refused, f"stopped relay listener on port {port} still accepted connections"
+
+upstream_server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+upstream_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+upstream_server.bind(("127.0.0.1", 0))
+upstream_server.listen(16)
+upstream_server.settimeout(0.2)
+upstream_port = upstream_server.getsockname()[1]
+
+server_stop = threading.Event()
+unresponsive_accepted = threading.Event()
+release_unresponsive = threading.Event()
+server_errors = []
+upstream_threads = []
+
+def handle_upstream(conn):
+    try:
+        conn.settimeout(5.0)
+        first = conn.recv(65536)
+        if first == b"HOLD_OPEN":
+            unresponsive_accepted.set()
+            release_unresponsive.wait(timeout=30.0)
+            return
+        buf = [first]
+        while True:
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            buf.append(chunk)
+        req = b"".join(buf)
+        if req == b"NORMAL_REQ":
+            conn.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\nOK")
+        elif req == b"DELAYED_REQ":
+            time.sleep(10.8)
+            conn.sendall(
+                b"HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\ndata: delayed-ok\\n\\n"
+            )
+        else:
+            server_errors.append(f"unexpected request: {req!r}")
+    except Exception as exc:
+        if not server_stop.is_set():
+            server_errors.append(f"{type(exc).__name__}: {exc}")
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+def accept_upstream():
+    while not server_stop.is_set():
+        try:
+            conn, _ = upstream_server.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        t = threading.Thread(target=handle_upstream, args=(conn,), daemon=True)
+        upstream_threads.append(t)
+        t.start()
+
+server_thread = threading.Thread(target=accept_upstream, daemon=True)
+server_thread.start()
+
+forwarder = LoopbackTcpForwarder("127.0.0.1", "127.0.0.1", upstream_port)
+pending_forwarder = None
+pending_peers = []
+orig_socket_cls = mod.socket.socket
+try:
+    assert LoopbackTcpForwarder._CONNECT_TIMEOUT_SEC == 10.0
+
+    # 1. Normal immediate response + orderly half-close + orderly EOF
+    c1 = socket.create_connection(("127.0.0.1", forwarder.port), timeout=5.0)
+    try:
+        c1.sendall(b"NORMAL_REQ")
+        c1.shutdown(socket.SHUT_WR)
+        normal_resp = recv_all(c1, timeout=5.0)
+    finally:
+        c1.close()
+    assert normal_resp == b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\nOK", f"bad normal resp: {normal_resp!r}"
+    assert wait_until(
+        lambda: len(forwarder.active_sockets) == 0 and len(forwarder.pipe_threads) == 0,
+        timeout=2.0,
+    ), f"leaked resources after normal EOF: sockets={len(forwarder.active_sockets)} threads={len(forwarder.pipe_threads)}"
+
+    # 2. >10s delayed first byte + orderly half-close + orderly EOF + cleared socket timeouts
+    c2 = socket.create_connection(("127.0.0.1", forwarder.port), timeout=5.0)
+    try:
+        t0 = time.monotonic()
+        c2.sendall(b"DELAYED_REQ")
+        c2.shutdown(socket.SHUT_WR)
+        assert wait_until(lambda: len(forwarder.active_sockets) == 2, timeout=2.0), "expected 2 active relay sockets"
+        with forwarder.lock:
+            delayed_seen_timeouts = [s.gettimeout() for s in forwarder.active_sockets]
+        assert delayed_seen_timeouts == [None, None], f"established relay sockets kept finite timeout: {delayed_seen_timeouts}"
+        delayed_resp = recv_all(c2, timeout=20.0)
+        delayed_elapsed = time.monotonic() - t0
+    finally:
+        c2.close()
+    assert delayed_elapsed >= 10.5, f"delayed response returned too early: {delayed_elapsed:.3f}s"
+    assert delayed_resp == b"HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\ndata: delayed-ok\\n\\n", (
+        f"bad delayed resp: {delayed_resp!r}"
+    )
+    assert wait_until(
+        lambda: len(forwarder.active_sockets) == 0 and len(forwarder.pipe_threads) == 0,
+        timeout=2.0,
+    ), f"leaked resources after delayed EOF: sockets={len(forwarder.active_sockets)} threads={len(forwarder.pipe_threads)}"
+
+    # 3. Ongoing established connection cleanup on close(), including an unresponsive peer + listener release
+    c3 = socket.create_connection(("127.0.0.1", forwarder.port), timeout=5.0)
+    try:
+        c3.sendall(b"HOLD_OPEN")
+        assert unresponsive_accepted.wait(timeout=3.0), "unresponsive upstream did not accept connection"
+        assert wait_until(
+            lambda: len(forwarder.active_sockets) == 2 and len(forwarder.pipe_threads) == 2,
+            timeout=2.0,
+        ), f"expected 2 active sockets & 2 pipe threads, got {len(forwarder.active_sockets)}/{len(forwarder.pipe_threads)}"
+        with forwarder.lock:
+            tracked_sockets = list(forwarder.active_sockets)
+            tracked_threads = list(forwarder.pipe_threads)
+            unresponsive_timeouts = [s.gettimeout() for s in tracked_sockets]
+        assert unresponsive_timeouts == [None, None], f"active sockets had timeouts: {unresponsive_timeouts}"
+
+        close_t0 = time.monotonic()
+        forwarder.close()
+        close_elapsed = time.monotonic() - close_t0
+
+        assert close_elapsed < 1.0, f"close() stalled on unresponsive peer: {close_elapsed:.3f}s"
+        assert not forwarder.thread.is_alive(), "accept thread still alive after close()"
+        assert all(not t.is_alive() for t in tracked_threads), "pipe thread still alive after close()"
+        assert len(forwarder.pipe_threads) == 0, f"pipe_threads not empty: {forwarder.pipe_threads}"
+        assert len(forwarder.active_sockets) == 0, f"active_sockets not empty: {forwarder.active_sockets}"
+        assert all(s.fileno() == -1 for s in tracked_sockets), "relay socket fd not closed"
+        assert forwarder.sock.fileno() == -1, "listener socket fd not closed"
+        assert forwarder._wake_r is None and forwarder._wake_w is None, "wake pipe fds not closed"
+
+        c3.settimeout(1.0)
+        try:
+            tail = c3.recv(1024)
+            assert tail == b"", f"expected EOF on closed relay, got {tail!r}"
+        except ConnectionResetError:
+            pass
+
+        assert_listener_stopped(forwarder.port)
+        forwarder.close()
+    finally:
+        c3.close()
+
+    # 4. Deterministic loopback pending-connect / close() overlap (no remote addresses, no env hacks)
+    pending_forwarder = LoopbackTcpForwarder("127.0.0.1", "127.0.0.1", upstream_port)
+    pending_entered = threading.Event()
+    pending_addrs = []
+
+    class PendingConnectSocket:
+        def __init__(self, inner):
+            self._inner = inner
+        def fileno(self):
+            return self._inner.fileno()
+        def setblocking(self, flag):
+            return self._inner.setblocking(flag)
+        def settimeout(self, value):
+            return self._inner.settimeout(value)
+        def connect_ex(self, address):
+            pending_addrs.append(address)
+            pending_entered.set()
+            return errno.EINPROGRESS
+        def getsockopt(self, level, optname):
+            return self._inner.getsockopt(level, optname)
+        def shutdown(self, how):
+            return self._inner.shutdown(how)
+        def close(self):
+            return self._inner.close()
+
+    pending_a, pending_b = socket.socketpair()
+    pending_peers.extend((pending_a, pending_b))
+    pending_a.setblocking(False)
+    try:
+        while True:
+            pending_a.send(b"x" * 4096)
+    except BlockingIOError:
+        pass
+    pending_used = [False]
+
+    def make_pending_socket(*args, **kwargs):
+        # accept() also constructs a socket with the accepted file descriptor.
+        new_socket = len(args) < 4 and kwargs.get("fileno") is None
+        if new_socket and threading.current_thread() is pending_forwarder.thread and not pending_used[0]:
+            pending_used[0] = True
+            return PendingConnectSocket(pending_a)
+        return orig_socket_cls(*args, **kwargs)
+
+    mod.socket.socket = make_pending_socket
+    c4 = orig_socket_cls(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        c4.settimeout(5.0)
+        c4.connect(("127.0.0.1", pending_forwarder.port))
+        assert pending_entered.wait(timeout=2.0), "relay did not enter pending upstream connect"
+        assert wait_until(
+            lambda: len(pending_forwarder.active_sockets) == 2 and len(pending_forwarder.pipe_threads) == 0,
+            timeout=2.0,
+        ), f"expected 2 registered pending sockets & 0 pipe threads, got {len(pending_forwarder.active_sockets)}/{len(pending_forwarder.pipe_threads)}"
+        time.sleep(0.05)
+        with pending_forwarder.lock:
+            pending_tracked = list(pending_forwarder.active_sockets)
+
+        pclose_t0 = time.monotonic()
+        pending_forwarder.close()
+        pending_close_elapsed = time.monotonic() - pclose_t0
+
+        assert pending_close_elapsed < 1.0, f"close() blocked during pending connect: {pending_close_elapsed:.3f}s"
+        assert not pending_forwarder.thread.is_alive(), "accept thread still alive after pending-connect close()"
+        assert len(pending_forwarder.active_sockets) == 0, f"active_sockets leaked: {pending_forwarder.active_sockets}"
+        assert len(pending_forwarder.pipe_threads) == 0, f"pipe_threads leaked: {pending_forwarder.pipe_threads}"
+        assert all(s.fileno() == -1 for s in pending_tracked), "accepted client or pending upstream fd left open"
+        assert pending_forwarder.sock.fileno() == -1, "pending-connect listener fd left open"
+        assert pending_forwarder._wake_r is None and pending_forwarder._wake_w is None, "wake pipe fds not closed"
+        assert pending_addrs == [("127.0.0.1", upstream_port)], f"unexpected connect target: {pending_addrs}"
+
+        c4.settimeout(1.0)
+        try:
+            tail4 = c4.recv(1024)
+            assert tail4 == b"", f"expected EOF on client after pending-connect close, got {tail4!r}"
+        except ConnectionResetError:
+            pass
+
+        mod.socket.socket = orig_socket_cls
+        assert_listener_stopped(pending_forwarder.port)
+        pending_forwarder.close()
+    finally:
+        mod.socket.socket = orig_socket_cls
+        c4.close()
+finally:
+    mod.socket.socket = orig_socket_cls
+    forwarder.close()
+    if pending_forwarder is not None:
+        pending_forwarder.close()
+    for p in pending_peers:
+        try:
+            p.close()
+        except OSError:
+            pass
+    release_unresponsive.set()
+    server_stop.set()
+    try:
+        upstream_server.close()
+    except OSError:
+        pass
+    server_thread.join(timeout=2.0)
+    for t in upstream_threads:
+        t.join(timeout=2.0)
+
+assert not server_errors, f"upstream fixture errors: {server_errors}"
+print(json.dumps({
+    "ok": True,
+    "daemonSha256": actual_sha,
+    "connectTimeoutSec": LoopbackTcpForwarder._CONNECT_TIMEOUT_SEC,
+    "delayedElapsedSec": round(delayed_elapsed, 3),
+    "closeElapsedSec": round(close_elapsed, 4),
+    "pendingCloseElapsedSec": round(pending_close_elapsed, 4),
+}))
+`;
+
+    const res = spawnSync("python3", ["-c", pyScript, daemonPath, expectedSha], {
+      encoding: "utf8",
+      timeout: 28_000,
+    });
+    assert.equal(res.status, 0, `LoopbackTcpForwarder regression failed: ${res.stderr || res.stdout}`);
+    const out = JSON.parse(res.stdout.trim());
+    assert.equal(out.ok, true);
+    assert.equal(out.daemonSha256, expectedSha);
+    assert.equal(out.connectTimeoutSec, 10);
+    assert.ok(out.delayedElapsedSec >= 10.5, `expected >=10.5s delayed relay, got ${out.delayedElapsedSec}s`);
+    assert.ok(out.closeElapsedSec < 1.0, `expected prompt close(), got ${out.closeElapsedSec}s`);
+    assert.ok(
+      out.pendingCloseElapsedSec < 1.0,
+      `expected prompt pending-connect close(), got ${out.pendingCloseElapsedSec}s`,
+    );
   },
 );

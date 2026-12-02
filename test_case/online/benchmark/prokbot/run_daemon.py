@@ -11,6 +11,7 @@ Ownership & safety guarantees:
 - Stamps unique per-run owner labels on every created container, network, and volume, and verifies exact owner labels
   before removing any resource during stop, failed-start rollback, or unexpected stdin EOF.
 """
+import errno
 import fcntl
 import hashlib
 import http.cookiejar
@@ -19,6 +20,7 @@ import json
 import os
 import re
 import secrets
+import selectors
 import shutil
 import socket
 import subprocess
@@ -279,96 +281,225 @@ class LoopbackTcpForwarder:
     (e.g. an SSH reverse-forwarded Package C/D broker). Performs zero mocking or payload rewriting.
     """
 
+    _CONNECT_TIMEOUT_SEC = 10.0
+
     def __init__(self, bind_host: str, target_host: str, target_port: int):
         self.bind_host = bind_host
         self.target_host = target_host
         self.target_port = target_port
         self.stop_event = threading.Event()
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind((bind_host, 0))
-        self.sock.listen(64)
-        self.sock.settimeout(0.5)
-        self.port = self.sock.getsockname()[1]
         self.active_sockets = set()
+        self.pipe_threads = set()
         self.lock = threading.Lock()
+        self._wake_r, self._wake_w = os.pipe()
+        self.sock = None
+        try:
+            os.set_blocking(self._wake_r, False)
+            os.set_blocking(self._wake_w, False)
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.sock.bind((bind_host, 0))
+            self.sock.listen(64)
+            self.sock.setblocking(False)
+            self.port = self.sock.getsockname()[1]
+        except OSError:
+            if self.sock is not None:
+                self._close_socket(self.sock)
+            self._close_wake_pipe()
+            raise
         self.thread = threading.Thread(target=self._accept_loop, daemon=True)
         self.thread.start()
+
+    @staticmethod
+    def _shutdown_socket(sock, how=socket.SHUT_RDWR):
+        try:
+            sock.shutdown(how)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _close_socket(sock):
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    def _close_wake_pipe(self):
+        for attr in ("_wake_r", "_wake_w"):
+            fd = getattr(self, attr, None)
+            if fd is not None:
+                setattr(self, attr, None)
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    def _unregister_and_close(self, *socks):
+        with self.lock:
+            for s in socks:
+                self.active_sockets.discard(s)
+        for s in socks:
+            self._shutdown_socket(s)
+            self._close_socket(s)
+
+    def _connect_upstream(self):
+        deadline = time.monotonic() + self._CONNECT_TIMEOUT_SEC
+        try:
+            infos = socket.getaddrinfo(self.target_host, self.target_port, 0, socket.SOCK_STREAM)
+        except OSError:
+            return None
+        for af, socktype, proto, _, sa in infos:
+            if self.stop_event.is_set() or time.monotonic() >= deadline:
+                return None
+            upstream = None
+            try:
+                upstream = socket.socket(af, socktype, proto)
+                upstream.setblocking(False)
+                with self.lock:
+                    if self.stop_event.is_set():
+                        self._close_socket(upstream)
+                        return None
+                    self.active_sockets.add(upstream)
+                err = upstream.connect_ex(sa)
+                if err in (errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY):
+                    with selectors.DefaultSelector() as sel:
+                        sel.register(self._wake_r, selectors.EVENT_READ)
+                        sel.register(upstream, selectors.EVENT_WRITE)
+                        while not self.stop_event.is_set():
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                err = errno.ETIMEDOUT
+                                break
+                            events = sel.select(timeout=remaining)
+                            if not events:
+                                err = errno.ETIMEDOUT
+                                break
+                            if self.stop_event.is_set() or any(k.fileobj == self._wake_r for k, _ in events):
+                                err = errno.ECANCELED
+                                break
+                            if any(k.fileobj is upstream for k, _ in events):
+                                err = upstream.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                                break
+                if not self.stop_event.is_set() and err == 0:
+                    upstream.settimeout(None)
+                    return upstream
+            except OSError:
+                pass
+            if upstream is not None:
+                self._unregister_and_close(upstream)
+            if self.stop_event.is_set():
+                return None
+        return None
 
     def _pipe(self, src, dst, done_counter, counter_lock):
         try:
             while not self.stop_event.is_set():
                 data = src.recv(65536)
                 if not data:
-                    try:
-                        dst.shutdown(socket.SHUT_WR)
-                    except Exception:
-                        pass
+                    if not self.stop_event.is_set():
+                        self._shutdown_socket(dst, socket.SHUT_WR)
+                    break
+                if self.stop_event.is_set():
                     break
                 dst.sendall(data)
-        except Exception:
-            try:
-                dst.shutdown(socket.SHUT_RDWR)
-            except Exception:
-                pass
+        except OSError:
+            self._shutdown_socket(dst)
+            self._shutdown_socket(src)
         finally:
-            should_close = False
             with counter_lock:
                 done_counter[0] += 1
-                if done_counter[0] >= 2:
-                    should_close = True
+                should_close = done_counter[0] >= 2
             if should_close:
-                for s in (src, dst):
-                    try:
-                        s.close()
-                    except Exception:
-                        pass
-                    with self.lock:
-                        self.active_sockets.discard(s)
+                self._unregister_and_close(src, dst)
+            with self.lock:
+                self.pipe_threads.discard(threading.current_thread())
 
     def _accept_loop(self):
-        while not self.stop_event.is_set():
-            try:
-                client, _ = self.sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            try:
-                upstream = socket.create_connection((self.target_host, self.target_port), timeout=10)
-            except Exception:
-                client.close()
-                continue
-            with self.lock:
-                self.active_sockets.add(client)
-                self.active_sockets.add(upstream)
-            done_counter = [0]
-            counter_lock = threading.Lock()
-            threading.Thread(
-                target=self._pipe,
-                args=(client, upstream, done_counter, counter_lock),
-                daemon=True,
-            ).start()
-            threading.Thread(
-                target=self._pipe,
-                args=(upstream, client, done_counter, counter_lock),
-                daemon=True,
-            ).start()
+        with selectors.DefaultSelector() as sel:
+            sel.register(self._wake_r, selectors.EVENT_READ)
+            sel.register(self.sock, selectors.EVENT_READ)
+            while not self.stop_event.is_set():
+                events = sel.select()
+                if self.stop_event.is_set():
+                    break
+                if not any(k.fileobj is self.sock for k, _ in events):
+                    continue
+                try:
+                    client, _ = self.sock.accept()
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    break
+                try:
+                    client.settimeout(None)
+                except OSError:
+                    self._close_socket(client)
+                    continue
+                with self.lock:
+                    if self.stop_event.is_set():
+                        self._close_socket(client)
+                        break
+                    self.active_sockets.add(client)
+                upstream = self._connect_upstream()
+                if upstream is None:
+                    self._unregister_and_close(client)
+                    continue
+                done_counter = [0]
+                counter_lock = threading.Lock()
+                t_up = threading.Thread(
+                    target=self._pipe,
+                    args=(client, upstream, done_counter, counter_lock),
+                    daemon=True,
+                )
+                t_down = threading.Thread(
+                    target=self._pipe,
+                    args=(upstream, client, done_counter, counter_lock),
+                    daemon=True,
+                )
+                with self.lock:
+                    if self.stop_event.is_set():
+                        should_abort = True
+                    else:
+                        should_abort = False
+                        self.pipe_threads.add(t_up)
+                        self.pipe_threads.add(t_down)
+                        t_up.start()
+                        t_down.start()
+                if should_abort:
+                    self._unregister_and_close(client, upstream)
+                    break
 
     def close(self):
         self.stop_event.set()
-        try:
-            self.sock.close()
-        except Exception:
-            pass
         with self.lock:
-            for s in list(self.active_sockets):
-                try:
-                    s.close()
-                except Exception:
-                    pass
+            wake_w = self._wake_w
+            sockets = list(self.active_sockets)
+        if wake_w is not None:
+            try:
+                os.write(wake_w, b"\x01")
+            except OSError:
+                pass
+        for s in sockets:
+            self._shutdown_socket(s)
+        deadline = time.monotonic() + 2.0
+        self.thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        self._close_socket(self.sock)
+        with self.lock:
+            threads = list(self.pipe_threads)
+            sockets = list(self.active_sockets)
+        for s in sockets:
+            self._shutdown_socket(s)
+        for t in threads:
+            t.join(timeout=max(0.0, deadline - time.monotonic()))
+        with self.lock:
+            remaining = list(self.active_sockets)
             self.active_sockets.clear()
-        self.thread.join(timeout=2)
+            self.pipe_threads = {t for t in self.pipe_threads if t.is_alive()}
+            if not self.thread.is_alive():
+                self._close_wake_pipe()
+        for s in remaining:
+            self._shutdown_socket(s)
+            self._close_socket(s)
 
 
 class LocalMockBroker:

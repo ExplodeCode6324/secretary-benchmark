@@ -6,11 +6,13 @@ import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
 import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
-import { prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
+import { prokV5Condition, prokV5System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition, prokMultitaskOffSystem } from "./prok-go-routing.ts";
 import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
 
-const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem] as const;
+import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
+
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System] as const;
 type System = typeof systems[number];
 export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
   system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
@@ -21,8 +23,9 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
   const parkedWorld = system === secretaryParkedWorldSystem;
   const wideContext = parkedWorld || system === secretaryWideContextSystem;
   const nativeWire = system === "prokbot-native-wire";
-  const routed = system === "prokbot-go-auto-review-routed" || system === prokMultitaskOffSystem || system === prokZeroSystem || system === prokZeroHighSystem;
-  const routedCondition = system === prokZeroHighSystem ? prokZeroHighCondition : system === prokZeroSystem ? prokZeroCondition : system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
+  const v5 = system === prokV5System;
+  const routed = v5 || system === "prokbot-go-auto-review-routed" || system === prokMultitaskOffSystem || system === prokZeroSystem || system === prokZeroHighSystem;
+  const routedCondition = v5 ? prokV5Condition : system === prokZeroHighSystem ? prokZeroHighCondition : system === prokZeroSystem ? prokZeroCondition : system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
   const goReview = system === "prokbot-go-auto-review" || routed;
   const target = nativeWire || goReview ? "prokbot" : wideContext ? "secretary" : system;
   const master = load(path.join(repository, "examples/issue122-native-profiles.json"));
@@ -59,7 +62,7 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
     tariff: settings?.tariff ?? null,
     roles: Object.fromEntries(Object.entries(template.roles).map(([role, value]) => {
       const { effort, temperature, tools, [phase]: allocations } = value as any;
-      return [role, { effort, temperature, tools: goReview && role === "auto_review" ? ["classify_auto_review_action"] : tools, allocations }];
+      return [role, { effort, temperature, tools: goReview && role === "auto_review" ? ["classify_auto_review_action"] : v5 && role === "main_chat" ? prokV5Names : tools, allocations: v5 ? prokV5Allocations(role,phase,allocations) : allocations }];
     })),
     ...(wideContext ? { capacityCondition: parkedWorld ? secretaryParkedWorldCondition : secretaryWideContextCondition } : {}),
     ...(nativeWire ? { nativeCondition: "prokbot-native-wire-v1" } : {}),

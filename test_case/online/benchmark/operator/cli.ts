@@ -104,7 +104,8 @@ import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
 import { prokGoMultitaskOffContract, prokGoSseContract, prokNativeContract } from "./prok-native-wire-pin.ts";
 import { prokNativeOutputPolicy } from "./prok-native-wire.ts";
 import { prokGoOutputPolicy, prokGoReviewPin } from "./prok-go-review.ts";
-import { prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { prokV5Names } from "./prok-v5-policy.ts";
+import { prokV5Condition, prokZeroSettings } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokMultitaskOffCondition, prokGoRoutingPolicy } from "./prok-go-routing.ts";
 
 import { snapshotPiStore } from "../pi/store.ts";
@@ -239,6 +240,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
     ...(prokZeroSettings(m.config.comparison.nativeCondition) ? { prokNativeContext: prokZeroSettings(m.config.comparison.nativeCondition) } : {}),
     ...(m.config.comparison.nativeCondition ? { nativeCondition: m.config.comparison.nativeCondition,
       nativeWirePolicy: m.nativeWirePolicy ?? null,
+      ...(m.nativeV5Policy ? { nativeV5Policy: m.nativeV5Policy } : {}),
       nativeRefusals,
       ...(m.nativeOutputPolicy ? {
         nativeOutputPolicy: m.nativeOutputPolicy,
@@ -968,7 +970,7 @@ async function execute(
       );
     if (installed?.native === "pi") project = prepareNativeProject();
     if (installed?.native === "prokbot")
-      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken,
+      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, v5: comparison?.nativeCondition === prokV5Condition,
         multitaskOff: !!prokZeroSettings(comparison?.nativeCondition) || comparison?.nativeCondition === prokMultitaskOffCondition,
         verifiedContext: prokZeroSettings(comparison?.nativeCondition), signal: lifetime });
     const launch = async (resume?: TargetStart["resume"], limit?: number, parkedBefore?: ParkedWorld) => {
@@ -1322,8 +1324,15 @@ export function prepareOperatorChild(c: any, evaluating: boolean) {
   if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
   const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
     ...(isProkGoReview(c.comparison?.nativeCondition) ? {
-      nativeWirePolicy: { ...(prokZeroSettings(c.comparison.nativeCondition) || c.comparison.nativeCondition === prokMultitaskOffCondition ? prokGoMultitaskOffContract : prokGoSseContract), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
+      nativeWirePolicy: { ...(prokZeroSettings(c.comparison.nativeCondition) || c.comparison.nativeCondition === prokMultitaskOffCondition ? prokGoMultitaskOffContract : prokGoSseContract),
+        ...(c.comparison.nativeCondition === prokV5Condition ? { main_chat: { ...prokGoMultitaskOffContract.main_chat, executable: prokV5Names } } : {}), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
     } : c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}),
+    ...(c.comparison?.nativeCondition === prokV5Condition ? { nativeV5Policy: {
+      executableTools: prokV5Names,
+      toolTable: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-tools.json")),
+      arguments: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-arguments.json")),
+      memory: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-memory.json")),
+    } } : {}),
     ...(isProkRouted(c.comparison?.nativeCondition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
   verifySmoke(m);
   return { m, installed };

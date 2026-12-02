@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { prokZeroCondition, prokZeroHighCondition } from "./prok-zero-reasoning.ts";
+import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
+import { prokV5Condition, prokZeroCondition, prokZeroHighCondition } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition } from "./prok-go-routing.ts";
 import {
   checkCapacityWitness,
@@ -117,7 +118,7 @@ export type Comparison = {
   rehearsalEndpoint?: string;
   smoke?: { run: string; sha256: string };
   nativeRuntime?: string;
-  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition;
+  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | typeof prokV5Condition;
   capacityCondition?: SecretaryCapacityCondition;
 };
 
@@ -152,12 +153,13 @@ export function validateGoWork(x: Comparison, live: boolean) {
     (isProkGoReview(x.nativeCondition) && nativeIntegration(x.adapter?.entry) === "prokbot" &&
       x.boundary === "same-conversation-reconnect"), "The ProkBot native wire exception is approved only for direct DeepSeek");
   if (isProkGoReview(x.nativeCondition)) {
+    const v5 = x.nativeCondition === prokV5Condition;
     const template = JSON.parse(fs.readFileSync(path.join(repository, "examples/issue122-native-profiles.json"), "utf8")).profiles.prokbot.roles;
     requireThat(exact(x.roles, Object.keys(template)) && Object.entries(template).every(([role, p]: [string, any]) => {
       const r = x.roles[role];
       return exact(r, ["effort", "temperature", "tools", "allocations"]) && r.effort === p.effort && r.temperature === p.temperature &&
-        JSON.stringify(r.allocations) === JSON.stringify(p[x.phase]) &&
-        JSON.stringify(r.tools) === JSON.stringify(role === "auto_review" ? ["classify_auto_review_action"] : p.tools);
+        JSON.stringify(r.allocations) === JSON.stringify(v5 ? prokV5Allocations(role, x.phase, p[x.phase]) : p[x.phase]) &&
+        JSON.stringify(r.tools) === JSON.stringify(role === "auto_review" ? ["classify_auto_review_action"] : v5 && role === "main_chat" ? prokV5Names : p.tools);
     }), "ProkBot Go role settings and allocations must match the pinned plan");
   }
   requireThat(live ? !Object.hasOwn(x, "rehearsalEndpoint") : x.tariff === null && loopback(x.rehearsalEndpoint),

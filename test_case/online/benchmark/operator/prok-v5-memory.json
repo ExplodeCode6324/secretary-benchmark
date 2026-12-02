@@ -1,0 +1,46 @@
+{
+  "status": "PROSPECTIVE_FREEZE_NORMAL_ENTRY_ACCEPTANCE_PENDING",
+  "input": "Model sees only the actual public smoke or frozen formal event, native own conversation, and ordinary native model requests. No hidden expected fact, question answer, synthetic tool response or auxiliary challenge is added. The two-fact mechanism control was offline only.",
+  "binding": "Freeze run, actor/Bot, role, epoch, event input identity, provider request, ordered model call ID/function/decoded arguments, result owner, paired user/input, current process identity, protected user-memory snapshot. Every claimed effect has a native receipt. A solitary digest delta or successful provider response cannot establish a writer.",
+  "samples": [
+    "Pre-turn, pre-effect where observable, classifier before/after, post-explicit/pre-extraction, proposal, native verification if requested, post-drain, post-restart. Bind unilateral overlapping effects individually.",
+    "Record profile and monthly-log file hashes and fact IDs, per-fact origins (explicit/synthesized) and forget tombstones; record actor-specific API result and independent user-memory/root-change comparison. The isolated box mounts agents and user-memory read-only. Logs, hashes, native bot/user IDs, prompt text and per-case capability values remain private.",
+    "Seal each settled terminal and rejected/unknown record. Probe read-only state from a separate owned guest observation path that does not deadlock the active delivery or change model input. Never mutate files or tool/model responses to obtain a witness."
+  ],
+  "classification": {
+    "EXPLICIT_TOOL_WRITE": "Native update_state memory/write returns, its same-owner fact appears in the appropriate file and API within listing coverage; correct new (or observed re-marked) explicit sidecar and actual output/id/scope agree. Distinguish unchanged existing fact with explicit re-mark from actual new content. Smoke token must appear in the proper visible current-Bot fact, not just a receipt or metadata.",
+    "EXPLICIT_TOOL_FORGET": "Native update_state memory/forget and tool result match the stored normalized content; same-owner line absent, origin removed, matching tombstone present when enabled, actor API confirms loss to its coverage. Failed/not-found is not counted as a deletion.",
+    "UNKNOWN_OR_FAILED": "Missing or ambiguous actor/event, pending/failed/conflicting native disposition, unbound source evidence, a plausible second writer without provenance, only a global digest or budget count, absent terminal proof, effects reaching other scope or unexplained changes: hold or mark incomplete; no smoke qualification.",
+    "AUTONOMOUS_INSERTED": "Native memory_extraction and actual verification disposition for a substantive change, exact sourceEvidenceIds matching native newEvidence for this actor/event, before/after current-Bot file content and new synthesized origin or exact synthesized removal/update corroborate the same item. Explicit writer and shared scope checked separately. May qualify without an explicit call when it is the writer of the smoke fact.",
+    "VERIFIED_DEDUP": "Native CREATE proposal references same-owner evidence; genuine verification approves; pre-extraction snapshot and native dedupe key already identify an existing fact; a uniquely attributable native success outcome plus post-drain fact content/origins and shared scope are unchanged. Record zero autonomous fact writes. Native next-refresh-at can change and committed alone proves no new content.",
+    "EMPTY_PROPOSAL_COMPLETED": "A source-bound successful native empty proposal with no verifier. Record whether the previously stored target fact appeared in the extraction input as YES, NO or UNKNOWN. NO is a missed extraction; it may coexist with real explicit persistence and recall.",
+    "CONSOLIDATION": "Positive OFF_WINDOW_SYNTHESIS attribution under the existing memory_extraction role. The 60-minute poll belongs to synthesis.",
+    "AMBIGUOUS": "A competing or unresolved writer interval prevents attribution."
+  },
+  "successDisposition": "Production telemetry is disabled in the fixed stock wrapper. The observed usage, delivery idle and disappearing spool can accompany failures. Require native source-bound successful closure; leave UNKNOWN if no unambiguous receipt is available.",
+  "smokeAdmission": "The previous gate required completed maintenance with a new linked change. Native explicit persistence can make a second insertion inappropriate. The revised gate accepts either an autonomous insert or actual scoped explicit persistence plus a separate definite maintenance outcome, classified above. Require reviewed Shell and native architecture in event one plus genuine event-two recall. No automatic insertion credit for empty or verified duplicate, and no formal eligibility on UNKNOWN.",
+  "formal": "Keep original experiment semantics and six inputs, three questions, timeline order, forced native compaction after event 4 and same-Bot/same-device new-process reconnect. No alteration of frozen source, grader, grading rules, score or hidden truth. Unsupported actions, unscheduled tool-bearing auto-summary and unresolved reservations remain terminal boundaries.",
+  "measuredPreviousPrivateFixtures": "One stock Host local raw replay in either order accepts the two calls, keeps the paired Bot explicit write even on Shell BLOCK, and observed genuine architecture only on ALLOW. Native duplicate approved preserved visible fact/origin, touched refresh time. A synthetic independent second public fact produced a separate synthesized origin in an offline isolated control. These did not verify a live v5 grading outcome, all operation tuples, or noninterference for every future condition.",
+  "vendorSource": {
+    "file": "release-reliability/host-library-reliable.cjs",
+    "sha256": "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062",
+    "locations": {
+      "dedupeAndFingerprint": "648232,648249",
+      "markSynthesized": "648317",
+      "markExplicit": "648173,648187",
+      "forget": "648191,648205",
+      "spoolPath": "647229",
+      "proposalZeroAndApply": "647850,647856",
+      "finishOnFailureToo": "647875,647891",
+      "nativeReport": "647908",
+      "publicTelemetryMap": "647526",
+      "telemetrySink": "421816",
+      "telemetryEvent": "418907",
+      "userReadOnlyMountIsolation": "run_daemon.py:1369"
+    }
+  },
+  "durableScopeProofPending": "V5 must test every admitted operation/default, real canonical path mapping, note prefix and normalized/truncated content, explicit chosen/current and foreign Bot selector, user-memory invariant, and default/negative-offset/oversized Read through a normal local path before real resumption.",
+  "consolidationInterval": "Reservation through settlement plus the 15-second debounce or longer actual application interval. Leave uncertain reservations open. Overlap yields CONSOLIDATION on positive linkage and AMBIGUOUS otherwise. Do not credit explicit/extraction or its origin markers for overlapping changes.",
+  "readVerification": "A scoped Read must match the selected bytes from an independently observed owned state in its applicable interval. Track all actual intervening writers. Sample both before release and on return. UNKNOWN maintenance stops smoke without a repeat.",
+  "thirdWriter": "Current-event evidence ID missing or outside its drain: existing extraction pin and its two-call allocation. Stop on exhaustion. Unpinned dreaming_consolidation is terminal before dispatch."
+}

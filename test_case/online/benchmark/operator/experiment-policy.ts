@@ -32,9 +32,22 @@ function digest(v: unknown) {
 }
 
 // Explicit classification makes additions to frozen conditions reference-only until reviewed.
+const reasons: Record<Action, string> = {
+  COMPATIBLE:
+    "The classified conditions agree at the recorded level of evidence.",
+  RERENDER: "Rebuild presentation from the sealed report.",
+  REGRADE:
+    "Grade eligible sealed answers under one common rule and retain the original import digest.",
+  RERUN:
+    "Remeasure the affected Secretary history at its changed source revision.",
+  NEW_GROUP:
+    "The measured system or workload changed. Keep distinct comparison groups.",
+  REFERENCE_ONLY:
+    "Use the measurements descriptively. Evidence does not establish a common comparison group.",
+};
 const manifestGroups: Partial<Record<Action, string>> = {
   NEW_GROUP:
-    "version source nativeRuntime nativeSources protocol provider workRoute workModel workEffort publishedModel tariff maxWireBytes maxOutput attempts workLimits targetContract nativeWirePolicy nativeOutputPolicy goRoutingPolicy suite referenceDigest",
+    "version source nativeRuntime nativeSources protocol provider workRoute workModel workEffort publishedModel tariff maxWireBytes maxOutput attempts workLimits targetContract nativeWirePolicy nativeOutputPolicy goRoutingPolicy suite referenceDigest tools resources boundary resetPolicy memoryPolicy",
   REGRADE:
     "judgePolicy atomicRules temperature readerRelease judgeModel effort rubricSource judgeAllowances",
 };
@@ -85,7 +98,7 @@ function projection(s: Slot) {
   // Report observations vary between repeats. Only explicitly classified presentation
   // and measurement conditions affect comparability. A new field needs a policy.
   const reportOutputs =
-    "schema run case execution harness publisherTrackedDirty publisher qualification policy grade canonical workload judge caseVersion workModel judgeModel promptSha256 atomicMetrics plannedRequiredUnits nativeObservations qualificationSuite rules temperature taskEvidence status counts coverage questions otherMessages otherMessageCount sequence plan requests comparison claimHistory failures judgeRescoreAgreement".split(
+    "schema run case execution harness publisherTrackedDirty publisher qualification policy grade canonical workload judge caseVersion workModel judgeModel promptSha256 atomicMetrics plannedRequiredUnits nativeObservations qualificationSuite rules temperature taskEvidence status recoveryFormat firstFailures counts coverage questions otherMessages otherMessageCount sequence plan requests comparison claimHistory failures judgeRescoreAgreement".split(
       " ",
     );
   for (const k of Object.keys(r ?? {})) {
@@ -162,6 +175,8 @@ function identity(s: Slot) {
       ids: Set<string>;
       versions: Set<string>;
       fingerprints: Set<string>;
+      providers: Set<string>;
+      servedModels: Set<string>;
       missing: boolean;
       unverified: boolean;
     }
@@ -180,6 +195,8 @@ function identity(s: Slot) {
       ids: new Set(),
       versions: new Set(),
       fingerprints: new Set(),
+      providers: new Set(),
+      servedModels: new Set(),
       missing: false,
       unverified: false,
     });
@@ -214,6 +231,9 @@ function identity(s: Slot) {
       contradiction = true;
     if (version) entry.versions.add(version);
     if (fp) entry.fingerprints.add(fp);
+    if (q.servedIdentity?.provider)
+      entry.providers.add(q.servedIdentity.provider);
+    if (q.servedIdentity?.model) entry.servedModels.add(q.servedIdentity.model);
     if (!version && !fp) entry.unverified = true;
     if (
       !judge &&
@@ -226,7 +246,13 @@ function identity(s: Slot) {
   const fixture =
     m?.config?.workload === "fixture" && m.config.judge === "fixture";
   for (const e of Object.values(roles)) {
-    if (e.ids.size > 1 || e.versions.size > 1 || e.fingerprints.size > 1)
+    if (
+      e.ids.size > 1 ||
+      e.versions.size > 1 ||
+      e.fingerprints.size > 1 ||
+      e.providers.size > 1 ||
+      e.servedModels.size > 1
+    )
       contradiction = true;
     missing ||= e.missing;
     unverified ||= e.unverified;
@@ -243,6 +269,8 @@ function identity(s: Slot) {
         ids: [...v.ids].sort(),
         versions: [...v.versions].sort(),
         fingerprints: [...v.fingerprints].sort(),
+        providers: [...v.providers].sort(),
+        servedModels: [...v.servedModels].sort(),
       },
     ]),
   );
@@ -311,7 +339,15 @@ export function describeCompatibility(left: Slot, right: Slot) {
     const conflict =
       x &&
       y &&
-      (["ids", "versions", "fingerprints"] as const).some(
+      (
+        [
+          "ids",
+          "versions",
+          "fingerprints",
+          "providers",
+          "servedModels",
+        ] as const
+      ).some(
         (k) => x[k].length && y[k].length && digest(x[k]) !== digest(y[k]),
       );
     if (sameParent && conflict) contradiction = true;
@@ -388,6 +424,7 @@ export function describeCompatibility(left: Slot, right: Slot) {
   return {
     version: 1,
     action,
+    reason: reasons[action],
     fields,
     releaseStratum,
     identityContradiction: contradiction,
@@ -607,6 +644,7 @@ function measure(slot: Slot, t: Threshold) {
     if (d) value = { n, d };
   }
   const enough =
+    ids.every((id) => slot.expectedQuestionIds.includes(id)) &&
     ids.length > 0 &&
     cmp(
       { n: BigInt(covered), d: BigInt(ids.length) },
@@ -654,7 +692,16 @@ export function evaluatePolicy(
       productUsability: "UNASSESSED",
       thresholds: [],
     };
-  validateExperimentPolicy(policy, slots[0]?.expectedQuestionIds ?? []);
+  const expectedIds = slots[0]?.expectedQuestionIds ?? [];
+  // The parent validated its prospective subset against the selected case. An
+  // older reference may lack one or more of those questions.
+  const declaredIds =
+    retrospective && Array.isArray(policy.thresholds)
+      ? policy.thresholds.flatMap((t: any) =>
+          Array.isArray(t?.questionIds) ? t.questionIds : [],
+        )
+      : [];
+  validateExperimentPolicy(policy, [...expectedIds, ...declaredIds]);
   const thresholds = policy.thresholds.map((t) => {
     const [unit, producer, applicability] = registry[t.metric];
     const measurements = producer ? slots.map((s) => measure(s, t)) : [];

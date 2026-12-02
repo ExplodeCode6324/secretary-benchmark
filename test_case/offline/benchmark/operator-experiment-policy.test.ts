@@ -7,9 +7,7 @@ import {
   validateExperimentPolicy,
 } from "../../online/benchmark/operator/experiment-policy.ts";
 
-function slot(
-  repeat = 1,
-): ExperimentEvidence & {
+function slot(repeat = 1): ExperimentEvidence & {
   publicationSnapshots: { workload: string; judge: string };
 } {
   return {
@@ -249,4 +247,32 @@ test("unobserved slots, missing metrics and unsupported dimensions retain unavai
   );
   assert.equal(result.retrospective, true);
   assert.equal(result.productUsability, "UNASSESSED");
+});
+
+test("historical references preserve unavailable subsets and cannot opt in after acquisition", () => {
+  const a = slot(),
+    b = slot(2),
+    p = policy(threshold({ reducer: "pooled" }));
+  p.allowSameParentReleaseUnverified = true;
+  assert.equal(
+    evaluatePolicy(p, [a, b], { ...context, retrospective: true }).thresholds[0]
+      .status,
+    "INSUFFICIENT_EVIDENCE",
+  );
+  b.parent = null;
+  b.expectedQuestionIds = ["initial"];
+  b.report.questions.pop();
+  const res = evaluatePolicy(
+    policy(
+      threshold({
+        metric: "correctionRequiredHit",
+        questionIds: ["initial", "correction"],
+        minimumCoverage: "0",
+      }),
+    ),
+    [b],
+    context,
+  );
+  assert.equal(res.retrospective, true);
+  assert.equal(res.thresholds[0].status, "INSUFFICIENT_EVIDENCE");
 });

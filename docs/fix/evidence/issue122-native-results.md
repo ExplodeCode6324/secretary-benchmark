@@ -20,6 +20,8 @@ pi opened a fresh session on the retained extension stores. Secretary reopened t
 
 The stopped admission attempts for ProkBot retain their original coverage and accounting. Missing session ID, loss of the upstream connection, a parallel tool call, and a tool call without a reasoning field occurred in separate freezes. The native multitask switch removed TodoWrite, changed the Task declaration and changed the model-facing dispatcher prompt. Each affected run stopped before a formal question. Its working request cannot supply a memory score.
 
+The pinned Host also ran offline with a measured 65,536-token context. With its 24,000-token automatic compaction threshold, a native background summary declared all 35 tools and was refused before any further dispatch. With a 56,000-token threshold, the isolated smoke completed 2/2 and a six-event local fixture reached all three questions. Event four explicitly compacted native state, restarted the Host, and reconnected the same Bot and device. All three scripted answers failed both fixture grades. External work and judge calls were zero. The higher threshold changes automatic compaction timing, so this fixture has its own condition. Its results establish native execution and report coverage.
+
 The three-arm study in which Secretary also runs a ProkBot-inspired memory strategy is deferred. Its additional implementation and attribution requirements are outside this native-product comparison.
 
 [pi result descriptor](../../../evidence/issue122-native/pi-hermes-memory-v1.json) · [Secretary result descriptor](../../../evidence/issue122-native/secretary-parked-world-v1.json) · [ProkBot admission descriptors](../../../evidence/issue122-native/prokbot-admission-v1.json)

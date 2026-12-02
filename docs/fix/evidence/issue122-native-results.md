@@ -2,6 +2,8 @@
 
 The operator delivered the same six public events and three questions to stock pi with pi-hermes-memory and to Secretary. Each system completed one formal history. Both used OpenCode Go's `deepseek-v4.1-flash` at low work effort and the fixed independent Hermes reader at max effort. Both returned the requested alias. Per-response release and fingerprint were unavailable. The operator verified matching case, question references and grader prompt. The systems used different memory boundaries and context limits.
 
+The formal work requests ran on 28 November (pi) and 2 December 2026 (Secretary), about 94 hours apart. The frozen and runtime checks for both runs produced the same digest for the selected OpenCode Go workload catalogue fields. The result descriptors include those UTC timestamps and the catalogue digest. Neither route supplied a per-response backend release or fingerprint. These are cross-window observations with separate freezes. A common backend release across the two histories remains unverified.
+
 | Formal trajectory | pi 0.87.0 with pi-hermes-memory 0.11.0 | Secretary with pending World proposals |
 | --- | ---: | ---: |
 | Work context / output cap (tokens) | 32,768 / 4,096 | 65,536 / 4,096 |

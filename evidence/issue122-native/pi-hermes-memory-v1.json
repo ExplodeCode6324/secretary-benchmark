@@ -19,7 +19,12 @@
     "provider": "opencode-go",
     "endpoint": "https://opencode.ai/inference/go/openai/v1/chat/completions",
     "model": "deepseek-v4.1-flash",
-    "canonicalModel": "deepseek/deepseek-v4.1-flash-1017"
+    "canonicalModel": "deepseek/deepseek-v4.1-flash-1017",
+    "catalogue": {
+      "catalogueSha256": "6963b61e38d1142a765f1a6f38756dacfd4683e56d990aa239e62b53ab29f0ab",
+      "freezeCheckedAt": "2026-11-28T14:52:46.284Z",
+      "runtimeCheckedAt": "2026-11-28T15:04:58.117Z"
+    }
   },
   "servedWorkModels": [
     "deepseek-v4.1-flash"
@@ -42,7 +47,9 @@
     "histories": 1,
     "events": 6,
     "targetElapsedMs": 36226,
-    "plannedQuestions": 3
+    "plannedQuestions": 3,
+    "firstWorkRequestAt": "2026-11-28T15:05:03.016Z",
+    "lastWorkRequestAt": "2026-11-28T15:05:31.317Z"
   },
   "grades": {
     "original": {

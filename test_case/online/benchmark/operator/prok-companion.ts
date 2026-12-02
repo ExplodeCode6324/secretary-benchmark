@@ -13,6 +13,7 @@ import { openSeal, seal } from "./files.ts";
 import { isolatedLima, reverseBroker } from "./prok-tunnel.ts";
 import type { deepSeekGateway } from "./deepseek.ts";
 import type { Observation, TargetEvent, TargetIdentity } from "./comparison.ts";
+import { prokV5ProbeOutcomes, verifyProkV5Evidence, type ProkV5EvidenceRow, type ProkV5ProbeInput } from "./prok-v5-evidence.ts";
 
 const stamp = () => new Date().toISOString();
 type Broker = Awaited<ReturnType<typeof deepSeekGateway>>;
@@ -40,8 +41,8 @@ export function recoverProkCompanion(root: string) {
   seal(stopFile(root), { recovered: true, at: stamp(), result });
 }
 
-export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, verifiedContext, signal }: {
-  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; verifiedContext?: ReturnType<typeof prokZeroSettings>; signal: AbortSignal;
+export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, verifiedContext, v5 = false, signal }: {
+  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; verifiedContext?: ReturnType<typeof prokZeroSettings>; v5?: boolean; signal: AbortSignal;
 }) {
   const executor = resolveProkBotExecutor();
   const vm = isolatedLima(executor);
@@ -56,6 +57,24 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
   let last: Awaited<ReturnType<typeof session.deliver>> | undefined;
   let drained: { sequence: number; evidence: any } | undefined;
   let cleanup: Promise<any> | undefined, busy: Promise<any> | undefined, failed = false;
+  const nativeRows:ProkV5EvidenceRow[]=[];
+  let activeEvent:TargetEvent|undefined, samples=Promise.resolve();
+  async function sample(kind:ProkV5EvidenceRow["kind"], probe?:ProkV5ProbeInput){
+    const run=path.basename(root), event=activeEvent, receipt=start;
+    requireThat(receipt && event,"PROKBOT_V5_EVENT_NOT_BOUND");
+    const work=samples.then(async()=>{
+      const snapshot=await session.operatorEvidence();
+      const row:ProkV5EvidenceRow={ordinal:nativeRows.length+1,run,agent:receipt.bot.agentId,device:receipt.device.deviceId,
+        sequence:event.sequence,eventText:event.text,kind,snapshot,...(probe?{probe}:{}),...(smokeToken?{smokeToken}:{})};
+      seal(path.join(root,"native","v5-observation-"+row.ordinal+".json"),row);
+      nativeRows.push(row);
+      return verifyProkV5Evidence(nativeRows)[row.sequence];
+    });
+    samples=work.then(()=>undefined);
+    // The caller receives rejection synchronously through its awaited probe.
+    void samples.catch(()=>{});
+    return work;
+  }
   const shutdown = () => cleanup ??= (async () => {
     try {
       if (!started) return { stopped: true, evidence: { resourcesAllocated: false } };
@@ -95,6 +114,10 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
       if (verifiedContext) requireThat(start.operatorSettings?.contextWindowTokens === verifiedContext.contextWindowTokens &&
         start.operatorSettings.summaryThresholdTokens === verifiedContext.summaryThresholdTokens, "ProkBot native context/summary readback mismatch");
       broker.bindProkAgent(start.bot.agentId);
+      if(v5) broker.bindProkV5Witness(async (p:ProkV5ProbeInput)=>{
+        await sample("probe",p);
+        return {ordinal:nativeRows.length,outcomes:prokV5ProbeOutcomes(nativeRows)};
+      });
       return { identity: identify(start, start.hostContainer, start.sse), evidence: { ...start, runtime: { images: runtime.images,
         upstream: runtime.upstream, emulation: runtime.emulation }, tunnel: { guestLoopback: true, hostLoopback: true, vmImageDigests: vm.imageDigests }, at: stamp() } };
     }
@@ -103,7 +126,10 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
       const { id, sequence, text } = data as TargetEvent;
       requireThat(typeof id === "string" && typeof text === "string" && sequence === events.length + 1 &&
         (sequence === 1 || drained?.sequence === sequence - 1), "ProkBot event sequence is not open");
-      last = await session.deliver({ id, sequence, text, timeoutSec: 850 });
+      activeEvent={id,sequence,text};
+      if(v5) await sample("begin");
+      last = await session.deliver({ id, sequence, text, timeoutSec: 850, ...(v5?{observeWhileRunning:true}:{}) });
+      if(v5) await sample("delivered");
       broker.healthy();
       const work = broker.inspect(sequence);
       if (broker.goReview && smokeToken && sequence === 1) {
@@ -136,6 +162,25 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
           const newStore = memory.digest !== last!.memoryDelta.beforeDigest;
           const linked = !!smokeToken && [memory.agentMemoryFiles, memory.apiMemories].some((v) => JSON.stringify(v).includes(smokeToken));
           const proof = work.calls.filter((r) => r.role === "memory_extraction");
+          if(v5) {
+            // The provider can settle before stock Host has applied its verified change.
+            // Never upgrade an empty response based on idle or a disappearing evidence file.
+            const atom=nativeRows.filter(r=>r.sequence===sequence && r.probe?.role==="memory_extraction");
+            const verified=atom.some(r=>r.probe?.stage==="before-release" && r.probe.modelText &&
+              (()=>{try{return JSON.parse(r.probe!.modelText!).approved===true}catch{return false}})());
+            const empty=atom.some(r=>r.probe?.stage==="before-release" && r.probe.modelText &&
+              (()=>{try{const c=JSON.parse(r.probe!.modelText!).changes;return Array.isArray(c)&&c.length===0}catch{return false}})());
+            if(!state.idle || !verified && !empty) {await sleep(350,undefined,{signal});continue;}
+            const mechanism=await sample("drain");
+            if(!mechanism || ["UNKNOWN","AMBIGUOUS"].includes(mechanism.maintenance)){
+              if(empty||mechanism?.maintenance==="AMBIGUOUS") throw Error("PROKBOT_V5_MAINTENANCE_"+(mechanism?.maintenance??"UNKNOWN"));
+              await sleep(350,undefined,{signal});continue;
+            }
+            requireThat(!smokeToken || sequence!==1 || mechanism.persistence,"PROKBOT_V5_LINKED_PERSISTENCE_UNPROVEN");
+            const evidence={idle:true,nativePendingEvidence:state.pendingEvidence,calls:work.calls,memory,newStore,linked,nativeMemory:mechanism,at:stamp()};
+            drained={sequence,evidence};
+            return {sequence,quiescent:true,evidence};
+          }
           const verifiedChange = newStore && proof.some((r) => r.effect.memoryVerification);
           // Idle is only the Bot's turn status. A no-op model response alone
           // does not establish that Host acknowledged/consumed its evidence.
@@ -154,7 +199,11 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
     if (command === "boundary") {
       requireThat(!reopened && drained && drained.sequence === sequence && data.limitMs > 65_000, "ProkBot boundary not drained or insufficient time");
       const deadline = performance.now() + data.limitMs;
-      const compact = await session.compact({ epoch: sequence, timeoutSec: Math.min(90, Math.floor((data.limitMs - 60_000) / 1000)) });
+      if(v5) broker.setProkV5Compaction(sequence,true);
+      let compact;
+      try {
+        compact = await session.compact({ epoch: sequence, timeoutSec: Math.min(90, Math.floor((data.limitMs - 60_000) / 1000)), ...(v5?{observeWhileRunning:true}:{}) });
+      } finally { if(v5) broker.setProkV5Compaction(sequence,false); }
       const work = broker.inspect(sequence);
       const compaction = work.calls.filter((r) => r.role === "compaction_summary");
       requireThat(compact.ok && compact.status === "completed" && compact.agentId === start.bot.agentId && compaction.length > 0,
@@ -170,6 +219,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
         restart.sseAfterReconnect.connectedCount > 0 && (restart.sseCursorBefore === "" ||
           restart.sseAfterReconnect.sentLastEventIds?.includes(restart.sseCursorBefore)), "ProkBot continuity not witnessed");
       reopened = true;
+      if(v5) await sample("restart");
       const before = identify(start, restart.beforeHost, { lastEventId: restart.sseCursorBefore });
       const after = identify(start, restart.afterHost, restart.sseAfterReconnect);
       const routing = broker.confirmProkConversation(restart.agentId);
@@ -181,6 +231,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
         at: stamp(), ...(smokeToken && roundTrip && drained.evidence.linked && drained.evidence.newStore ? { smoke: {
           executorRoundTrip: roundTrip, ...(review ? { autoReview: { request: review.id, ...review.effect.review } } : {}),
           maintenance: { requests: work.calls.filter((r) => r.role === "memory_extraction").map((r) => r.id) },
+          ...(v5?{nativeMemory:drained.evidence.nativeMemory}:{}),
           linkedStoreChange: { digest: drained.evidence.memory.digest, files: drained.evidence.memory.boxVisibleAgentMemoryFiles } } } : {}) };
       return { kind: "same-conversation-reconnect", sequence, before, after, evidence };
     }

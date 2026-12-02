@@ -425,6 +425,7 @@ export class ProkBotRuntimeSession {
     text: string;
     timeoutSec?: number;
     blockedSubstrings?: string[];
+    observeWhileRunning?: true;
   }): Promise<ProkBotEventObservation> {
     requireThat(!this.terminalFailure, `PROKBOT_RUN_FAILED_CLOSED: ${this.terminalFailure?.reason}`);
     const timeoutSec = params.timeoutSec ?? 90;
@@ -436,6 +437,7 @@ export class ProkBotRuntimeSession {
         text: params.text,
         timeoutSec,
         blockedSubstrings: params.blockedSubstrings ?? [],
+        ...(params.observeWhileRunning ? { observeWhileRunning: true } : {}),
       },
       (timeoutSec + 30) * 1000,
     );
@@ -455,12 +457,12 @@ export class ProkBotRuntimeSession {
     );
   }
 
-  async compact(params: { epoch?: number | string; timeoutSec?: number } = {}): Promise<ProkBotCompactionReceipt> {
+  async compact(params: { epoch?: number | string; timeoutSec?: number; observeWhileRunning?: true } = {}): Promise<ProkBotCompactionReceipt> {
     requireThat(!this.terminalFailure, `PROKBOT_RUN_FAILED_CLOSED: ${this.terminalFailure?.reason}`);
     const timeoutSec = params.timeoutSec ?? 60;
     return this.rpc<ProkBotCompactionReceipt>(
       "compact",
-      { epoch: params.epoch, timeoutSec },
+      { epoch: params.epoch, timeoutSec, ...(params.observeWhileRunning ? { observeWhileRunning: true } : {}) },
       (timeoutSec + 20) * 1000,
     );
   }
@@ -477,6 +479,10 @@ export class ProkBotRuntimeSession {
 
   async observe(): Promise<ProkBotEventObservation | null> {
     return this.rpc<ProkBotEventObservation | null>("observe", {}, 15_000);
+  }
+
+  async operatorEvidence(): Promise<import("../operator/prok-v5-evidence.ts").ProkV5Snapshot> {
+    return this.rpc("operator_evidence", {}, 60000);
   }
 
   async operatorState(): Promise<{ idle: boolean; memory: ProkBotMemoryWaitReceipt["memorySnapshot"]; pendingEvidence: number | null }> {

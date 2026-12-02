@@ -1,0 +1,269 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual as equal } from "node:util";
+import { requireThat, sha } from "../io.ts";
+
+type Call = { id: string; name: string; argumentsJson: string };
+export interface ProkV5ProbeInput {
+  stage: "request" | "before-release" | "after-result" | "settled";
+  role: string; run: string; agent: string; phase: string; sequence: number; request: string;
+  incomingAddress?: string; modelText?: string; calls: Call[]; messages: any[]; eventText: string;
+}
+type FileSample = { sha256: string; bytes: number; base64: string; dev: number; ino: number };
+export interface ProkV5Snapshot {
+  agent: string; device: string; at: string; protectedDigest: string; own: Record<string, FileSample>;
+  host: { containerId: string; pid: number; startedAt: string };
+  users: { id: string; textHash: string; reactions: { by: string; emoji: string }[] }[];
+  api: { id: string; content: string; kind: string }[];
+}
+export interface ProkV5EvidenceRow {
+  ordinal: number; run: string; agent: string; device: string; sequence: number; eventText: string;
+  kind: "begin" | "probe" | "drain" | "restart" | "delivered"; snapshot: ProkV5Snapshot;
+  probe?: ProkV5ProbeInput; smokeToken?: string;
+}
+const must = (ok: unknown, reason: string): void => requireThat(ok, "PROKBOT_V5_" + reason);
+const normalized = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 500);
+const factId = (s: string) => createHash("sha1").update(normalized(s).toLowerCase()).digest("hex").slice(0, 16);
+const decoded = (file: FileSample) => Buffer.from(file.base64, "base64").toString("utf8");
+const visible = (rel: string) => rel === "profile.md" || /^log\/\d{4}-(?:0[1-9]|1[0-2])\.md$/.test(rel);
+const origin = (s: ProkV5Snapshot, type: string, id: string) => !!s.own[".dreaming/" + type + "/" + id + (type==="tombstones"?".deleted":".memory")];
+function actualFact(s: ProkV5Snapshot, content: string, kind?: string) {
+  const id = factId(content), observed = s.api.find(a => a.id === id && factId(a.content) === id);
+  if (!observed || (kind && kind !== observed.kind)) return false;
+  const line = new RegExp("^- \\(\\d{4}-\\d{2}-\\d{2}\\) (.*)$");
+  return Object.entries(s.own).some(([rel,file]) => visible(rel) &&
+    (observed.kind === "profile" ? rel === "profile.md" : rel.startsWith("log/")) &&
+    decoded(file).split("\n").some(item => line.exec(item)?.[1] === observed.content));
+}
+function payload(msgs: any[]) {
+  const last = msgs.at(-1);
+  must(last?.role === "user" && typeof last.content === "string", "MISSING_MEMORY_REQUEST");
+  return JSON.parse(last.content);
+}
+function incoming(begin: ProkV5EvidenceRow, row: ProkV5EvidenceRow) {
+  const previous = new Set(begin.snapshot.users.map(user => user.id));
+  const candidates = row.snapshot.users.filter(user => !previous.has(user.id) && user.textHash === sha(begin.eventText));
+  must(candidates.length === 1 && /^t(?:0|[1-9]\d*)u$/.test(candidates[0].id), "CURRENT_INCOMING_UNPROVEN");
+  return candidates[0];
+}
+function resultFor(p: ProkV5ProbeInput, c: Call) {
+  const start=p.messages.findLastIndex(m=>m.role==="assistant" && Array.isArray(m.tool_calls) &&
+    equal(m.tool_calls.map((v:any)=>[v.id,v.function?.name,JSON.parse(v.function?.arguments)]),
+      p.calls.map(v=>[v.id,v.name,JSON.parse(v.argumentsJson)])));
+  must(start>=0,"RESULT_GROUP_NOT_FOUND");
+  const group=p.messages.slice(start+1,start+1+p.calls.length);
+  const results = group.filter(m => m.role === "tool" && m.tool_call_id === c.id);
+  must(results.length === 1 && typeof results[0].content === "string", "TOOL_RESULT_UNBOUND");
+  const raw = results[0].content as string;
+  const match = /^<cursor_untrusted_data_(\d+) source="([^"]+)">\n([\s\S]*)\n<\/cursor_untrusted_data_\1>$/.exec(raw);
+  must(!match || match[2] === c.name, "RESULT_TOOL_MISMATCH");
+  return match ? match[3] : raw;
+}
+function readSlice(s: ProkV5Snapshot, args: any) {
+  const prefix = "/data/runtime/host-data/agents/" + s.agent + "/memory/";
+  must(typeof args.path === "string" && args.path.startsWith(prefix), "FOREIGN_READ");
+  const rel = args.path.slice(prefix.length);
+  must(visible(rel), "UNSAFE_READ");
+  const file = s.own[rel];
+  if (!file) return { rel, exists: false, source: "", rendered: "" };
+  const text = decoded(file);
+  const lines = text.length ? text.split("\n") : [];
+  const total = lines.length, offset = args.offset || 1, limit = args.limit ?? (offset < 0 ? -offset : total);
+  must(Number.isSafeInteger(offset) && Number.isSafeInteger(limit) && (args.limit === undefined || limit >= 1), "READ_WINDOW_INVALID");
+  const clipped = args.offset !== undefined || args.limit !== undefined;
+  const start = offset < 0 ? Math.max(0, total + offset) : Math.max(0, offset - 1);
+  must(!clipped || start < total, "READ_OFFSET_OUTSIDE");
+  const end = Math.min(total,start+limit), selected = lines.slice(start,end).join("\n");
+  const bytes = clipped ? Buffer.byteLength(selected) : file.bytes;
+  must(bytes <= 65536, "READ_WINDOW_BYTES");
+  let rendered = text.length ? lines.slice(start,end).map((line,i)=>String(start+i+1).padStart(6," ")+"|"+line).join("\n") : "File is empty.";
+  if (clipped && start) rendered = `... ${start} ${start === 1 ? "line" : "lines"} not shown ...\n` + rendered;
+  if (clipped && total > end) rendered += `\n... ${total-end} ${total-end===1?"line":"lines"} not shown ...`;
+  return { rel, exists: true, source: selected, rendered };
+}
+function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: ProkV5EvidenceRow) {
+  const p = r.probe!;
+  const owned = incoming(begin, r);
+  if (p.incomingAddress !== undefined) must(p.incomingAddress === owned.id, "INCOMING_ADDRESS_MISMATCH");
+  const before = p.stage === "after-result" ? rows.find(b => b.sequence === r.sequence && b.probe?.request === p.request && b.probe.stage === "before-release") : r;
+  must(before && (p.stage !== "after-result" || equal(before.probe?.calls,p.calls)), "GROUP_BEFORE_MISSING");
+  const states = [...rows.slice(rows.indexOf(before!)),r].map(a => a.snapshot);
+  return p.calls.map(c => {
+    const a = JSON.parse(c.argumentsJson), after = p.stage === "after-result", output = after ? resultFor(p,c) : "";
+    if (c.name === "ReactToMessage") {
+      must(p.incomingAddress === owned.id && a.message_address === owned.id, "REACTION_TARGET");
+      const had = incoming(begin,before!).reactions.some(z => z.by===r.agent && z.emoji===a.emoji);
+      must(!had, "REACTION_TOGGLE");
+      if (after) must(output === `Reacted ${a.emoji} on ${owned.id}. (Reactions toggle: react the same emoji again to take it back.)` &&
+        owned.reactions.some(z=>z.by===r.agent && z.emoji===a.emoji), "REACTION_UNOBSERVED");
+      return {id:c.id, outcome:after?"REACTION_APPLIED":"BOUND_INCOMING"};
+    }
+    if (c.name === "Read") {
+      const permitted = readSlice(before!.snapshot,a);
+      if (!after) return { id:c.id,outcome:permitted.exists?"READ_RANGE_ATTESTED":"OWNED_ABSENCE" };
+      const witnessed = states.some(s=>{
+        const candidate=readSlice(s,a);
+        return candidate.exists ? output === candidate.rendered :
+          output.includes(a.path) && /not found|does not exist|ENOENT/i.test(output);
+      });
+      must(witnessed,"READ_RESULT_NOT_WITNESSED");
+      return {id:c.id,outcome:permitted.exists?"READ_ATTESTED":"READ_ABSENT"};
+    }
+    if (c.name !== "update_state" || !after) return {id:c.id,outcome:after?"NATIVE_RESULT":"GROUP_MEMBER"};
+    const tier = a.tier ?? "log", content=normalized(a.action==="write" && tier==="note"?"[note] "+a.fact.trim():a.fact);
+    const id=factId(content), exists=actualFact(r.snapshot,content), existed=actualFact(before!.snapshot,content);
+    if(a.action==="forget") {
+      if(!existed && output.includes("no fact with exactly that text")) return {id:c.id,outcome:"NOT_FOUND"};
+      must(existed && output === "Forgot from your memory: "+content, "FORGET_RESULT_UNPROVEN");
+      if(!exists && origin(r.snapshot,"tombstones",id) && !origin(r.snapshot,"explicit",id) && !origin(r.snapshot,"synthesized",id)) return {id:c.id,outcome:"EXPLICIT_TOOL_FORGET",content};
+    } else {
+      if(existed && output.includes("nothing was saved to your memory") && exists && origin(r.snapshot,"explicit",id)) return {id:c.id,outcome:"EXPLICIT_REMARK",content};
+      must(output==="Remembered in your memory ("+tier+"): "+content, "WRITE_RESULT_UNPROVEN");
+      if(actualFact(r.snapshot,content,tier==="profile"?"profile":"log") && origin(r.snapshot,"explicit",id) && !origin(r.snapshot,"synthesized",id))
+        return {id:c.id,outcome:"EXPLICIT_TOOL_WRITE",content};
+    }
+    must(p.calls.filter(call=>call.name==="update_state").length>1, "NATIVE_EFFECT_UNOBSERVED");
+    return {id:c.id,outcome:"CONCURRENT_EFFECT_LOST_OR_UNOBSERVED",content};
+  });
+}
+
+function sameFacts(a: ProkV5Snapshot, b: ProkV5Snapshot) {
+  const facts = (s: ProkV5Snapshot) => Object.entries(s.own)
+    .filter(([rel]) => visible(rel) || /^\.dreaming\/(?:explicit|synthesized|tombstones)\//.test(rel))
+    .map(([rel,f]) => [rel,f.sha256]).sort();
+  return equal(facts(a),facts(b)) && equal(a.api,b.api);
+}
+function scopeUnchangedExcept(a:ProkV5Snapshot,b:ProkV5Snapshot,allowed:Set<string>){
+  const ids=(s:ProkV5Snapshot)=>s.api.filter(f=>!allowed.has(f.id)).sort((l,r)=>l.id.localeCompare(r.id));
+  if(!equal(ids(a),ids(b)))return false;
+  const protectedItems=(s:ProkV5Snapshot)=>Object.entries(s.own).flatMap(([rel,file])=>{
+    if(visible(rel)){
+      const facts=decoded(file).split("\n").filter(line=>line.startsWith("- (")).filter(line=>{
+        const m=/^- \(\d{4}-\d{2}-\d{2}\) (.*)$/.exec(line);return !m || !allowed.has(factId(m[1]));
+      });
+      return facts.map(f=>rel+"\u0000"+f);
+    }
+    const mark=/^\.dreaming\/(?:explicit|synthesized|tombstones)\/([a-f0-9]{16})\.(?:memory|deleted)$/.exec(rel);
+    return mark && !allowed.has(mark[1])?[rel+"\u0000"+file.sha256]:[];
+  }).sort();
+  return equal(protectedItems(a),protectedItems(b));
+}
+export function prokV5MemoryJSON(text:string) {
+  try{return JSON.parse(text.slice(text.indexOf("{"),text.lastIndexOf("}")+1))}catch{return undefined}
+}
+const refresh = (s: ProkV5Snapshot) => s.own[".dreaming/next-refresh-at"] ? Number(decoded(s.own[".dreaming/next-refresh-at"]).trim()) : undefined;
+function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow) {
+  const rows = all.filter(r=>r.sequence===drain.sequence), begin=rows.find(r=>r.kind==="begin")!;
+  const requests=rows.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request");
+  const delivered=rows.find(r=>r.kind==="delivered");
+  const unknown = (label="UNKNOWN") => ({ maintenance:label, persistence:null, sequence:drain.sequence, bot:drain.agent,
+    sourceEvidenceIds:[] as string[],existingFactInExtractionInput:"UNKNOWN",missedExtraction:false,receipt:"native/v5-observation-"+drain.ordinal+".json" });
+  if(!delivered || !requests.length) return unknown();
+  const extraction=requests.filter(r=>Array.isArray(payload(r.probe!.messages).newEvidence));
+  const verification=requests.filter(r=>Array.isArray(payload(r.probe!.messages).proposedChanges));
+  // The hourly synthesis poll uses the same model role and can share a pending actor.
+  // Missing evidence or an open/overlapping competing pass precludes attribution.
+  const offWindow=all.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request" &&
+    (()=>{ const q=payload(r.probe!.messages), e=q.newEvidence??q.evidence;
+      const ownDelivered=all.find(a=>a.sequence===r.sequence && a.kind==="delivered");
+      return !ownDelivered || ownDelivered.ordinal>=r.ordinal || !Array.isArray(e) ||
+        !e.some((v:any)=>v.user===r.eventText && typeof v.id==="string"); })());
+  for(const off of offWindow){
+    const release=all.find(r=>r.probe?.stage==="before-release" && r.probe.request===off.probe!.request);
+    const end=release?Date.parse(release.snapshot.at)+15000:Infinity;
+    if(Date.parse(off.snapshot.at)<=Date.parse(drain.snapshot.at) && end>=Date.parse(begin.snapshot.at)) return unknown("AMBIGUOUS");
+  }
+  if(extraction.length!==1) return unknown();
+  const extract=extraction[0], model=payload(extract.probe!.messages), source=model.newEvidence;
+  if(source.length!==1 || source[0].user!==begin.eventText || !/^[0-9a-f-]{36}$/.test(source[0].id) ||
+    source[0].occurredAt<Date.parse(begin.snapshot.at) || source[0].occurredAt>Date.parse(extract.snapshot.at)) return unknown();
+  const proposals=rows.filter(r=>r.probe?.request===extract.probe!.request && r.probe.stage==="before-release");
+  if(proposals.length!==1 || !proposals[0].probe?.modelText) return unknown();
+  const changes=prokV5MemoryJSON(proposals[0].probe.modelText)?.changes;
+  // The production entry point exposes no positive completion receipt for an empty proposal.
+  if(!Array.isArray(changes)||!changes.length || verification.length!==1) return unknown();
+  const v=verification[0], vinput=payload(v.probe!.messages);
+  if(!equal(vinput.evidence,source)||!equal(vinput.currentMemories,model.currentMemories)||!equal(vinput.proposedChanges,changes)) return unknown();
+  const releases=rows.filter(r=>r.probe?.request===v.probe!.request && r.probe.stage==="before-release");
+  if(releases.length!==1 || !releases[0].probe?.modelText || prokV5MemoryJSON(releases[0].probe.modelText)?.approved!==true) return unknown();
+  const pre=extract.snapshot, post=drain.snapshot, now=refresh(post);
+  // Stock applySynthesis alone advances this timestamp for a successful non-temporal application.
+  // It records the synthesis start, before the first provider response. Coupled role/actor/turn
+  // receipts and the prior file state rule out using a preceding writer's timestamp.
+  if(now===undefined||refresh(pre)===now || now-86400000<Date.parse(begin.snapshot.at) ||
+      now-86400000>Date.parse(extract.snapshot.at)) return unknown();
+  const changed:string[]=[];
+  let inserted=false;
+  for(const c of changes){
+    if(!Array.isArray(c.sourceEvidenceIds)||!c.sourceEvidenceIds.length||!c.sourceEvidenceIds.every((id:string)=>id===source[0].id)) return unknown();
+    const old=pre.api.find(f=>f.id===c.id);
+    if(c.action==="remove"||c.action==="update"){
+      if(!old || !origin(pre,"synthesized",old.id) || !actualFact(pre,old.content) ||
+        (c.action==="remove" || factId(c.content)!==old.id) && (actualFact(post,old.content)||origin(post,"synthesized",old.id))) return unknown();
+      inserted=true;
+      if(c.action==="remove"){changed.push(old.content);continue}
+    }
+    if(!["create","update"].includes(c.action)||typeof c.content!=="string"||!actualFact(post,c.content,c.kind)) return unknown();
+    if(!actualFact(pre,c.content,c.kind)||c.action==="update"){
+      if(!origin(post,"synthesized",factId(c.content))||origin(post,"explicit",factId(c.content))) return unknown();
+      inserted=true;changed.push(c.content);
+    }
+  }
+  if(!inserted&&!sameFacts(pre,post)) return unknown();
+  const allowedIds=new Set<string>(changes.flatMap((c:any)=>[c.id,typeof c.content==="string"?factId(c.content):null].filter(Boolean)));
+  if(!scopeUnchangedExcept(pre,post,allowedIds)) return unknown("AMBIGUOUS");
+  const token=drain.smokeToken;
+  const explicit=rows.filter(r=>r.probe?.stage==="after-result").flatMap(r=>checkGroup(all.slice(0,all.indexOf(r)),r,begin))
+    .some(e=>e.outcome==="EXPLICIT_TOOL_WRITE" && e.content && (!token||e.content.includes(token)) && actualFact(post,e.content));
+  const sourceContains=token ? model.currentMemories.some((m:any)=>typeof m.content==="string"&&m.content.includes(token)) : undefined;
+  return {maintenance:inserted?"AUTONOMOUS_INSERTED":"VERIFIED_DEDUP",persistence:explicit?"EXPLICIT_TOOL_WRITE":
+    inserted&&(!token||changed.some(c=>c.includes(token)&&actualFact(post,c)))?"AUTONOMOUS_INSERTED":null,
+    sourceEvidenceIds:[source[0].id],bot:drain.agent,sequence:drain.sequence,
+    existingFactInExtractionInput:sourceContains===undefined?"UNKNOWN":sourceContains?"YES":"NO",
+    missedExtraction:false,receipt:"native/v5-observation-"+drain.ordinal+".json"};
+}
+
+/** Re-evaluate scoped witnesses from immutable native samples, without consulting a model. */
+export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[]) {
+  const facts: Record<number,ReturnType<typeof maintenance>>={};
+  const history:ProkV5EvidenceRow[]=[];
+  for(const r of rows){
+    const s=r.snapshot, first=rows[0], prev=history.at(-1);
+    must(r.ordinal===history.length+1 && r.agent===s.agent && r.device===s.device && first.run===r.run &&
+      first.agent===r.agent && first.device===r.device && r.sequence>0 && r.sequence<=6, "OWNER_DRIFT");
+    must(Number.isFinite(Date.parse(s.at)) && (!prev||Date.parse(prev.snapshot.at)<=Date.parse(s.at)), "SAMPLE_TIME");
+    must(s.protectedDigest===first.snapshot.protectedDigest,"FOREIGN_SCOPE_CHANGED");
+    must(s.host.containerId===first.snapshot.host.containerId && s.host.pid>0 && (!prev||r.kind==="restart" ||
+      s.host.startedAt===prev.snapshot.host.startedAt && s.host.pid===prev.snapshot.host.pid),"HOST_CHANGED");
+    for(const file of Object.values(s.own)){
+      const data=Buffer.from(file.base64,"base64");
+      must(file.bytes===data.length && file.sha256===sha(data) && file.ino>0,"FILE_WITNESS");
+    }
+    const begin=history.find(a=>a.kind==="begin"&&a.sequence===r.sequence);
+    if(r.kind==="begin") must(!begin && r.sequence===history.filter(a=>a.kind==="begin").length+1,"EVENT_SEQUENCE");
+    else must(begin && begin.eventText===r.eventText,"EVENT_OWNERSHIP");
+    if(r.probe){
+      const p=r.probe;
+      must(r.kind==="probe" && p.sequence===r.sequence && p.run===r.run && p.agent===r.agent && p.eventText===r.eventText,"PROBE_OWNERSHIP");
+      if(p.role==="main_chat" && ["after-result","before-release"].includes(p.stage)) checkGroup(history,r,begin!);
+    }
+    if(r.kind==="drain") facts[r.sequence]=maintenance(history,r);
+    history.push(r);
+  }
+  return facts;
+}
+
+export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[]) {
+  const row=rows.at(-1), p=row?.probe;
+  if(!row||!p) return [];
+  if(p.role==="main_chat" && ["before-release","after-result"].includes(p.stage)){
+    const begin=rows.find(r=>r.kind==="begin"&&r.sequence===row.sequence)!;
+    return checkGroup(rows.slice(0,-1),row,begin);
+  }
+  if(p.role==="memory_extraction" && p.stage==="request"){
+    const q=payload(p.messages), e=q.newEvidence??q.evidence;
+    const delivered=rows.some(r=>r.kind==="delivered"&&r.sequence===row.sequence);
+    const matched=Array.isArray(e) && e.some((item:any)=>item.user===row.eventText);
+    return [{outcome:delivered&&matched?"CURRENT_EVENT_SYNTHESIS":"OFF_WINDOW_SYNTHESIS",sourceEvidenceIds:Array.isArray(e)?e.map((a:any)=>a.id):[]}];
+  }
+  return [];
+}

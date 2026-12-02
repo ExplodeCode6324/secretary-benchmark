@@ -1442,6 +1442,56 @@ class ProkBotRunController:
             "digest": digest,
         }
 
+    def _operator_evidence(self):
+        """Sample the already paired actor without running tools or draining synthesis."""
+        if not self.started or not self.agent_id or not self.device_id:
+            raise RuntimeError("PROKBOT_OPERATOR_NO_PAIRED_ACTOR")
+        host = self._inspect_host_container()
+        identity = self._inspect_resource_identity("container", self.project + "-host")
+        if not identity or identity["id"] != host["containerId"] or not self._is_owned_by_self(identity["labels"]):
+            raise RuntimeError("PROKBOT_OPERATOR_OWNERSHIP_UNPROVEN")
+        script = r"""
+            const fs=require("node:fs"), path=require("node:path"), crypto=require("node:crypto");
+            const actor=process.argv[1], base="/data/runtime/host-data", actors=path.join(base,"agents");
+            if(!/^[a-f0-9-]{36}$/.test(actor)) throw Error("invalid actor");
+            const digest=b=>crypto.createHash("sha256").update(b).digest("hex");
+            const regularDirectory=p=>{const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(p)!==p)throw Error("unsafe directory")};
+            function scan(dir,owned,relative="",out={}) {
+                try { fs.lstatSync(dir) } catch(error) { if(error.code==="ENOENT") return out; throw error }
+                regularDirectory(dir);
+                for(const name of fs.readdirSync(dir).sort()){
+                    const p=path.join(dir,name),rel=relative+name,st=fs.lstatSync(p);
+                    if(st.isDirectory()) {scan(p,owned,rel+"/",out);continue}
+                    if(!st.isFile()||st.nlink!==1||st.isSymbolicLink()) throw Error("unsafe memory entry");
+                    const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+                    try {
+                        const opened=fs.fstatSync(fd);if(opened.ino!==st.ino||opened.dev!==st.dev||opened.nlink!==1)throw Error("file identity changed");
+                        const buf=fs.readFileSync(fd), after=fs.fstatSync(fd);
+                        if(after.size!==buf.length||opened.mtimeMs!==after.mtimeMs)throw Error("file changed during observation");
+                        out[rel]={sha256:digest(buf),bytes:buf.length,dev:st.dev,ino:st.ino};
+                        if(owned) out[rel].base64=buf.toString("base64");
+                    } finally {fs.closeSync(fd)}
+                } return out;
+            }
+            regularDirectory(actors);regularDirectory(path.join(actors,actor));
+            const own=scan(path.join(actors,actor,"memory"),true);
+            const scopes={user:scan(path.join(base,"user-memory"),false),foreign:{}};
+            for(const other of fs.readdirSync(actors).sort()){
+                if(other===actor||!/^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(other))continue;
+                regularDirectory(path.join(actors,other));
+                scopes.foreign[other]=scan(path.join(actors,other,"memory"),false);
+            }
+            console.log(JSON.stringify({own,protectedDigest:digest(JSON.stringify(scopes))}));
+        """
+        disk = json.loads(sh(["docker", "exec", host["containerId"], "/exec-daemon/node", "-e", script, self.agent_id], timeout=20).stdout)
+        entries = self._api_call("getAgentTranscript", {"id": self.agent_id}, timeout=15) or []
+        users = [{"id": e["id"], "textHash": sha256_text(e["content"]), "reactions": e.get("reactions") or []}
+                 for e in entries if e.get("kind") == "message" and e.get("role") == "user" and isinstance(e.get("content"), str)]
+        sampled_at = time.time()
+        return {**disk, "users": users, "agent": self.agent_id, "device": self.device_id,
+                "host": host, "api": self._api_call("getAgentMemories", {"id": self.agent_id}, timeout=15) or [],
+                "at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(sampled_at)) + ".%03dZ" % int((sampled_at % 1) * 1000)}
+
     def _wait_for_host_ready(self, timeout_s=90):
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
@@ -2165,19 +2215,18 @@ class ProkBotRunController:
 
 def main():
     ctrl = ProkBotRunController()
-    for raw_line in sys.stdin:
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except Exception:
-            sys.stdout.write(json.dumps({"id": None, "protocol": 1, "error": "INVALID_JSON"}) + "\n")
+    writer = threading.Lock()
+    active = None
+
+    mutating_done = threading.Event()
+    def reply(message):
+        if threading.current_thread() is active:
+            mutating_done.set()
+        with writer:
+            sys.stdout.write(json.dumps(message) + "\n")
             sys.stdout.flush()
-            continue
-        req_id = req.get("id")
-        cmd = req.get("command")
-        data = req.get("data") or {}
+
+    def dispatch(req_id, cmd, data):
         try:
             if cmd == "capabilities":
                 result = {
@@ -2200,6 +2249,8 @@ def main():
                 result = ctrl.handle_restart_host(data)
             elif cmd == "observe":
                 result = ctrl.observations[-1] if ctrl.observations else None
+            elif cmd == "operator_evidence":
+                result = ctrl._operator_evidence()
             elif cmd == "operator_state":
                 ctrl._assert_admissible()
                 agent = next((a for a in (ctrl._api_call("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
@@ -2223,13 +2274,32 @@ def main():
                 result = ctrl.handle_stop(data)
             else:
                 raise RuntimeError(f"UNSUPPORTED_COMMAND: {cmd}")
-            sys.stdout.write(json.dumps({"id": req_id, "protocol": 1, "result": result}) + "\n")
-            sys.stdout.flush()
+            reply({"id": req_id, "protocol": 1, "result": result})
         except Exception as err:
-            sys.stdout.write(json.dumps({"id": req_id, "protocol": 1, "error": str(err)[:1200]}) + "\n")
-            sys.stdout.flush()
+            reply({"id": req_id, "protocol": 1, "error": str(err)[:1200]})
+
+    for raw_line in sys.stdin:
+        if not raw_line.strip():
+            continue
+        try:
+            req = json.loads(raw_line)
+            req_id, cmd, data = req["id"], req["command"], req.get("data") or {}
+        except (ValueError, TypeError, KeyError):
+            reply({"id": None, "protocol": 1, "error": "INVALID_JSON"})
+            continue
+        if active is not None and not mutating_done.is_set() and cmd != "operator_evidence":
+            reply({"id": req_id, "protocol": 1, "error": "PROKBOT_OPERATOR_DELIVERY_IN_PROGRESS"})
+            continue
+        if cmd in ("deliver", "compact") and data.get("observeWhileRunning") is True:
+            mutating_done.clear()
+            active = threading.Thread(target=dispatch, args=(req_id, cmd, data), daemon=True)
+            active.start()
+            continue
+        dispatch(req_id, cmd, data)
         if cmd == "stop":
             break
+    if active is not None:
+        active.join()
     # Clean up ONLY resources actually owned by this controller on unexpected stdin EOF!
     if ctrl.has_owned_resources():
         try:

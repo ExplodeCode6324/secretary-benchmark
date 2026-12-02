@@ -128,3 +128,19 @@ With an installed isolated ProkBot runtime, the local fixture below runs the pub
 node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts smoke
 node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts formal
 ```
+
+## ProkBot native tool groups at 56,000 tokens
+
+Use the reusable ProkBot runtime and OpenCode Go live settings prepared above. Select the same system ID in the smoke and formal configurations. This command prepares the smoke configuration.
+
+```sh
+npm run benchmark -- comparison-config \
+  --system prokbot-go-native-batch-56000 --phase smoke \
+  --cohort "$COHORT" --live-settings "$SMOKE_SETTINGS" --output "$SMOKE_CONFIG"
+```
+
+Run the existing freeze and evaluate commands on that file. After a successful real smoke, use its receipt in the formal settings and generate the formal configuration using the same command with `--phase formal` and the formal paths. Export and replay through the commands above. The configuration records condition `prokbot-go-native-batch-56000-v5`. Older runs retain their original configuration and renderer.
+
+The stock Host declares 35 tools. This condition admits scoped operations from five declarations. The two smoke events allow at most 12 work requests in total, including the separate native Shell classifier. The six formal events allow up to 48 work requests. One provider response can request several native actions. Count its physical model request once and record each native result independently. The Host can execute admitted actions concurrently. A rejected Shell can coexist with an observed explicit write. Whole-group refusal withholds every action in that response. [Tool declarations](../test_case/online/benchmark/operator/prok-v5-tools.json) · [Arguments and phase limits](../test_case/online/benchmark/operator/prok-v5-arguments.json)
+
+The smoke requires an observed architecture probe, source-linked memory maintenance, a persisted fact and genuine recall. Distinguish a newly inserted fact from an existing fact that the native verifier accepted as a duplicate. An empty extraction proposal on a Host that exposes no positive completion witness leaves maintenance unknown and ends this condition. Record a stopped condition with its coverage, actual effects and known or unknown usage. The 56,000 response-time threshold coexists with the native loop's own reserve. The ordinary formal boundary remains after event four. [Memory evidence rules](../test_case/online/benchmark/operator/prok-v5-memory.json)

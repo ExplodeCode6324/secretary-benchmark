@@ -23,6 +23,7 @@ import {
   validateComparison,
   workLimits,
 } from "./comparison.ts";
+import { prokZeroSettings } from "./prok-zero-reasoning.ts";
 import { secretaryCapacityPolicy } from "./secretary-capacity.ts";
 
 export const rootFor = (id: string) => {
@@ -225,13 +226,14 @@ export function manifest(c: any, native?: { pin: unknown; sources: Record<string
   const capacity = c.comparison
     ? secretaryCapacityPolicy(c.comparison.capacityCondition)
     : undefined;
+  const prokContext = prokZeroSettings(c.comparison?.nativeCondition);
   const resolvedWorkLimits = capacity
     ? {
         ...workLimits,
         contextTokens: capacity.contextTokens,
         outputTokens: capacity.outputTokens,
       }
-    : workLimits;
+    : prokContext ? { ...workLimits, contextTokens: prokContext.contextWindowTokens } : workLimits;
   return {
     version: 1,
     config: c,

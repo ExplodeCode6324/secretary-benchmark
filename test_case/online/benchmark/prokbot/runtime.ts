@@ -175,6 +175,7 @@ export interface ProkBotCompactionReceipt {
 }
 
 export interface ProkBotRestartReceipt {
+  operatorContext?: { contextWindowTokens: number; summaryThresholdTokens: number; sandMultitask: string };
   restarted: true;
   restartCount: number;
   beforeHost: Record<string, any>;
@@ -464,12 +465,12 @@ export class ProkBotRuntimeSession {
     );
   }
 
-  async restartHost(params: { startupTimeoutSec?: number } = {}): Promise<ProkBotRestartReceipt> {
+  async restartHost(params: { startupTimeoutSec?: number; inspectOperatorContext?: true } = {}): Promise<ProkBotRestartReceipt> {
     requireThat(!this.terminalFailure, `PROKBOT_RUN_FAILED_CLOSED: ${this.terminalFailure?.reason}`);
     const startupTimeoutSec = params.startupTimeoutSec ?? 90;
     return this.rpc<ProkBotRestartReceipt>(
       "restart_host",
-      { startupTimeoutSec },
+      { startupTimeoutSec, inspectOperatorContext: params.inspectOperatorContext },
       (startupTimeoutSec + 45) * 1000,
     );
   }

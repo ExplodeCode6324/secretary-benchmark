@@ -13,6 +13,7 @@ import { classifyProkBotRequestRole } from "../prokbot/broker.ts";
 import { goResponseMeter, goTariff } from "../stage-c-go-provider.ts";
 import { nativeProkOutputLimit, nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { bindReviewAction, prokGoOutputLimit, prokGoOutputPolicy, prokGoReviewPin, prokGoReviewWire, validateReviewResult, type PendingProkReview } from "./prok-go-review.ts";
+import { archivedToolTurn, ProkTurnLedger, prokZeroSettings } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoInbound } from "./prok-go-routing.ts";
 import {
   comparisonCeiling,
@@ -106,6 +107,7 @@ function validateWire(
   nativeWire = false,
   review = false,
   exactOutputTokens?: number,
+  verifiedToolReplay = false,
 ) {
   const blockedValue = (v: any): boolean =>
     typeof v === "string"
@@ -191,8 +193,8 @@ function validateWire(
       requireThat(
         Array.isArray(msg.tool_calls) &&
           msg.tool_calls.length > 0 &&
-          typeof msg.reasoning_content === "string" &&
-          msg.reasoning_content.length > 0,
+          ((typeof msg.reasoning_content === "string" && msg.reasoning_content.length > 0) ||
+            (verifiedToolReplay && !Object.hasOwn(msg, "reasoning_content"))),
         "Missing DeepSeek tool-turn reasoning replay",
       );
       for (const call of msg.tool_calls) {
@@ -206,7 +208,7 @@ function validateWire(
           "Invalid replayed tool call",
         );
         requireThat(
-          !replay.has(call.id) || replay.get(call.id) === msg.reasoning_content,
+          verifiedToolReplay || !replay.has(call.id) || replay.get(call.id) === msg.reasoning_content,
           "Changed DeepSeek tool-turn reasoning replay",
         );
         turnTools.add(call.id);
@@ -231,6 +233,7 @@ export async function streamDeepSeek(options: {
   holdToolFrames?: boolean;
   holdAll?: boolean;
   preserveResponse?: boolean;
+  verifiedZero?: boolean;
   classify?: (reply: any) => "ALLOW" | "BLOCK";
   forward: (frame: Buffer, signal: AbortSignal) => Promise<void>;
   times?: { firstByteMs: number; interFrameMs: number; sendMs: number };
@@ -262,6 +265,8 @@ export async function streamDeepSeek(options: {
     usage: any = null,
     usageFrames = 0,
     terminalUsage = false,
+    confirmedZero = false,
+    assistantContent = "",
     reasoning = "",
     done: Buffer | undefined,
     hold: string | null = null;
@@ -370,6 +375,7 @@ export async function streamDeepSeek(options: {
           const delta = choice.delta ?? {};
           if (options.preserveResponse) requireThat(!Object.hasOwn(delta, "function_call") && !Object.hasOwn(choice, "message") &&
             (delta.tool_calls == null || Array.isArray(delta.tool_calls)), "Unsupported ProkBot Go SSE tool format");
+          if (options.verifiedZero && typeof delta.content === "string") assistantContent += delta.content;
           if (typeof delta.reasoning_content === "string")
             reasoning += delta.reasoning_content;
           for (const call of delta.tool_calls ?? []) {
@@ -402,7 +408,7 @@ export async function streamDeepSeek(options: {
             finish = choice.finish_reason;
             if (finish === "tool_calls") {
               requireThat(
-                calls.size > 0 && reasoning,
+                calls.size > 0 && (reasoning || options.verifiedZero),
                 "Missing DeepSeek tool-call evidence at finish",
               );
               for (const item of calls.values()) {
@@ -468,8 +474,16 @@ export async function streamDeepSeek(options: {
       options.goMeter?.observe(response);
       verdict = options.classify(response);
     } else {
+      if (options.verifiedZero && calls.size && !reasoning) {
+        requireThat(options.preserveResponse && status === 200 && rawComplete && usageFrames === 1 && terminalUsage &&
+          finish === "tool_calls" && done && !pending.length && calls.size === 1 && model === options.returnModel,
+          "PROKBOT_ZERO_REASONING_UNPROVEN");
+        const sourceTurn = archivedToolTurn(Buffer.concat(chunks), options.returnModel);
+        requireThat(sourceTurn?.reasoning === null && isDeepStrictEqual(sourceTurn.tool, calls.get(0)), "PROKBOT_ZERO_REASONING_UNPROVEN");
+        confirmedZero = true;
+      }
       requireThat(!pending.length && finish && model && done, "Incomplete DeepSeek provider stream");
-      requireThat(!calls.size || (finish === "tool_calls" && reasoning &&
+      requireThat(!calls.size || (finish === "tool_calls" && (reasoning || confirmedZero) &&
         [...calls.values()].every((c) => c.id && c.name)), "Incomplete DeepSeek tool-turn evidence");
     }
   } catch (error) {
@@ -505,6 +519,8 @@ export async function streamDeepSeek(options: {
     usageSource: verdict && usage ? "COMPLETED_JSON_USAGE" : usageFrames === 1 && terminalUsage && finish && done ? "TERMINAL_SSE_USAGE" : null,
     calls,
     reasoning,
+    confirmedZero,
+    assistantContent,
     done,
     hold,
     held,
@@ -572,8 +588,9 @@ export async function deepSeekGateway(
   const go = Object.hasOwn(comparison, "workProfile");
   if (go) validateGoWork(comparison, live);
   const capacity = secretaryCapacityPolicy(comparison.capacityCondition);
+  const prokContext = prokZeroSettings(comparison.nativeCondition);
   if (m.workLimits) {
-    const expectedContext = capacity ? capacity.contextTokens : workLimits.contextTokens;
+    const expectedContext = prokContext?.contextWindowTokens ?? capacity?.contextTokens ?? workLimits.contextTokens;
     const expectedOutput = capacity ? capacity.outputTokens : workLimits.outputTokens;
     requireThat(
       m.workLimits.contextTokens === expectedContext &&
@@ -582,7 +599,7 @@ export async function deepSeekGateway(
     );
   }
   const contextLimit =
-    m.workLimits?.contextTokens ?? (capacity ? capacity.contextTokens : workLimits.contextTokens);
+    m.workLimits?.contextTokens ?? prokContext?.contextWindowTokens ?? capacity?.contextTokens ?? workLimits.contextTokens;
   const exactOutputTokens = capacity ? capacity.outputTokens : undefined;
   const workModel = go ? { provider: goWorkRoute.provider, id: goWorkRoute.model } : undefined;
   const routeReceipt = go ? { workRoute: goWorkRoute } : {};
@@ -597,7 +614,8 @@ export async function deepSeekGateway(
   const native = nativeIntegration(comparison.adapter?.entry);
   const goReview = go && native === "prokbot" && isProkGoReview(comparison.nativeCondition);
   const routed = goReview && isProkRouted(comparison.nativeCondition);
-  const multitaskOff = comparison.nativeCondition === prokMultitaskOffCondition;
+  const multitaskOff = !!prokContext || comparison.nativeCondition === prokMultitaskOffCondition;
+  const prokTurns = prokContext ? new ProkTurnLedger() : undefined;
   const nativeProk = native === "prokbot" && (comparison.nativeCondition === prokNativeCondition || goReview);
   let prokAgent: string | undefined;
   let prokBinding: ReturnType<typeof prokGoRoutingBinding> | undefined;
@@ -709,6 +727,11 @@ export async function deepSeekGateway(
         wire = policyWitness(body);
         role = nativeRequestRole(native, body);
       } else if (m?.config?.target === "secretary" && role === "task") wire = policyWitness(body);
+      if (prokContext && role === "main_chat") {
+        const lastUser = body.messages?.findLast((m: any) => m.role === "user");
+        requireThat(!JSON.stringify(lastUser?.content ?? "").includes("<summary_request>"),
+          "PROKBOT_TOOL_BEARING_SUMMARY_ROLE_NOT_ADMITTED");
+      }
       const inboundRouting = routed ? prokGoInbound(req.headersDistinct) : undefined;
       const frozenPolicy = comparison.roles[role];
       requireThat(frozenPolicy, "Unallocated native role: " + role);
@@ -723,7 +746,10 @@ export async function deepSeekGateway(
         ![...capabilities.values()].some((s) => bytes.includes(s)),
         "Capability in outbound body",
       );
-      validateWire(body, policy, started.blocked, replay, workModel?.id ?? directModel, !!pin, review, exactOutputTokens);
+      const origin = prokTurns && prokAgent ? { run: path.basename(root), agent: prokAgent, role, sequence: started.sequence } : undefined;
+      requireThat(!prokTurns || origin, "PROKBOT_MISSING_TOOL_ORIGIN");
+      const turnReceipts = origin && prokTurns!.verify(origin, body.messages);
+      validateWire(body, policy, started.blocked, replay, workModel?.id ?? directModel, !!pin, review, exactOutputTokens, !!turnReceipts);
       const action = started.reviewAction;
       const reviewWitness = review ? bindReviewAction(body, action) : undefined;
       const currentResults = goReview && role === "main_chat" ? body.messages.slice(body.messages.findLastIndex((m: any) => m.role === "user") + 1) : [];
@@ -771,6 +797,7 @@ export async function deepSeekGateway(
         ...routeReceipt,
         ...(pin ? { nativeCondition: comparison.nativeCondition, nativeWire: wire, executableTools: pin.executable, nativeOutputLimit: nativeLimit } : {}),
         ...(goReview ? { responseFormat: review ? "json" : "sse" } : {}),
+        ...(turnReceipts ? { nativeTurnReceipts: turnReceipts } : {}),
         ...(routed ? { goRouting: { bindingDigest: bound(prokBinding), inbound: inboundRouting, outbound: routing } } : {}),
         ...(reviewWitness ? { reviewInput: reviewWitness } : {}),
         kind: "workload",
@@ -798,6 +825,7 @@ export async function deepSeekGateway(
         ...(meter || routed ? { routing } : {}),
         ...(meter ? { goMeter: meter } : {}),
         ...(goReview ? { preserveResponse: true } : {}),
+        ...(prokTurns && role === "main_chat" ? { verifiedZero: true } : {}),
         ...(review ? { classify: (reply: any) => validateReviewResult(reply, body.tools[0].function.parameters),
           times: { ...workLimits, sendMs: prokGoReviewPin.deadlineMs } } : {}),
         observeIdentity(model, fingerprint) {
@@ -860,6 +888,10 @@ export async function deepSeekGateway(
         ...(goReview ? { exceedsPublishedOutputCeiling: verifiedUsage ? usage.completion_tokens > prokGoOutputPolicy.publishedOutputCeiling.tokens : null } : {}),
         usageSource: verifiedUsage ? outcome.usageSource : null,
       };
+      if (!failure && prokTurns) {
+        try { for (const call of outcome.calls.values()) prokTurns.checkNew(call); }
+        catch (error) { failure = error instanceof Error ? error.message : String(error); }
+      }
       if (!failure && nativeOutput && !verifiedUsage) failure = "PROKBOT_OUTPUT_USAGE_UNPROVEN";
       if (!failure && nativeOutput?.exceedsNativeLimit) failure = "PROKBOT_NATIVE_OUTPUT_LIMIT_EXCEEDED";
       if (!failure && nativeOutput?.exceedsPublishedOutputCeiling) failure = "PROKBOT_GO_PUBLISHED_OUTPUT_CEILING_EXCEEDED";
@@ -924,6 +956,7 @@ export async function deepSeekGateway(
         } : {}),
         requestId: outcome.requestId,
         rawDigest: sha(raw),
+        ...(prokTurns && outcome.calls.size && !failure ? { reasoningEvidence: outcome.confirmedZero ? "VERIFIED_ABSENT" : "PRESENT" } : {}),
         firstByteMs: outcome.firstByteMs,
         firstFrameMs: outcome.firstFrameMs,
         elapsedMs: outcome.elapsedMs,
@@ -967,8 +1000,10 @@ export async function deepSeekGateway(
           firstFailure ??
           "Target did not receive a complete DeepSeek stream",
       );
-      for (const call of outcome.calls.values())
+      for (const call of outcome.calls.values()) {
         replay.set(call.id, outcome.reasoning);
+        if (origin) prokTurns!.record(origin, id, call, outcome.confirmedZero ? null : outcome.reasoning, outcome.assistantContent);
+      }
       if (review) action!.review!.verdict = outcome.verdict;
       if (goReview && role === "main_chat") for (const c of outcome.calls.values()) {
         if (c.name === "Shell") started.reviewAction = { request: id, callId: c.id, agent: prokAgent!, argumentsJson: c.argumentsJson };
@@ -1140,6 +1175,7 @@ export async function deepSeekGateway(
       current.accepting = false;
       await Promise.all(current.pending);
       healthy();
+      prokTurns?.verifyClosed(sequence);
       save(path.join(epochs, sequence + ".json"), {
         sequence,
         sends: Object.fromEntries(current.used),

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { gradeJSONBytes } from "../grading-transaction.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +11,8 @@ import { isProkGoReview } from "./comparison.ts";
 import { checkCapacityWitness, secretaryCapacityPolicy, secretaryParkedWorldCondition } from "./secretary-capacity.ts";
 import { verifyParkedEvidence } from "./secretary-drain.ts";
 import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
-import { nativeProkWire } from "./prok-native-wire.ts";
+import { archivedToolTurn, ProkTurnLedger, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { nativeProkWire, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
 // The execution envelope contains every observation and the first probe wire.
@@ -176,7 +178,8 @@ export function verifyBundle(root: string) {
     const capacity = secretaryCapacityPolicy(e.manifest.config.comparison.capacityCondition);
     const goReview = isProkGoReview(condition);
     const routed = isProkRouted(condition);
-    const multitaskOff = condition === prokMultitaskOffCondition;
+    const zero = prokZeroSettings(condition);
+    const multitaskOff = zero || condition === prokMultitaskOffCondition;
     const member = (name: string) => Object.hasOwn(index.members, name) ? openSeal(path.join(root, name)) : null;
     const routing = routed ? member("native/go-routing.json") : null;
     if (capacity) {
@@ -216,6 +219,17 @@ export function verifyBundle(root: string) {
     if (routed) {
       requireThat(bound(e.manifest.goRoutingPolicy ?? null) === bound(prokGoRoutingPolicy), "ProkBot Go routing policy differs from freeze");
       const startup = member("native/start-1.json"), boundary = member("native/boundary.json");
+      if (zero) {
+        if (boundary) {
+          const after = boundary.evidence?.restart?.operatorContext;
+          requireThat(after?.sandMultitask === "0" && after.contextWindowTokens === zero.contextWindowTokens &&
+            after.summaryThresholdTokens === zero.summaryThresholdTokens, "ProkBot restarted native context readback missing");
+        }
+        requireThat(e.manifest.workLimits?.contextTokens === zero.contextWindowTokens, "ProkBot context freeze mismatch");
+        const settings = startup?.isolation?.evidence?.guest?.operatorSettings;
+        if (startup) requireThat(settings?.contextWindowTokens === zero.contextWindowTokens &&
+          settings?.summaryThresholdTokens === zero.summaryThresholdTokens, "ProkBot native context readback missing");
+      }
       if (multitaskOff && startup) requireThat(startup.isolation?.evidence?.guest?.operatorSettings?.sandMultitask === "0",
         "ProkBot native multitask gate missing from startup receipt");
       if (routing) requireThat(bound(routing) === bound(prokGoRoutingBinding(e.id, e.manifest.config.cohort, routing.conversation, condition)),
@@ -288,6 +302,32 @@ export function verifyBundle(root: string) {
             verdict === validateReviewResult(JSON.parse(fs.readFileSync(path.join(root, stem + ".json-body"), "utf8")), r.body.tools[0].function.parameters)),
             "ProkBot Go classifier result does not bind to its action");
         }
+      }
+    }
+    if (zero) {
+      const turns = new ProkTurnLedger();
+      const sends = Object.keys(index.members).filter(name => /^transport\/[a-f0-9-]+\.request\.json$/.test(name))
+        .map(name => ({ name, request: load(path.join(root, name)) }))
+        .filter(({request}) => request.kind === "workload").sort((a,b) => a.request.at.localeCompare(b.request.at));
+      for (const { name, request } of sends) {
+        const owner = { run: e.id, agent: routing?.conversation, role: request.role, sequence: request.sequence };
+        requireThat(owner.agent && isDeepStrictEqual(turns.verify(owner, request.body.messages), request.nativeTurnReceipts),
+          "ProkBot exported native replay differs from its source turn or result");
+        const stem = name.slice(0, -".request.json".length);
+        if (request.role !== "main_chat" || !Object.hasOwn(index.members, stem + ".response.json")) continue;
+        const response = load(path.join(root, stem + ".response.json"));
+        if (response.hold) continue;
+        const original = archivedToolTurn(fs.readFileSync(path.join(root, stem + ".sse")), request.body.model);
+        if (!original) continue;
+        requireThat(response.reasoningEvidence === (original.reasoning === null ? "VERIFIED_ABSENT" : "PRESENT") &&
+          isDeepStrictEqual(response.usage, original.usage), "ProkBot exported reasoning evidence mismatch");
+        scopedNativeProkTool(original.tool.name, original.tool.argumentsJson, e.manifest.config.comparison.phase, request.sequence, owner.agent);
+        requireThat(response.id === path.basename(stem), "ProkBot exported response/source request id mismatch");
+        turns.record(owner, response.id, original.tool, original.reasoning, original.content);
+      }
+      for (const n of Object.keys(index.members)) {
+        const closed = /^epochs\/(\d+)\.json$/.exec(n);
+        if (closed) turns.verifyClosed(Number(closed[1]));
       }
     }
     if (e.manifest.config.comparison.phase === "smoke") {

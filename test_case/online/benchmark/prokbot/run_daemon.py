@@ -2050,11 +2050,23 @@ class ProkBotRunController:
             raise RuntimeError(f"PROKBOT_RESTART_LOST_BOT: {self.agent_id}")
         after_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
         after_mem = self._snapshot_memory_store()
+        operator_context = {}
+        if data.get("inspectOperatorContext") is True:
+            effective = self._admin_req("GET", "/admin/api/model")
+            work = [p for p in effective.get("profiles", []) if p.get("id") == "work"]
+            if len(work) != 1 or (effective.get("defaultRoute") or {}).get("profileId") != "work":
+                raise RuntimeError("PROKBOT_RESTART_MODEL_READBACK_MISMATCH")
+            operator_context["operatorContext"] = {
+                "contextWindowTokens": work[0].get("contextWindowTokens"),
+                "summaryThresholdTokens": work[0].get("summaryThresholdTokens"),
+                "sandMultitask": sh(["docker", "exec", f"{self.project}-host", "printenv", "SAND_MULTITASK"]).stdout.strip(),
+            }
         before_ids = [item.get("id") for item in before_tr if isinstance(item, dict)]
         after_ids = [item.get("id") for item in after_tr if isinstance(item, dict)]
 
         return {
             "restarted": True,
+            **operator_context,
             "restartCount": self.restart_count,
             "beforeHost": before_host,
             "afterHost": after_host,

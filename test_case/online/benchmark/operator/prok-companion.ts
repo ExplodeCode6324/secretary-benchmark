@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { prokZeroSettings } from "./prok-zero-reasoning.ts";
 import { requireThat, sha } from "../io.ts";
 import { ProkBotRuntimeSession, cleanupProkBotProject, inspectProkBotResources, type ProkBotStartReceipt } from "../prokbot/runtime.ts";
 import { resolveProkBotExecutor } from "../prokbot/guest.ts";
@@ -39,8 +40,8 @@ export function recoverProkCompanion(root: string) {
   seal(stopFile(root), { recovered: true, at: stamp(), result });
 }
 
-export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, signal }: {
-  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; signal: AbortSignal;
+export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, verifiedContext, signal }: {
+  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; verifiedContext?: ReturnType<typeof prokZeroSettings>; signal: AbortSignal;
 }) {
   const executor = resolveProkBotExecutor();
   const vm = isolatedLima(executor);
@@ -82,6 +83,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
       seal(ownershipFile(root), { vm: vm.name, project, owner, at: stamp() });
       started = true;
       start = await session.start({ project, operatorOwner: owner, ...(multitaskOff ? { disableMultitask: true } : {}), preVerifiedRuntime: runtime,
+        ...verifiedContext,
         brokerMode: "external", externalBrokerCapability: cap.token,
         ...(broker.workModel ? { model: broker.workModel.id } : {}),
         externalBrokerUrl: `http://127.0.0.1:${tunnel.guestPort}${base.pathname}`, startupTimeoutSec: 90 });
@@ -90,6 +92,8 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
         start.isolation.boxNoHostSecretsOrDockerSocket && start.isolation.boxInternetBlocked && start.isolation.boxBrokerBlocked &&
         start.isolation.hostInternetBlocked && start.isolation.verifiedSubpaths.length === 5, "ProkBot native isolation proof failed");
       if (multitaskOff) requireThat(start.operatorSettings?.sandMultitask === "0", "ProkBot native multitask gate was not disabled");
+      if (verifiedContext) requireThat(start.operatorSettings?.contextWindowTokens === verifiedContext.contextWindowTokens &&
+        start.operatorSettings.summaryThresholdTokens === verifiedContext.summaryThresholdTokens, "ProkBot native context/summary readback mismatch");
       broker.bindProkAgent(start.bot.agentId);
       return { identity: identify(start, start.hostContainer, start.sse), evidence: { ...start, runtime: { images: runtime.images,
         upstream: runtime.upstream, emulation: runtime.emulation }, tunnel: { guestLoopback: true, hostLoopback: true, vmImageDigests: vm.imageDigests }, at: stamp() } };
@@ -157,7 +161,10 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
         "ProkBot native idle compaction not witnessed");
       const seconds = Math.floor((deadline - performance.now() - 55_000) / 1000);
       requireThat(seconds > 0, "ProkBot Host restart deadline");
-      const restart = await session.restartHost({ startupTimeoutSec: Math.min(90, seconds) });
+      const restart = await session.restartHost({ startupTimeoutSec: Math.min(90, seconds), ...(verifiedContext ? { inspectOperatorContext: true } : {}) });
+      if (verifiedContext) requireThat(restart.operatorContext?.sandMultitask === "0" &&
+        restart.operatorContext.contextWindowTokens === verifiedContext.contextWindowTokens &&
+        restart.operatorContext.summaryThresholdTokens === verifiedContext.summaryThresholdTokens, "ProkBot restarted native context readback mismatch");
       requireThat(restart.sameBotId && restart.sameDeviceId && restart.memoryRetained && restart.distinctHostStartTime &&
         restart.transcriptPrefixRetained &&
         restart.sseAfterReconnect.connectedCount > 0 && (restart.sseCursorBefore === "" ||

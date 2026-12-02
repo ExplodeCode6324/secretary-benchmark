@@ -6,10 +6,11 @@ import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
 import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
+import { prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition, prokMultitaskOffSystem } from "./prok-go-routing.ts";
 import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
 
-const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem] as const;
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem] as const;
 type System = typeof systems[number];
 export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
   system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
@@ -20,8 +21,8 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
   const parkedWorld = system === secretaryParkedWorldSystem;
   const wideContext = parkedWorld || system === secretaryWideContextSystem;
   const nativeWire = system === "prokbot-native-wire";
-  const routed = system === "prokbot-go-auto-review-routed" || system === prokMultitaskOffSystem;
-  const routedCondition = system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
+  const routed = system === "prokbot-go-auto-review-routed" || system === prokMultitaskOffSystem || system === prokZeroSystem || system === prokZeroHighSystem;
+  const routedCondition = system === prokZeroHighSystem ? prokZeroHighCondition : system === prokZeroSystem ? prokZeroCondition : system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
   const goReview = system === "prokbot-go-auto-review" || routed;
   const target = nativeWire || goReview ? "prokbot" : wideContext ? "secretary" : system;
   const master = load(path.join(repository, "examples/issue122-native-profiles.json"));

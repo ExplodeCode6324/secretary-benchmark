@@ -12,6 +12,7 @@ type Hooks = {
   scope(calls: ProkV5Call[], context: Context): void;
   address(messages: any[], eventText: string): string | undefined;
   native(rows: any[]): Record<number,unknown>;
+  outcomes(rows: any[]): unknown[];
 };
 
 export function verifyProkV5Archive(root: string, members: Record<string, string>, execution: any, agent: string | undefined, hooks: Hooks) {
@@ -53,6 +54,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
       error instanceof Error && json(failures[0]).error === error.message, "PROKBOT_V5_NATIVE_STOP_DIFFERS");
     facts = hooks.native(rows.slice(0,-1));
   }
+  const witness = (row: any) => ({ordinal:row.ordinal, outcomes:hooks.outcomes(rows.slice(0,row.ordinal))});
   const counts = new Map<number, Record<string,number>>();
   const reacts = new Set<number>();
   for (const [i,{req,stem}] of sends.entries()) {
@@ -70,7 +72,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     const body = json(stem+".wire");
     requireThat(equal(body,req.body) && equal(turns.verify(owner,body.messages),req.nativeTurnReceipts),
       "PROKBOT_V5_ARCHIVED_REQUEST_DIFFERS");
-    if (req.role === "main_chat" || req.role === "memory_extraction") {
+    if (req.role === "main_chat" || req.role === "memory_extraction" || req.role === "auto_review") {
       requireThat(has(stem+".native-wire") && members[stem+".wire"] === members[stem+".native-wire"],
         "PROKBOT_V5_NATIVE_REQUEST_DIFFERS");
     }
@@ -81,14 +83,23 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     const reply = json(stem+".response.json");
     requireThat(reply.id === request && reply.sequence === sequence && reply.role === req.role,
       "PROKBOT_V5_RESPONSE_OWNER");
-    if (req.role === "memory_extraction") {
+    const classifier = req.role === "auto_review";
+    if (classifier) {
+      const parent = groups.get(req.reviewInput?.mainRequest);
+      const shell = parent?.calls.find(c => c.name === "Shell");
+      requireThat(parent?.sequence === sequence && shell && shell.id === req.reviewInput.callId,
+        "PROKBOT_V5_CLASSIFIER_GROUP_OWNER");
+    }
+    if (req.role === "memory_extraction" || classifier) {
       const inputs = rows.filter(r => r.probe?.request === request && r.probe.stage === "request");
-      requireThat(inputs.length === 1 && equal(req.v5ExtractionInput,{ordinal:inputs[0].ordinal}),
+      requireThat(inputs.length === 1 && equal(classifier ? req.v5ReviewInput : req.v5ExtractionInput,witness(inputs[0])),
         "PROKBOT_V5_EXTRACTION_INPUT_WITNESS");
       if (!reply.hold) {
         const applications = rows.filter(r => r.probe?.request === request && r.probe.stage === "before-release");
-        const originalText = parseSseOutcome(read(stem+".sse").toString("utf8"), "main").assistantText;
-        requireThat(applications.length === 1 && equal(reply.v5ExtractionRelease,{ordinal:applications[0].ordinal}) &&
+        const originalText = classifier ? new TextDecoder("utf-8",{fatal:true}).decode(read(stem+".json-body")) :
+          parseSseOutcome(read(stem+".sse").toString("utf8"), "main").assistantText;
+        if (classifier) parseProkV5Json(originalText);
+        requireThat(applications.length === 1 && equal(classifier ? reply.v5ReviewRelease : reply.v5ExtractionRelease,witness(applications[0])) &&
           applications[0].probe.modelText === originalText, "PROKBOT_V5_EXTRACTION_OUTPUT_WITNESS");
       }
     }
@@ -131,11 +142,11 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     if (match) {
       const sequence = Number(match[1]);
       const epoch = json(name);
-      requireThat(epoch.sequence === sequence && has("epochs/"+sequence+".opened.json") &&
+      requireThat(Number.isSafeInteger(sequence) && texts[sequence-1] !== undefined && epoch.sequence === sequence && has("epochs/"+sequence+".opened.json") &&
         equal(epoch.sends,counts.get(sequence) ?? {}), "PROKBOT_V5_EPOCH_RESERVATIONS_DIFFER");
       const settlements = rows.filter(r => r.probe?.stage === "settled" && r.sequence === sequence);
       const settlement = json("epochs/"+sequence+".v5-settlement.json");
-      requireThat(settlements.length === 1 && equal(settlement,{sequence,witness:{ordinal:settlements[0].ordinal}}),
+      requireThat(settlements.length === 1 && equal(settlement,{sequence,witness:witness(settlements[0])}),
         "PROKBOT_V5_NATIVE_SETTLEMENT_MISSING");
       turns.verifyClosed(sequence);
       closed.add(sequence);
@@ -175,13 +186,19 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     const probes = rows.filter(r => r.kind === "probe" && r.probe.request === request && r.probe.role === "main_chat");
     const before = probes.filter(r => r.probe.stage === "before-release");
     const after = probes.filter(r => r.probe.stage === "after-result");
-    requireThat(before.length === 1 && equal(group.before,{ordinal:before[0].ordinal}) && after.length <= 1, "PROKBOT_V5_GROUP_WITNESS_COUNT");
+    requireThat(before.length === 1 && equal(group.before,witness(before[0])) && after.length <= 1, "PROKBOT_V5_GROUP_WITNESS_COUNT");
     const stem = "transport/"+request;
     if (has(stem+".effects.json")) {
       const effects = json(stem+".effects.json");
       requireThat(after.length === 1 && effects.request === request && effects.sequence === group.sequence &&
-        effects.agent === agent && effects.observedRequest === after[0].probe.observedRequest && equal(effects.witness,{ordinal:after[0].ordinal}),
+        effects.agent === agent && effects.observedRequest === after[0].probe.observedRequest && equal(effects.witness,witness(after[0])),
         "PROKBOT_V5_EFFECT_LINK_DIFFERS");
+    }
+    if (after.length && byRequest.has(after[0].probe.observedRequest)) {
+      const observed = byRequest.get(after[0].probe.observedRequest)!.req.nativeTurnReceipts;
+      const ours = observed.filter((receipt:any) => receipt.request === request);
+      requireThat(ours.length === group.calls.length && ours.every((receipt:any,i:number) =>
+        receipt.index === i && receipt.callId === group.calls[i].id), "PROKBOT_V5_OBSERVED_GROUP_WRONG_PARENT");
     }
     if (closed.has(group.sequence)) requireThat(has(stem+".release.json") && has(stem+".effects.json"),
       "PROKBOT_V5_CLOSED_GROUP_EVIDENCE_MISSING");
@@ -192,9 +209,45 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     const seq = Number(match[1]), drain = openSeal(path.join(root,name));
     requireThat(facts[seq] && equal(drain.evidence?.nativeMemory,facts[seq]), "PROKBOT_V5_DRAIN_EFFECT_DIFFERS");
   }
-  if (phase === "smoke" && has("native/boundary.json")) {
-    const boundary = openSeal(path.join(root,"native/boundary.json"));
-    requireThat(facts[1] && equal(boundary.evidence?.smoke?.nativeMemory,facts[1]),
-      "PROKBOT_V5_SMOKE_PERSISTENCE_DIFFERS");
+  if (!execution.partial) requireThat(has("native/boundary.json"), "PROKBOT_V5_COMPLETE_WITHOUT_BOUNDARY");
+  if (has("native/boundary.json")) {
+    const boundary = openSeal(path.join(root,"native/boundary.json")), sequence = phase === "smoke" ? 1 : 4;
+    const { compact, compaction, restart } = boundary.evidence;
+    const startup = openSeal(path.join(root,"native/start-1.json"));
+    const settledSummary = sends.filter(({req,stem}) => req.sequence === sequence && req.role === "compaction_summary" &&
+      has(stem+".response.json") && !json(stem+".response.json").hold).map(({stem}) => path.basename(stem));
+    requireThat(boundary.sequence === sequence && compact.ok && compact.status === "completed" &&
+      compact.agentId === agent && restart.agentId === agent && restart.restarted && restart.sameBotId &&
+      restart.sameDeviceId && restart.distinctHostStartTime && restart.transcriptPrefixRetained && restart.memoryRetained &&
+      restart.transcriptEntriesBefore > 0 && restart.transcriptEntriesAfter >= restart.transcriptEntriesBefore &&
+      restart.memoryDigestBefore === restart.memoryDigestAfter && startup.identity?.conversation === agent &&
+      boundary.before.conversation === agent && boundary.after.conversation === agent &&
+      boundary.before.process !== boundary.after.process && boundary.before.session === restart.deviceId &&
+      boundary.after.session === restart.deviceId && boundary.before.store === boundary.after.store &&
+      settledSummary.length && equal(compaction.map((r:any) => r.id).sort(),settledSummary.sort()),
+      "PROKBOT_V5_COMPACTION_RECONNECT_DIFFERS");
+    const processId = (host: any) => "host-"+sha(JSON.stringify([host.containerId,host.pid,host.startedAt]));
+    requireThat(boundary.before.process === processId(restart.beforeHost) && boundary.after.process === processId(restart.afterHost) &&
+      startup.identity.session === restart.deviceId && startup.identity.store === boundary.before.store,
+      "PROKBOT_V5_HOST_INCARNATION_DIFFERS");
+    if (phase === "smoke") {
+      const smoke = boundary.evidence.smoke, review = smoke?.autoReview, tool = smoke?.executorRoundTrip;
+      requireThat(facts[1] && equal(smoke?.nativeMemory,facts[1]), "PROKBOT_V5_SMOKE_PERSISTENCE_DIFFERS");
+      const classification = byRequest.get(review?.request);
+      const classified = classification && json(classification.stem+".response.json");
+      const {request: reviewRequest,...reviewFields} = review ?? {};
+      requireThat(classification?.req.role === "auto_review" && classification.req.sequence === 1 && !classified?.hold &&
+        equal(classified?.review,reviewFields) && reviewFields.verdict === "ALLOW" &&
+        reviewFields.agent === agent && tool?.reviewRequest === reviewRequest && tool.id === reviewFields.callId &&
+        tool.executorArchitecture === "x86_64", "PROKBOT_V5_SMOKE_CLASSIFIER_DIFFERS");
+      const results = sends.filter(({req}) => req.sequence === 1 && req.role === "main_chat").flatMap(({req}) => {
+        const nativeTools = req.body.messages.filter((message:any) => message.role === "tool");
+        return req.nativeTurnReceipts.flatMap((r:any,i:number) => r.request === reviewFields.mainRequest &&
+          r.callId === tool.id && r.tool === "Shell" && r.resultSha256 === tool.sha256 ? [nativeTools[i]] : []);
+      });
+      requireThat(results.length && results.every(message =>
+        /^<cursor_untrusted_data_1337 source="Shell">\nExit code: 0\n\nCommand output:\n\n```\nx86_64\n+```\n/.test(message.content)),
+        "PROKBOT_V5_SMOKE_EXECUTOR_RESULT_DIFFERS");
+    }
   }
 }

@@ -13,7 +13,7 @@ import { verifyParkedEvidence } from "./secretary-drain.ts";
 import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
 import { verifyProkV5Archive } from "./prok-v5-archive.ts";
 import { checkProkV5Group, prokV5IncomingAddress } from "./prok-v5-policy.ts";
-import { verifyProkV5Evidence } from "./prok-v5-evidence.ts";
+import { verifyProkV5Evidence, prokV5ProbeOutcomes } from "./prok-v5-evidence.ts";
 import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, prokV5Condition } from "./prok-zero-reasoning.ts";
 import { nativeProkWire, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
@@ -309,7 +309,7 @@ export function verifyBundle(root: string) {
     }
     if (condition === prokV5Condition) {
       verifyProkV5Archive(root,index.members,e,routing?.conversation,{
-        scope:checkProkV5Group, address:prokV5IncomingAddress, native:verifyProkV5Evidence,
+        scope:checkProkV5Group, address:prokV5IncomingAddress, native:verifyProkV5Evidence, outcomes:prokV5ProbeOutcomes,
       });
     } else if (zero) {
       const turns = new ProkTurnLedger();

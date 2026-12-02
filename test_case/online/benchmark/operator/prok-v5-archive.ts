@@ -34,6 +34,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
   const turns = new ProkV5TurnLedger();
   const groups = new Map<string, {calls: ProkV5Call[]; before: any; sequence: number; incomingAddress?: string}>();
   const closed = new Set<number>();
+  const openExtraction = new Set<number>();
   const rows = names.filter(n => /^native\/v5-observation-\d+\.json$/.test(n))
     .map(name => {
       const row = openSeal(path.join(root,name));
@@ -101,6 +102,19 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
         if (classifier) parseProkV5Json(originalText);
         requireThat(applications.length === 1 && equal(classifier ? reply.v5ReviewRelease : reply.v5ExtractionRelease,witness(applications[0])) &&
           applications[0].probe.modelText === originalText, "PROKBOT_V5_EXTRACTION_OUTPUT_WITNESS");
+        if (!classifier) {
+          const delivered = rows.filter(r => r.probe?.stage === "settled" && r.probe.request === request);
+          if (has(stem+".settled.json")) {
+            requireThat(delivered.length === 1 && delivered[0].ordinal > applications[0].ordinal &&
+              delivered[0].probe.modelText === originalText && equal(json(stem+".settled.json"),{
+                request,rawDigest:members[stem+".sse"],role:req.role,sequence,witness:witness(delivered[0]),
+              }), "PROKBOT_V5_EXTRACTION_DELIVERY_DIFFERS");
+          } else {
+            // A crash can occur after a native sample and before its marker is durable.
+            requireThat(execution.partial && delivered.length <= 1, "PROKBOT_V5_EXTRACTION_DELIVERY_UNKNOWN");
+            openExtraction.add(sequence);
+          }
+        }
       }
     }
     if (reply.hold || req.role !== "main_chat") {
@@ -138,13 +152,19 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     if (/^transport\/[^/]+\.(?:release|effects)\.json$/.test(name)) {
       requireThat(groups.has(path.basename(name).split(".")[0]), "PROKBOT_V5_ORPHAN_GROUP_RECEIPT");
     }
+    if (/^transport\/[^/]+\.settled\.json$/.test(name)) {
+      const id = path.basename(name).split(".")[0], original = byRequest.get(id);
+      requireThat(original?.req.role === "memory_extraction" && has(original.stem+".response.json") &&
+        !json(original.stem+".response.json").hold, "PROKBOT_V5_ORPHAN_EXTRACTION_SETTLEMENT");
+    }
     const match = /^epochs\/(\d+)\.json$/.exec(name);
     if (match) {
       const sequence = Number(match[1]);
       const epoch = json(name);
       requireThat(Number.isSafeInteger(sequence) && texts[sequence-1] !== undefined && epoch.sequence === sequence && has("epochs/"+sequence+".opened.json") &&
         equal(epoch.sends,counts.get(sequence) ?? {}), "PROKBOT_V5_EPOCH_RESERVATIONS_DIFFER");
-      const settlements = rows.filter(r => r.probe?.stage === "settled" && r.sequence === sequence);
+      requireThat(!openExtraction.has(sequence), "PROKBOT_V5_CLOSED_WITH_OPEN_EXTRACTION");
+      const settlements = rows.filter(r => r.probe?.stage === "settled" && r.probe.role === "main_chat" && r.sequence === sequence);
       const settlement = json("epochs/"+sequence+".v5-settlement.json");
       requireThat(settlements.length === 1 && equal(settlement,{sequence,witness:witness(settlements[0])}),
         "PROKBOT_V5_NATIVE_SETTLEMENT_MISSING");
@@ -160,7 +180,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     requireThat(p && p.run === row.run && p.agent === agent && p.sequence === row.sequence &&
       p.eventText === row.eventText && p.phase === phase && typeof p.request === "string" && Array.isArray(p.calls),
       "PROKBOT_V5_NATIVE_PROBE_OWNER");
-    if (p.stage === "settled") {
+    if (p.stage === "settled" && p.role === "main_chat") {
       requireThat(p.role === "main_chat" && p.request === "" && !p.messages?.length && !p.calls.length,
         "PROKBOT_V5_SETTLEMENT_ROW_DIFFERS");
       continue;

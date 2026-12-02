@@ -138,8 +138,15 @@ test("v5 keeps singleton review and extraction distinct from main groups and per
   const stem="transport/"+unknown, body={model:"test",messages:f.received.messages};
   f.write(stem+".wire",body);f.write(stem+".native-wire",body);
   f.write(stem+".request.json",{...parsed,reservationOrdinal:5});
-  f.audit();
+  f.audit(); // An interrupted trajectory can retain an open extraction delivery interval.
   const row=original("native/v5-observation-7.json").data;
+  f.observation(8,"probe",{probe:{...row.probe,stage:"settled"}});
+  const delivery={request:extract,rawDigest:f.members["transport/"+extract+".sse"],role:"memory_extraction",sequence:1,
+    witness:{ordinal:8,outcomes:[]}};
+  f.write("transport/"+extract+".settled.json",delivery); f.audit();
+  f.write("transport/"+extract+".settled.json",{...delivery,witness:{ordinal:7,outcomes:[]}});
+  assert.throws(f.audit,/DELIVERY_DIFFERS/);
+  f.write("transport/"+extract+".settled.json",delivery);
   f.observation(7,"probe",{probe:{...row.probe,modelText:"altered extraction"}});
   assert.throws(f.audit,/OUTPUT_WITNESS/);
   f.observation(7,"probe",{probe:row.probe});

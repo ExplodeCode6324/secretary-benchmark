@@ -108,13 +108,19 @@ function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: Prok
     if (c.name === "Read") {
       const permitted = readSlice(before!.snapshot,a);
       if (!after) return { id:c.id,outcome:permitted.exists?"READ_RANGE_ATTESTED":"OWNED_ABSENCE" };
-      const witnessed = states.some(s=>{
-        const candidate=readSlice(s,a);
-        return candidate.exists ? output === candidate.rendered :
-          output.includes(a.path) && /not found|does not exist|ENOENT/i.test(output);
+      const witnessed = states.find(s => {
+        try {
+          const candidate = readSlice(s,a);
+          return candidate.exists ? output === candidate.rendered :
+            output.includes(a.path) && /not found|does not exist|ENOENT/i.test(output);
+        } catch (error) {
+          // An intervening writer can shorten or enlarge a selected line range.
+          if (error instanceof Error && /^PROKBOT_V5_READ_(?:OFFSET_OUTSIDE|WINDOW_BYTES)$/.test(error.message)) return false;
+          throw error;
+        }
       });
       must(witnessed,"READ_RESULT_NOT_WITNESSED");
-      return {id:c.id,outcome:permitted.exists?"READ_ATTESTED":"READ_ABSENT"};
+      return {id:c.id,outcome:witnessed!.own[permitted.rel]?"READ_ATTESTED":"READ_ABSENT"};
     }
     if (c.name !== "update_state" || !after) return {id:c.id,outcome:after?"NATIVE_RESULT":"GROUP_MEMBER"};
     const tier = a.tier ?? "log", content=normalized(a.action==="write" && tier==="note"?"[note] "+a.fact.trim():a.fact);

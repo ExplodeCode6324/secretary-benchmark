@@ -1,0 +1,494 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+import http from "node:http";
+import { repository, sha } from "../../online/benchmark/io.ts";
+import {
+  load,
+  openSeal,
+  rootFor,
+} from "../../online/benchmark/operator/files.ts";
+
+const bothOff = { BENCHMARK_DISABLE_TARGET: "1", BENCHMARK_DISABLE_JUDGE: "1" };
+const prefix = "experiment-test-" + randomUUID().slice(0, 8);
+const temp = path.join(repository, ".local", prefix);
+fs.mkdirSync(temp, { recursive: true, mode: 0o700 });
+const parents: string[] = [];
+function json(file: string, data: unknown) {
+  fs.writeFileSync(file, JSON.stringify(data), { mode: 0o600 });
+  return file;
+}
+function setup(name: string, target = "scripted-good", repeats = 2) {
+  const id = prefix + "-" + name;
+  const child = load(
+    path.join(repository, "examples/secretary-questions-v2.json"),
+  );
+  child.target = target;
+  child.controlSuite.path = path.join(
+    repository,
+    "examples/secretary-atomic-controls.json",
+  );
+  const childFile = json(path.join(temp, id + "-child.json"), child);
+  const data = {
+    kind: "experiment",
+    version: 1,
+    id,
+    child: childFile,
+    repeats,
+  };
+  const file = json(path.join(temp, id + ".json"), data);
+  const root = path.join(repository, ".local/benchmark/experiments", id);
+  parents.push(root);
+  return { id, root, file, data, child, childFile };
+}
+const hook = path.join(temp, "fault.cjs");
+// A test-only process injection terminates at actual durable filesystem transitions.
+fs.writeFileSync(
+  hook,
+  `
+const fs=require('node:fs');
+const original=fs.linkSync;
+fs.linkSync=function(from,to) {
+  const value=original.apply(this,arguments);
+  if(typeof to==="string" && to.endsWith(process.env.TEST_SUFFIX)) {
+    fs.writeFileSync(process.env.TEST_WITNESS,String(process.pid));
+    if(process.env.TEST_HOLD==="1") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,12000);
+    else process.kill(process.pid,'SIGKILL');
+  }
+  return value;
+};`,
+);
+function launch(
+  args: string[],
+  env: Record<string, string> = {},
+  inject = false,
+) {
+  const ps = spawn(
+    process.execPath,
+    [
+      ...(inject ? ["--require", hook] : []),
+      "--import",
+      "tsx",
+      "test_case/online/benchmark/cli.ts",
+      ...args,
+    ],
+    {
+      cwd: repository,
+      env: {
+        PATH: process.env.PATH,
+        LANG: "C",
+        TMPDIR: process.env.TMPDIR ?? "/tmp",
+        ...env,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let stdout = "",
+    stderr = "";
+  ps.stdout.on("data", (b) => (stdout += b));
+  ps.stderr.on("data", (b) => (stderr += b));
+  const done = (async () => {
+    const [code, signal] = await once(ps, "close");
+    return { code, signal, stdout, stderr };
+  })();
+  return { ps, done };
+}
+function cli(args: string[], env: Record<string, string> = {}) {
+  return launch(args, env).done;
+}
+function expectOK(r: { code: any; stderr: string; stdout: string }) {
+  assert.equal(r.code, 0, r.stderr);
+  return JSON.parse(r.stdout);
+}
+function evaluate(file: string) {
+  return ["evaluate", "--config", file];
+}
+function status(root: string) {
+  return openSeal(path.join(root, "plan.json"));
+}
+function marked(root: string, n: number) {
+  return openSeal(path.join(root, "slots", String(n), "finished.json"));
+}
+test.after(() => {
+  for (const root of parents) {
+    if (fs.existsSync(path.join(root, "plan.json")))
+      for (const slot of status(root).slots)
+        fs.rmSync(rootFor(slot.id), { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  fs.rmSync(temp, { recursive: true, force: true });
+});
+test("configured public CLI measures scheduled slots, imports a read-only baseline, replays and regrades", async () => {
+  const a = setup("good");
+  const f = expectOK(await cli(["freeze", "--config", a.file]));
+  assert.equal(f.plan.limits.workload, 2 * f.plan.limits.perSlot.workload);
+  assert.notEqual(f.plan.slots[0].digest, f.plan.slots[1].digest);
+  const original = expectOK(await cli(evaluate(a.file)));
+  assert.deepEqual(original.coverage, { planned: 6, executed: 6, graded: 6 });
+  const firstReport = load(original.json);
+  assert.deepEqual(
+    firstReport.slots.map((s: any) => s.run),
+    f.plan.slots.map((s: any) => s.id),
+  );
+  assert.equal(firstReport.qualification.productUsability, "UNASSESSED");
+  for (const slot of f.plan.slots)
+    assert.ok(fs.existsSync(path.join(rootFor(slot.id), "stopped.json")));
+  const ref = path.join(temp, "baseline");
+  const exported = expectOK(
+    await cli(
+      ["export-run", "--run", f.plan.slots[0].id, "--output", ref],
+      bothOff,
+    ),
+  );
+  const b = setup("bad", "scripted-bad");
+  const reference = { name: "fixed", path: ref, sha256: exported.sha256 };
+  const policy = {
+    version: 1,
+    allowSameParentReleaseUnverified: false,
+    thresholds: [
+      {
+        metric: "requiredHit",
+        unit: "ratio",
+        reducer: "every-repeat",
+        operator: ">=",
+        threshold: "1",
+        minimumCoverage: "1",
+      },
+    ],
+  };
+  json(b.file, { ...b.data, references: [reference], policy });
+  const second = expectOK(await cli(evaluate(b.file)));
+  const r = load(second.json);
+  assert.equal(r.compatibility[0].reference.sha256, exported.sha256);
+  assert.equal(r.compatibility[0].questions.length, 3);
+  assert.equal(r.slots.length, 2);
+  assert.equal(r.slots[1].status, "COMPLETE");
+  assert.ok(
+    r.slots.every((s: any) =>
+      s.questions.some((q: any) => q.verdict === "FAIL"),
+    ),
+  );
+  assert.equal(r.compatibility[0].retrospectivePolicy.retrospective, true);
+  const replay = expectOK(
+    await cli(
+      ["report", "--experiment", b.id, "--output", path.join(temp, "replay")],
+      bothOff,
+    ),
+  );
+  for (const k of ["json", "report"])
+    assert.deepEqual(fs.readFileSync(replay[k]), fs.readFileSync(second[k]));
+  const duplicate = expectOK(await cli(evaluate(b.file), bothOff));
+  assert.deepEqual(duplicate, second);
+  const fresh = path.join(temp, "regrade");
+  const diagnostic = expectOK(
+    await cli(
+      [
+        "regrade",
+        "--experiment",
+        b.id,
+        "--reference",
+        "fixed",
+        "--output",
+        fresh,
+      ],
+      { BENCHMARK_DISABLE_TARGET: "1" },
+    ),
+  );
+  assert.equal(diagnostic.sourceBundleSha256, reference.sha256);
+  assert.equal(
+    openSeal(path.join(fresh, "reference-grade.json")).grade,
+    diagnostic.grade,
+  );
+  assert.deepEqual(fs.readdirSync(path.join(ref, "grades")), ["original"]);
+  assert.equal(
+    sha(fs.readFileSync(path.join(ref, "bundle.json"))),
+    reference.sha256,
+  );
+  const bad = setup("bad-ref");
+  json(bad.file, {
+    ...bad.data,
+    references: [{ ...reference, sha256: "a".repeat(64) }],
+  });
+  assert.match((await cli(evaluate(bad.file))).stderr, /index mismatch/);
+  assert.ok(!fs.existsSync(path.join(bad.root, "slots")));
+});
+test("two normal CLI processes cannot claim an experiment concurrently; crash before dispatch never replaces a slot", async () => {
+  const a = setup("concurrent"),
+    witness = path.join(temp, "lock-witness");
+  const one = launch(
+    evaluate(a.file),
+    {
+      TEST_SUFFIX: "/slots/1/started.json",
+      TEST_HOLD: "1",
+      TEST_WITNESS: witness,
+    },
+    true,
+  );
+  try {
+    for (let i = 0; i < 500 && !fs.existsSync(witness); i++)
+      await new Promise((r) => setTimeout(r, 30));
+    assert.ok(fs.existsSync(witness));
+    const two = await cli(evaluate(a.file));
+    assert.notEqual(two.code, 0);
+    assert.match(two.stderr, /CONTROLLER_BUSY/);
+  } finally {
+    one.ps.kill("SIGKILL");
+    await one.done;
+  }
+  const resumed = await cli(evaluate(a.file));
+  assert.equal(resumed.code, 1, resumed.stderr);
+  const report = load(JSON.parse(resumed.stdout).json);
+  assert.equal(report.slots[0].status, "HALTED");
+  assert.equal(report.slots[1].status, "NOT_STARTED");
+  assert.deepEqual(report.coverage, { planned: 6, executed: 0, graded: 0 });
+  assert.ok(!fs.existsSync(rootFor(status(a.root).slots[0].id)));
+});
+test("crash after execution seal recovers the same domain and crash between slots resumes only the next slot", async () => {
+  for (const [name, suffix] of [
+    ["pregrade", "/stopped.json"],
+    ["between", "/slots/1/finished.json"],
+  ]) {
+    const a = setup(name),
+      witness = path.join(temp, name + "-witness");
+    const first = await launch(
+      evaluate(a.file),
+      { TEST_SUFFIX: suffix, TEST_WITNESS: witness },
+      true,
+    ).done;
+    assert.equal(first.signal, "SIGKILL", first.stderr);
+    assert.ok(fs.existsSync(witness));
+    const planned = status(a.root).slots;
+    const before = fs.readFileSync(
+      path.join(rootFor(planned[0].id), "execution.json"),
+    );
+    const resumed = expectOK(await cli(evaluate(a.file)));
+    assert.equal(resumed.coverage.graded, 6);
+    assert.deepEqual(
+      fs.readFileSync(path.join(rootFor(planned[0].id), "execution.json")),
+      before,
+    );
+    assert.equal(marked(a.root, 1).id, planned[0].id);
+    assert.equal(marked(a.root, 2).id, planned[1].id);
+    assert.ok(marked(a.root, 2).previousGapMs >= 0);
+  }
+});
+test("controller death after the local work server receives a request retains the uncertain reservation and suppresses the following slot", async () => {
+  const a = setup("uncertain");
+  let received = 0;
+  let confirm!: () => void;
+  const arrived = new Promise<void>((resolve) => {
+    confirm = resolve;
+  });
+  const srv = http.createServer(async (req) => {
+    for await (const _ of req) {
+    }
+    received++;
+    confirm();
+  });
+  srv.listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  const port = (srv.address() as { port: number }).port;
+  const adapter = "test_case/offline/benchmark/fixtures/c-native-bridge.ts";
+  const role = (allocations: number[]) => ({
+    effort: "low",
+    temperature: null,
+    tools: ["lookup"],
+    allocations,
+  });
+  json(a.childFile, {
+    ...a.child,
+    target: "native",
+    cohort: "public-rehearsal",
+    billingPolicy: "record-only",
+    workload: "deepseek-rehearsal",
+    timeoutSeconds: 900,
+    workloadCallsPerEvent: 8,
+    maxJudgeCalls: 40,
+    comparison: {
+      phase: "formal",
+      boundary: "fresh-session",
+      rehearsalEndpoint: `http://127.0.0.1:${port}/chat/completions`,
+      release: {
+        model: "synthetic-release",
+        returnedModel: "deepseek-flash",
+        checkedAt: "2026-11-28T00:00:00.000Z",
+        source: "https://api-docs.deepseek.com/quick_start/pricing",
+      },
+      tariff: null,
+      roles: {
+        main: role([2, 1, 1, 1, 1, 1]),
+        memory: role([0, 0, 1, 1, 0, 0]),
+      },
+      adapter: {
+        entry: adapter,
+        sha256: sha(fs.readFileSync(path.join(repository, adapter))),
+      },
+    },
+  });
+  const first = launch(evaluate(a.file));
+  let timeout: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      arrived,
+      first.done.then((r) => {
+        throw Error(r.stderr);
+      }),
+      new Promise((_, reject) => {
+        timeout = setTimeout(
+          () => reject(Error("loopback work did not arrive")),
+          30000,
+        );
+      }),
+    ]);
+    first.ps.kill("SIGKILL");
+    await first.done;
+    const again = await cli(evaluate(a.file));
+    assert.equal(again.code, 1, again.stderr);
+    const receipt = marked(a.root, 1);
+    assert.match(receipt.error, /uncertain|unsettled/i);
+    assert.equal(receipt.requests.length, 1);
+    assert.equal(receipt.requests[0].settled, false);
+    assert.ok(!fs.existsSync(rootFor(status(a.root).slots[1].id)));
+    assert.equal(received, 1);
+  } finally {
+    clearTimeout(timeout);
+    first.ps.kill("SIGKILL");
+    srv.closeAllConnections();
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+});
+
+test("only original account reconciliation releases an unstarted repeat; the lost grade and spent reservation retain their original identity", async () => {
+  const a = setup("settlement");
+  json(a.file, { ...a.data, resumeAfterReconciliation: true });
+  const account = path.join(temp, "settlement-account");
+  fs.mkdirSync(account, { recursive: true, mode: 0o700 });
+  const vars = { BENCHMARK_OPERATOR_ACCOUNT: account };
+  const first = await launch(
+    evaluate(a.file),
+    {
+      ...vars,
+      TEST_SUFFIX: "/stopped.json",
+      TEST_WITNESS: path.join(temp, "settlement-stop"),
+    },
+    true,
+  ).done;
+  assert.equal(first.signal, "SIGKILL", first.stderr);
+  const [slot, next] = status(a.root).slots,
+    source = rootFor(slot.id);
+  const recorded = fs.readFileSync(path.join(source, "execution.json"));
+  const { claim, send } =
+    await import("../../online/benchmark/operator/transport.ts");
+  const oldFetch = globalThis.fetch,
+    oldAccount = process.env.BENCHMARK_OPERATOR_ACCOUNT,
+    oldKey = process.env.SECRETARY_BENCHMARK_JUDGE_KEY;
+  let attempts = 0;
+  try {
+    process.env.BENCHMARK_OPERATOR_ACCOUNT = account;
+    process.env.SECRETARY_BENCHMARK_JUDGE_KEY = "local-synthetic-reader";
+    await claim(openSeal(path.join(source, "manifest.json")), slot.id);
+    globalThis.fetch = async (input) => {
+      if (String(input).endsWith("/usage")) {
+        const w = {
+          status: "ok",
+          percent: 0,
+          resetsAt: new Date(Date.now() + 86400000).toISOString(),
+        };
+        return Response.json({ usage: { rolling: w, weekly: w, monthly: w } });
+      }
+      attempts++;
+      throw Error("fixture connection closed after transport dispatch");
+    };
+    await assert.rejects(
+      send(
+        source,
+        openSeal(path.join(source, "manifest.json")),
+        "judge",
+        JSON.stringify({
+          model: "deepseek-v4.1-flash",
+          stream: true,
+          max_tokens: 128,
+          messages: [],
+        }),
+      ),
+      /fixture connection closed/,
+    );
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldAccount === undefined) delete process.env.BENCHMARK_OPERATOR_ACCOUNT;
+    else process.env.BENCHMARK_OPERATOR_ACCOUNT = oldAccount;
+    if (oldKey === undefined) delete process.env.SECRETARY_BENCHMARK_JUDGE_KEY;
+    else process.env.SECRETARY_BENCHMARK_JUDGE_KEY = oldKey;
+  }
+  assert.equal(attempts, 1);
+  const pending = await cli(evaluate(a.file), vars);
+  assert.equal(pending.code, 1, pending.stderr);
+  const partial = load(JSON.parse(pending.stdout).json);
+  assert.equal(partial.slots[0].status, "AWAITING_RECONCILIATION");
+  assert.deepEqual(partial.coverage, { planned: 6, executed: 3, graded: 0 });
+  const reservation = marked(a.root, 1).requests[0];
+  const priorFinish = fs.readFileSync(
+    path.join(a.root, "slots/1/finished.json"),
+  );
+  const again = await cli(evaluate(a.file), vars);
+  assert.equal(again.code, 1);
+  assert.ok(!fs.existsSync(rootFor(next.id)));
+  const foreign = setup("different");
+  assert.match(
+    (await cli(evaluate(foreign.file), vars)).stderr,
+    /Account reconciliation pending/,
+  );
+  const proof = json(path.join(temp, "private-proof.json"), {
+    attempt: reservation.id,
+    run: slot.id,
+    freeze: slot.digest,
+    wireDigest: reservation.wireDigest,
+    disposition: "retain-full-ceiling",
+    basis: "Fixture confirms one synthetic reader dispatch and no response.",
+  });
+  const reconciled = expectOK(
+    await cli(
+      [
+        "reconcile-call",
+        "--run",
+        slot.id,
+        "--attempt",
+        reservation.id,
+        "--evidence",
+        proof,
+        "--approval",
+        sha(fs.readFileSync(proof)),
+      ],
+      vars,
+    ),
+  );
+  assert.equal(reconciled.originalFreezeClosed, true);
+  const resumed = await cli(evaluate(a.file), vars);
+  assert.equal(resumed.code, 1, resumed.stderr);
+  const report = load(JSON.parse(resumed.stdout).json);
+  assert.equal(
+    report.slots[0].continuation.requests[0].attempt,
+    reservation.id,
+  );
+  assert.deepEqual(report.coverage, { planned: 6, executed: 6, graded: 3 });
+  assert.equal(report.slots[1].status, "COMPLETE");
+  assert.ok(report.slots[1].gapSincePriorSlotMs >= 0);
+  assert.deepEqual(
+    fs.readFileSync(path.join(a.root, "slots/1/finished.json")),
+    priorFinish,
+  );
+  assert.deepEqual(
+    fs.readFileSync(path.join(source, "execution.json")),
+    recorded,
+  );
+  assert.equal(
+    fs
+      .readdirSync(path.join(source, "transport"))
+      .filter((n) => n.endsWith(".request.json")).length,
+    1,
+  );
+});

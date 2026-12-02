@@ -27,6 +27,7 @@ import {
   writeReport,
 } from "./cli.ts";
 import { accountDirectory, checkRoute } from "./transport.ts";
+import { initialOutcomes } from "./series.ts";
 import { verifyBundle } from "./bundle.ts";
 import {
   describeCompatibility,
@@ -52,6 +53,7 @@ interface FrozenExperiment {
   childInputSha256: string;
   questionIds: string[];
   slots: Slot[];
+  resumeAfterReconciliation: boolean;
   policy: any;
   references: Omit<Reference, "path">[];
   limits: {
@@ -121,12 +123,15 @@ function prepare(file: string) {
     "repeats",
     "references",
     "policy",
+    "resumeAfterReconciliation",
   ]);
   const root = parentFolder(raw.id);
   const count = raw.repeats ?? 1;
   requireThat(
     raw.kind === "experiment" &&
       raw.version === 1 &&
+      (raw.resumeAfterReconciliation === undefined ||
+        typeof raw.resumeAfterReconciliation === "boolean") &&
       typeof raw.child === "string" &&
       raw.child.length &&
       Number.isSafeInteger(count) &&
@@ -162,6 +167,7 @@ function prepare(file: string) {
   const identity = bound({
     id: raw.id,
     childInputSha256,
+    resumeAfterReconciliation: raw.resumeAfterReconciliation ?? false,
     child: bound(child),
     count,
     references: references.map(({ name, sha256 }) => ({ name, sha256 })),
@@ -196,6 +202,7 @@ function prepare(file: string) {
     childInputSha256,
     questionIds: ids,
     slots,
+    resumeAfterReconciliation: raw.resumeAfterReconciliation ?? false,
     references: references.map(({ name, sha256 }) => ({ name, sha256 })),
     policy: raw.policy ?? null,
     limits: {
@@ -286,6 +293,18 @@ function evidence(
       "Changed canonical child report",
     );
     report = load(r.json);
+  } else if (result && e?.manifest.suite.timeline) {
+    const questions = initialOutcomes(e);
+    report = {
+      status: "UNGRADED",
+      questions,
+      requests: result.requests,
+      coverage: {
+        planned: questions.length,
+        executed: questions.filter((q) => q.inputId).length,
+        graded: 0,
+      },
+    };
   }
   return {
     repeat: slot.repeat,
@@ -351,6 +370,9 @@ function terminalReport(root: string, plan: FrozenExperiment) {
       run: slot.id,
       status: receipt?.status ?? "NOT_STARTED",
       error: receipt?.error ?? null,
+      continuation: fs.existsSync(slotFile(root, slot.repeat, "continuation"))
+        ? openSeal(slotFile(root, slot.repeat, "continuation"))
+        : null,
       startedAt: receipt?.startedAt ?? null,
       endedAt: receipt?.endedAt ?? null,
       gapSincePriorSlotMs: receipt?.previousGapMs ?? null,
@@ -578,6 +600,88 @@ function noteFailure(e: unknown) {
   return e instanceof Error ? e.message : String(e);
 }
 
+// Only requests with the original operator-account reservation support its public
+// reconcile-call command. Native work-broker reservations have no such receipt.
+function reconcilable(
+  account: string | undefined,
+  slot: Slot,
+  requests: ReturnType<typeof meter>,
+) {
+  if (
+    !account ||
+    !requests.length ||
+    !fs.existsSync(path.join(rootFor(slot.id), "stopped.json"))
+  )
+    return false;
+  const held = requests.filter((r) => !r.settled || r.hold);
+  if (
+    !held.length ||
+    held.some(
+      (r) =>
+        r.hold &&
+        !/^(Incomplete provider stream|Unverified tariff|Provider HTTP 5[0-9]{2})$/.test(
+          r.hold,
+        ),
+    )
+  )
+    return false;
+  const claimFile = path.join(account, "claims", slot.digest + ".json");
+  if (!fs.existsSync(claimFile)) return false;
+  const claim = load(claimFile);
+  if (claim.run !== slot.id || claim.digest !== slot.digest) return false;
+  return held.every((r) => {
+    const file = path.join(account, "requests", r.id + ".reservation.json");
+    if (!fs.existsSync(file)) return false;
+    const reservation = load(file);
+    return (
+      reservation.id === r.id &&
+      reservation.run === slot.id &&
+      reservation.freeze === slot.digest &&
+      reservation.kind === r.kind &&
+      reservation.wireDigest === r.wireDigest
+    );
+  });
+}
+function reconciliationEvidence(
+  account: string | undefined,
+  slot: Slot,
+  receipt: FinishedSlot,
+) {
+  if (!reconcilable(account, slot, receipt.requests)) return null;
+  const verified = [];
+  for (const request of receipt.requests.filter((r) => !r.settled || r.hold)) {
+    const ledger = path.join(account!, "requests", request.id);
+    const accountFile = ledger + ".reconciled.json",
+      localFile = path.join(
+        rootFor(slot.id),
+        "transport",
+        request.id + ".reconciled.json",
+      );
+    if (!fs.existsSync(accountFile) || !fs.existsSync(localFile)) return null;
+    const resolution = load(accountFile),
+      reservation = load(ledger + ".reservation.json");
+    requireThat(
+      bound(resolution) === bound(load(localFile)) &&
+        resolution.run === slot.id &&
+        resolution.attempt === request.id &&
+        resolution.freeze === slot.digest &&
+        resolution.wireDigest === request.wireDigest &&
+        resolution.disposition === "retain-full-ceiling" &&
+        resolution.cost === reservation.ceiling &&
+        resolution.hold === null &&
+        /^[0-9a-f]{64}$/.test(resolution.evidence),
+      "Reconciliation does not bind the original request",
+    );
+    verified.push({
+      attempt: request.id,
+      receipt: bound(resolution),
+      cost: resolution.cost,
+      evidence: resolution.evidence,
+    });
+  }
+  return verified;
+}
+
 export async function experimentCommand(
   command: "freeze" | "evaluate",
   file: string,
@@ -590,7 +694,11 @@ export async function experimentCommand(
     references.forEach((r) => importReference(r));
     return { freeze, digest: freeze, plan };
   }
-  const pool = live ? accountDirectory() : path.dirname(root);
+  const account =
+    live || process.env.BENCHMARK_OPERATOR_ACCOUNT
+      ? accountDirectory()
+      : undefined;
+  const pool = account ?? path.dirname(root);
   return lease(
     pool,
     async (shared) =>
@@ -618,6 +726,24 @@ export async function experimentCommand(
           "Experiment endpoints disabled; use report --experiment for offline replay",
         );
         ensureLease();
+        if (account) {
+          const holds = path.join(account, "experiments", "holds");
+          if (fs.existsSync(holds))
+            for (const name of fs.readdirSync(holds)) {
+              if (
+                name !== plan.id &&
+                fs
+                  .readdirSync(path.join(holds, name))
+                  .some(
+                    (n) =>
+                      !fs.existsSync(path.join(holds, name, n, "cleared.json")),
+                  )
+              )
+                throw Error(
+                  "Account reconciliation pending for experiment " + name,
+                );
+            }
+        }
         if (live)
           verifyOrSeal(path.join(pool, "experiments", plan.id + ".json"), {
             freeze,
@@ -629,13 +755,24 @@ export async function experimentCommand(
           importReference(r, path.join(root, "references", r.name)),
         );
         for (const ref of plan.references) referenceEvidence(root, ref);
+        const pending = (slot: Slot) =>
+          renderExperiment(
+            root,
+            plan,
+            path.join(root, "pending", String(slot.repeat)),
+          );
         for (const slot of plan.slots) {
           ensureLease();
           const prior =
             slot.repeat > 1
               ? openSeal(slotFile(root, slot.repeat - 1, "finished"))
               : null;
-          if (prior && prior.status !== "COMPLETE") break;
+          if (
+            prior &&
+            prior.status !== "COMPLETE" &&
+            !fs.existsSync(slotFile(root, slot.repeat - 1, "continuation"))
+          )
+            break;
           const begin = slotFile(root, slot.repeat, "started"),
             end = slotFile(root, slot.repeat, "finished");
           if (fs.existsSync(end)) {
@@ -644,7 +781,33 @@ export async function experimentCommand(
               receipt.id === slot.id && receipt.manifestDigest === slot.digest,
               "Changed slot identity",
             );
-            if (receipt.status !== "COMPLETE") break;
+            if (receipt.status === "AWAITING_RECONCILIATION") {
+              const proof = reconciliationEvidence(account, slot, receipt);
+              if (!proof) return pending(slot);
+              const continuation = slotFile(root, slot.repeat, "continuation");
+              if (!fs.existsSync(continuation))
+                seal(continuation, {
+                  id: slot.id,
+                  at: dateNow(),
+                  requests: proof,
+                });
+              else
+                requireThat(
+                  bound(openSeal(continuation).requests) === bound(proof),
+                  "Original reconciliation changed",
+                );
+              verifyOrSeal(
+                path.join(
+                  account!,
+                  "experiments",
+                  "holds",
+                  plan.id,
+                  String(slot.repeat),
+                  "cleared.json",
+                ),
+                { freeze, slot: slot.repeat, proof: bound(proof) },
+              );
+            } else if (receipt.status !== "COMPLETE") break;
             continue;
           }
           const source = rootFor(slot.id),
@@ -782,10 +945,23 @@ export async function experimentCommand(
               report?.firstFailures?.[0]?.error ??
               report?.failures?.[0]?.error ??
               "Incomplete target execution or original grading";
+          const canResume =
+            plan.resumeAfterReconciliation &&
+            slot.repeat < plan.slots.length &&
+            hold?.startsWith("Unsettled") &&
+            reconcilable(account, slot, requests) &&
+            (!error ||
+              !/identity|quota|budget|ceiling|calibration|qualification|wrong|invalid|malformed/i.test(
+                error,
+              ));
           const receipt: FinishedSlot = {
             repeat: slot.repeat,
             id: slot.id,
-            status: error ? "HALTED" : "COMPLETE",
+            status: canResume
+              ? "AWAITING_RECONCILIATION"
+              : error
+                ? "HALTED"
+                : "COMPLETE",
             error,
             startedAt: first,
             endedAt: dateNow(),
@@ -797,7 +973,20 @@ export async function experimentCommand(
             reportDigest,
           };
           ensureLease();
+          if (canResume)
+            verifyOrSeal(
+              path.join(
+                account!,
+                "experiments",
+                "holds",
+                plan.id,
+                String(slot.repeat),
+                "waiting.json",
+              ),
+              { freeze, slot: slot.repeat },
+            );
           seal(end, receipt);
+          if (canResume) return pending(slot);
           if (error) break;
         }
         ensureLease();

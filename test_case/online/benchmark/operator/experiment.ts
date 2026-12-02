@@ -51,6 +51,7 @@ interface FrozenExperiment {
   version: 1;
   id: string;
   childInputSha256: string;
+  accountScope: string | null;
   questionIds: string[];
   slots: Slot[];
   resumeAfterReconciliation: boolean;
@@ -142,6 +143,20 @@ function prepare(file: string) {
   const base = path.dirname(path.resolve(file));
   const childFile = path.resolve(base, raw.child);
   const child = config(childFile);
+  const live = ["opencode-go", "deepseek"].includes(child.workload);
+  const account =
+    live || process.env.BENCHMARK_OPERATOR_ACCOUNT
+      ? accountDirectory()
+      : undefined;
+  let accountScope: string | null = null;
+  if (account) {
+    const stat = fs.statSync(account, { bigint: true });
+    accountScope = bound([
+      fs.realpathSync(account),
+      stat.dev.toString(),
+      stat.ino.toString(),
+    ]);
+  }
   requireThat(
     child.comparison?.phase !== "smoke",
     "Experiment measurements require a formal condition",
@@ -167,6 +182,7 @@ function prepare(file: string) {
   const identity = bound({
     id: raw.id,
     childInputSha256,
+    accountScope,
     resumeAfterReconciliation: raw.resumeAfterReconciliation ?? false,
     child: bound(child),
     count,
@@ -200,6 +216,7 @@ function prepare(file: string) {
     version: 1,
     id: raw.id,
     childInputSha256,
+    accountScope,
     questionIds: ids,
     slots,
     resumeAfterReconciliation: raw.resumeAfterReconciliation ?? false,
@@ -219,7 +236,7 @@ function prepare(file: string) {
       Number.isSafeInteger(plan.limits.judge),
     "Aggregate limit overflow",
   );
-  return { plan, children, references, root, childFile };
+  return { plan, children, references, root, childFile, account };
 }
 
 function importReference(ref: Reference, target?: string) {
@@ -387,6 +404,7 @@ function terminalReport(root: string, plan: FrozenExperiment) {
       roleLedger: roleLedger(receipt?.requests ?? []),
       firstFailures: report?.firstFailures ?? report?.failures ?? [],
       metrics: report?.atomicMetrics ?? null,
+      observedEffects: report?.taskEvidence ?? report?.effects ?? null,
     };
   });
   const coverage = rows.reduce(
@@ -408,12 +426,19 @@ function terminalReport(root: string, plan: FrozenExperiment) {
     workload: plan.workload,
     judge: plan.judge,
     limits: plan.limits,
+    roleLedger: roleLedger(
+      plan.slots.flatMap((s) => {
+        const end = slotFile(root, s.repeat, "finished");
+        return fs.existsSync(end) ? openSeal(end).requests : [];
+      }),
+    ),
     coverage,
     slots: rows,
     compatibility: references.map((r, i) => ({
       reference: plan.references[i],
       coverage: r.report?.coverage ?? null,
       metrics: r.report?.atomicMetrics ?? null,
+      observedEffects: r.report?.taskEvidence ?? r.report?.effects ?? null,
       durationMs: r.durationMs,
       roleLedger: roleLedger(r.report?.requests ?? []),
       questions: r.expectedQuestionIds.map((id) => ({
@@ -571,15 +596,29 @@ export async function regradeExperimentReference(
 export function replayExperiment(id: string, output?: string) {
   const root = parentFolder(id),
     plan: FrozenExperiment = openSeal(path.join(root, "plan.json"));
-  const terminal = openSeal(path.join(root, "closed.json"));
-  requireThat(
-    terminal.freeze === bound(plan),
-    "Closed experiment binding mismatch",
-  );
+  const end = path.join(root, "closed.json");
+  let destination = path.join(root, "reports");
+  if (fs.existsSync(end)) {
+    requireThat(
+      openSeal(end).freeze === bound(plan),
+      "Closed experiment binding mismatch",
+    );
+  } else {
+    const waiting = plan.slots.find((s) => {
+      const file = slotFile(root, s.repeat, "finished");
+      return (
+        fs.existsSync(file) &&
+        openSeal(file).status === "AWAITING_RECONCILIATION" &&
+        !fs.existsSync(slotFile(root, s.repeat, "continuation"))
+      );
+    });
+    requireThat(waiting, "Experiment has no sealed report yet");
+    destination = path.join(root, "pending", String(waiting!.repeat));
+  }
   return renderExperiment(
     root,
     plan,
-    output ? path.resolve(output) : path.join(root, "reports"),
+    output ? path.resolve(output) : destination,
   );
 }
 function outstanding(requests: ReturnType<typeof meter>) {
@@ -642,6 +681,27 @@ function reconcilable(
     );
   });
 }
+function hasAccountOnlyReservation(
+  account: string | undefined,
+  slot: Slot,
+  requests: ReturnType<typeof meter>,
+) {
+  if (!account) return false;
+  const ledger = path.join(account, "requests");
+  if (!fs.existsSync(ledger)) return false;
+  const ids = new Set(requests.map((r) => r.id));
+  return fs
+    .readdirSync(ledger)
+    .filter((n) => n.endsWith(".reservation.json"))
+    .some((n) => {
+      const record = load(path.join(ledger, n));
+      return (
+        record.run === slot.id &&
+        record.freeze === slot.digest &&
+        !ids.has(record.id)
+      );
+    });
+}
 function reconciliationEvidence(
   account: string | undefined,
   slot: Slot,
@@ -687,17 +747,14 @@ export async function experimentCommand(
   file: string,
   approval?: string,
 ) {
-  const { plan, children, references, root, childFile } = prepare(file),
+  const { plan, children, references, root, childFile, account } =
+      prepare(file),
     freeze = bound(plan);
   const live = ["deepseek", "opencode-go"].includes(plan.workload);
   if (command === "freeze") {
     references.forEach((r) => importReference(r));
     return { freeze, digest: freeze, plan };
   }
-  const account =
-    live || process.env.BENCHMARK_OPERATOR_ACCOUNT
-      ? accountDirectory()
-      : undefined;
   const pool = account ?? path.dirname(root);
   return lease(
     pool,
@@ -852,7 +909,12 @@ export async function experimentCommand(
                     slot.digest,
                 "Interrupted before durable child evidence; no target replay",
               );
-              const hold = outstanding(meter(source));
+              const receipts = meter(source);
+              requireThat(
+                !hasAccountOnlyReservation(account, slot, receipts),
+                "Account reservation lacks its original local request",
+              );
+              const hold = outstanding(receipts);
               requireThat(!hold, hold ?? "");
               if (
                 !fs.existsSync(
@@ -872,7 +934,24 @@ export async function experimentCommand(
             error = noteFailure(e);
           }
           const requests = meter(source);
+          const orphanReservation = hasAccountOnlyReservation(
+            account,
+            slot,
+            requests,
+          );
+          if (orphanReservation)
+            error =
+              error ?? "Account reservation lacks its original local request";
           const hold = outstanding(requests);
+          const onlyTransportFailure =
+            error === null ||
+            error === hold ||
+            requests.some((r) => r.hold === error) ||
+            [
+              "fetch failed",
+              "Incomplete provider stream",
+              "The operation was aborted due to timeout",
+            ].includes(error);
           if (hold) {
             error = error ? error + "; " + hold : hold;
             console.error(hold);
@@ -949,11 +1028,9 @@ export async function experimentCommand(
             plan.resumeAfterReconciliation &&
             slot.repeat < plan.slots.length &&
             hold?.startsWith("Unsettled") &&
-            reconcilable(account, slot, requests) &&
-            (!error ||
-              !/identity|quota|budget|ceiling|calibration|qualification|wrong|invalid|malformed/i.test(
-                error,
-              ));
+            !orphanReservation &&
+            onlyTransportFailure &&
+            reconcilable(account, slot, requests);
           const receipt: FinishedSlot = {
             repeat: slot.repeat,
             id: slot.id,

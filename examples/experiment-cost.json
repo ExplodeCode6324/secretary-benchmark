@@ -1,0 +1,29 @@
+{
+  "kind": "experiment",
+  "version": 1,
+  "id": "public-cost-fixture",
+  "child": "secretary-questions-v2.json",
+  "policy": {
+    "version": 1,
+    "allowSameParentReleaseUnverified": false,
+    "thresholds": [
+      {
+        "metric": "targetCashUSD",
+        "unit": "USD",
+        "reducer": "every-repeat",
+        "operator": "<=",
+        "threshold": "0.01",
+        "minimumCoverage": "1"
+      },
+      {
+        "metric": "correctionRequiredHit",
+        "unit": "ratio",
+        "reducer": "every-repeat",
+        "operator": ">=",
+        "threshold": "1",
+        "minimumCoverage": "1",
+        "questionIds": ["cedar-current"]
+      }
+    ]
+  }
+}

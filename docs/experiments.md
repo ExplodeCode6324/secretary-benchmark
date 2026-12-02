@@ -70,3 +70,23 @@ BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- regrade --experiment public-nega
 - Compare outputs list individual field differences and the strongest applicable action. Presentation-only changes can rerender. A changed judge, prompt or rubric directs regrading compatible saved traces. A changed Secretary revision directs remeasurement of the affected histories. New tasks, model release/settings, tools, resource conditions or memory boundaries define a new group. Missing evidence permits side-by-side reference only. These recommendations do not dispatch new work. Export, archive and cleanup of a child use its printed run UUID and the existing [operator commands](operator.md).
 
 Fresh run IDs, clocks and measured durations vary. Compare stable fixture counts and decisions across new runs. Byte-for-byte reproduction applies to the **same sealed run**. Raw reports, traces, oracle references and withheld controls must stay in the designated private evidence location.
+
+## Configure a cost or correction threshold
+
+Run `npm run benchmark -- evaluate --config examples/experiment-cost.json` from the repository root. This example sets a one-cent cash threshold and selects the correction at question `cedar-current`. Open `.local/benchmark/experiments/public-cost-fixture/reports/report.json` and inspect `qualification.thresholds`. A fixture supplies no provider cash receipt, so the cash rule returns `INSUFFICIENT_EVIDENCE` and its evidence value is `null`. A settled provider receipt explicitly reporting numeric zero can establish zero cash. The correction is a separate rule with its own numerator and denominator.
+
+| Metric identifier | Unit | Source |
+| --- | --- | --- |
+| `requiredHit` | `ratio` | Satisfied required facts / graded required facts |
+| `correctionRequiredHit` | `ratio` | Required-hit rate within the specified correction questions |
+| `correctionContradiction` | `ratio` | Contradicted reference groups / evaluated groups on those questions |
+| `executionCoverage` | `ratio` | Executed questions / planned questions |
+| `gradingCoverage` | `ratio` | Graded questions / planned questions |
+| `targetLatencyMs` | `ms` | Sealed target execution duration |
+| `targetCashUSD` | `USD` | Total supplier-reported workload cash debits |
+| `targetListPriceUSD` | `USD` | Total recorded workload list-price equivalent |
+| `intentContinuity`, `authorityEffects` | `ratio` | Currently `UNSUPPORTED` on this factual case |
+
+Use one of `<`, `<=`, `=`, `>=`, `>`. Write thresholds and minimum coverage as nonnegative decimal **strings**, using a leading zero for a fraction. Ratio and minimum-coverage values span zero through one. `questionIds` is required for both correction metrics. It must be a non-empty list of unique IDs in the child timeline. The public atomic handover IDs are `cedar-initial`, `cedar-current` and `mint-payment`. Scalar metrics require `every-repeat`. A question subset is meaningful only for a ratio. With insufficient coverage or a missing cost receipt, the measured value can be unknown even if three answers were graded.
+
+A parent using a shared account freezes its private directory identity. Resume with the original account. An experiment awaiting eligible per-request reconciliation supports dual-disabled `report --experiment ID --output NEW_DIR` against its sealed partial result.

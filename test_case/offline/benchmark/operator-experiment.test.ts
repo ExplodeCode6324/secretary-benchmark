@@ -430,6 +430,28 @@ test("only original account reconciliation releases an unstarted repeat; the los
   const partial = load(JSON.parse(pending.stdout).json);
   assert.equal(partial.slots[0].status, "AWAITING_RECONCILIATION");
   assert.deepEqual(partial.coverage, { planned: 6, executed: 3, graded: 0 });
+  const offline = await cli(
+    [
+      "report",
+      "--experiment",
+      a.id,
+      "--output",
+      path.join(temp, "pending-replay"),
+    ],
+    bothOff,
+  );
+  assert.equal(offline.code, 0, offline.stderr);
+  assert.deepEqual(
+    fs.readFileSync(JSON.parse(offline.stdout).json),
+    fs.readFileSync(JSON.parse(pending.stdout).json),
+  );
+  const alternate = {
+    BENCHMARK_OPERATOR_ACCOUNT: path.join(temp, "wrong-account"),
+  };
+  assert.match(
+    (await cli(evaluate(a.file), alternate)).stderr,
+    /different freeze/,
+  );
   const reservation = marked(a.root, 1).requests[0];
   const priorFinish = fs.readFileSync(
     path.join(a.root, "slots/1/finished.json"),

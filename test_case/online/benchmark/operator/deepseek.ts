@@ -798,12 +798,20 @@ export async function deepSeekGateway(
         if (v5) started.mainInFlight = true;
       }
       const newlyObserved: string[] = [];
-      if (groups && turnReceipts) {
-        for (const request of new Set(turnReceipts.map(r => r.request))) {
+      if (prepared) {
+        const assigned = prepared.receipts;
+        const toolPositions: number[] = [];
+        body.messages.forEach((message: any, index: number) => { if (message.role === "tool") toolPositions.push(index); });
+        for (const request of new Set(assigned.map(r => r.request))) {
           const prior = pendingEffects.get(request);
           if (!prior) continue;
-          const witness = await observe({ ...prior, stage: "after-result", observedRequest: id, messages: body.messages });
-          save(path.join(transport, request + ".effects.json"), { request, observedRequest: id, sequence: prior.sequence, agent: prior.agent, witness });
+          const first = assigned.findIndex(r => r.request === request);
+          // The verified ledger emits each original group's ordered members. Its
+          // first receiving tool row immediately follows its own assistant message.
+          const resultStart = toolPositions[first] - 1;
+          requireThat(assigned[first]?.index === 0 && body.messages[resultStart]?.role === "assistant", "PROKBOT_V5_EFFECT_RESULT_NOT_BOUND");
+          const witness = await observe({ ...prior, stage: "after-result", observedRequest: id, resultStart, messages: body.messages });
+          save(path.join(transport, request + ".effects.json"), { request, observedRequest: id, resultStart, sequence: prior.sequence, agent: prior.agent, witness });
           newlyObserved.push(request);
         }
       }

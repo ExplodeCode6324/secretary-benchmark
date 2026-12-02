@@ -6,7 +6,7 @@ export type ProkV5Call = { id: string; name: string; argumentsJson: string };
 type Context = { phase: string; sequence: number; agent: string; incomingAddress?: string };
 export type ProkV5Probe = Context & {
   stage: "request" | "before-release" | "after-result" | "settled";
-  run: string; role: string; request: string; calls: ProkV5Call[]; messages: any[]; eventText: string; observedRequest?: string; modelText?: string;
+  run: string; role: string; request: string; calls: ProkV5Call[]; messages: any[]; eventText: string; observedRequest?: string; resultStart?: number; modelText?: string;
 };
 export const prokV5Names = ["Shell", "Read", "SendToUser", "update_state", "ReactToMessage"];
 export function prokV5Allocations(role: string, phase: string, allocations: number[]) {

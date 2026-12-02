@@ -21,6 +21,7 @@ const project = "prokb-effects-"+randomUUID().slice(0,8), capability = randomUUI
 const eventText = "Public stock tool exercise. Record the fixture notes and check their pages.";
 const logFact = "The stock fixture has an ordinary log entry.", noteFact = "The stock fixture has a note.";
 const longFact = "u".repeat(497)+"🙂X"+"discarded suffix";
+const trailingBoundary="b".repeat(499)+" more";
 const stableFact = "The stock fixture retained another entry.";
 let bot="", turn=0, firstError:unknown;
 let pending: {request:string;calls:ProkV5Call[]}|undefined;
@@ -37,7 +38,7 @@ function record(snapshot:ProkV5Snapshot, probe?:ProkV5EvidenceRow["probe"]) {
   return result;
 }
 const rounds=()=>[
-  [update("profile","write",longFact,"profile"),update("log","write",logFact,"log"),update("note","write",noteFact,"note")],
+  [update("profile","write",longFact,"profile"),update("log","write",logFact,"log"),update("note","write",noteFact,"note"),update("clamped-space","write",trailingBoundary,"profile")],
   [update("remark","write",longFact,"profile"),update("other","write",stableFact,"profile")],
   [update("forget","forget",longFact),update("absent-fact","forget","This fixture fact was never added.")],
   [read("positive-page","profile.md",{offset:1,limit:2}),read("negative-page","log/2000-01.md",{offset:-2})],
@@ -101,12 +102,16 @@ try {
   await runtime.deliver({sequence:1,text:eventText,timeoutSec:68,observeWhileRunning:true});
   assert.ifError(firstError);
   assert.equal(outcomes.length,5);
-  assert.deepEqual(outcomes[0],["EXPLICIT_TOOL_WRITE","EXPLICIT_TOOL_WRITE","EXPLICIT_TOOL_WRITE"]);
+  assert.deepEqual(outcomes[0],["EXPLICIT_TOOL_WRITE","EXPLICIT_TOOL_WRITE","EXPLICIT_TOOL_WRITE","EXPLICIT_TOOL_WRITE"]);
   assert.deepEqual(outcomes.slice(1),[["EXPLICIT_REMARK","EXPLICIT_TOOL_WRITE"],["EXPLICIT_TOOL_FORGET","NOT_FOUND"],["READ_ATTESTED","READ_ATTESTED"],["READ_ABSENT","NATIVE_RESULT"]]);
-  const storedLong=rows.find(r=>r.probe?.stage==="after-result")!.snapshot.api.find(f=>f.kind==="profile");
+  const storedLong=rows.find(r=>r.probe?.stage==="after-result")!.snapshot.api.find(f=>f.kind==="profile" && f.content.startsWith("u"));
   assert.equal(storedLong?.content,longFact.slice(0,500));
   assert.equal(storedLong.content.length,500);
   assert.equal([...storedLong.content].length,499);
+  const first=rows.find(r=>r.probe?.stage==="after-result")!.snapshot;
+  const line=Buffer.from(first.own["profile.md"].base64,"base64").toString("utf8").split("\n").find(s=>s.includes("b".repeat(499)));
+  assert.ok(line?.endsWith(trailingBoundary.slice(0,500)));
+  assert.ok(first.api.some(f=>f.content==="b".repeat(499)));
   assert.ok(!rows.at(-1)!.snapshot.api.some(f=>f.content.includes("discarded suffix")));
   console.log(JSON.stringify({externalCalls:0,dispatchedGroups:5,overBoundRefusals:2,selectedFileBytes:initial.own["log/2000-01.md"].bytes,outcomes}));
 }finally{

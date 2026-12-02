@@ -174,3 +174,26 @@ test("a delivered verifier waits through the gap before the stock store applies 
   assert.equal(completed?.maintenance,"AUTONOMOUS_INSERTED");
   assert.equal(completed?.persistence,"AUTONOMOUS_INSERTED");
 });
+
+test("verified dedup keeps the exact 500-unit stored line and its native API rendering",()=>{
+  const materialized=(apiText:string, suffix:string)=>disposition([create(apiText)],[apiText],{approved:true},rows=>{
+    for(const row of rows){
+      const state=row.snapshot;
+      state.api=[fact(apiText)];
+      delete state.own[".dreaming/synthesized/"+id(old)+".memory"];
+      state.own[".dreaming/explicit/"+id(apiText)+".memory"]=file("");
+      state.own["profile.md"]=file("- (2026-01-01) "+apiText+suffix+"\n");
+      if(row.probe){
+        const msg=row.probe.messages[0], body=JSON.parse(msg.content);
+        body.currentMemories=[fact(apiText)];msg.content=JSON.stringify(body);
+      }
+    }
+  });
+  const apiText="b".repeat(499);
+  const dedup=materialized(apiText," ");
+  assert.equal(dedup.maintenance,"VERIFIED_DEDUP");
+  assert.deepEqual(dedup.effects,[{action:"dedup",id:id(apiText)}]);
+  assert.equal(dedup.persistence,null);
+  for(const [text,suffix] of [[apiText,"  "],[apiText,"\t"],["short"," "],[apiText,"x"]])
+    assert.equal(materialized(text,suffix).maintenance,"UNKNOWN");
+});

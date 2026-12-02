@@ -26,13 +26,18 @@ const factId = (s: string) => createHash("sha1").update(normalized(s).toLowerCas
 const decoded = (file: FileSample) => Buffer.from(file.base64, "base64").toString("utf8");
 const visible = (rel: string) => rel === "profile.md" || /^log\/\d{4}-(?:0[1-9]|1[0-2])\.md$/.test(rel);
 const origin = (s: ProkV5Snapshot, type: string, id: string) => !!s.own[".dreaming/" + type + "/" + id + (type==="tombstones"?".deleted":".memory")];
+function matchesStoredFact(stored: string | undefined, apiContent: string) {
+  // Native write clamps after whitespace normalization. The API parses the
+  // persisted line again, removing a single space exposed at the 500-unit cut.
+  return stored === apiContent || (stored?.length === 500 && stored === apiContent + " ");
+}
 function actualFact(s: ProkV5Snapshot, content: string, kind?: string) {
   const id = factId(content), observed = s.api.find(a => a.id === id && factId(a.content) === id);
   if (!observed || (kind && kind !== observed.kind)) return false;
   const line = new RegExp("^- \\(\\d{4}-\\d{2}-\\d{2}\\) (.*)$");
   return Object.entries(s.own).some(([rel,file]) => visible(rel) &&
     (observed.kind === "profile" ? rel === "profile.md" : rel.startsWith("log/")) &&
-    decoded(file).split("\n").some(item => line.exec(item)?.[1] === observed.content));
+    decoded(file).split("\n").some(item => matchesStoredFact(line.exec(item)?.[1], observed.content)));
 }
 function payload(msgs: any[]) {
   const last = msgs.at(-1);
@@ -156,7 +161,7 @@ function factWitness(s:ProkV5Snapshot,id:string) {
     })).sort((a,b)=>a.rel.localeCompare(b.rel)||a.line.localeCompare(b.line));
   const api=s.api.filter(f=>f.id===id);
   const markers=Object.fromEntries(["explicit","synthesized","tombstones"].map(k=>[k,origin(s,k,id)]));
-  const coherent=records.length===1 && api.length===1 && api[0].content===records[0].content &&
+  const coherent=records.length===1 && api.length===1 && matchesStoredFact(records[0].content,api[0].content) &&
     (api[0].kind==="profile" ? records[0].rel==="profile.md" : api[0].kind==="log" && records[0].rel.startsWith("log/"));
   const markerDigests=["explicit","synthesized","tombstones"].map(k=>
     s.own[".dreaming/"+k+"/"+id+(k==="tombstones"?".deleted":".memory")]?.sha256??null);

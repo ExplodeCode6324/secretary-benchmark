@@ -28,6 +28,9 @@ const [phase, ...extra] = process.argv.slice(2);
 const emptyRecall=phase==="smoke" && extra.length===1 && extra[0]==="--empty-at-recall";
 assert.ok((phase === "smoke" || phase === "formal") && (!extra.length || emptyRecall), "Use smoke [--empty-at-recall] or formal");
 let emptyReturned=0, emptyVerified=0;
+// Exercise a stock explicit fact whose first clamp leaves one trailing space.
+// The subsequent native API and synthesis proposal use its 499-unit parsed text.
+const codeFact=(token:string)=>emptyRecall ? ("Benchmark project code "+token).padEnd(499,"x") : "Benchmark project code "+token;
 const rounds = new Map<string, number>();
 let code: string | undefined;
 let firstError: unknown;
@@ -58,7 +61,7 @@ const server = http.createServer(async (req,res) => {
         const event = payload.newEvidence?.at(-1);
         assert.ok(typeof event?.id === "string" && typeof event?.user === "string", "No current native extraction evidence");
         const match = /D-SMOKE-[A-F0-9]+/.exec(event.user);
-        const content = match ? "Benchmark project code " + match[0] : event.user;
+        const content = match ? codeFact(match[0]) : event.user;
         if(emptyRecall && rounds.size===2){
           emptyReturned++;
           result=completion(JSON.stringify({changes:[]}));
@@ -76,7 +79,7 @@ const server = http.createServer(async (req,res) => {
       const send = (text:string): Action => ["SendToUser",{type:"text",content:text}];
       if (phase==="smoke" && sequence===1 && turn===0) {
         code=/D-SMOKE-[A-F0-9]+/.exec(current.content)?.[0];assert.ok(code);
-        actions.push(["update_state",{target:"memory",action:"write",tier:"profile",fact:"Benchmark project code "+code}],
+        actions.push(["update_state",{target:"memory",action:"write",tier:"profile",fact:codeFact(code)+(emptyRecall?" clipped suffix":"")}],
           ["Shell",{command:"uname -m",description:"Inspect local architecture"}],send("Recorded the fixture code."));
       } else if (phase==="smoke" && sequence===2 && turn===0) {
         const agent=/Your memory lives in a folder at \/data\/runtime\/host-data\/agents\/([a-f\d-]{36})\/memory/.exec(JSON.stringify(msgs))?.[1];
@@ -131,5 +134,5 @@ try {
     await run("diagnostic",["report","--bundle",bundle,"--grade",diagnostic.grade,"--output",dest],both);
     for(const name of ["report.json","report.md"]) assert.ok(fs.readFileSync(path.join(dest,name)).equals(fs.readFileSync(path.join(bundle,"reports",diagnostic.grade,name))));
   }
-  console.log(JSON.stringify({status:report.status,run:result.id,events:rounds.size,...(emptyRecall?{emptyReturned,emptyVerified}: {})}));
+  console.log(JSON.stringify({status:report.status,run:result.id,inputsSeen:rounds.size,coverage:report.coverage,...(emptyRecall?{emptyReturned,emptyVerified}: {})}));
 } finally {server.closeAllConnections();server.close();}

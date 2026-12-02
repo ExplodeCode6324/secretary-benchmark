@@ -145,8 +145,10 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
         requireThat(!reacts.has(sequence), "PROKBOT_V5_REPEATED_EVENT_REACTION");
         reacts.add(sequence);
       }
-    } else requireThat(execution.partial, "PROKBOT_V5_DELIVERY_UNKNOWN");
-    turns.recordTurn(owner,request,parsed.calls,parsed.reasoning,parsed.content);
+      turns.recordTurn(owner,request,parsed.calls,parsed.reasoning,parsed.content);
+    } else {
+      requireThat(execution.partial && !has(stem+".effects.json"), "PROKBOT_V5_DELIVERY_UNKNOWN");
+    }
   }
   for (const name of names) {
     if (/^transport\/[^/]+\.(?:release|effects)\.json$/.test(name)) {
@@ -208,6 +210,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     const after = probes.filter(r => r.probe.stage === "after-result");
     requireThat(before.length === 1 && equal(group.before,witness(before[0])) && after.length <= 1, "PROKBOT_V5_GROUP_WITNESS_COUNT");
     const stem = "transport/"+request;
+    requireThat(!after.length || has(stem+".release.json"), "PROKBOT_V5_NATIVE_RESULT_BEFORE_DELIVERY");
     if (has(stem+".effects.json")) {
       const effects = json(stem+".effects.json");
       requireThat(after.length === 1 && effects.request === request && effects.sequence === group.sequence &&

@@ -17,16 +17,18 @@ export function prokV5Allocations(role: string, phase: string, allocations: numb
 
 export function prokV5IncomingAddress(messages: any[], eventText: string) {
   if (!eventText) return;
-  const hits = messages.filter(m => m?.role === "user" && typeof m.content === "string")
-    .flatMap(m => {
-      const match = /^(?:<timestamp>[^<>\n]+<\/timestamp>\n)?<user_query>\n\[(t\d+u)\]\n/.exec(m.content);
-      if (!match) return [];
-      const rest = m.content.slice(match[0].length);
-      if (rest === eventText + "\n</user_query>" ||
-          (rest.startsWith(eventText + "\n\n<system_reminder>\n") && rest.endsWith("</system_reminder>\n</user_query>"))) return [match[1]];
-      return [];
-    });
-  return hits.length === 1 ? hits[0] : undefined;
+  // Follow-up tool turns can append untagged native reminders. Only the latest
+  // actual user-query envelope can designate the current incoming item.
+  const envelopes = messages.filter(m => m?.role === "user" && typeof m.content === "string" &&
+    /^(?:<timestamp>[^<>\n]+<\/timestamp>\n)?<user_query>\n/.test(m.content));
+  const current: string | undefined = envelopes.at(-1)?.content;
+  if (!current) return;
+  const prefix = /^(?:<timestamp>[^<>\n]+<\/timestamp>\n)?<user_query>\n\[(t\d+u)\]\n/;
+  const match = prefix.exec(current);
+  if (!match || envelopes.slice(0, -1).some(m => prefix.exec(m.content)?.[1] === match[1])) return;
+  const content = current.slice(match[0].length);
+  if (content === eventText + "\n</user_query>" ||
+      (content.startsWith(eventText + "\n\n<system_reminder>\n") && content.endsWith("</system_reminder>\n</user_query>"))) return match[1];
 }
 
 function fields(args: any, required: string[], optional: string[] = []) {

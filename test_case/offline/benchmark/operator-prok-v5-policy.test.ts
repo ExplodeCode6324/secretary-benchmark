@@ -63,5 +63,11 @@ test("delivery and reaction follow exact event, address, actual link and single 
   const owned={role:"user",content:"<timestamp>now</timestamp>\n<user_query>\n[t7u]\n"+text+"\n\n<system_reminder>\nSend reply\n</system_reminder>\n</user_query>"};
   assert.equal(prokV5IncomingAddress([{role:"system",content:"[t3u]"},owned,{role:"user",content:"reminder [t2u]"}],text),"t7u");
   assert.equal(prokV5IncomingAddress([owned],text+"x"),undefined);
+  const changed = {role:"user",content:owned.content.replace("t7u","t8u").replace(text,"A different incoming message.")};
+  assert.equal(prokV5IncomingAddress([owned, changed],text),undefined);
+  const followup = [{role:"assistant",content:"",tool_calls:[]},{role:"tool",content:"payload [t9u]"},
+    {role:"user",content:"Native tool status reminder: [t1u]"}];
+  assert.equal(prokV5IncomingAddress([changed,owned,...followup],text),"t7u");
+  assert.equal(prokV5IncomingAddress([owned,{role:"user",content:"<user_query>\nmalformed\n"+text+"\n</user_query>"}],text),undefined);
   assert.equal(prokV5IncomingAddress([owned,owned],text),undefined);
 });

@@ -222,11 +222,19 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
         effects.agent === agent && effects.observedRequest === after[0].probe.observedRequest && equal(effects.witness,witness(after[0])),
         "PROKBOT_V5_EFFECT_LINK_DIFFERS");
     }
-    if (after.length && byRequest.has(after[0].probe.observedRequest)) {
-      const observed = byRequest.get(after[0].probe.observedRequest)!.req.nativeTurnReceipts;
+    if (after.length) {
+      const probe = after[0].probe, receiver = byRequest.get(probe.observedRequest);
+      requireThat(receiver || execution.partial, "PROKBOT_V5_UNRESERVED_RESULT_RECEIVER");
+      const observed = receiver ? receiver.req.nativeTurnReceipts : turns.prepare({
+        run:execution.id,agent:agent!,role:"main_chat",sequence:group.sequence,
+      },probe.messages).receipts;
       const ours = observed.filter((receipt:any) => receipt.request === request);
+      const toolPositions = probe.messages.flatMap((m:any,i:number) => m.role === "tool" ? [i] : []);
+      const start = toolPositions[observed.findIndex((r:any) => r.request === request)]-1;
       requireThat(ours.length === group.calls.length && ours.every((receipt:any,i:number) =>
-        receipt.index === i && receipt.callId === group.calls[i].id), "PROKBOT_V5_OBSERVED_GROUP_WRONG_PARENT");
+        receipt.index === i && receipt.callId === group.calls[i].id) &&
+        probe.messages[start]?.role === "assistant", "PROKBOT_V5_OBSERVED_GROUP_WRONG_PARENT");
+      requireThat(probe.resultStart === start, "PROKBOT_V5_NATIVE_RESULT_OFFSET");
     }
     if (closed.has(group.sequence)) requireThat(has(stem+".release.json") && has(stem+".effects.json"),
       "PROKBOT_V5_CLOSED_GROUP_EVIDENCE_MISSING");

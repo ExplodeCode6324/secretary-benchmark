@@ -54,7 +54,7 @@ function fixture(root:string) {
     write("native/v5-observation-"+ordinal+".json",{ordinal,sequence,kind,run,agent:bot,eventText,...fields},true);
   }
   observation(1,"begin"); observation(2,"probe",{probe:{...probe,stage:"before-release"}});
-  observation(3,"probe",{probe:{...probe,stage:"after-result",observedRequest:b,messages:received.messages}});
+  observation(3,"probe",{probe:{...probe,stage:"after-result",resultStart:1,observedRequest:b,messages:received.messages}});
   observation(4,"probe",{probe:{...probe,stage:"settled",request:"",messages:[],calls:[]}});
   write("epochs/1.opened.json",{sequence},true); write("epochs/1.json",{sequence,sends:{main_chat:2}});
   write("epochs/1.v5-settlement.json",{sequence,witness:{ordinal:4,outcomes:[]}});
@@ -85,6 +85,10 @@ test("v5 archive re-derives release, request, native history, exact group and cl
   tamper(source+".response.json",r=>r.reviewProposal.argumentsJson="{}");
   tamper(source+".response.json",r=>r.v5Group.before.ordinal=3);
   tamper(source+".effects.json",r=>r.observedRequest=a);
+  const after=JSON.parse(fs.readFileSync(path.join(root,"native/v5-observation-3.json"),"utf8")).data;
+  original.observation(3,"probe",{probe:{...after.probe,resultStart:0}});
+  assert.throws(fixtureAudit,/NATIVE_RESULT_OFFSET/);
+  original.observation(3,"probe",{probe:{...after.probe,resultStart:1}});
   tamper(recv+".request.json",r=>r.nativeTurnReceipts[0].request=b);
   tamper(recv+".native-wire",r=>r.messages.at(-1).content="changed");
   tamper("epochs/1.json",r=>r.sends.main_chat=1);
@@ -138,7 +142,7 @@ test("v5 keeps singleton review and extraction distinct from main groups and per
     f.observation(start,"probe",{probe:{...p,stage:"request"}});
     f.observation(end,"probe",{probe:{...p,stage:"before-release",modelText:text}});
   }
-  f.observation(5,"probe",{probe:{...f.probe,stage:"after-result",observedRequest:b,messages:f.received.messages}});
+  f.observation(5,"probe",{probe:{...f.probe,stage:"after-result",resultStart:1,observedRequest:b,messages:f.received.messages}});
   f.write(f.source+".effects.json",{request:a,agent:bot,sequence:1,observedRequest:b,witness:{ordinal:5,outcomes:[]}});
   const stem="transport/"+unknown, body={model:"test",messages:f.received.messages};
   f.write(stem+".wire",body);f.write(stem+".native-wire",body);

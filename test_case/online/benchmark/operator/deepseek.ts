@@ -551,6 +551,7 @@ type Epoch = {
   pending: Set<Promise<void>>;
   mainInFlight?: boolean;
   reviewAction?: PendingProkReview;
+  groupHandoff?: Promise<void>;
   forcedCompaction?: boolean;
   reactionReleased?: boolean;
 };
@@ -748,6 +749,7 @@ export async function deepSeekGateway(
       } finally {
         attemptSignal.removeEventListener("abort", cancel);
       }
+      if (v5 && started.groupHandoff) await started.groupHandoff;
       const bytes = Buffer.concat(chunks),
         body = v5 ? parseProkV5Json(bytes) : JSON.parse(utf8.decode(bytes));
       if (native) {
@@ -1094,16 +1096,11 @@ export async function deepSeekGateway(
         replay.set(call.id, outcome.reasoning);
         if (origin && prokTurns) prokTurns.record(origin, id, call, outcome.confirmedZero ? null : outcome.reasoning, outcome.assistantContent);
       }
-      if (groups && origin && ordered.length) {
-        groups.recordTurn(origin, id, ordered, outcome.confirmedZero ? null : outcome.reasoning, outcome.assistantContent);
-        pendingEffects.set(id, { ...baseProbe, stage: "before-release", calls: ordered });
-        if (ordered.some(c => c.name === "ReactToMessage")) started.reactionReleased = true;
-      }
       if (review) action!.review!.verdict = outcome.verdict;
       if (goReview && role === "main_chat") for (const c of outcome.calls.values()) {
         if (c.name === "Shell") started.reviewAction = { request: id, callId: c.id, agent: prokAgent!, argumentsJson: c.argumentsJson };
       }
-      if (goReview && role === "main_chat") started.mainInFlight = false;
+      if (goReview && role === "main_chat" && !v5) started.mainInFlight = false;
       if (native && wire) {
         const parsed = native === "pi" && (role === "direct_helper" || role === "child_helper")
           ? parseSseOutcome(raw.toString("utf8"), role) : undefined;
@@ -1137,10 +1134,28 @@ export async function deepSeekGateway(
       }
       const delivered = finished(res, { signal: attemptSignal, cleanup: true });
       if (goReview) {
-        res.writeHead(outcome.status!, { "Content-Type": outcome.contentType!, "Cache-Control": "no-store" }).end(raw);
-        await delivered;
-        if (v5 && role === "main_chat" && ordered.length)
-          save(reqPath + ".release.json", { request: id, rawDigest: sha(raw), sequence: started.sequence, agent: prokAgent, outcome: "DELIVERED" });
+        if (groups && origin && ordered.length) {
+          // Native follow-ups can arrive immediately after the socket write.
+          // Preserve the delivery marker before making that parent addressable.
+          const handoff = delivered.then(() => {
+            save(reqPath + ".release.json", { request: id, rawDigest: sha(raw), sequence: started.sequence, agent: prokAgent, outcome: "DELIVERED" });
+            groups.recordTurn(origin, id, ordered, outcome.confirmedZero ? null : outcome.reasoning, outcome.assistantContent);
+            pendingEffects.set(id, { ...baseProbe, stage: "before-release", calls: ordered });
+            if (ordered.some(c => c.name === "ReactToMessage")) started.reactionReleased = true;
+            started.mainInFlight = false;
+          });
+          started.groupHandoff = handoff;
+          res.writeHead(outcome.status!, { "Content-Type": outcome.contentType!, "Cache-Control": "no-store" }).end(raw);
+          await handoff;
+        } else {
+          res.writeHead(outcome.status!, { "Content-Type": outcome.contentType!, "Cache-Control": "no-store" }).end(raw);
+          await delivered;
+          if (v5 && role === "main_chat") started.mainInFlight = false;
+          if (v5 && role === "memory_extraction") {
+            const witness = await observe({ ...baseProbe, stage: "settled", calls: [], modelText: outcome.assistantContent });
+            save(reqPath + ".settled.json", { request: id, rawDigest: sha(raw), role, sequence: started.sequence, witness });
+          }
+        }
         return;
       }
       if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });

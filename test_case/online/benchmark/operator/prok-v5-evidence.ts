@@ -17,7 +17,7 @@ export interface ProkV5Snapshot {
 }
 export interface ProkV5EvidenceRow {
   ordinal: number; run: string; agent: string; device: string; sequence: number; eventText: string;
-  kind: "begin" | "probe" | "drain" | "restart" | "delivered"; snapshot: ProkV5Snapshot;
+  kind: "begin" | "probe" | "drain-open" | "drain" | "restart" | "delivered"; snapshot: ProkV5Snapshot;
   probe?: ProkV5ProbeInput; smokeToken?: string;
 }
 const must = (ok: unknown, reason: string): void => requireThat(ok, "PROKBOT_V5_" + reason);
@@ -154,24 +154,24 @@ const refresh = (s: ProkV5Snapshot) => s.own[".dreaming/next-refresh-at"] ? Numb
 function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow) {
   const rows = all.filter(r=>r.sequence===drain.sequence), begin=rows.find(r=>r.kind==="begin")!;
   const requests=rows.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request");
-  const delivered=rows.find(r=>r.kind==="delivered");
+  const opened=rows.find(r=>r.kind==="drain-open");
   type Effect = { action:"insert"|"update"|"remove"|"dedup"; id:string; previousId?:string };
   const effects:Effect[]=[];
   const unknown = (label="UNKNOWN") => ({ maintenance:label, persistence:null, sequence:drain.sequence, bot:drain.agent,
     effects,sourceEvidenceIds:[] as string[],existingFactInExtractionInput:"UNKNOWN",missedExtraction:false,receipt:"native/v5-observation-"+drain.ordinal+".json" });
-  if(!delivered || !requests.length) return unknown();
+  if(!opened || !requests.length) return unknown();
   const extraction=requests.filter(r=>Array.isArray(payload(r.probe!.messages).newEvidence));
   const verification=requests.filter(r=>Array.isArray(payload(r.probe!.messages).proposedChanges));
   // The hourly synthesis poll uses the same model role and can share a pending actor.
   // Missing evidence or an open/overlapping competing pass precludes attribution.
   const offWindow=all.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request" &&
     (()=>{ const q=payload(r.probe!.messages), e=q.newEvidence??q.evidence;
-      const ownDelivered=all.find(a=>a.sequence===r.sequence && a.kind==="delivered");
-      return !ownDelivered || ownDelivered.ordinal>=r.ordinal || !Array.isArray(e) ||
+      const ownOpened=all.find(a=>a.sequence===r.sequence && a.kind==="drain-open");
+      return !ownOpened || ownOpened.ordinal>=r.ordinal || !Array.isArray(e) ||
         !e.some((v:any)=>v.user===r.eventText && typeof v.id==="string"); })());
   for(const off of offWindow){
-    const release=all.find(r=>r.probe?.stage==="before-release" && r.probe.request===off.probe!.request);
-    const end=release?Date.parse(release.snapshot.at)+15000:Infinity;
+    const terminal=all.find(r=>r.probe?.stage==="settled" && r.probe.request===off.probe!.request);
+    const end=terminal?Date.parse(terminal.snapshot.at)+15000:Infinity;
     if(Date.parse(off.snapshot.at)<=Date.parse(drain.snapshot.at) && end>=Date.parse(begin.snapshot.at)) return unknown("AMBIGUOUS");
   }
   if(extraction.length!==1) return unknown();
@@ -263,7 +263,7 @@ export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[]) {
   }
   if(p.role==="memory_extraction" && p.stage==="request"){
     const q=payload(p.messages), e=q.newEvidence??q.evidence;
-    const delivered=rows.some(r=>r.kind==="delivered"&&r.sequence===row.sequence);
+    const delivered=rows.some(r=>r.kind==="drain-open"&&r.sequence===row.sequence);
     const matched=Array.isArray(e) && e.some((item:any)=>item.user===row.eventText);
     return [{outcome:delivered&&matched?"CURRENT_EVENT_SYNTHESIS":"OFF_WINDOW_SYNTHESIS",sourceEvidenceIds:Array.isArray(e)?e.map((a:any)=>a.id):[]}];
   }

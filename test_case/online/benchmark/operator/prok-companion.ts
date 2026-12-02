@@ -13,7 +13,7 @@ import { openSeal, seal } from "./files.ts";
 import { isolatedLima, reverseBroker } from "./prok-tunnel.ts";
 import type { deepSeekGateway } from "./deepseek.ts";
 import type { Observation, TargetEvent, TargetIdentity } from "./comparison.ts";
-import { prokV5ProbeOutcomes, verifyProkV5Evidence, type ProkV5EvidenceRow, type ProkV5ProbeInput } from "./prok-v5-evidence.ts";
+import { prokV5MemoryJSON, prokV5ProbeOutcomes, verifyProkV5Evidence, type ProkV5EvidenceRow, type ProkV5ProbeInput } from "./prok-v5-evidence.ts";
 
 const stamp = () => new Date().toISOString();
 type Broker = Awaited<ReturnType<typeof deepSeekGateway>>;
@@ -152,6 +152,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
     const sequence = data.sequence;
     requireThat(last?.sequence === sequence, "ProkBot drain/boundary sequence mismatch");
     if (command === "drain") {
+      if(v5) await sample("drain-open");
       const deadline = performance.now() + PROKBOT_NATIVE_MEMORY_TIMERS.memorySynthesisDeadlineMs + PROKBOT_NATIVE_MEMORY_TIMERS.memorySynthesisDebounceMs;
       while (performance.now() < deadline) {
         broker.healthy();
@@ -167,9 +168,9 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
             // Never upgrade an empty response based on idle or a disappearing evidence file.
             const atom=nativeRows.filter(r=>r.sequence===sequence && r.probe?.role==="memory_extraction");
             const verified=atom.some(r=>r.probe?.stage==="before-release" && r.probe.modelText &&
-              (()=>{try{return JSON.parse(r.probe!.modelText!).approved===true}catch{return false}})());
+              prokV5MemoryJSON(r.probe.modelText)?.approved===true);
             const empty=atom.some(r=>r.probe?.stage==="before-release" && r.probe.modelText &&
-              (()=>{try{const c=JSON.parse(r.probe!.modelText!).changes;return Array.isArray(c)&&c.length===0}catch{return false}})());
+              (()=>{const c=prokV5MemoryJSON(r.probe!.modelText!)?.changes;return Array.isArray(c)&&c.length===0})());
             if(!state.idle || !verified && !empty) {await sleep(350,undefined,{signal});continue;}
             const mechanism=await sample("drain");
             if(!mechanism || ["UNKNOWN","AMBIGUOUS"].includes(mechanism.maintenance)){

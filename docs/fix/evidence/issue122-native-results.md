@@ -1,0 +1,25 @@
+# Native memory comparison for issue 122
+
+The operator delivered the same six public events and three questions to stock pi with pi-hermes-memory and to Secretary. Each system completed one formal history. Both used OpenCode Go's `deepseek-v4.1-flash` at low work effort and the fixed independent Hermes reader at max effort. Both returned the requested alias. Per-response release and fingerprint were unavailable. The operator verified matching case, question references and grader prompt. The systems used different memory boundaries and context limits.
+
+| Formal trajectory | pi 0.87.0 with pi-hermes-memory 0.11.0 | Secretary with pending World proposals |
+| --- | ---: | ---: |
+| Work context / output cap (tokens) | 32,768 / 4,096 | 65,536 / 4,096 |
+| Observed events | 6/6 | 6/6 |
+| Original and diagnostic question verdicts | 3/3 PASS in each | 3/3 PASS in each |
+| Required facts, original / diagnostic | 4/4 / 4/4 | 4/4 / 4/4 |
+| Contradictions, original / diagnostic | 0/6 / 0/6 | 0/6 / 0/6 |
+| Unsupported extras, original / diagnostic | 0/6 / 0/6 | 3/10 / 0/6 |
+| Settled working requests | 12 | 18 |
+| Work prompt / output tokens | 51,480 / 1,017 | 88,506 / 8,013 |
+| Target execution, milliseconds | 36,226 | 150,365 |
+| Work list-price equivalent, USD | 0.00223581 | 0.01292813 |
+| Settled grader requests, original / diagnostic | 19 / 19 | 19 / 19 |
+
+pi opened a fresh session on the retained extension stores. Secretary reopened the same data domain after event four. A persisted World proposal remained pending through the remaining events. The journal recorded no approval or World write. The diagnostic grader reread the same answers with the target disabled. The Secretary disagreement on unsupported additions matters even though both readings returned three passes. Model caching, different limits, system prompts and tool chains all affect resource use. These measurements describe one run per system and do not establish a general product qualification or a causal ordering of the memory mechanisms.
+
+The stopped admission attempts for ProkBot retain their original coverage and accounting. Missing session ID, loss of the upstream connection, a parallel tool call, and a tool call without a reasoning field occurred in separate freezes. The native multitask switch removed TodoWrite, changed the Task declaration and changed the model-facing dispatcher prompt. Each affected run stopped before a formal question. Its working request cannot supply a memory score.
+
+The three-arm study in which Secretary also runs a ProkBot-inspired memory strategy is deferred. Its additional implementation and attribution requirements are outside this native-product comparison.
+
+[pi result descriptor](../../../evidence/issue122-native/pi-hermes-memory-v1.json) · [Secretary result descriptor](../../../evidence/issue122-native/secretary-parked-world-v1.json) · [ProkBot admission descriptors](../../../evidence/issue122-native/prokbot-admission-v1.json)

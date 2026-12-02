@@ -119,3 +119,10 @@ node --import tsx --test --test-name-pattern='sealed partial CLI coverage' test_
 ```
 
 The singleton fixtures execute and grade 2/3 and 0/3 questions. Both fail the predeclared full-coverage rules. The two-repeat fixture seals 2/3 in its first slot and leaves the second unstarted. Each `every-repeat` rule fails on the first slot, and the experiment’s policy qualification is `FAIL`. The second slot retains `NOT_STARTED` and a `null` evidence value.
+
+
+### Replay of closed experiments
+
+New parents freeze report version 2. Their closure seals the original JSON and Markdown together with the parent freeze and slot receipt digest. The offline `report --experiment ID` command verifies the evidence and restores those bytes, including the original qualification. A different prospective policy or reducer requires a fresh parent.
+
+For unversioned closures, replay verifies the child manifest and reconstructs the historical result using its frozen renderer and policy implementation. The supported report families include `c2ce66f` (original coverage rules), `ce8a410` (sealed coverage and scored blanks) and `68e1a24` (a measured every-repeat counterexample survives an unstarted slot). Existing original report files must match the reconstruction before export. An unrecognized or mixed implementation, a required missing producer, or mismatched report bytes stops replay. Preserve that bundle and use its original verified checkout to inspect its report.

@@ -33,6 +33,7 @@ import { initialOutcomes } from "./series.ts";
 import { verifyBundle } from "./bundle.ts";
 import {
   describeCompatibility,
+  historicalPolicyEdition,
   evaluatePolicy,
   validateExperimentPolicy,
 } from "./experiment-policy.ts";
@@ -49,6 +50,7 @@ interface Slot {
   digest: string;
 }
 interface FrozenExperiment {
+  reportVersion?: 2;
   kind: "experiment";
   version: 1;
   id: string;
@@ -215,6 +217,7 @@ function prepare(file: string) {
     return { repeat: i + 1, id, digest };
   });
   const plan: FrozenExperiment = {
+    reportVersion: 2,
     kind: "experiment",
     version: 1,
     id: raw.id,
@@ -394,9 +397,27 @@ function referenceEvidence(
     canonicalIndexSha256: ref.sha256,
   };
 }
-function terminalReport(root: string, plan: FrozenExperiment) {
-  const slots = plan.slots.map((s) => evidence(root, plan, s));
-  const references = plan.references.map((r) => referenceEvidence(root, r));
+function verifiedReportInputs(root: string, plan: FrozenExperiment) {
+  return {
+    slots: plan.slots.map((s) => evidence(root, plan, s)),
+    references: plan.references.map((r) => referenceEvidence(root, r)),
+    receipts: receiptDigest(root, plan),
+  };
+}
+function terminalReport(
+  root: string,
+  plan: FrozenExperiment,
+  inputs: ReturnType<typeof verifiedReportInputs>,
+) {
+  const { slots, references } = inputs;
+  requireThat(
+    plan.reportVersion === undefined || plan.reportVersion === 2,
+    "Unknown experiment report version",
+  );
+  const edition =
+    plan.reportVersion === 2
+      ? "counterexample"
+      : historicalPolicyEdition(slots, references.length > 0);
   const rows = plan.slots.map((slot, i) => {
     const end = slotFile(root, slot.repeat, "finished");
     const receipt: FinishedSlot | null = fs.existsSync(end)
@@ -479,19 +500,29 @@ function terminalReport(root: string, plan: FrozenExperiment) {
           r.report?.verdict ??
           "NOT_EXECUTED",
       })),
-      decisions: slots.map((s) => describeCompatibility(s, r)),
+      decisions: slots.map((s) => describeCompatibility(s, r, edition)),
       retrospectivePolicy: plan.policy
-        ? evaluatePolicy(plan.policy, [r], {
-            retrospective: true,
-            parent: bound(plan),
-          })
+        ? evaluatePolicy(
+            plan.policy,
+            [r],
+            {
+              retrospective: true,
+              parent: bound(plan),
+            },
+            edition,
+          )
         : null,
     })),
     qualification: plan.policy
-      ? evaluatePolicy(plan.policy, slots, {
-          retrospective: false,
-          parent: bound(plan),
-        })
+      ? evaluatePolicy(
+          plan.policy,
+          slots,
+          {
+            retrospective: false,
+            parent: bound(plan),
+          },
+          edition,
+        )
       : {
           qualification: "UNASSESSED",
           productUsability: "UNASSESSED",
@@ -532,12 +563,12 @@ function roleLedger(requests: ReturnType<typeof meter>) {
     };
   });
 }
-function renderExperiment(
+function buildExperimentReport(
   root: string,
   plan: FrozenExperiment,
-  destination: string,
+  inputs = verifiedReportInputs(root, plan),
 ) {
-  const report = terminalReport(root, plan);
+  const report = terminalReport(root, plan, inputs);
   const md = [
     "# Benchmark experiment " + plan.id,
     "",
@@ -572,14 +603,36 @@ function renderExperiment(
     "The JSON report includes role accounting, per-question coverage and field-level compatibility evidence.",
     "",
   ].join("\n");
+  return { report, md };
+}
+type ExperimentReport = ReturnType<typeof buildExperimentReport>;
+function deliverReport(destination: string, snapshot: ExperimentReport) {
+  const { report, md } = snapshot;
   emitReports(destination, report, md);
   return {
-    experiment: plan.id,
+    experiment: report.experiment,
     status: report.status,
     coverage: report.coverage,
     report: path.join(destination, "report.md"),
     json: path.join(destination, "report.json"),
   };
+}
+function renderExperiment(
+  root: string,
+  plan: FrozenExperiment,
+  destination: string,
+) {
+  return deliverReport(destination, buildExperimentReport(root, plan));
+}
+function receiptDigest(root: string, plan: FrozenExperiment) {
+  return bound(
+    plan.slots.map((slot) =>
+      ["finished", "continuation", "judge-publication"].map((name) => {
+        const file = slotFile(root, slot.repeat, name);
+        return fs.existsSync(file) ? openSeal(file) : null;
+      }),
+    ),
+  );
 }
 export async function regradeExperimentReference(
   id: string,
@@ -659,10 +712,29 @@ export function replayExperiment(id: string, output?: string) {
   const end = path.join(root, "closed.json");
   let destination = path.join(root, "reports");
   if (fs.existsSync(end)) {
+    const closed = openSeal(end);
     requireThat(
-      openSeal(end).freeze === bound(plan),
+      closed.freeze === bound(plan) && plan.id === id,
       "Closed experiment binding mismatch",
     );
+    if (plan.reportVersion === 2) {
+      requireThat(
+        closed.snapshot?.report?.freeze === closed.freeze &&
+          closed.snapshot.report.experiment === plan.id &&
+          typeof closed.snapshot.md === "string" &&
+          closed.inputs === bound(verifiedReportInputs(root, plan)),
+        "Changed closed experiment report or slot receipts",
+      );
+      const original = deliverReport(destination, closed.snapshot);
+      return output
+        ? deliverReport(path.resolve(output), closed.snapshot)
+        : original;
+    }
+    // Older closures only bound the plan. Verify their original files against
+    // an independent reconstruction using the policy frozen in the child.
+    const snapshot = buildExperimentReport(root, plan);
+    const original = deliverReport(destination, snapshot);
+    return output ? deliverReport(path.resolve(output), snapshot) : original;
   } else {
     const recovery = plan.slots.find(
       (s) =>
@@ -1227,7 +1299,13 @@ export async function experimentCommand(
           if (error) break;
         }
         ensureLease();
-        verifyOrSeal(path.join(root, "closed.json"), { freeze });
+        const inputs = verifiedReportInputs(root, plan);
+        const snapshot = buildExperimentReport(root, plan, inputs);
+        verifyOrSeal(path.join(root, "closed.json"), {
+          freeze,
+          inputs: bound(inputs),
+          snapshot,
+        });
         return replayExperiment(plan.id);
       }),
     "experiment.lock",

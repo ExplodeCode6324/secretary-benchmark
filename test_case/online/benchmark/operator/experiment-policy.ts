@@ -78,7 +78,47 @@ function classify(
       out[prefix + key] = { value, action: category };
   }
 }
-function projection(s: Slot) {
+export type PolicyEdition =
+  "pre-coverage-fix" | "all-sufficient" | "counterexample";
+export function historicalPolicyEdition(
+  slots: Slot[],
+  hasReferences: boolean,
+): PolicyEdition {
+  const producers = slots
+    .filter((s) => s.manifest)
+    .map((s) => s.manifest.implementation);
+  if (!producers.length) {
+    if (hasReferences)
+      throw Error("Historical reference comparison lacks its frozen producer");
+    return "all-sufficient"; // no observations or reference comparisons can depend on the edition
+  }
+  // Earlier prototype renderers used other output layouts. A policy digest alone
+  // cannot establish byte compatibility with those layouts.
+  const supportedRenderers = [
+    "fbb56ccdee33f6e37d3c667222ab908d66820b48fa9c4c387d04ab92dc7c4641", // c2ce66f
+    "5ab33ecac7bcf8aa76cc08664bc304d673d041dc5ea8e54270bfabb18a694804", // ce8a410
+    "76ffee36cd7e165288925883ea6a7b10e74947c371e9e7001726f18b1a562d65", // 68e1a24
+  ];
+  const renderers = new Set(producers.map((p) => p?.["experiment.ts"]));
+  if (renderers.size !== 1 || !supportedRenderers.includes([...renderers][0]))
+    throw Error(
+      "Unrecognized or mixed historical experiment report implementation",
+    );
+  const versions = new Set(producers.map((p) => p?.["experiment-policy.ts"]));
+  if (versions.size !== 1)
+    throw Error("Mixed historical experiment policy implementations");
+  switch ([...versions][0]) {
+    case "24894514b9beec6a7191649ea7401b8b17fdf8c3b9f10ba86957092db497a339":
+      return "pre-coverage-fix";
+    case "739211bf83171143e5606c14873bb5b768128553039bfcc96e702a8a730d4a25":
+      return "all-sufficient";
+    case "369b3728ebba4ab925ec873e26a394cb043dd2fd8446ad8cb6d0960051c2f7bf":
+      return "counterexample";
+    default:
+      throw Error("Unrecognized historical experiment policy implementation");
+  }
+}
+function projection(s: Slot, edition: PolicyEdition) {
   const out: Projection = {};
   const m = s.manifest,
     r = s.report,
@@ -124,7 +164,9 @@ function projection(s: Slot) {
       value,
       action: judgeFiles.includes(file)
         ? "REGRADE"
-        : knownFiles.includes(file)
+        : knownFiles.includes(file) &&
+            (edition !== "pre-coverage-fix" ||
+              !["secretary-drain.ts", "prok-zero-reasoning.ts"].includes(file))
           ? "NEW_GROUP"
           : "REFERENCE_ONLY",
     };
@@ -276,9 +318,13 @@ function identity(s: Slot) {
   );
   return { values, contradiction, missing, unverified, fixture };
 }
-export function describeCompatibility(left: Slot, right: Slot) {
-  const l = projection(left),
-    r = projection(right),
+export function describeCompatibility(
+  left: Slot,
+  right: Slot,
+  edition: PolicyEdition = "counterexample",
+) {
+  const l = projection(left, edition),
+    r = projection(right, edition),
     a = identity(left),
     b = identity(right);
   const sameParent = left.parent !== null && left.parent === right.parent;
@@ -584,7 +630,7 @@ function amount(v: any): Fraction | null {
     d: f.d * 10n ** BigInt(Math.max(0, -power)),
   };
 }
-function measure(slot: Slot, t: Threshold) {
+function measure(slot: Slot, t: Threshold, edition: PolicyEdition) {
   const ids = t.questionIds ?? slot.expectedQuestionIds;
   const rows = ids.map((id) =>
     slot.report?.questions?.find((r: any) => r.id === id),
@@ -597,14 +643,21 @@ function measure(slot: Slot, t: Threshold) {
   if (t.metric === "executionCoverage" || t.metric === "gradingCoverage") {
     // A sealed NOT_EXECUTED or JUDGE_FAILED outcome is evidence about
     // coverage. Its zero contribution belongs in the rate, not the evidence gate.
-    covered = rows.filter(
-      (row) => observed.has(row?.verdict) || row?.verdict === "NOT_EXECUTED",
-    ).length;
-    if (ids.length && covered === ids.length)
-      value = {
-        n: BigInt(t.metric === "gradingCoverage" ? scored : executed),
-        d: BigInt(ids.length),
-      };
+    const successes = t.metric === "gradingCoverage" ? scored : executed;
+    if (edition === "pre-coverage-fix") {
+      covered = successes;
+      if (ids.length && slot.report)
+        value = { n: BigInt(successes), d: BigInt(ids.length) };
+    } else {
+      covered = rows.filter(
+        (row) => observed.has(row?.verdict) || row?.verdict === "NOT_EXECUTED",
+      ).length;
+      if (ids.length && covered === ids.length)
+        value = {
+          n: BigInt(t.metric === "gradingCoverage" ? scored : executed),
+          d: BigInt(ids.length),
+        };
+    }
   } else if (t.metric === "targetLatencyMs") {
     if (Number.isSafeInteger(slot.durationMs) && slot.durationMs! >= 0)
       value = { n: BigInt(slot.durationMs!), d: 1n };
@@ -636,7 +689,9 @@ function measure(slot: Slot, t: Threshold) {
             : "requiredHit"
         ];
       const scoredBlank =
-        row?.verdict === "MISSING" && row.scoringPath === "MISSING";
+        edition !== "pre-coverage-fix" &&
+        row?.verdict === "MISSING" &&
+        row.scoringPath === "MISSING";
       // The child assigns absent required facts to an observed blank locally.
       // Keep its metric units separate from the question-level judge verdict.
       if (
@@ -682,6 +737,7 @@ export function evaluatePolicy(
   policy: any,
   slots: Slot[],
   context: { retrospective: boolean; parent: string },
+  edition: PolicyEdition = "counterexample",
 ) {
   const retrospective =
     context.retrospective || slots.some((s) => s.parent !== context.parent);
@@ -720,7 +776,9 @@ export function evaluatePolicy(
   validateExperimentPolicy(policy, [...expectedIds, ...declaredIds]);
   const thresholds = policy.thresholds.map((t) => {
     const [unit, producer, applicability] = registry[t.metric];
-    const measurements = producer ? slots.map((s) => measure(s, t)) : [];
+    const measurements = producer
+      ? slots.map((s) => measure(s, t, edition))
+      : [];
     const evidence = measurements.map(({ value, ...rest }) => ({
       ...rest,
       value: serialize(value),
@@ -735,11 +793,15 @@ export function evaluatePolicy(
     if (!producer) status = "UNSUPPORTED";
     else if (!identityConflict) {
       if (t.reducer === "every-repeat") {
-        if (eligible.some((m) => !matches(m.value!, t))) status = "FAIL";
+        if (
+          (complete || edition === "counterexample") &&
+          eligible.some((m) => !matches(m.value!, t))
+        )
+          status = "FAIL";
         else if (complete) status = "PASS";
       } else if (complete) {
         const compatible = slots.every((s) => {
-          const pair = describeCompatibility(slots[0], s);
+          const pair = describeCompatibility(slots[0], s, edition);
           return (
             s.parent === context.parent &&
             pair.sameParent &&

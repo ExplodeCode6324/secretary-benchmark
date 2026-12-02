@@ -26,7 +26,7 @@ import {
 } from "../postgres.ts";
 import { goReaderPolicy } from "../stage-c-visibility-rubric.ts";
 import { gradeJSONBytes, gradeUUID } from "../grading-transaction.ts";
-import { startTarget } from "./sandbox.ts";
+import { OwnedTargetExitPending, startTarget } from "./sandbox.ts";
 import {
   candidate,
   gradeExecution,
@@ -1365,6 +1365,7 @@ export async function evaluateOperatorChild(prepared: ReturnType<typeof prepareO
       at: new Date().toISOString(),
       error: error.message,
     });
+    if (error instanceof OwnedTargetExitPending) throw error;
     if (
       c.timeline &&
       fs.existsSync(path.join(root, "stopped.json")) &&
@@ -1546,14 +1547,17 @@ export async function operatorCommand(command: string, args: string[]) {
         .filter((name) => fs.existsSync(name));
       for (const workerFile of workerFiles) {
         const worker = openSeal(workerFile);
-        requireThat(
-          processStatus(worker) === "STOPPED",
-          "Owned target has not confirmed exit",
-        );
+        requireThat(Number.isSafeInteger(worker.pid) && worker.pid > 1 && worker.pgid === worker.pid &&
+          [worker.start, worker.token, worker.machine, worker.boot].every(v => typeof v === "string" && v.length),
+          "Invalid original target ownership record");
+        if (processStatus(worker) !== "STOPPED")
+          throw new OwnedTargetExitPending("Owned target has not confirmed exit");
         try {
           process.kill(-worker.pgid, 0);
-          throw Error("Owned target process group is still present");
+          throw new OwnedTargetExitPending("Owned target process group is still present");
         } catch (e: any) {
+          if (e.code === "EPERM")
+            throw new OwnedTargetExitPending("Owned target process group has not confirmed exit");
           if (e.code !== "ESRCH") throw e;
         }
       }

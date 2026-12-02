@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { OwnedTargetExitPending } from "./sandbox.ts";
 import path from "node:path";
 import {
   repository,
@@ -805,6 +806,34 @@ function reconciliationEvidence(
   return verified;
 }
 
+function awaitChildRecovery(
+  root: string,
+  plan: FrozenExperiment,
+  slot: Slot,
+  requests: ReturnType<typeof meter>,
+  reason?: "OWNED_TARGET_EXIT_PENDING",
+) {
+  verifyOrSeal(slotFile(root, slot.repeat, "recovery-required"), {
+    experiment: plan.id,
+    status: "INCOMPLETE",
+    phase: "AWAITING_CHILD_RECOVERY",
+    ...(reason ? { reason } : {}),
+    repeat: slot.repeat,
+    run: slot.id,
+    freeze: slot.digest,
+    attempts: requests
+      .filter((r) => !r.settled || r.hold)
+      .map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        wireDigest: r.wireDigest,
+      })),
+    unstarted: plan.slots.slice(slot.repeat).map((s) => s.id),
+    recoverArgs: ["recover-run", "--run", slot.id, "--stop-only", "true"],
+  });
+  return pendingChildRecovery(root, slot);
+}
+
 export async function experimentCommand(
   command: "freeze" | "evaluate",
   file: string,
@@ -933,6 +962,7 @@ export async function experimentCommand(
           const source = rootFor(slot.id),
             recovered = fs.existsSync(begin);
           let error: string | null = null;
+          let exitPending = false;
           let first = dateNow();
           if (recovered) {
             const started = openSeal(begin);
@@ -998,7 +1028,11 @@ export async function experimentCommand(
                     ),
                   "Original held request changed before child recovery",
                 );
-                if (!fs.existsSync(path.join(source, "stopped.json")))
+                if (
+                  (notice.reason !== "OWNED_TARGET_EXIT_PENDING" ||
+                    outstanding(receipts)) &&
+                  !fs.existsSync(path.join(source, "stopped.json"))
+                )
                   return pendingChildRecovery(root, slot);
               }
               requireThat(
@@ -1022,7 +1056,8 @@ export async function experimentCommand(
               }
             }
           } catch (e) {
-            error = noteFailure(e);
+            exitPending = e instanceof OwnedTargetExitPending;
+            if (!exitPending) error = noteFailure(e);
           }
           const requests = meter(source);
           const orphanReservation = hasAccountOnlyReservation(
@@ -1058,6 +1093,41 @@ export async function experimentCommand(
             judgeCount > plan.limits.perSlot.judge
           )
             error = error ?? "Child request ceiling exceeded";
+          const eligible =
+            plan.resumeAfterReconciliation &&
+            slot.repeat < plan.slots.length &&
+            hold?.startsWith("Unsettled") &&
+            !orphanReservation &&
+            onlyTransportFailure &&
+            workCount <= plan.limits.perSlot.workload &&
+            judgeCount <= plan.limits.perSlot.judge &&
+            hasOriginalReservations(account, slot, requests);
+          ensureLease();
+          if (eligible) {
+            verifyOrSeal(
+              path.join(
+                account!,
+                "experiments",
+                "holds",
+                plan.id,
+                String(slot.repeat),
+                "waiting.json",
+              ),
+              { freeze, slot: slot.repeat },
+            );
+          }
+          if (
+            (eligible || (exitPending && !orphanReservation)) &&
+            !fs.existsSync(path.join(source, "stopped.json"))
+          ) {
+            return awaitChildRecovery(
+              root,
+              plan,
+              slot,
+              requests,
+              exitPending ? "OWNED_TARGET_EXIT_PENDING" : undefined,
+            );
+          }
           let report: any = null,
             reportDigest: string | null = null;
           if (
@@ -1115,55 +1185,6 @@ export async function experimentCommand(
               report?.firstFailures?.[0]?.error ??
               report?.failures?.[0]?.error ??
               "Incomplete target execution or original grading";
-          const eligible =
-            plan.resumeAfterReconciliation &&
-            slot.repeat < plan.slots.length &&
-            hold?.startsWith("Unsettled") &&
-            !orphanReservation &&
-            onlyTransportFailure &&
-            workCount <= plan.limits.perSlot.workload &&
-            judgeCount <= plan.limits.perSlot.judge &&
-            hasOriginalReservations(account, slot, requests);
-          ensureLease();
-          if (eligible) {
-            verifyOrSeal(
-              path.join(
-                account!,
-                "experiments",
-                "holds",
-                plan.id,
-                String(slot.repeat),
-                "waiting.json",
-              ),
-              { freeze, slot: slot.repeat },
-            );
-            if (!fs.existsSync(path.join(source, "stopped.json"))) {
-              verifyOrSeal(slotFile(root, slot.repeat, "recovery-required"), {
-                experiment: plan.id,
-                status: "INCOMPLETE",
-                phase: "AWAITING_CHILD_RECOVERY",
-                repeat: slot.repeat,
-                run: slot.id,
-                freeze: slot.digest,
-                attempts: requests
-                  .filter((r) => !r.settled || r.hold)
-                  .map((r) => ({
-                    id: r.id,
-                    kind: r.kind,
-                    wireDigest: r.wireDigest,
-                  })),
-                unstarted: plan.slots.slice(slot.repeat).map((s) => s.id),
-                recoverArgs: [
-                  "recover-run",
-                  "--run",
-                  slot.id,
-                  "--stop-only",
-                  "true",
-                ],
-              });
-              return pendingChildRecovery(root, slot);
-            }
-          }
           const executionFile = path.join(source, "execution.json");
           const receipt: FinishedSlot = {
             repeat: slot.repeat,

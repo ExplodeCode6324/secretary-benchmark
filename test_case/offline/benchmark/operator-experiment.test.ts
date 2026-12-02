@@ -6,7 +6,13 @@ import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { repository, sha } from "../../online/benchmark/io.ts";
+import {
+  processStatus,
+  repository,
+  sha,
+  until,
+} from "../../online/benchmark/io.ts";
+import { confirmGroupStopped } from "../../online/benchmark/operator/sandbox.ts";
 import {
   load,
   openSeal,
@@ -341,6 +347,9 @@ test("sealed partial CLI coverage fails for two or zero of three", async () => {
       true,
     ).done;
     assert.equal(killed.signal, "SIGKILL", killed.stderr);
+    const original = status(a.root).slots[0];
+    const worker = openSeal(path.join(rootFor(original.id), "worker.json"));
+    await confirmGroupStopped(worker.pgid);
     const again = await cli(evaluate(a.file));
     assert.equal(again.code, 1, again.stderr);
     const report = load(JSON.parse(again.stdout).json);
@@ -384,6 +393,107 @@ test("sealed partial CLI coverage fails for two or zero of three", async () => {
         numerator: String(count),
         denominator: "3",
       });
+    }
+  }
+});
+test("suspended original target keeps its parent pending until stop-only seals the acknowledged prefix", async () => {
+  const a = setup("suspended");
+  const witness = path.join(temp, "five-events");
+  const first = launch(
+    evaluate(a.file),
+    {
+      TEST_SUFFIX: "/events/4.ack.json",
+      TEST_HOLD: "1",
+      TEST_WITNESS: witness,
+    },
+    true,
+  );
+  let suspended: any;
+  try {
+    await until(() => fs.existsSync(witness), 30000);
+    const [slot, sibling] = status(a.root).slots;
+    const child = rootFor(slot.id);
+    const worker = openSeal(path.join(child, "worker.json"));
+    assert.equal(worker.pid, worker.pgid);
+    assert.equal(processStatus(worker), "RUNNING");
+    process.kill(-worker.pgid, "SIGSTOP");
+    suspended = worker;
+    first.ps.kill("SIGKILL");
+    assert.equal((await first.done).signal, "SIGKILL");
+    const before = fs.readFileSync(path.join(a.root, "slots/1/started.json"));
+    const admission = await cli(evaluate(a.file));
+    assert.equal(admission.code, 1, admission.stderr);
+    const waiting = JSON.parse(admission.stdout);
+    assert.equal(waiting.phase, "AWAITING_CHILD_RECOVERY");
+    assert.equal(waiting.reason, "OWNED_TARGET_EXIT_PENDING");
+    assert.deepEqual(waiting.unstarted, [sibling.id]);
+    assert.deepEqual(waiting.attempts, []);
+    assert.deepEqual(waiting.recoverArgs, [
+      "recover-run",
+      "--run",
+      slot.id,
+      "--stop-only",
+      "true",
+    ]);
+    assert.ok(!fs.existsSync(path.join(a.root, "closed.json")));
+    assert.ok(!fs.existsSync(path.join(a.root, "slots/1/finished.json")));
+    assert.ok(!fs.existsSync(rootFor(sibling.id)));
+    assert.ok(!fs.existsSync(path.join(child, "execution.json")));
+    assert.equal((await cli(waiting.recoverArgs, bothOff)).code, 1);
+    const pending = expectOK(
+      await cli(
+        [
+          "report",
+          "--experiment",
+          a.id,
+          "--output",
+          path.join(temp, "suspended-replay"),
+        ],
+        bothOff,
+      ),
+    );
+    assert.deepEqual(
+      fs.readFileSync(pending.json),
+      fs.readFileSync(waiting.json),
+    );
+    const duplicate = await cli(evaluate(a.file));
+    assert.equal(duplicate.code, 1);
+    assert.deepEqual(JSON.parse(duplicate.stdout), waiting);
+    assert.equal(processStatus(worker), "RUNNING");
+    process.kill(-worker.pgid, "SIGCONT");
+    suspended = undefined;
+    await confirmGroupStopped(worker.pgid);
+    assert.equal(
+      expectOK(await cli(waiting.recoverArgs, bothOff)).status,
+      "STOPPED",
+    );
+    const execution = openSeal(path.join(child, "execution.json"));
+    assert.equal(execution.events.length, 5);
+    assert.equal(execution.partial, true);
+    const resumed = await cli(evaluate(a.file));
+    assert.equal(resumed.code, 1, resumed.stderr);
+    const report = load(JSON.parse(resumed.stdout).json);
+    assert.deepEqual(
+      report.coverage,
+      { planned: 6, executed: 2, graded: 2 },
+      String(report.slots[0].error),
+    );
+    assert.deepEqual(
+      report.slots.map((r: any) => r.status),
+      ["HALTED", "NOT_STARTED"],
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(a.root, "slots/1/started.json")),
+      before,
+    );
+    assert.ok(!fs.existsSync(path.join(a.root, "slots/2/started.json")));
+    assert.ok(!fs.existsSync(rootFor(sibling.id)));
+  } finally {
+    first.ps.kill("SIGKILL");
+    await first.done;
+    if (suspended && processStatus(suspended) === "RUNNING") {
+      process.kill(-suspended.pgid, "SIGCONT");
+      await confirmGroupStopped(suspended.pgid);
     }
   }
 });

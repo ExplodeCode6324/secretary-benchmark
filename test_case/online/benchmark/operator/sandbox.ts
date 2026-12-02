@@ -6,6 +6,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { repository, requireThat } from "../io.ts";
 
+// Ownership is already sealed. The caller can resume after the original
+// supervisor and all members of its process group have actually exited.
+export class OwnedTargetExitPending extends Error {}
+
 export function startTarget(
   work: string,
   ports: number[],
@@ -108,7 +112,11 @@ export function startTarget(
       paths +
       ")(allow file-read* file-write* (subpath " +
       JSON.stringify(work) +
-      ")" + (options?.project ? "(subpath " + JSON.stringify(options.project) + ")" : "") + ")" +
+      ")" +
+      (options?.project
+        ? "(subpath " + JSON.stringify(options.project) + ")"
+        : "") +
+      ")" +
       net;
     launcher = "/usr/bin/sandbox-exec";
     args = ["-p", profile, ...nodeArgs];
@@ -154,7 +162,9 @@ export function startTarget(
         cwd: work,
         env: {
           ...env,
-          ...(options?.project ? { BENCHMARK_OWNED_PROJECT: options.project } : {}),
+          ...(options?.project
+            ? { BENCHMARK_OWNED_PROJECT: options.project }
+            : {}),
           PATH: path.dirname(exe) + ":/opt/homebrew/bin:/usr/bin:/bin",
         },
         stdio: ["pipe", "pipe", log, "ipc"],
@@ -237,7 +247,11 @@ export function startTarget(
         watchdog = setTimeout(() => {
           proc.stdout!.destroy();
           proc.stdin!.destroy();
-          reject(Error("Target supervisor has not confirmed shutdown"));
+          reject(
+            new OwnedTargetExitPending(
+              "Target supervisor has not confirmed shutdown",
+            ),
+          );
         }, 8000);
       });
       try {
@@ -260,9 +274,11 @@ export async function confirmGroupStopped(pgid: number) {
       process.kill(-pgid, 0);
     } catch (error: any) {
       if (error.code === "ESRCH") return;
-      throw error;
+      if (error.code !== "EPERM") throw error;
     }
     await delay(25);
   }
-  throw Error("Target process group has not confirmed exit");
+  throw new OwnedTargetExitPending(
+    "Target process group has not confirmed exit",
+  );
 }

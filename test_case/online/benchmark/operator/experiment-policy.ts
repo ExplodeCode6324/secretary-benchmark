@@ -725,19 +725,19 @@ export function evaluatePolicy(
       ...rest,
       value: serialize(value),
     }));
-    const necessary =
-      !identityConflict &&
-      measurements.length > 0 &&
-      measurements.every((m) => m.value && m.enough && m.covered > 0);
+    const eligible = measurements.filter(
+      (m) => m.value && m.enough && m.covered > 0,
+    );
+    const complete =
+      eligible.length > 0 && eligible.length === measurements.length;
     let status: string = "INSUFFICIENT_EVIDENCE",
       pooled: Fraction | null = null;
     if (!producer) status = "UNSUPPORTED";
-    else if (necessary) {
-      if (t.reducer === "every-repeat")
-        status = measurements.every((m) => matches(m.value!, t))
-          ? "PASS"
-          : "FAIL";
-      else {
+    else if (!identityConflict) {
+      if (t.reducer === "every-repeat") {
+        if (eligible.some((m) => !matches(m.value!, t))) status = "FAIL";
+        else if (complete) status = "PASS";
+      } else if (complete) {
         const compatible = slots.every((s) => {
           const pair = describeCompatibility(slots[0], s);
           return (

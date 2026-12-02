@@ -389,3 +389,67 @@ test("sealed blank scores remain factual misses without a semantic grade", () =>
   );
   assert.equal(result.thresholds[0].evidence[0].covered, 2);
 });
+
+test("every-repeat keeps a measured counterexample across unstarted slots", () => {
+  const measured = slot(),
+    empty = slot(2),
+    anotherEmpty = slot(3);
+  for (const s of [empty, anotherEmpty]) {
+    s.report = null;
+    s.durationMs = null;
+    s.manifest = null;
+  }
+  measured.expectedQuestionIds.push("third");
+  measured.report.questions.push({ id: "third", verdict: "NOT_EXECUTED" });
+  const run = (slots: ExperimentEvidence[], changes: Record<string, unknown>) =>
+    evaluatePolicy(policy(threshold(changes)), slots, context).thresholds[0];
+  const coverage = {
+    metric: "executionCoverage",
+    operator: ">=",
+    threshold: "1",
+  };
+  for (const slots of [
+    [measured, empty, anotherEmpty],
+    [empty, anotherEmpty, measured],
+  ]) {
+    const result = run(slots, coverage);
+    assert.equal(result.status, "FAIL");
+    assert.deepEqual(
+      result.evidence.map((r) => r.value),
+      slots.map((s) =>
+        s === measured ? { numerator: "2", denominator: "3" } : null,
+      ),
+    );
+    assert.equal(
+      run(slots, { ...coverage, threshold: "0.5" }).status,
+      "INSUFFICIENT_EVIDENCE",
+    );
+    assert.equal(
+      run(slots, { ...coverage, reducer: "pooled" }).status,
+      "INSUFFICIENT_EVIDENCE",
+    );
+    const latency = {
+      metric: "targetLatencyMs",
+      unit: "ms",
+      operator: "<",
+      threshold: "100",
+    };
+    assert.equal(
+      run(slots, { ...latency, minimumCoverage: "0.5" }).status,
+      "FAIL",
+    );
+    assert.equal(
+      run(slots, { ...latency, minimumCoverage: "1" }).status,
+      "INSUFFICIENT_EVIDENCE",
+    );
+  }
+  assert.equal(
+    run([empty, anotherEmpty], coverage).status,
+    "INSUFFICIENT_EVIDENCE",
+  );
+  measured.report.requests[0].models = ["different-model"];
+  assert.equal(
+    run([measured, empty], coverage).status,
+    "INSUFFICIENT_EVIDENCE",
+  );
+});

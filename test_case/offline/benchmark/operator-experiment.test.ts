@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -216,9 +216,168 @@ test("configured public CLI measures scheduled slots, imports a read-only baseli
   assert.match((await cli(evaluate(bad.file))).stderr, /index mismatch/);
   assert.ok(!fs.existsSync(path.join(bad.root, "slots")));
 });
+test("public policy fixtures pool actual independent repeats and retain a sealed blank and wrong answer in the same fact denominator", async () => {
+  const demos = path.join(temp, "public-policy-fixtures");
+  execFileSync(
+    process.execPath,
+    ["examples/prepare-policy-fixtures.mjs", demos],
+    { cwd: repository },
+  );
+  const run = async (name: string) => {
+    const file = path.join(demos, name + ".json");
+    const config = load(file);
+    config.id = prefix + "-fixture-" + name;
+    json(file, config);
+    parents.push(
+      path.join(repository, ".local/benchmark/experiments", config.id),
+    );
+    const output = expectOK(await cli(evaluate(file)));
+    return load(output.json);
+  };
+  const pooled = await run("pooled");
+  const [rule] = pooled.qualification.thresholds;
+  assert.equal(pooled.qualification.retrospective, false);
+  const trackedDirty = Boolean(
+    execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], {
+      cwd: repository,
+      encoding: "utf8",
+    }).trim(),
+  );
+  assert.equal(
+    pooled.qualification.qualification,
+    trackedDirty ? "UNASSESSED" : "PASS",
+  );
+  assert.equal(rule.status, trackedDirty ? "INSUFFICIENT_EVIDENCE" : "PASS");
+  assert.deepEqual(
+    rule.pooled,
+    trackedDirty ? null : { numerator: "6", denominator: "8" },
+  );
+  assert.deepEqual(
+    rule.evidence.map((r: any) => r.value),
+    [
+      { numerator: "3", denominator: "4" },
+      { numerator: "3", denominator: "4" },
+    ],
+  );
+  assert.equal(new Set(pooled.slots.map((s: any) => s.run)).size, 2);
+  const ref = path.join(demos, "baseline");
+  const archive = expectOK(
+    await cli(
+      ["export-run", "--run", pooled.slots[0].run, "--output", ref],
+      bothOff,
+    ),
+  );
+  const referenced = path.join(demos, "historical.json");
+  const id = prefix + "-fixture-reference";
+  parents.push(path.join(repository, ".local/benchmark/experiments", id));
+  json(referenced, {
+    ...load(path.join(demos, "pooled.json")),
+    id,
+    references: [{ name: "prior", path: ref, sha256: archive.sha256 }],
+  });
+  const mixed = load(expectOK(await cli(evaluate(referenced))).json);
+  assert.deepEqual(mixed.qualification.thresholds[0].pooled, rule.pooled);
+  const historical = mixed.compatibility[0];
+  assert.equal(historical.reference.sha256, archive.sha256);
+  assert.equal(historical.retrospectivePolicy.retrospective, true);
+  assert.equal(historical.retrospectivePolicy.thresholds[0].pooled, null);
+  assert.equal(
+    historical.retrospectivePolicy.thresholds[0].status,
+    "INSUFFICIENT_EVIDENCE",
+  );
+  for (const name of ["blank", "wrong"]) {
+    const r = await run(name);
+    const [threshold] = r.qualification.thresholds;
+    const [slot] = r.slots;
+    assert.equal(
+      slot.questions[0].verdict,
+      name === "blank" ? "MISSING" : "FAIL",
+    );
+    assert.deepEqual(slot.metrics.requiredHit, {
+      numerator: 2,
+      denominator: 4,
+      rate: 0.5,
+    });
+    assert.deepEqual(threshold.evidence[0].value, {
+      numerator: "2",
+      denominator: "4",
+    });
+    assert.equal(threshold.evidence[0].covered, 3);
+    assert.equal(threshold.status, "FAIL");
+  }
+});
+test("sealed partial CLI coverage fails for two or zero of three", async () => {
+  for (const [ackIndex, count] of [
+    [4, 2],
+    [0, 0],
+  ]) {
+    const a = setup("partial-" + count);
+    const thresholds = ["executionCoverage", "gradingCoverage"].map(
+      (metric) => ({
+        metric,
+        unit: "ratio",
+        reducer: "every-repeat",
+        operator: ">=",
+        threshold: "1",
+        minimumCoverage: count === 0 ? "0" : "1",
+      }),
+    );
+    json(a.file, {
+      ...a.data,
+      repeats: 1,
+      policy: {
+        version: 1,
+        allowSameParentReleaseUnverified: false,
+        thresholds,
+      },
+    });
+    const killed = await launch(
+      evaluate(a.file),
+      {
+        TEST_SUFFIX: "/events/" + ackIndex + ".ack.json",
+        TEST_WITNESS: path.join(temp, "prefix-" + count),
+      },
+      true,
+    ).done;
+    assert.equal(killed.signal, "SIGKILL", killed.stderr);
+    const again = await cli(evaluate(a.file));
+    assert.equal(again.code, 1, again.stderr);
+    const report = load(JSON.parse(again.stdout).json);
+    assert.deepEqual(report.coverage, {
+      planned: 3,
+      executed: count,
+      graded: count,
+    });
+    assert.equal(report.qualification.qualification, "FAIL");
+    for (const threshold of report.qualification.thresholds) {
+      assert.equal(threshold.status, "FAIL");
+      assert.deepEqual(threshold.evidence[0].value, {
+        numerator: String(count),
+        denominator: "3",
+      });
+    }
+  }
+});
 test("two normal CLI processes cannot claim an experiment concurrently; crash before dispatch never replaces a slot", async () => {
   const a = setup("concurrent"),
     witness = path.join(temp, "lock-witness");
+  json(a.file, {
+    ...a.data,
+    policy: {
+      version: 1,
+      allowSameParentReleaseUnverified: false,
+      thresholds: [
+        {
+          metric: "executionCoverage",
+          unit: "ratio",
+          reducer: "every-repeat",
+          operator: ">=",
+          threshold: "1",
+          minimumCoverage: "0",
+        },
+      ],
+    },
+  });
   const one = launch(
     evaluate(a.file),
     {
@@ -244,6 +403,9 @@ test("two normal CLI processes cannot claim an experiment concurrently; crash be
   const report = load(JSON.parse(resumed.stdout).json);
   assert.equal(report.slots[0].status, "HALTED");
   assert.equal(report.slots[1].status, "NOT_STARTED");
+  const [threshold] = report.qualification.thresholds;
+  assert.equal(threshold.status, "INSUFFICIENT_EVIDENCE");
+  assert.equal(threshold.evidence[1].value, null);
   assert.deepEqual(report.coverage, { planned: 6, executed: 0, graded: 0 });
   assert.ok(!fs.existsSync(rootFor(status(a.root).slots[0].id)));
 });

@@ -170,3 +170,6 @@ node_modules/.bin/tsx --test --test-concurrency=1 test_case/offline/benchmark/op
 ```
 
 The test starts local mock origins and uses the public CLI to evaluate, export, regrade and replay; its native bridge tests the protocol only. It is not a pi or ProkBot performance or isolation result. The pinned runtime bridges and their separate admission requirements are documented in [Native comparisons](native-comparison.md).
+
+
+For a historical smoke report, keep the Markdown beside its JSON or portable bundle. The short Markdown summary can have identical bytes across different runs. Read `report.json` fields `run`, `execution` and `comparison` to identify the run, execution digest and condition. Trace the first dispatch failure through the bundle’s original receipts. Use the digest of `bundle.json` to identify the complete export.

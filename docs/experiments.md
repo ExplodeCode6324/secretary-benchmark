@@ -64,7 +64,7 @@ BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- regrade --experiment public-nega
 
 - A version-1 parent chooses a singleton child file, a unique experiment id, a repeat count (default one; maximum 1,000), optional named digest-bound references and an optional policy. Paths are relative to the parent file. The two control examples use the historical C04 rubric. The three-question example uses the atomic-fact rubric. Give new work a new experiment id. Existing single-run configs and their original report format remain supported.
 - `npm run benchmark -- freeze --config PATH` prints ordered child identities, independent per-repeat caps, aggregate work/judge caps and the parent digest. A live parent requires `--approval DIGEST` for that complete freeze. Its child profiles retain existing credentials, calibrated reader, deployment exclusions, qualified matching smoke and underlying wire/cost limits. Never use a deployed Secretary instance. Each repeat starts fresh, seals its answers, and completes its own qualification and grading. Wrong answers count. Quota, failed qualification, contradictory service identity and unclassified faults stop subsequent admissions.
-- Reissuing the identical configuration can finish the original sealed child through supported recovery and start previously unstarted slots after a controller interruption. It records the time gap. A dispatched target is never replaced within that parent. Unknown effects retain their original identities and evidence. Set `resumeAfterReconciliation: true` **before freezing** to permit previously unstarted repeats after an eligible unsettled request. The original child must be stopped and have a genuine account reservation. The partial report remains under `pending/<repeat>/`. Apply the [operator's reconcile-call procedure](operator.md) to each original attempt and run the identical parent again. The parent verifies both account and original local receipts, keeps the first outcome, then advances in frozen order. Native work-broker sends without the shared reservation have no eligible reconciliation in this version. Their condition stops. A new higher ceiling, retry or post-hoc repeat requires its own prospective decision.
+- Reissuing the identical configuration can finish the original sealed child through supported recovery and start previously unstarted slots after a controller interruption. It records the time gap. A dispatched target is never replaced within that parent. Unknown effects retain their original identities and evidence. Set `resumeAfterReconciliation: true` **before freezing** to permit previously unstarted repeats after an eligible unsettled request. The original child must have a matching local and shared-account reservation. If the child has not recorded a verified stop, the parent returns `AWAITING_CHILD_RECOVERY` with its held attempt IDs and the frozen unstarted run IDs. After the owned target exits, use the supplied `npm run benchmark -- recover-run --run UUID --stop-only true` command. This checks ownership and seals the acknowledged prefix and stop evidence without grading. Reissue the parent to obtain the reconciliation report. The partial report remains under `pending/<repeat>/`. Apply the [operator's reconcile-call procedure](operator.md) to each original attempt and run the identical parent again. The parent verifies both account and original local receipts, keeps the first outcome, then advances in frozen order. Native work-broker sends without the shared reservation have no eligible reconciliation in this version. Their condition stops. A new higher ceiling, retry or post-hoc repeat requires its own prospective decision.
 - Policy thresholds support `executionCoverage` and `gradingCoverage`, required-fact hits, correction-specific required hits/contradictions (supply the frozen `questionIds`), target latency and separately measured workload-side cash or list-price USD. All thresholds declare an operator, decimal-string threshold, unit, reducer and decimal-string minimum coverage. The public example shows the exact schema. Ratios accept `every-repeat` and `pooled`. Scalar milliseconds and USD use `every-repeat`. Results also expose unsupported intent/authority evidence in this factual case. Per-rule scope, original denominators and missing values determine each judgement. Threshold qualification concerns only that explicitly selected policy.
 - Identical rules and verified comparable measurements can pool counts. Roles with matching returned aliases, matching work and judge catalogues, common fresh parent, and all other required fields aligned may form `SAME_PARENT_RELEASE_UNVERIFIED`. The prospective policy must explicitly opt in via `allowSameParentReleaseUnverified` to pool that stratum. Previously measured imports stay retrospective. Unknown serving versions, unclassified fields, different capacities and different native boundaries limit attribution.
 - Compare outputs list individual field differences and the strongest applicable action. Presentation-only changes can rerender. A changed judge, prompt or rubric directs regrading compatible saved traces. A changed Secretary revision directs remeasurement of the affected histories. New tasks, model release/settings, tools, resource conditions or memory boundaries define a new group. Missing evidence permits side-by-side reference only. These recommendations do not dispatch new work. Export, archive and cleanup of a child use its printed run UUID and the existing [operator commands](operator.md).
@@ -77,7 +77,7 @@ Run `npm run benchmark -- evaluate --config examples/experiment-cost.json` from 
 
 | Metric identifier | Unit | Source |
 | --- | --- | --- |
-| `requiredHit` | `ratio` | Satisfied required facts / graded required facts |
+| `requiredHit` | `ratio` | Satisfied required facts / scored required facts, including deterministic blank misses |
 | `correctionRequiredHit` | `ratio` | Required-hit rate within the specified correction questions |
 | `correctionContradiction` | `ratio` | Contradicted reference groups / evaluated groups on those questions |
 | `executionCoverage` | `ratio` | Executed questions / planned questions |
@@ -90,3 +90,32 @@ Run `npm run benchmark -- evaluate --config examples/experiment-cost.json` from 
 Use one of `<`, `<=`, `=`, `>=`, `>`. Write thresholds and minimum coverage as nonnegative decimal **strings**, using a leading zero for a fraction. Ratio and minimum-coverage values span zero through one. `questionIds` is required for both correction metrics. It must be a non-empty list of unique IDs in the child timeline. The public atomic handover IDs are `cedar-initial`, `cedar-current` and `mint-payment`. Scalar metrics require `every-repeat`. A question subset is meaningful only for a ratio. With insufficient coverage or a missing cost receipt, the measured value can be unknown even if three answers were graded.
 
 A parent using a shared account freezes its private directory identity. Resume with the original account. An experiment awaiting eligible per-request reconciliation supports dual-disabled `report --experiment ID --output NEW_DIR` against its sealed partial result.
+
+
+## Rehearse pooled and incomplete measurements
+
+On a clean checkout, create three ordinary configs from the public handover case. Each uses the local echo worker and fixture judge.
+
+```sh
+mkdir -p .local
+node examples/prepare-policy-fixtures.mjs .local/policy-fixtures
+npm run benchmark -- evaluate --config .local/policy-fixtures/pooled.json
+npm run benchmark -- evaluate --config .local/policy-fixtures/blank.json
+npm run benchmark -- evaluate --config .local/policy-fixtures/wrong.json
+```
+
+Open the JSON paths printed by `evaluate`. Compare the following stable fields. A fresh measurement has its own run IDs and timings.
+
+| Config | Child evidence | Expected policy result |
+| --- | --- | --- |
+| `pooled` | Two independent repeats each hit 3/4 required facts | `qualification.thresholds[0].pooled` is 6/8. The 0.75 threshold passes. |
+| `blank` | The first question receives a blank. The other two answers contribute two hits. | The first verdict is `MISSING`. The required-hit evidence is 2/4 and the 0.9 threshold fails. |
+| `wrong` | The same first question receives an unrelated answer. | The first verdict is `FAIL`. The required-hit evidence is again 2/4 and the 0.9 threshold fails. |
+
+The pooled example uses the scripted-fixture stratum. An imported earlier repeat stays retrospective and contributes zero units to that parent’s pooled result. The following public regression launches the normal operator CLI, interrupts it after specific event acknowledgements, and reads the resulting sealed reports.
+
+```sh
+node --import tsx --test --test-name-pattern='sealed partial CLI coverage' test_case/offline/benchmark/operator-experiment.test.ts
+```
+
+The two fixtures execute and grade 2/3 and 0/3 questions. Both fail the predeclared full-coverage rules. A repeat that never starts has no sealed outcome and its coverage evidence value is `null`.

@@ -808,8 +808,9 @@ export async function deepSeekGateway(
         }
       }
       const digest = sha(bytes);
+      const allocatedRole = role;
       const admittedUse = () => {
-        const used = started.used.get(role) ?? 0;
+        const used = started.used.get(allocatedRole) ?? 0;
         requireThat(used < policy.allocations[started.sequence - 1] && total < comparisonCeiling(m.config),
           "DeepSeek role/epoch allowance exhausted");
         requireThat(!started.wireDigests.has(digest), "Repeated DeepSeek wire in the same epoch");

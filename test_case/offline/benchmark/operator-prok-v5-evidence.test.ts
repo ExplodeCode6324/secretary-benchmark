@@ -176,7 +176,7 @@ test("a delivered verifier waits through the gap before the stock store applies 
 });
 
 test("verified dedup keeps the exact 500-unit stored line and its native API rendering",()=>{
-  const materialized=(apiText:string, suffix:string)=>disposition([create(apiText)],[apiText],{approved:true},rows=>{
+  const materialized=(apiText:string, suffix:string)=>disposition([create(apiText)],[old],{approved:true},rows=>{
     for(const row of rows){
       const state=row.snapshot;
       state.api=[fact(apiText)];

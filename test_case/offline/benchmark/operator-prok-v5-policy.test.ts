@@ -41,6 +41,15 @@ test("groups have distinct native mutation keys, not merely different names, IDs
   assert.doesNotThrow(()=>checkProkV5Group([update("a"),update("b",{action:"forget"}),update("data: test; https://example.org",{scope:"agent",tier:"note"})],ctx));
   assert.equal(prokV5FactKey("a   B",false),prokV5FactKey("A\nb",false));
 });
+test("native IDs normalize the stored 500-unit value again before comparing write and forget", () => {
+  for (const note of [false, true]) {
+    const base = "a".repeat(note ? 492 : 499);
+    const storedText = (note ? "[note] " : "") + base;
+    assert.equal(prokV5FactKey(base + " x", note), prokV5FactKey(storedText, false));
+    const writes = [update(base + " x", note ? {tier:"note"} : {}), update(storedText, {action:"forget"})];
+    assert.throws(() => checkProkV5Group(writes, ctx), /CONFLICTING_MEMORY_GROUP/);
+  }
+});
 test("up to two different scoped reads, including whole files; reject aliases and mixed writes",()=>{
   assert.doesNotThrow(()=>checkProkV5Group([file("profile.md"),file("log/2026-12.md",{offset:-1,limit:3})],ctx));
   for(const name of ["log/2026-00.md","log/2026-13.md","../profile.md",".dreaming/explicit/a","log//2026-02.md"])

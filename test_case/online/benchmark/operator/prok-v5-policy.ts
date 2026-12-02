@@ -45,7 +45,9 @@ function emoji(value: unknown) {
 }
 export function prokV5FactKey(fact: string, isNote: boolean) {
   const stored = (isNote ? "[note] " + fact.trim() : fact).replace(/\s+/g, " ").trim().slice(0, 500);
-  return createHash("sha1").update(stored.toLowerCase()).digest("hex").slice(0, 16);
+  // The native store derives its ID from the normalized stored value.
+  // Clamping to 500 UTF-16 units may leave a newly trailing space.
+  return createHash("sha1").update(stored.trimEnd().toLowerCase()).digest("hex").slice(0, 16);
 }
 export function checkProkV5Group(calls: ProkV5Call[], ctx: Context): void {
   const smoke = ctx.phase === "smoke";

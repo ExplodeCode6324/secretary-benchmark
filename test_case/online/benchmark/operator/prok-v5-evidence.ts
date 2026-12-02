@@ -112,7 +112,7 @@ function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: Prok
         try {
           const candidate = readSlice(s,a);
           return candidate.exists ? output === candidate.rendered :
-            output.includes(a.path) && /not found|does not exist|ENOENT/i.test(output);
+            output === "Error: File not found" || output === "ENOENT: " + a.path;
         } catch (error) {
           // An intervening writer can shorten or enlarge a selected line range.
           if (error instanceof Error && /^PROKBOT_V5_READ_(?:OFFSET_OUTSIDE|WINDOW_BYTES)$/.test(error.message)) return false;

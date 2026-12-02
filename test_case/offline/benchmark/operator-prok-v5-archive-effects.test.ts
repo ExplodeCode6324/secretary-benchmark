@@ -102,3 +102,20 @@ test("two parents may reuse the whole tool vector while their real results remai
   Object.assign(changed.at(-1)!.probe!,{resultStart:2});
   assert.throws(()=>verifyProkV5Evidence(changed),/READ_RESULT_NOT_WITNESSED/);
 });
+
+test("stock pathless Read failure requires the bound parent's exact absent owned path",()=>{
+  const calls=[call("scoped","Read",{path:filePath})];
+  function check(own:Record<string, ReturnType<typeof file>>, message:string, mismatch=false) {
+    const f=fixture(), messages=group(calls,[message]);
+    if(mismatch && "tool_calls" in messages[0]) messages[0].tool_calls[0].function.arguments=JSON.stringify({path:filePath+".other"});
+    f.put("begin");f.put("probe",{own},before("parent",calls));
+    f.put("probe",{own},{stage:"after-result",resultStart:0,request:"parent",calls,messages});
+    verifyProkV5Evidence(f.rows);
+    return prokV5ProbeOutcomes(f.rows)[0].outcome;
+  }
+  assert.equal(check({},"Error: File not found"),"READ_ABSENT");
+  for(const message of ["File not found","Error: File not found (other source)","ENOENT: "+filePath+".other"])
+    assert.throws(()=>check({},message),/READ_RESULT_NOT_WITNESSED/);
+  assert.throws(()=>check({[rel]:file("exists")},"Error: File not found"),/READ_RESULT_NOT_WITNESSED/);
+  assert.throws(()=>check({},"Error: File not found",true),/RESULT_GROUP_AT_OFFSET_MISMATCH/);
+});

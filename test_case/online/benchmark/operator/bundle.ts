@@ -14,7 +14,7 @@ import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok
 import { verifyProkV5Archive } from "./prok-v5-archive.ts";
 import { checkProkV5Group, prokV5IncomingAddress } from "./prok-v5-policy.ts";
 import { verifyProkV5Evidence, prokV5ProbeOutcomes } from "./prok-v5-evidence.ts";
-import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, prokV5Condition } from "./prok-zero-reasoning.ts";
+import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, prokV5Condition, parseProkV5Json } from "./prok-zero-reasoning.ts";
 import { nativeProkWire, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
@@ -308,6 +308,8 @@ export function verifyBundle(root: string) {
       }
     }
     if (condition === prokV5Condition) {
+      for (const name of ["bundle.json","manifest.json","execution.json"])
+        parseProkV5Json(fs.readFileSync(path.join(root,name)));
       verifyProkV5Archive(root,index.members,e,routing?.conversation,{
         scope:checkProkV5Group, address:prokV5IncomingAddress, native:verifyProkV5Evidence, outcomes:prokV5ProbeOutcomes,
       });

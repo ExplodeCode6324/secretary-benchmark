@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat, sha } from "../io.ts";
-import { openSeal } from "./files.ts";
+import { bound } from "./files.ts";
 import { parseSseOutcome } from "../pi/broker.ts";
 import { eventTexts } from "./questions.ts";
 import { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, type ProkV5Call } from "./prok-v5-turns.ts";
@@ -24,6 +24,11 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     return raw;
   };
   const json = (name: string) => parseProkV5Json(read(name));
+  const sealed = (name: string) => {
+    const envelope = json(name);
+    requireThat(envelope.schema === 1 && envelope.digest === bound(envelope.data), "PROKBOT_V5_ENVELOPE_DIGEST");
+    return envelope.data;
+  };
   const has = (name: string) => Object.hasOwn(members, name);
   const phase = execution.manifest.config.comparison.phase;
   const texts = eventTexts(execution.manifest.suite);
@@ -37,7 +42,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
   const openExtraction = new Set<number>();
   const rows = names.filter(n => /^native\/v5-observation-\d+\.json$/.test(n))
     .map(name => {
-      const row = openSeal(path.join(root,name));
+      const row = sealed(name);
       requireThat(Number(name.match(/(\d+)\.json$/)![1]) === row.ordinal && row.run === execution.id &&
         row.agent === agent && Number.isSafeInteger(row.sequence) && row.eventText === texts[row.sequence-1],
         "PROKBOT_V5_NATIVE_ROW_OWNER");
@@ -229,14 +234,14 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
   for (const name of names) {
     const match = /^native\/drain-(\d+)\.json$/.exec(name);
     if (!match) continue;
-    const seq = Number(match[1]), drain = openSeal(path.join(root,name));
+    const seq = Number(match[1]), drain = sealed(name);
     requireThat(facts[seq] && equal(drain.evidence?.nativeMemory,facts[seq]), "PROKBOT_V5_DRAIN_EFFECT_DIFFERS");
   }
   if (!execution.partial) requireThat(has("native/boundary.json"), "PROKBOT_V5_COMPLETE_WITHOUT_BOUNDARY");
   if (has("native/boundary.json")) {
-    const boundary = openSeal(path.join(root,"native/boundary.json")), sequence = phase === "smoke" ? 1 : 4;
+    const boundary = sealed("native/boundary.json"), sequence = phase === "smoke" ? 1 : 4;
     const { compact, compaction, restart } = boundary.evidence;
-    const startup = openSeal(path.join(root,"native/start-1.json"));
+    const startup = sealed("native/start-1.json");
     const settledSummary = sends.filter(({req,stem}) => req.sequence === sequence && req.role === "compaction_summary" &&
       has(stem+".response.json") && !json(stem+".response.json").hold).map(({stem}) => path.basename(stem));
     requireThat(boundary.sequence === sequence && compact.ok && compact.status === "completed" &&

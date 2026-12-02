@@ -89,6 +89,11 @@ test("v5 archive re-derives release, request, native history, exact group and cl
   tamper(recv+".native-wire",r=>r.messages.at(-1).content="changed");
   tamper("epochs/1.json",r=>r.sends.main_chat=1);
   tamper("epochs/1.v5-settlement.json",r=>r.witness.ordinal=3);
+  const name="native/v5-observation-2.json";
+  const originalRow=fs.readFileSync(path.join(root,name),"utf8");
+  write(name,originalRow.replace('"ordinal": 2','"ordinal": 999, "ordinal": 2').replace('"ordinal":2','"ordinal":999,"ordinal":2'));
+  assert.throws(fixtureAudit,/DUPLICATE_JSON_KEY/);
+  write(name,originalRow);
   const delivery=members[source+".release.json"];
   delete members[source+".release.json"]; assert.throws(fixtureAudit); members[source+".release.json"]=delivery;
   write(source+".response.json",{...response,v5Group:{...group,calls:[]}});

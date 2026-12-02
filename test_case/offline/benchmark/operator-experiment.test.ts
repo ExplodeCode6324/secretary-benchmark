@@ -372,8 +372,8 @@ test("only original account reconciliation releases an unstarted repeat; the los
     evaluate(a.file),
     {
       ...vars,
-      TEST_SUFFIX: "/stopped.json",
-      TEST_WITNESS: path.join(temp, "settlement-stop"),
+      TEST_SUFFIX: "/execution.json",
+      TEST_WITNESS: path.join(temp, "settlement-execution"),
     },
     true,
   ).done;
@@ -425,6 +425,54 @@ test("only original account reconciliation releases an unstarted repeat; the los
     else process.env.SECRETARY_BENCHMARK_JUDGE_KEY = oldKey;
   }
   assert.equal(attempts, 1);
+  assert.ok(!fs.existsSync(path.join(source, "stopped.json")));
+  const early = await cli(evaluate(a.file), vars);
+  assert.equal(early.code, 1, early.stderr);
+  const recovery = JSON.parse(early.stdout);
+  assert.equal(recovery.phase, "AWAITING_CHILD_RECOVERY");
+  assert.deepEqual(recovery.unstarted, [next.id]);
+  assert.equal(recovery.attempts.length, 1);
+  assert.equal(recovery.run, slot.id);
+  assert.ok(!fs.existsSync(path.join(a.root, "closed.json")));
+  assert.ok(!fs.existsSync(path.join(a.root, "slots/1/finished.json")));
+  assert.ok(!fs.existsSync(rootFor(next.id)));
+  const repeatEarly = await cli(evaluate(a.file), vars);
+  assert.deepEqual(JSON.parse(repeatEarly.stdout), recovery);
+  const offlineRecovery = expectOK(
+    await cli(
+      [
+        "report",
+        "--experiment",
+        a.id,
+        "--output",
+        path.join(temp, "recovery-replay"),
+      ],
+      bothOff,
+    ),
+  );
+  for (const key of ["json", "report"])
+    assert.deepEqual(
+      fs.readFileSync(offlineRecovery[key]),
+      fs.readFileSync(recovery[key]),
+    );
+  const blocked = setup("multiple-parents");
+  assert.match(
+    (await cli(evaluate(blocked.file), vars)).stderr,
+    /Account reconciliation pending/,
+  );
+  assert.deepEqual(recovery.recoverArgs, [
+    "recover-run",
+    "--run",
+    slot.id,
+    "--stop-only",
+    "true",
+  ]);
+  const stopped = expectOK(
+    await cli(recovery.recoverArgs, { ...vars, ...bothOff }),
+  );
+  assert.equal(stopped.run, slot.id);
+  assert.equal(stopped.status, "STOPPED");
+  assert.ok(!fs.existsSync(path.join(source, "grades")));
   const pending = await cli(evaluate(a.file), vars);
   assert.equal(pending.code, 1, pending.stderr);
   const partial = load(JSON.parse(pending.stdout).json);

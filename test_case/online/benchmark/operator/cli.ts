@@ -1415,7 +1415,7 @@ export async function operatorCommand(command: string, args: string[]) {
     "export-run": ["--run", "--output"],
     "reader-check": ["--run"],
     "archive-run": ["--run", "--apply"],
-    "recover-run": ["--run", "--approval"],
+    "recover-run": ["--run", "--approval", "--stop-only"],
     "reconcile-call": [
       "--run",
       "--bundle",
@@ -1521,6 +1521,10 @@ export async function operatorCommand(command: string, args: string[]) {
         "Unknown facility",
       );
       const m = openSeal(path.join(root, "manifest.json"));
+      requireThat(options["--stop-only"] === undefined || options["--stop-only"] === "true", "Use --stop-only true to seal the owned facility without grading");
+      const finish = () => options["--stop-only"] === "true"
+        ? { run: path.basename(root), status: "STOPPED" }
+        : finishRecovery(root, m, options["--approval"] ?? process.env.BENCHMARK_APPROVAL);
       const sealRecoveredPrefix = () => {
         if (
           m.suite.timeline &&
@@ -1532,11 +1536,7 @@ export async function operatorCommand(command: string, args: string[]) {
       if (fs.existsSync(path.join(root, "stopped.json"))) {
         clearTargetAliases(root);
         sealRecoveredPrefix();
-        return finishRecovery(
-          root,
-          m,
-          options["--approval"] ?? process.env.BENCHMARK_APPROVAL,
-        );
+        return finish();
       }
       const workerFiles = [
         "worker.json",
@@ -1588,11 +1588,7 @@ export async function operatorCommand(command: string, args: string[]) {
         at: new Date().toISOString(),
         error: "Interrupted execution; owned facility recovered",
       });
-      return finishRecovery(
-        root,
-        m,
-        options["--approval"] ?? process.env.BENCHMARK_APPROVAL,
-      );
+      return finish();
     });
   }
   if (command === "archive-run") {

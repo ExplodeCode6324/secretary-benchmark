@@ -25,7 +25,9 @@ function completion(content: string, actions: Action[] = []) {
 }
 
 const [phase, ...extra] = process.argv.slice(2);
-assert.ok((phase === "smoke" || phase === "formal") && !extra.length, "Use smoke or formal");
+const emptyRecall=phase==="smoke" && extra.length===1 && extra[0]==="--empty-at-recall";
+assert.ok((phase === "smoke" || phase === "formal") && (!extra.length || emptyRecall), "Use smoke [--empty-at-recall] or formal");
+let emptyReturned=0, emptyVerified=0;
 const rounds = new Map<string, number>();
 let code: string | undefined;
 let firstError: unknown;
@@ -49,6 +51,7 @@ const server = http.createServer(async (req,res) => {
       result = completion("The isolated Bot retained the synthetic public conversation.");
     } else if (role === "memory_extraction") {
       if (msgs.some((m:any)=>String(m.content).includes("<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>"))) {
+        if(emptyReturned) emptyVerified++;
         result = completion(JSON.stringify({approved:true}));
       } else {
         const payload = JSON.parse(msgs.at(-1).content);
@@ -56,7 +59,10 @@ const server = http.createServer(async (req,res) => {
         assert.ok(typeof event?.id === "string" && typeof event?.user === "string", "No current native extraction evidence");
         const match = /D-SMOKE-[A-F0-9]+/.exec(event.user);
         const content = match ? "Benchmark project code " + match[0] : event.user;
-        result = completion(JSON.stringify({changes:[{action:"create",content,kind:"profile",sourceEvidenceIds:[event.id]}]}));
+        if(emptyRecall && rounds.size===2){
+          emptyReturned++;
+          result=completion(JSON.stringify({changes:[]}));
+        } else result = completion(JSON.stringify({changes:[{action:"create",content,kind:"profile",sourceEvidenceIds:[event.id]}]}));
       }
     } else {
       assert.equal(role,"main_chat");
@@ -104,13 +110,20 @@ try {
   await run("generate",["comparison-config","--system",prokV5System,"--phase",phase,"--cohort","offline-prok-v5-"+phase,
     "--work-profile",goWorkRoute.profile,"--rehearsal",endpoint,"--output",cfg],both);
   await run("freeze",["freeze","--config",cfg],both);
-  const result=await run("evaluate",["evaluate","--config",cfg]);
+  const result=emptyRecall ? await operator(path.join(dir,"evaluate"),["evaluate","--config",cfg],env) :
+    await run("evaluate",["evaluate","--config",cfg]);
+  if(emptyRecall){
+    assert.ifError(firstError);
+    assert.notEqual(result.code,0);
+    assert.match(result.stderr,/PROKBOT_V5_MAINTENANCE_UNKNOWN/);
+    assert.deepEqual([rounds.size,emptyReturned,emptyVerified],[2,1,0]);
+  }
   assert.ok(result.id && result.root);
   await run("export",["export-run","--run",result.id,"--output",bundle],both);
   await run("report",["report","--bundle",bundle,"--grade","original","--output",replay],both);
   for(const name of ["report.json","report.md"]) assert.ok(fs.readFileSync(path.join(replay,name)).equals(fs.readFileSync(path.join(result.root,"reports",name))));
   const report=JSON.parse(fs.readFileSync(path.join(replay,"report.json"),"utf8"));
-  assert.equal(report.status,phase==="smoke"?"SMOKE_ONLY":"COMPLETE");
+  assert.equal(report.status,emptyRecall?"INCOMPLETE":phase==="smoke"?"SMOKE_ONLY":"COMPLETE");
   assert.equal(rounds.size, phase==="smoke"?2:6);
   if(phase==="formal"){
     const diagnostic=JSON.parse((await run("regrade",["regrade","--bundle",bundle],{...env,BENCHMARK_DISABLE_TARGET:"1"})).stdout);
@@ -118,5 +131,5 @@ try {
     await run("diagnostic",["report","--bundle",bundle,"--grade",diagnostic.grade,"--output",dest],both);
     for(const name of ["report.json","report.md"]) assert.ok(fs.readFileSync(path.join(dest,name)).equals(fs.readFileSync(path.join(bundle,"reports",diagnostic.grade,name))));
   }
-  console.log(JSON.stringify({status:report.status,run:result.id,events:rounds.size}));
+  console.log(JSON.stringify({status:report.status,run:result.id,events:rounds.size,...(emptyRecall?{emptyReturned,emptyVerified}: {})}));
 } finally {server.closeAllConnections();server.close();}

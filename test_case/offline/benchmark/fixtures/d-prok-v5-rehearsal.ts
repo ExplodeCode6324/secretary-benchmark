@@ -49,7 +49,7 @@ const server = http.createServer(async (req,res) => {
       result = completion("The isolated Bot retained the synthetic public conversation.");
     } else if (role === "memory_extraction") {
       if (msgs.some((m:any)=>String(m.content).includes("<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>"))) {
-        result = completion(JSON.stringify({approved:true,reason:"Supported by the current public fixture input."}));
+        result = completion(JSON.stringify({approved:true}));
       } else {
         const payload = JSON.parse(msgs.at(-1).content);
         const event = payload.newEvidence?.at(-1);

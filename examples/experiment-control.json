@@ -1,0 +1,8 @@
+{
+  "kind": "experiment",
+  "version": 1,
+  "id": "public-control",
+  "child": "experiment-control-input.json",
+  "repeats": 2,
+  "references": []
+}

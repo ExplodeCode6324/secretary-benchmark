@@ -1721,7 +1721,12 @@ try:
         t0 = time.monotonic()
         c2.sendall(b"DELAYED_REQ")
         c2.shutdown(socket.SHUT_WR)
-        assert wait_until(lambda: len(forwarder.active_sockets) == 2, timeout=2.0), "expected 2 active relay sockets"
+        # Pending connects register both sockets before starting the two pipe workers.
+        # The half-closed upload worker can already have exited when we inspect them.
+        assert wait_until(
+            lambda: len(forwarder.active_sockets) == 2 and bool(forwarder.pipe_threads),
+            timeout=2.0,
+        ), "expected an established relay connection"
         with forwarder.lock:
             delayed_seen_timeouts = [s.gettimeout() for s in forwarder.active_sockets]
         assert delayed_seen_timeouts == [None, None], f"established relay sockets kept finite timeout: {delayed_seen_timeouts}"

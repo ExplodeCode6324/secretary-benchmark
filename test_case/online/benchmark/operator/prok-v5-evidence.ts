@@ -93,8 +93,14 @@ function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: Prok
       must(p.incomingAddress === owned.id && a.message_address === owned.id, "REACTION_TARGET");
       const had = incoming(begin,before!).reactions.some(z => z.by===r.agent && z.emoji===a.emoji);
       must(!had, "REACTION_TOGGLE");
-      if (after) must(output === `Reacted ${a.emoji} on ${owned.id}. (Reactions toggle: react the same emoji again to take it back.)` &&
-        owned.reactions.some(z=>z.by===r.agent && z.emoji===a.emoji), "REACTION_UNOBSERVED");
+      if (after) {
+        must(output === `Reacted ${a.emoji} on ${owned.id}. (Reactions toggle: react the same emoji again to take it back.)`,
+          "REACTION_UNOBSERVED");
+        const expectedUsers = before!.snapshot.users.map(user => user.id === owned.id
+          ? { ...user, reactions: [...user.reactions, { emoji: a.emoji, by: r.agent }] }
+          : user);
+        must(equal(r.snapshot.users, expectedUsers), "REACTION_CHANGED_OUTSIDE_CURRENT_ENTRY");
+      }
       return {id:c.id, outcome:after?"REACTION_APPLIED":"BOUND_INCOMING"};
     }
     if (c.name === "Read") {

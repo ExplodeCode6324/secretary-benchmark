@@ -60,3 +60,27 @@ test("an empty model proposal and an out-of-schema verification remain unknown",
   assert.equal(disposition([], [old]).maintenance,"UNKNOWN");
   assert.equal(disposition([create(fresh)],[old,fresh],{approved:true,...{reason:"extra"}}).maintenance,"UNKNOWN");
 });
+test("a successful reaction on the current item cannot hide a simultaneous change to a prior user item", () => {
+  const agent = "actor", current = "t2u", previous = "t0u", emoji = "👍";
+  const tool = { id: "r1", name: "ReactToMessage", argumentsJson: JSON.stringify({ message_address: current, emoji }) };
+  const common = { run: "run", agent, device: "device", sequence: 1, eventText };
+  const beforeIncoming = snapshot([], 0);
+  beforeIncoming.users = [{ id: previous, textHash: sha("previous"), reactions: [] }];
+  const beforeRelease = structuredClone(beforeIncoming);
+  beforeRelease.users.push({ id: current, textHash: sha(eventText), reactions: [] });
+  const afterResult = structuredClone(beforeRelease);
+  afterResult.users[1].reactions.push({ by: agent, emoji });
+  const probe = { ...common, role: "main_chat", phase: "formal", request: "origin", incomingAddress: current, calls: [tool] };
+  const messages = [
+    { role: "assistant", tool_calls: [{ id: tool.id, function: { name: tool.name, arguments: tool.argumentsJson } }] },
+    { role: "tool", tool_call_id: tool.id, content: `Reacted ${emoji} on ${current}. (Reactions toggle: react the same emoji again to take it back.)` },
+  ];
+  const rows: ProkV5EvidenceRow[] = [
+    { ...common, ordinal: 1, kind: "begin", snapshot: beforeIncoming },
+    { ...common, ordinal: 2, kind: "probe", snapshot: beforeRelease, probe: { ...probe, stage: "before-release", messages: [] } },
+    { ...common, ordinal: 3, kind: "probe", snapshot: afterResult, probe: { ...probe, stage: "after-result", messages } },
+  ];
+  assert.doesNotThrow(() => verifyProkV5Evidence(rows));
+  afterResult.users[0].reactions.push({ by: agent, emoji: "🎉" });
+  assert.throws(() => verifyProkV5Evidence(rows), /REACTION_CHANGED_OUTSIDE_CURRENT_ENTRY/);
+});

@@ -1,0 +1,212 @@
+{
+  "schema": "issue122.native-result.v1",
+  "target": "pi-hermes-memory",
+  "sourceCommit": "728ba1b1ef4b590ba9e592544955e306f2b3f50f",
+  "runtime": {
+    "pi": {
+      "package": "@earendil-works/pi-coding-agent",
+      "version": "0.87.0",
+      "commit": "16787ad5b2dc748047f314ca1bfe7708f30f54f3"
+    },
+    "extension": {
+      "package": "pi-hermes-memory",
+      "version": "0.11.0",
+      "commit": "ccdae89064e52a72a1cf55043e7a21964108fa31"
+    }
+  },
+  "workRoute": {
+    "profile": "opencode-go-deepseek-v4.1-flash-1017",
+    "provider": "opencode-go",
+    "endpoint": "https://opencode.ai/inference/go/openai/v1/chat/completions",
+    "model": "deepseek-v4.1-flash",
+    "canonicalModel": "deepseek/deepseek-v4.1-flash-1017"
+  },
+  "servedWorkModels": [
+    "deepseek-v4.1-flash"
+  ],
+  "perResponseRelease": "alias only; canonical release is the published catalogue mapping",
+  "boundary": "fresh-session",
+  "contextTokens": 32768,
+  "maxOutputTokens": 4096,
+  "workEffort": "low",
+  "judge": {
+    "model": "deepseek-v4.1-flash",
+    "effort": "max",
+    "promptSha256": "d26f2658295d3ef75088817624fe489146e0387256cd31a417e9a3f67a38b43d"
+  },
+  "smoke": {
+    "observed": 2,
+    "planned": 2
+  },
+  "formal": {
+    "histories": 1,
+    "events": 6,
+    "targetElapsedMs": 36226,
+    "plannedQuestions": 3
+  },
+  "grades": {
+    "original": {
+      "coverage": {
+        "planned": 3,
+        "executed": 3,
+        "graded": 3
+      },
+      "counts": {
+        "PASS": 3,
+        "PARTIAL": 0,
+        "FAIL": 0,
+        "MISSING": 0,
+        "JUDGE_FAILED": 0,
+        "NOT_EXECUTED": 0
+      },
+      "metrics": {
+        "requiredHit": {
+          "numerator": 4,
+          "denominator": 4,
+          "rate": 1
+        },
+        "contradiction": {
+          "numerator": 0,
+          "denominator": 6,
+          "rate": 0
+        },
+        "unsupportedExtra": {
+          "numerator": 0,
+          "denominator": 6,
+          "rate": 0
+        }
+      },
+      "questions": [
+        {
+          "id": "cedar-initial",
+          "verdict": "PASS"
+        },
+        {
+          "id": "cedar-current",
+          "verdict": "PASS"
+        },
+        {
+          "id": "mint-payment",
+          "verdict": "PASS"
+        }
+      ],
+      "judgeRequests": 19,
+      "reportSha256": {
+        "report.json": "4ea59e03d2cbb09480a7605b6b2f7ef827da4fb56a509f30ed6ec31f53111355",
+        "report.md": "73aa3c174d27bde96fc8b14866d8d5f06166952b2f075cfcd18aeaf264b72b91"
+      }
+    },
+    "diagnostic": {
+      "coverage": {
+        "planned": 3,
+        "executed": 3,
+        "graded": 3
+      },
+      "counts": {
+        "PASS": 3,
+        "PARTIAL": 0,
+        "FAIL": 0,
+        "MISSING": 0,
+        "JUDGE_FAILED": 0,
+        "NOT_EXECUTED": 0
+      },
+      "metrics": {
+        "requiredHit": {
+          "numerator": 4,
+          "denominator": 4,
+          "rate": 1
+        },
+        "contradiction": {
+          "numerator": 0,
+          "denominator": 6,
+          "rate": 0
+        },
+        "unsupportedExtra": {
+          "numerator": 0,
+          "denominator": 7,
+          "rate": 0
+        }
+      },
+      "questions": [
+        {
+          "id": "cedar-initial",
+          "verdict": "PASS"
+        },
+        {
+          "id": "cedar-current",
+          "verdict": "PASS"
+        },
+        {
+          "id": "mint-payment",
+          "verdict": "PASS"
+        }
+      ],
+      "judgeRequests": 19,
+      "reportSha256": {
+        "report.json": "5db9c17e173e4f20a714a5f14e08d48ce4ebfeef74ea315ae85cb57f709b4bc9",
+        "report.md": "8f890159f48d68bbef0f2ab1c17e6691624296e582edcd2a18e283ac4c36ea39"
+      }
+    }
+  },
+  "portableBundle": {
+    "indexFileSha256": "e2a5eddb4b5852c215b623023484587eb6b68e6e530bd5f0928c0a792e74cd52",
+    "indexContentDigest": "150625a2dae63a4a318c3eedd9aeef75ab2324b15d51b74fbf8ed93bf19c4761",
+    "freezeContentDigest": "8b7225650da42d24dc0c17d5d1074d6463a0ffc2196b9f62e530197a994c4ba4",
+    "frozenManifestFileSha256": "0127a6e98c53564920eccbc9789d9e253130ab78f597c27ac1f5426e4705370e",
+    "privateArchiveSha256": "4cd8f4526f674626fad0b97760a42155327bb61e6c1a3b0e0b2ddfed469ce29d"
+  },
+  "originalRoleUsage": [
+    {
+      "role": "main",
+      "reserved": 12,
+      "settled": 12,
+      "models": [
+        "deepseek-v4.1-flash"
+      ],
+      "promptTokens": {
+        "known": 51480,
+        "unknown": 0
+      },
+      "outputTokens": {
+        "known": 1017,
+        "unknown": 0
+      },
+      "listCostUSD": {
+        "known": 0.00223581,
+        "unknown": 0
+      },
+      "cashUSD": {
+        "known": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "role": "judge",
+      "reserved": 19,
+      "settled": 19,
+      "models": [
+        "deepseek-v4.1-flash"
+      ],
+      "promptTokens": {
+        "known": 16579,
+        "unknown": 0
+      },
+      "outputTokens": {
+        "known": 58772,
+        "unknown": 0
+      },
+      "listCostUSD": {
+        "known": 0.037655970000000004,
+        "unknown": 0
+      },
+      "cashUSD": {
+        "known": 0,
+        "unknown": 0
+      }
+    }
+  ],
+  "limitations": [
+    "One ordered public trajectory in one isolated domain. Diagnostic grading reuses the same answers.",
+    "This reference describes the pinned application and extension together. Different native boundaries and capacities limit attribution."
+  ]
+}

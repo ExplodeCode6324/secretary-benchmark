@@ -71,3 +71,21 @@ test("delivery and reaction follow exact event, address, actual link and single 
   assert.equal(prokV5IncomingAddress([owned,{role:"user",content:"<user_query>\nmalformed\n"+text+"\n</user_query>"}],text),undefined);
   assert.equal(prokV5IncomingAddress([owned,owned],text),undefined);
 });
+
+test("v5 smoke requires actual second-event paired recall and definite source-linked maintenance", async () => {
+  const { smokeMechanism } = await import("../../online/benchmark/operator/comparison.ts");
+  const token="D-SMOKE-1234567890ABCDEF";
+  const shell={id:"probe",reviewRequest:"review",executorArchitecture:"x86_64"};
+  const mechanism = {executorRoundTrip:shell, maintenance:{requests:["one"]}, linkedStoreChange:{digest:"snapshot"},
+    autoReview:{request:"review",verdict:"ALLOW",callId:"probe",agent},
+    nativeMemory:{maintenance:"VERIFIED_DEDUP",persistence:"EXPLICIT_TOOL_WRITE",sequence:1,bot:agent,sourceEvidenceIds:["e1"]}};
+  const boundary:any={sequence:1,before:{conversation:agent},after:{conversation:agent},evidence:{smoke:mechanism}};
+  const events:any[]=[{sequence:1,messages:[{text:token}]},{sequence:2,inputId:"second",native:{bot:agent},messages:[{text:"I recall "+token}]}];
+  const check=()=>smokeMechanism("same-conversation-reconnect",events,boundary,prokV5Condition,token);
+  assert.equal(check().recall.inputId,"second");
+  events[1].messages[0].text="unknown";
+  assert.throws(check,/RECALL/);
+  events[1].messages[0].text=token;
+  mechanism.nativeMemory.maintenance="UNKNOWN";
+  assert.throws(check,/MAINTENANCE/);
+});

@@ -689,6 +689,7 @@ export function verifySmoke(m: any) {
     execution.events,
     report.comparison.boundary,
     now.nativeCondition,
+    now.nativeCondition === prokV5Condition ? /D-SMOKE-[0-9A-F]{16}/.exec(earlier.config.timeline[0].text)?.[0] : undefined,
   );
   requireThat(
     bound(proof) === bound(openSeal(path.join(root, "native/mechanism.json"))),
@@ -1277,6 +1278,7 @@ async function execute(
             events,
             openSeal(path.join(root, "native", "boundary.json")),
             comparison.nativeCondition,
+            smokeToken,
           ),
         );
     }

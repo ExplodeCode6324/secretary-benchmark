@@ -184,6 +184,7 @@ export function smokeMechanism(
   events: Observation[],
   boundary: TargetBoundary,
   nativeCondition?: Comparison["nativeCondition"],
+  smokeToken?: string,
 ) {
   if (kind === "secretary-reopen") {
     const after = events
@@ -203,7 +204,8 @@ export function smokeMechanism(
   const keys =
     kind === "fresh-session"
       ? ["write", "read"]
-      : ["executorRoundTrip", "maintenance", "linkedStoreChange", ...(isProkGoReview(nativeCondition) ? ["autoReview"] : [])];
+      : ["executorRoundTrip", "maintenance", "linkedStoreChange", ...(isProkGoReview(nativeCondition) ? ["autoReview"] : []),
+          ...(nativeCondition === prokV5Condition ? ["nativeMemory"] : [])];
   requireThat(
     exact(proof, keys) && keys.every((k) => witness(proof[k])),
     "Native smoke did not attest the selected mechanism",
@@ -212,6 +214,18 @@ export function smokeMechanism(
     proof.autoReview.agent === boundary.before.conversation && proof.autoReview.callId === proof.executorRoundTrip.id &&
     proof.autoReview.request === proof.executorRoundTrip.reviewRequest && proof.executorRoundTrip.executorArchitecture === "x86_64",
     "Native Go smoke lacks an action-bound automatic review and executor result");
+  if (nativeCondition === prokV5Condition) {
+    const maintenance = proof.nativeMemory;
+    requireThat(["AUTONOMOUS_INSERTED","VERIFIED_DEDUP","EMPTY_PROPOSAL_COMPLETED"].includes(maintenance.maintenance) &&
+      ["AUTONOMOUS_INSERTED","EXPLICIT_TOOL_WRITE"].includes(maintenance.persistence) &&
+      maintenance.sequence === 1 && maintenance.bot === boundary.before.conversation &&
+      Array.isArray(maintenance.sourceEvidenceIds) && maintenance.sourceEvidenceIds.length > 0,
+      "PROKBOT_V5_SMOKE_MAINTENANCE_UNPROVEN");
+    const recall = events.find(e => e.sequence === 2 && (e.native as any)?.bot === boundary.after.conversation &&
+      smokeToken && e.messages.some(m => m.text.includes(smokeToken)));
+    requireThat(recall && smokeToken && /^D-SMOKE-[0-9A-F]{16}$/.test(smokeToken), "PROKBOT_V5_SMOKE_RECALL_UNOBSERVED");
+    return { kind, ...proof, recall: {sequence: 2, inputId: recall.inputId, bot: boundary.after.conversation} };
+  }
   return { kind, ...proof };
 }
 export function checkIdentity(value: any): asserts value is TargetIdentity {

@@ -140,3 +140,10 @@ With an installed isolated ProkBot runtime, the local fixture below runs the pub
 node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts smoke
 node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts formal
 ```
+
+Two additional offline checks exercise the installed Host. Supply a fresh private output directory for the scoped-tool check. The recall control deliberately supplies an empty extraction proposal on the second event. It checks that the stop is preserved by both-disabled report replay. The tool check inspects native returns for scoped writes, duplicate marking, deletion and paged reads. It also verifies the read limit before the Host receives the tool call.
+
+```sh
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-stock-effects.ts "$NEW_PRIVATE_DIRECTORY"
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts smoke --empty-at-recall
+```

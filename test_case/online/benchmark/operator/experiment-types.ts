@@ -7,5 +7,6 @@ export interface ExperimentEvidence {
   report: any | null;
   durationMs: number | null;
   expectedQuestionIds: string[];
+  publicationSnapshots?: { workload: string; judge: string };
   canonicalIndexSha256: string | null;
 }

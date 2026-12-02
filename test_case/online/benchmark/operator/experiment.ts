@@ -1,0 +1,809 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  repository,
+  deploymentGuard,
+  lease,
+  requireThat,
+  noLinks,
+  sha,
+} from "../io.ts";
+import {
+  bound,
+  config,
+  dir,
+  load,
+  openSeal,
+  put,
+  rootFor,
+  seal,
+} from "./files.ts";
+import {
+  emitReports,
+  evaluateOperatorChild,
+  meter,
+  operatorCommand,
+  prepareOperatorChild,
+  writeReport,
+} from "./cli.ts";
+import { accountDirectory, checkRoute } from "./transport.ts";
+import { verifyBundle } from "./bundle.ts";
+import {
+  describeCompatibility,
+  evaluatePolicy,
+  validateExperimentPolicy,
+} from "./experiment-policy.ts";
+import type { ExperimentEvidence } from "./experiment-types.ts";
+
+interface Reference {
+  name: string;
+  path: string;
+  sha256: string;
+}
+interface Slot {
+  repeat: number;
+  id: string;
+  digest: string;
+}
+interface FrozenExperiment {
+  kind: "experiment";
+  version: 1;
+  id: string;
+  childInputSha256: string;
+  questionIds: string[];
+  slots: Slot[];
+  policy: any;
+  references: Omit<Reference, "path">[];
+  limits: {
+    workload: number;
+    judge: number;
+    perSlot: { workload: number; judge: number };
+  };
+  target: string;
+  workload: string;
+  judge: string;
+}
+interface FinishedSlot {
+  repeat: number;
+  id: string;
+  status: string;
+  error: string | null;
+  startedAt: string;
+  endedAt: string;
+  previousGapMs: number | null;
+  requests: ReturnType<typeof meter>;
+  manifestDigest: string;
+  reportDigest: string | null;
+}
+const parentFolder = (id: string) => {
+  requireThat(
+    typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,47}$/.test(id),
+    "Invalid experiment id",
+  );
+  const root = path.join(repository, ".local/benchmark/experiments", id);
+  deploymentGuard(repository, root);
+  return root;
+};
+const slotFile = (root: string, n: number, name: string) =>
+  path.join(root, "slots", String(n), name + ".json");
+const dateNow = () => new Date().toISOString();
+function exactKeys(row: any, allowed: string[]) {
+  requireThat(
+    row &&
+      typeof row === "object" &&
+      !Array.isArray(row) &&
+      Object.keys(row).every((k) => allowed.includes(k)),
+    "Invalid experiment configuration fields",
+  );
+}
+function verifyOrSeal(file: string, data: unknown) {
+  if (fs.existsSync(file))
+    requireThat(
+      bound(openSeal(file)) === bound(data),
+      "Experiment binding changed: " + path.basename(file),
+    );
+  else seal(file, data);
+}
+function questionIds(m: any): string[] {
+  return (
+    m.suite.timeline
+      ?.filter((e: any) => e.type === "question")
+      .map((e: any) => e.id) ?? [m.config.case]
+  );
+}
+function prepare(file: string) {
+  const raw = load(path.resolve(file));
+  exactKeys(raw, [
+    "kind",
+    "version",
+    "id",
+    "child",
+    "repeats",
+    "references",
+    "policy",
+  ]);
+  const root = parentFolder(raw.id);
+  const count = raw.repeats ?? 1;
+  requireThat(
+    raw.kind === "experiment" &&
+      raw.version === 1 &&
+      typeof raw.child === "string" &&
+      raw.child.length &&
+      Number.isSafeInteger(count) &&
+      count > 0 &&
+      count <= 1000,
+    "Expected experiment v1, one child config and 1..1000 repeats",
+  );
+  const base = path.dirname(path.resolve(file));
+  const childFile = path.resolve(base, raw.child);
+  const child = config(childFile);
+  requireThat(
+    child.comparison?.phase !== "smoke",
+    "Experiment measurements require a formal condition",
+  );
+  const refs: Reference[] = raw.references ?? [];
+  requireThat(Array.isArray(refs), "Expected a reference list");
+  const names = new Set<string>();
+  const references = refs.map((r) => {
+    exactKeys(r, ["name", "path", "sha256"]);
+    requireThat(
+      typeof r.name === "string" &&
+        /^[a-z0-9][a-z0-9-]{0,63}$/.test(r.name) &&
+        !names.has(r.name) &&
+        typeof r.path === "string" &&
+        r.path.length &&
+        /^[a-f0-9]{64}$/.test(r.sha256),
+      "Invalid reference descriptor",
+    );
+    names.add(r.name);
+    return { ...r, path: path.resolve(base, r.path) };
+  });
+  const childInputSha256 = sha(fs.readFileSync(childFile));
+  const identity = bound({
+    id: raw.id,
+    childInputSha256,
+    child: bound(child),
+    count,
+    references: references.map(({ name, sha256 }) => ({ name, sha256 })),
+    policy: raw.policy ?? null,
+  });
+  const children = Array.from({ length: count }, (_, i) => {
+    const cohort = "experiment-" + identity.slice(0, 32) + "-" + (i + 1);
+    return prepareOperatorChild({ ...child, cohort }, false);
+  });
+  const ids = questionIds(children[0].m);
+  if (raw.policy !== undefined) validateExperimentPolicy(raw.policy, ids);
+  const perSlot = {
+    workload: child.maxWorkloadCalls,
+    judge: child.maxJudgeCalls,
+  };
+  const slots = children.map(({ m }, i) => {
+    const digest = bound(m);
+    const h = bound(["experiment-child-v1", identity, i + 1, digest]);
+    const id = [
+      h.slice(0, 8),
+      h.slice(8, 12),
+      h.slice(12, 16),
+      h.slice(16, 20),
+      h.slice(20, 32),
+    ].join("-");
+    return { repeat: i + 1, id, digest };
+  });
+  const plan: FrozenExperiment = {
+    kind: "experiment",
+    version: 1,
+    id: raw.id,
+    childInputSha256,
+    questionIds: ids,
+    slots,
+    references: references.map(({ name, sha256 }) => ({ name, sha256 })),
+    policy: raw.policy ?? null,
+    limits: {
+      workload: perSlot.workload * count,
+      judge: perSlot.judge * count,
+      perSlot,
+    },
+    target: child.target,
+    workload: child.workload,
+    judge: child.judge,
+  };
+  requireThat(
+    Number.isSafeInteger(plan.limits.workload) &&
+      Number.isSafeInteger(plan.limits.judge),
+    "Aggregate limit overflow",
+  );
+  return { plan, children, references, root, childFile };
+}
+
+function importReference(ref: Reference, target?: string) {
+  const index = path.join(ref.path, "bundle.json");
+  noLinks(index);
+  requireThat(
+    sha(fs.readFileSync(index)) === ref.sha256,
+    "Reference bundle index mismatch",
+  );
+  verifyBundle(ref.path);
+  if (!target) return;
+  const members = openSeal(index).members;
+  for (const [name, digest] of Object.entries({
+    ...members,
+    "bundle.json": ref.sha256,
+  })) {
+    const src = path.join(ref.path, name),
+      dest = path.join(target, name);
+    noLinks(src);
+    noLinks(dest);
+    const bytes = fs.readFileSync(src);
+    requireThat(sha(bytes) === digest, "Reference changed during import");
+    if (fs.existsSync(dest))
+      requireThat(
+        sha(fs.readFileSync(dest)) === digest,
+        "Invalid private reference copy",
+      );
+    else put(dest, bytes);
+  }
+  verifyBundle(target);
+}
+
+function publicationSnapshots(source: string, judgeFile: string) {
+  const workFile = path.join(source, "route.json");
+  if (!fs.existsSync(workFile) || !fs.existsSync(judgeFile)) return {};
+  const work = load(workFile),
+    judge = openSeal(judgeFile);
+  const workload = work.release?.catalogueSha256 ?? work.provenance_sha256;
+  if (
+    typeof workload !== "string" ||
+    typeof judge.provenance_sha256 !== "string"
+  )
+    return {};
+  return { publicationSnapshots: { workload, judge: judge.provenance_sha256 } };
+}
+function evidence(
+  root: string,
+  plan: FrozenExperiment,
+  slot: Slot,
+): ExperimentEvidence {
+  const source = rootFor(slot.id);
+  const finished = slotFile(root, slot.repeat, "finished");
+  const result: FinishedSlot | null = fs.existsSync(finished)
+    ? openSeal(finished)
+    : null;
+  const manifestFile = path.join(source, "manifest.json");
+  const m = fs.existsSync(manifestFile) ? openSeal(manifestFile) : null;
+  requireThat(!m || bound(m) === slot.digest, "Foreign child manifest");
+  const execution = path.join(source, "execution.json");
+  const e = fs.existsSync(execution) ? openSeal(execution) : null;
+  requireThat(
+    !e || (e.id === slot.id && bound(e.manifest) === slot.digest),
+    "Foreign child execution",
+  );
+  let report = null;
+  if (result?.reportDigest) {
+    const dest = path.join(root, "child-reports", String(slot.repeat));
+    const r = writeReport(source, "original", dest);
+    requireThat(
+      sha(fs.readFileSync(r.json)) === result.reportDigest,
+      "Changed canonical child report",
+    );
+    report = load(r.json);
+  }
+  return {
+    repeat: slot.repeat,
+    parent: bound(plan),
+    manifest: m,
+    report,
+    durationMs: e?.durationMs ?? null,
+    expectedQuestionIds: plan.questionIds,
+    canonicalIndexSha256: null,
+    ...publicationSnapshots(
+      source,
+      slotFile(root, slot.repeat, "judge-publication"),
+    ),
+  };
+}
+function referenceEvidence(
+  root: string,
+  ref: FrozenExperiment["references"][number],
+): ExperimentEvidence {
+  const source = path.join(root, "references", ref.name);
+  const index = path.join(source, "bundle.json");
+  requireThat(
+    sha(fs.readFileSync(index)) === ref.sha256,
+    "Changed imported index",
+  );
+  const e = verifyBundle(source);
+  const original = writeReport(
+    source,
+    "original",
+    path.join(root, "reference-reports", ref.name),
+  );
+  return {
+    parent: null,
+    repeat: e.manifest.config.repeat,
+    manifest: e.manifest,
+    report: load(original.json),
+    expectedQuestionIds: questionIds(e.manifest),
+    durationMs: e.durationMs ?? null,
+    canonicalIndexSha256: ref.sha256,
+  };
+}
+function terminalReport(root: string, plan: FrozenExperiment) {
+  const slots = plan.slots.map((s) => evidence(root, plan, s));
+  const references = plan.references.map((r) => referenceEvidence(root, r));
+  const rows = plan.slots.map((slot, i) => {
+    const end = slotFile(root, slot.repeat, "finished");
+    const receipt: FinishedSlot | null = fs.existsSync(end)
+      ? openSeal(end)
+      : null;
+    const report = slots[i].report;
+    const questions = plan.questionIds.map((id) => {
+      const q = report?.questions?.find((v: any) => v.id === id);
+      return {
+        id,
+        verdict: q?.verdict ?? report?.verdict ?? "NOT_EXECUTED",
+        executed: q
+          ? Boolean(q.inputId)
+          : Boolean(report?.coverage?.executed === 1 && !report?.questions),
+      };
+    });
+    return {
+      repeat: slot.repeat,
+      run: slot.id,
+      status: receipt?.status ?? "NOT_STARTED",
+      error: receipt?.error ?? null,
+      startedAt: receipt?.startedAt ?? null,
+      endedAt: receipt?.endedAt ?? null,
+      gapSincePriorSlotMs: receipt?.previousGapMs ?? null,
+      executionMs: slots[i].durationMs,
+      reportSha256: receipt?.reportDigest ?? null,
+      questions,
+      coverage: report?.coverage ?? {
+        planned: plan.questionIds.length,
+        executed: 0,
+        graded: 0,
+      },
+      roleLedger: roleLedger(receipt?.requests ?? []),
+      firstFailures: report?.firstFailures ?? report?.failures ?? [],
+      metrics: report?.atomicMetrics ?? null,
+    };
+  });
+  const coverage = rows.reduce(
+    (a, r) => ({
+      planned: a.planned + r.coverage.planned,
+      executed: a.executed + r.coverage.executed,
+      graded: a.graded + r.coverage.graded,
+    }),
+    { planned: 0, executed: 0, graded: 0 },
+  );
+  return {
+    schema: 1,
+    experiment: plan.id,
+    freeze: bound(plan),
+    status: rows.every((r) => r.status === "COMPLETE")
+      ? "COMPLETE"
+      : "INCOMPLETE",
+    target: plan.target,
+    workload: plan.workload,
+    judge: plan.judge,
+    limits: plan.limits,
+    coverage,
+    slots: rows,
+    compatibility: references.map((r, i) => ({
+      reference: plan.references[i],
+      coverage: r.report?.coverage ?? null,
+      metrics: r.report?.atomicMetrics ?? null,
+      durationMs: r.durationMs,
+      roleLedger: roleLedger(r.report?.requests ?? []),
+      questions: r.expectedQuestionIds.map((id) => ({
+        id,
+        verdict:
+          r.report?.questions?.find((q: any) => q.id === id)?.verdict ??
+          r.report?.verdict ??
+          "NOT_EXECUTED",
+      })),
+      decisions: slots.map((s) => describeCompatibility(s, r)),
+      retrospectivePolicy: plan.policy
+        ? evaluatePolicy(plan.policy, [r], {
+            retrospective: true,
+            parent: bound(plan),
+          })
+        : null,
+    })),
+    qualification: plan.policy
+      ? evaluatePolicy(plan.policy, slots, {
+          retrospective: false,
+          parent: bound(plan),
+        })
+      : {
+          qualification: "UNASSESSED",
+          productUsability: "UNASSESSED",
+          thresholds: [],
+        },
+  };
+}
+function roleLedger(requests: ReturnType<typeof meter>) {
+  const groups = [...new Set(requests.map((q) => q.role ?? q.kind))];
+  return groups.map((role) => {
+    const rows = requests.filter((q) => (q.role ?? q.kind) === role);
+    const total = (get: (q: (typeof rows)[number]) => unknown) => {
+      const numbers = rows
+        .map(get)
+        .filter(
+          (v): v is number => typeof v === "number" && Number.isFinite(v),
+        );
+      return {
+        known: numbers.length ? numbers.reduce((a, b) => a + b, 0) : null,
+        unknown: rows.length - numbers.length,
+      };
+    };
+    return {
+      role,
+      reserved: rows.length,
+      settled: rows.filter((q) => q.settled).length,
+      returnedModelIds: [...new Set(rows.flatMap((q) => q.models))],
+      promptTokens: total((q) => q.usage?.prompt_tokens),
+      outputTokens: total((q) => q.usage?.completion_tokens),
+      cacheHitTokens: total(
+        (q) =>
+          q.usage?.prompt_cache_hit_tokens ??
+          q.usage?.prompt_tokens_details?.cached_tokens,
+      ),
+      cashUSD: total((q) => q.cash),
+      listUSD: total((q) => q.cost),
+      requestLatencyMs: total((q) => q.elapsedMs),
+    };
+  });
+}
+function renderExperiment(
+  root: string,
+  plan: FrozenExperiment,
+  destination: string,
+) {
+  const report = terminalReport(root, plan);
+  const md = [
+    "# Benchmark experiment " + plan.id,
+    "",
+    report.status,
+    "",
+    "| Repeat | Status | Executed / graded / planned | Target duration (ms) | First error |",
+    "|---|---|---|---:|---|",
+    ...report.slots.map(
+      (r) =>
+        `| ${r.repeat} | ${r.status} | ${r.coverage.executed} / ${r.coverage.graded} / ${r.coverage.planned} | ${r.executionMs ?? "unknown"} | ${(r.error ?? "").replace(/[|\n]/g, " ")} |`,
+    ),
+    "",
+    "| Repeat | Question | Verdict |",
+    "|---|---|---|",
+    ...report.slots.flatMap((s) =>
+      s.questions.map((q) => `| ${s.repeat} | ${q.id} | ${q.verdict} |`),
+    ),
+    "",
+    "## Comparisons",
+    "",
+    ...report.compatibility.map(
+      (c) =>
+        `- ${c.reference.name}: ${c.decisions.map((d) => d.action).join(", ")}. ${c.questions.map((q) => q.id + " " + q.verdict).join(", ")}.`,
+    ),
+    "",
+    "## Qualification",
+    "",
+    report.qualification
+      ? JSON.stringify(report.qualification, null, 2)
+      : "No prospective policy was configured.",
+    "",
+    "The JSON report includes role accounting, per-question coverage and field-level compatibility evidence.",
+    "",
+  ].join("\n");
+  emitReports(destination, report, md);
+  return {
+    experiment: plan.id,
+    status: report.status,
+    coverage: report.coverage,
+    report: path.join(destination, "report.md"),
+    json: path.join(destination, "report.json"),
+  };
+}
+export async function regradeExperimentReference(
+  id: string,
+  name: string,
+  output: string,
+  approval?: string,
+) {
+  requireThat(
+    process.env.BENCHMARK_DISABLE_TARGET === "1",
+    "Disable the target for a reference regrade",
+  );
+  const root = parentFolder(id),
+    plan: FrozenExperiment = openSeal(path.join(root, "plan.json"));
+  const ref = plan.references.find((r) => r.name === name);
+  requireThat(
+    ref && typeof output === "string" && output.length,
+    "Choose a frozen reference name and new output directory",
+  );
+  const destination = path.resolve(output),
+    source = path.join(root, "references", name);
+  noLinks(destination);
+  requireThat(
+    !fs.existsSync(destination) && !destination.startsWith(root + path.sep),
+    "Choose a new diagnostic directory outside the experiment",
+  );
+  const original = { ...ref!, path: source };
+  importReference(original, destination);
+  seal(path.join(destination, "reference-origin.json"), {
+    experiment: bound(plan),
+    bundleIndexSha256: ref!.sha256,
+    kind: "diagnostic",
+  });
+  const result: any = await operatorCommand("regrade", [
+    "--bundle",
+    destination,
+    ...(approval ? ["--approval", approval] : []),
+  ]);
+  seal(path.join(destination, "reference-grade.json"), {
+    originalIndexSha256: ref!.sha256,
+    grade: result.grade,
+    status: result.status ?? null,
+  });
+  return { ...result, sourceBundleSha256: ref!.sha256 };
+}
+export function replayExperiment(id: string, output?: string) {
+  const root = parentFolder(id),
+    plan: FrozenExperiment = openSeal(path.join(root, "plan.json"));
+  const terminal = openSeal(path.join(root, "closed.json"));
+  requireThat(
+    terminal.freeze === bound(plan),
+    "Closed experiment binding mismatch",
+  );
+  return renderExperiment(
+    root,
+    plan,
+    output ? path.resolve(output) : path.join(root, "reports"),
+  );
+}
+function outstanding(requests: ReturnType<typeof meter>) {
+  if (
+    requests.some(
+      (r) =>
+        r.http === 402 ||
+        r.http === 429 ||
+        /quota|insufficient.balance/i.test(String(r.hold)),
+    )
+  )
+    return "Provider quota limit; notify Master";
+  if (requests.some((r) => !r.settled || r.hold))
+    return "Unsettled or uncertain request; reconcile its original receipt";
+  return null;
+}
+function noteFailure(e: unknown) {
+  return e instanceof Error ? e.message : String(e);
+}
+
+export async function experimentCommand(
+  command: "freeze" | "evaluate",
+  file: string,
+  approval?: string,
+) {
+  const { plan, children, references, root, childFile } = prepare(file),
+    freeze = bound(plan);
+  const live = ["deepseek", "opencode-go"].includes(plan.workload);
+  if (command === "freeze") {
+    references.forEach((r) => importReference(r));
+    return { freeze, digest: freeze, plan };
+  }
+  const pool = live ? accountDirectory() : path.dirname(root);
+  return lease(
+    pool,
+    async (shared) =>
+      lease(root, async (parent) => {
+        const ensureLease = () => {
+          shared.assertActive();
+          parent.assertActive();
+        };
+        const planFile = path.join(root, "plan.json");
+        if (fs.existsSync(planFile)) {
+          requireThat(
+            bound(openSeal(planFile)) === freeze,
+            "Experiment id is already bound to a different freeze",
+          );
+          if (fs.existsSync(path.join(root, "closed.json")))
+            return replayExperiment(plan.id);
+        }
+        requireThat(
+          !live || approval === freeze,
+          "LIVE_EXPERIMENT_FREEZE_REQUIRED: approve the complete ordered parent freeze",
+        );
+        requireThat(
+          process.env.BENCHMARK_DISABLE_TARGET !== "1" &&
+            process.env.BENCHMARK_DISABLE_JUDGE !== "1",
+          "Experiment endpoints disabled; use report --experiment for offline replay",
+        );
+        ensureLease();
+        if (live)
+          verifyOrSeal(path.join(pool, "experiments", plan.id + ".json"), {
+            freeze,
+            root,
+          });
+        verifyOrSeal(planFile, plan);
+        // Verify every imported answer, grade and digest before any facility can start.
+        references.forEach((r) =>
+          importReference(r, path.join(root, "references", r.name)),
+        );
+        for (const ref of plan.references) referenceEvidence(root, ref);
+        for (const slot of plan.slots) {
+          ensureLease();
+          const prior =
+            slot.repeat > 1
+              ? openSeal(slotFile(root, slot.repeat - 1, "finished"))
+              : null;
+          if (prior && prior.status !== "COMPLETE") break;
+          const begin = slotFile(root, slot.repeat, "started"),
+            end = slotFile(root, slot.repeat, "finished");
+          if (fs.existsSync(end)) {
+            const receipt = openSeal(end);
+            requireThat(
+              receipt.id === slot.id && receipt.manifestDigest === slot.digest,
+              "Changed slot identity",
+            );
+            if (receipt.status !== "COMPLETE") break;
+            continue;
+          }
+          const source = rootFor(slot.id),
+            recovered = fs.existsSync(begin);
+          let error: string | null = null;
+          let first = dateNow();
+          if (recovered) {
+            const started = openSeal(begin);
+            requireThat(
+              started.id === slot.id && started.digest === slot.digest,
+              "Changed reserved child",
+            );
+            first = started.at;
+          } else {
+            requireThat(
+              !fs.existsSync(source),
+              "Child domain already exists without its parent reservation",
+            );
+            seal(begin, { id: slot.id, digest: slot.digest, at: first });
+          }
+          try {
+            if (!recovered) {
+              if (live && plan.judge === "hermes-go") {
+                seal(
+                  slotFile(root, slot.repeat, "judge-publication"),
+                  await checkRoute(true),
+                );
+              }
+              const child = children[slot.repeat - 1];
+              await evaluateOperatorChild(
+                child,
+                childFile,
+                slot.digest,
+                slot.id,
+              );
+            } else {
+              // The parent accounts for an admitted slot once, even across process death.
+              // Only the existing child recovery API can finish it; never relaunch the target.
+              requireThat(
+                fs.existsSync(path.join(source, "manifest.json")) &&
+                  bound(openSeal(path.join(source, "manifest.json"))) ===
+                    slot.digest,
+                "Interrupted before durable child evidence; no target replay",
+              );
+              const hold = outstanding(meter(source));
+              requireThat(!hold, hold ?? "");
+              if (
+                !fs.existsSync(
+                  path.join(source, "grades/original/accounting.json"),
+                ) &&
+                !fs.existsSync(path.join(source, "incomplete.json"))
+              ) {
+                await operatorCommand("recover-run", [
+                  "--run",
+                  slot.id,
+                  "--approval",
+                  slot.digest,
+                ]);
+              }
+            }
+          } catch (e) {
+            error = noteFailure(e);
+          }
+          const requests = meter(source);
+          const hold = outstanding(requests);
+          if (hold) {
+            error = error ? error + "; " + hold : hold;
+            console.error(hold);
+          }
+          const workCount = requests.filter(
+            (r) => r.kind === "workload",
+          ).length;
+          const judgeCount = requests.filter(
+            (r) => r.kind !== "workload",
+          ).length;
+          if (
+            workCount > plan.limits.perSlot.workload ||
+            judgeCount > plan.limits.perSlot.judge
+          )
+            error = error ?? "Child request ceiling exceeded";
+          let report: any = null,
+            reportDigest: string | null = null;
+          if (
+            fs.existsSync(
+              path.join(source, "grades/original/accounting.json"),
+            ) ||
+            fs.existsSync(path.join(source, "incomplete.json"))
+          ) {
+            const result = writeReport(
+              source,
+              "original",
+              path.join(root, "child-reports", String(slot.repeat)),
+            );
+            report = load(result.json);
+            reportDigest = sha(fs.readFileSync(result.json));
+          }
+          if (report) {
+            const m = children[slot.repeat - 1].m;
+            const sample: ExperimentEvidence = {
+              parent: freeze,
+              repeat: slot.repeat,
+              manifest: m,
+              report,
+              expectedQuestionIds: plan.questionIds,
+              durationMs: null,
+              canonicalIndexSha256: null,
+              ...publicationSnapshots(
+                source,
+                slotFile(root, slot.repeat, "judge-publication"),
+              ),
+            };
+            if (
+              [
+                sample,
+                ...plan.slots
+                  .slice(0, slot.repeat - 1)
+                  .map((s) => evidence(root, plan, s)),
+              ].some(
+                (s) => describeCompatibility(s, sample).identityContradiction,
+              )
+            ) {
+              error =
+                error ??
+                "Returned role identity contradicts frozen or previously observed identity";
+            }
+          }
+          const completed =
+            report &&
+            (report.status === "COMPLETE" ||
+              (!report.status &&
+                ["PASS", "FAIL", "PARTIAL"].includes(report.verdict)));
+          if (!completed)
+            error =
+              error ??
+              report?.firstFailures?.[0]?.error ??
+              report?.failures?.[0]?.error ??
+              "Incomplete target execution or original grading";
+          const receipt: FinishedSlot = {
+            repeat: slot.repeat,
+            id: slot.id,
+            status: error ? "HALTED" : "COMPLETE",
+            error,
+            startedAt: first,
+            endedAt: dateNow(),
+            previousGapMs: prior
+              ? Date.parse(first) - Date.parse(prior.endedAt)
+              : null,
+            requests,
+            manifestDigest: slot.digest,
+            reportDigest,
+          };
+          ensureLease();
+          seal(end, receipt);
+          if (error) break;
+        }
+        ensureLease();
+        verifyOrSeal(path.join(root, "closed.json"), { freeze });
+        return replayExperiment(plan.id);
+      }),
+    "experiment.lock",
+  );
+}

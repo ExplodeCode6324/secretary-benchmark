@@ -113,7 +113,7 @@ async function main() {
     ].includes(command) ||
     (command === "report" &&
       !args.includes("--root") &&
-      (args.includes("--bundle") ||
+      (args.includes("--experiment") || args.includes("--bundle") ||
         fs.existsSync(
           path.join(
             repository,

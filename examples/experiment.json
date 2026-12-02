@@ -1,0 +1,22 @@
+{
+  "kind": "experiment",
+  "version": 1,
+  "id": "public-handover-fixture",
+  "child": "secretary-questions-v2.json",
+  "repeats": 1,
+  "references": [],
+  "policy": {
+    "version": 1,
+    "allowSameParentReleaseUnverified": false,
+    "thresholds": [
+      {
+        "metric": "executionCoverage",
+        "unit": "ratio",
+        "reducer": "every-repeat",
+        "operator": ">=",
+        "threshold": "1",
+        "minimumCoverage": "1"
+      }
+    ]
+  }
+}

@@ -130,7 +130,7 @@ function receipts(root: string) {
         .map((f) => ({ name: f, data: load(path.join(tr, f)) }))
     : [];
 }
-function meter(root: string) {
+export function meter(root: string) {
   return receipts(root)
     .filter((x) => x.name.endsWith(".request.json"))
     .map((req) => {
@@ -290,7 +290,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
       "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown.",
   };
 }
-function writeReport(root: string, id: string, output?: string) {
+export function writeReport(root: string, id: string, output?: string) {
   requireThat(id === "original" || gradeUUID(id), "Invalid grade ID");
   const gradePath = path.join(root, "grades", id, "grade.json");
   if (
@@ -453,7 +453,7 @@ function writeReport(root: string, id: string, output?: string) {
     json: path.join(dest, "report.json"),
   };
 }
-function emitReports(dest: string, record: unknown, md: string) {
+export function emitReports(dest: string, record: unknown, md: string) {
   dir(dest);
   for (const [name, bytes] of [
     ["report.json", gradeJSONBytes(record)],
@@ -1314,6 +1314,83 @@ async function execute(
     });
   }
 }
+export function prepareOperatorChild(c: any, evaluating: boolean) {
+  const integration = nativeIntegration(c.comparison?.adapter?.entry);
+  if (integration && evaluating)
+    requireThat(process.env.BENCHMARK_DISABLE_TARGET !== "1", "Target disabled by operator");
+  const installed = integration ? verifiedNative(integration) : undefined;
+  if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
+  const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
+    ...(isProkGoReview(c.comparison?.nativeCondition) ? {
+      nativeWirePolicy: { ...(prokZeroSettings(c.comparison.nativeCondition) || c.comparison.nativeCondition === prokMultitaskOffCondition ? prokGoMultitaskOffContract : prokGoSseContract), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
+    } : c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}),
+    ...(isProkRouted(c.comparison?.nativeCondition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
+  verifySmoke(m);
+  return { m, installed };
+}
+
+export async function evaluateOperatorChild(prepared: ReturnType<typeof prepareOperatorChild>,
+  configFile: string, approval: string | undefined, id: string) {
+  const {m, installed} = prepared;
+  const c = m.config;
+  if (["opencode-go", "deepseek"].includes(c.workload))
+    requireThat(
+      process.platform === "darwin",
+      "Live targets require the verified macOS isolation backend; Linux supports offline fixtures",
+    );
+  verifyApproval(m, approval);
+  const root = rootFor(id);
+  const trajectory = c.comparison
+    ? AbortSignal.timeout(workLimits.trajectoryMs)
+    : undefined;
+  dir(root);
+  seal(path.join(root, "manifest.json"), m);
+  console.error("Run " + id + " → " + root);
+  try {
+    return await Domains.use(root, async () => {
+      await execute(
+        root,
+        m,
+        approval,
+        configFile,
+        trajectory,
+        installed,
+      );
+      return c.comparison?.phase === "smoke"
+        ? publishSmoke(root)
+        : assess(root, false, trajectory);
+    });
+  } catch (error: any) {
+    save(path.join(root, "failures", Date.now() + ".json"), {
+      at: new Date().toISOString(),
+      error: error.message,
+    });
+    if (
+      c.timeline &&
+      fs.existsSync(path.join(root, "stopped.json")) &&
+      fs.existsSync(path.join(root, "execution.json")) &&
+      !fs.existsSync(path.join(root, "grades", "original"))
+    ) {
+      const partial =
+        c.comparison?.phase === "smoke"
+          ? publishSmoke(root)
+          : await assess(root, false, trajectory);
+      console.error(JSON.stringify(partial));
+      throw error;
+    }
+    if (c.timeline && fs.existsSync(path.join(root, "execution.json"))) {
+      console.error(
+        "Original pending. After stopping the facility, use recover-run --run " +
+          id,
+      );
+      throw error;
+    }
+    const result = await publishIncomplete(root);
+    console.error(JSON.stringify(result));
+    throw error;
+  }
+}
+
 export async function operatorCommand(command: string, args: string[]) {
   if (command === "operator-help")
     return {
@@ -1332,8 +1409,8 @@ export async function operatorCommand(command: string, args: string[]) {
   const allowed: Record<string, string[]> = {
     evaluate: ["--config", "--approval"],
     freeze: ["--config"],
-    report: ["--run", "--bundle", "--grade", "--output"],
-    regrade: ["--run", "--bundle", "--approval"],
+    report: ["--run", "--bundle", "--grade", "--output", "--experiment"],
+    regrade: ["--run", "--bundle", "--approval", "--experiment", "--reference", "--output"],
     compare: ["--run", "--bundle", "--reference"],
     "export-run": ["--run", "--output"],
     "reader-check": ["--run"],
@@ -1358,18 +1435,13 @@ export async function operatorCommand(command: string, args: string[]) {
     options[args[i]] = args[i + 1];
   }
   if (command === "evaluate" || command === "freeze") {
-    const c = config(options["--config"] ?? "examples/secretary-smoke.json");
-    const integration = nativeIntegration(c.comparison?.adapter?.entry);
-    if (integration && command === "evaluate")
-      requireThat(process.env.BENCHMARK_DISABLE_TARGET !== "1", "Target disabled by operator");
-    const installed = integration ? verifiedNative(integration) : undefined;
-    if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
-    const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
-      ...(isProkGoReview(c.comparison?.nativeCondition) ? {
-        nativeWirePolicy: { ...(prokZeroSettings(c.comparison.nativeCondition) || c.comparison.nativeCondition === prokMultitaskOffCondition ? prokGoMultitaskOffContract : prokGoSseContract), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
-      } : c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}),
-      ...(isProkRouted(c.comparison?.nativeCondition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
-    verifySmoke(m);
+    const file = options["--config"] ?? "examples/secretary-smoke.json";
+    if (load(path.resolve(file)).kind === "experiment") {
+      const { experimentCommand } = await import("./experiment.ts");
+      return experimentCommand(command, file, options["--approval"] ?? process.env.BENCHMARK_APPROVAL);
+    }
+    const c = config(file);
+    const { m, installed } = prepareOperatorChild(c, command === "evaluate");
     if (command === "freeze") {
       const model =
         c.workload === "opencode-go"
@@ -1407,63 +1479,19 @@ export async function operatorCommand(command: string, args: string[]) {
                 goReaderPolicy.request_ceiling_usd_equivalent.candidate,
       };
     }
-    if (["opencode-go", "deepseek"].includes(c.workload))
-      requireThat(
-        process.platform === "darwin",
-        "Live targets require the verified macOS isolation backend; Linux supports offline fixtures",
-      );
-    verifyApproval(m, options["--approval"] ?? process.env.BENCHMARK_APPROVAL);
-    const id = randomUUID(),
-      root = rootFor(id);
-    const trajectory = c.comparison
-      ? AbortSignal.timeout(workLimits.trajectoryMs)
-      : undefined;
-    dir(root);
-    seal(path.join(root, "manifest.json"), m);
-    console.error("Run " + id + " → " + root);
-    try {
-      return await Domains.use(root, async () => {
-        await execute(
-          root,
-          m,
-          options["--approval"] ?? process.env.BENCHMARK_APPROVAL,
-          options["--config"] ?? "examples/secretary-smoke.json",
-          trajectory,
-          installed,
-        );
-        return c.comparison?.phase === "smoke"
-          ? publishSmoke(root)
-          : assess(root, false, trajectory);
-      });
-    } catch (error: any) {
-      save(path.join(root, "failures", Date.now() + ".json"), {
-        at: new Date().toISOString(),
-        error: error.message,
-      });
-      if (
-        c.timeline &&
-        fs.existsSync(path.join(root, "stopped.json")) &&
-        fs.existsSync(path.join(root, "execution.json")) &&
-        !fs.existsSync(path.join(root, "grades", "original"))
-      ) {
-        const partial =
-          c.comparison?.phase === "smoke"
-            ? publishSmoke(root)
-            : await assess(root, false, trajectory);
-        console.error(JSON.stringify(partial));
-        throw error;
-      }
-      if (c.timeline && fs.existsSync(path.join(root, "execution.json"))) {
-        console.error(
-          "Original pending. After stopping the facility, use recover-run --run " +
-            id,
-        );
-        throw error;
-      }
-      const result = await publishIncomplete(root);
-      console.error(JSON.stringify(result));
-      throw error;
-    }
+    return evaluateOperatorChild({ m, installed }, options["--config"] ?? "examples/secretary-smoke.json",
+      options["--approval"] ?? process.env.BENCHMARK_APPROVAL, randomUUID());
+  }
+  if (command === "regrade" && options["--experiment"]) {
+    requireThat(!options["--run"] && !options["--bundle"] && options["--reference"] && options["--output"], "Choose one experiment reference and diagnostic output");
+    const { regradeExperimentReference } = await import("./experiment.ts");
+    return regradeExperimentReference(options["--experiment"], options["--reference"], options["--output"], options["--approval"]);
+  }
+  if (command === "regrade") requireThat(!options["--reference"] && !options["--output"], "Use these options with an experiment reference");
+  if (command === "report" && options["--experiment"]) {
+    requireThat(!options["--grade"] && !options["--run"] && !options["--bundle"], "Choose one report source");
+    const { replayExperiment } = await import("./experiment.ts");
+    return replayExperiment(options["--experiment"], options["--output"]);
   }
   requireThat(
     Boolean(options["--bundle"]) !== Boolean(options["--run"]),

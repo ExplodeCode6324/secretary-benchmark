@@ -219,12 +219,12 @@ export class ProkV5TurnLedger {
     this.groups.set(request, { owner: {...owner}, request, calls: calls.map(call => ({...call})), reasoning, content });
   }
 
-  verify(owner: Owner, messages: any[]) {
+  prepare(owner: Owner, messages: any[]) {
     const receipts: Receipt[] = [];
     const pending = new Map<Group, string[]>();
     requireThat(Array.isArray(messages), "PROKBOT_V5_INVALID_NATIVE_HISTORY");
     const groups = [...this.groups.values()];
-    let lastParentIndex = -1;
+    const observations: {candidates: number[]; digests: string[]}[] = [];
     for (let i = 0; i < messages.length; i++) {
       const message = messages[i];
       requireThat(object(message) && message.role !== "tool", "PROKBOT_V5_UNOWNED_OR_REORDERED_RESULT");
@@ -232,25 +232,56 @@ export class ProkV5TurnLedger {
       requireThat(keys(message, ["role","content","tool_calls","reasoning_content"]) && message.role === "assistant" &&
         Array.isArray(message.tool_calls) && message.tool_calls.length > 0 && message.tool_calls.length <= 6,
         "PROKBOT_V5_INVALID_NATIVE_GROUP");
-      const candidates = groups.slice(lastParentIndex + 1).filter(group => group.owner.run === owner.run &&
+      const candidates = groups.flatMap((group, index) => group.owner.run === owner.run &&
         group.owner.agent === owner.agent && group.owner.role === owner.role &&
         (group.owner.sequence === owner.sequence || (group.results && group.owner.sequence < owner.sequence)) &&
-        matchesCallVector(message, group));
-      requireThat(candidates.length === 1, "PROKBOT_V5_GROUP_ORIGIN_MISSING_OR_AMBIGUOUS");
-      const group = candidates[0];
-      const digests = resultDigests(group, messages.slice(i + 1, i + 1 + group.calls.length));
-      requireThat(!group.results || isDeepStrictEqual(group.results, digests), "PROKBOT_V5_RESULT_CHANGED");
+        matchesCallVector(message, group) ? [index] : []);
+      requireThat(candidates.length, "PROKBOT_V5_GROUP_ORIGIN_MISSING");
+      const digests = resultDigests(groups[candidates[0]], messages.slice(i+1,i+1+message.tool_calls.length));
+      const matching = candidates.filter(index => !groups[index].results || isDeepStrictEqual(groups[index].results,digests));
+      requireThat(matching.length, "PROKBOT_V5_RESULT_CHANGED");
+      observations.push({candidates:matching,digests});
+      i += message.tool_calls.length;
+    }
+    // Earlier and later bounds agree exactly when the entire observed subsequence
+    // has one source assignment. This handles response-local IDs reused verbatim.
+    let earliest = -1;
+    const ordered = observations.map(({candidates}) => {
+      const index = candidates.find(candidate => candidate > earliest);
+      requireThat(index !== undefined, "PROKBOT_V5_ORIGIN_ORDER");
+      earliest = index;
+      return index;
+    });
+    let latest = groups.length;
+    for (let i=observations.length-1; i>=0; i--) {
+      const index = observations[i].candidates.findLast(candidate => candidate < latest);
+      requireThat(index === ordered[i], "PROKBOT_V5_GROUP_ORIGIN_AMBIGUOUS");
+      latest = index;
+    }
+    for (const [i,index] of ordered.entries()) {
+      const group = groups[index], digests = observations[i].digests;
       pending.set(group, digests);
-      lastParentIndex = groups.indexOf(group);
       for (const [index, call] of group.calls.entries()) {
         receipts.push({ request: group.request, index, callId: call.id, originSequence: group.owner.sequence,
           role: group.owner.role, tool: call.name, reasoning: group.reasoning === null ? "VERIFIED_ABSENT" : "PRESENT",
           resultSha256: digests[index] });
       }
-      i += group.calls.length;
     }
-    for (const [group, digests] of pending) group.results = digests;
-    return receipts;
+    return {
+      receipts,
+      commit() {
+        // Recheck in case another accepted history completed during a native effect probe.
+        for (const [group, digests] of pending)
+          requireThat(!group.results || isDeepStrictEqual(group.results, digests), "PROKBOT_V5_RESULT_CHANGED");
+        for (const [group, digests] of pending) group.results = digests;
+      },
+    };
+  }
+
+  verify(owner: Owner, messages: any[]) {
+    const staged = this.prepare(owner, messages);
+    staged.commit();
+    return staged.receipts;
   }
 
   verifyClosed(sequence: number) {

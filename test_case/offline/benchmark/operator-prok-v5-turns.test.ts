@@ -117,3 +117,18 @@ test("v5 rejects ambiguous origins, duplicate per-parent IDs and forged delivery
   ledger.recordTurn(owner,"b",calls,null,"pre");
   assert.throws(() => ledger.verify(owner,native(calls,null)),/AMBIGUOUS/);
 });
+
+test("v5 stages group closure until native checks pass and resolves exact repeated vectors only with enough chronology", () => {
+  const ledger = new ProkV5TurnLedger();
+  const single = calls.slice(0,1);
+  ledger.recordTurn(owner,"one",single,null,"pre");
+  const actual = native(single,null);
+  const pending = ledger.prepare(owner,actual);
+  assert.throws(() => ledger.verifyClosed(1));
+  pending.commit();
+  ledger.verifyClosed(1);
+  ledger.recordTurn(owner,"two",single,null,"pre");
+  assert.throws(() => ledger.prepare(owner,actual), /AMBIGUOUS/);
+  assert.deepEqual(ledger.verify(owner,[...actual,...actual]).map(r => r.request), ["one","two"]);
+  ledger.verifyClosed(1);
+});

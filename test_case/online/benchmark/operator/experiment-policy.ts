@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { goCanonicalModel, goModel } from "../stage-c-go-provider.ts";
+import { prokV5Condition } from "./prok-v5-turns.ts";
 import type { ExperimentEvidence as Slot } from "./experiment-types.ts";
 
 const ranks = [
@@ -79,7 +80,7 @@ function classify(
   }
 }
 export type PolicyEdition =
-  "pre-coverage-fix" | "all-sufficient" | "counterexample";
+  "pre-coverage-fix" | "all-sufficient" | "counterexample" | "native-batch";
 export function historicalPolicyEdition(
   slots: Slot[],
   hasReferences: boolean,
@@ -118,6 +119,12 @@ export function historicalPolicyEdition(
       throw Error("Unrecognized historical experiment policy implementation");
   }
 }
+// These implementations are consulted exclusively for the native-batch condition.
+// All other frozen files still need their own explicit compatibility disposition.
+const nativeBatchFiles = new Set([
+  "prok-v5-archive.ts", "prok-v5-arguments.json", "prok-v5-evidence.ts",
+  "prok-v5-memory.json", "prok-v5-policy.ts", "prok-v5-tools.json", "prok-v5-turns.ts",
+]);
 function projection(s: Slot, edition: PolicyEdition) {
   const out: Projection = {};
   const m = s.manifest,
@@ -128,6 +135,11 @@ function projection(s: Slot, edition: PolicyEdition) {
     "implementation",
     "sut",
   ]);
+  const nativeBatch = c?.comparison?.nativeCondition === prokV5Condition;
+  if (edition === "native-batch" && (nativeBatch || Object.hasOwn(m ?? {}, "nativeV5Policy"))) {
+    // This object seals tool scopes, evidence attribution and role budgets.
+    out["manifest.nativeV5Policy"] = { value: m?.nativeV5Policy, action: "NEW_GROUP" };
+  }
   classify(out, "config.", c, configGroups, ["comparison", "controlSuite"]);
   if (c?.controlSuite)
     out["config.controlSuite"] = {
@@ -159,7 +171,12 @@ function projection(s: Slot, edition: PolicyEdition) {
     "answer.ts bundle.ts cli.ts comparison.ts deepseek.ts files.ts landlock.py native-profile.ts native-runtime.ts prok-companion.ts prok-go-review.ts prok-go-routing.ts prok-native-wire-pin.ts prok-native-wire.ts prok-tunnel.ts prok-zero-reasoning.ts questions.ts sandbox.ts secretary-capacity.ts secretary-drain.ts series.ts supervisor.mjs target.ts transport.ts experiment.ts experiment-types.ts experiment-policy.ts".split(
       " ",
     );
+  if (edition === "native-batch" && nativeBatch) {
+    for (const file of nativeBatchFiles)
+      out["implementation." + file] = { value: m?.implementation?.[file], action: "NEW_GROUP" };
+  }
   for (const [file, value] of Object.entries(m?.implementation ?? {})) {
+    if (edition === "native-batch" && nativeBatchFiles.has(file)) continue;
     out["implementation." + file] = {
       value,
       action: judgeFiles.includes(file)
@@ -321,7 +338,7 @@ function identity(s: Slot) {
 export function describeCompatibility(
   left: Slot,
   right: Slot,
-  edition: PolicyEdition = "counterexample",
+  edition: PolicyEdition = "native-batch",
 ) {
   const l = projection(left, edition),
     r = projection(right, edition),
@@ -737,7 +754,7 @@ export function evaluatePolicy(
   policy: any,
   slots: Slot[],
   context: { retrospective: boolean; parent: string },
-  edition: PolicyEdition = "counterexample",
+  edition: PolicyEdition = "native-batch",
 ) {
   const retrospective =
     context.retrospective || slots.some((s) => s.parent !== context.parent);
@@ -794,7 +811,7 @@ export function evaluatePolicy(
     else if (!identityConflict) {
       if (t.reducer === "every-repeat") {
         if (
-          (complete || edition === "counterexample") &&
+          (complete || edition === "counterexample" || edition === "native-batch") &&
           eligible.some((m) => !matches(m.value!, t))
         )
           status = "FAIL";

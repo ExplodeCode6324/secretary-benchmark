@@ -453,3 +453,31 @@ test("every-repeat keeps a measured counterexample across unstarted slots", () =
     "INSUFFICIENT_EVIDENCE",
   );
 });
+
+test("native batch sources split active v5 conditions while inactive and earlier report editions retain their semantics", () => {
+  const a = slot(), b = slot(2);
+  for (const s of [a,b]) for(const req of s.report.requests) req.servedIdentity={fingerprint:"pinned"};
+  const files = ["archive.ts", "arguments.json", "evidence.ts", "memory.json", "policy.ts", "tools.json", "turns.ts"]
+    .map(name=>"prok-v5-"+name);
+  for(const file of files){
+    a.manifest.implementation[file]="a"; b.manifest.implementation[file]="b";
+  }
+  assert.equal(describeCompatibility(a,b).action,"COMPATIBLE");
+  assert.equal(describeCompatibility(a,b,"counterexample").action,"REFERENCE_ONLY");
+  for(const s of [a,b]){
+    s.manifest.config.target="native";
+    s.manifest.config.comparison.nativeCondition="prokbot-go-native-batch-56000-v5";
+    s.manifest.nativeV5Policy={executableTools:["Shell","Read"]};
+  }
+  for(const file of files)b.manifest.implementation[file]="a";
+  assert.equal(describeCompatibility(a,b).action,"COMPATIBLE");
+  for(const file of files){
+    b.manifest.implementation[file]="b";
+    assert.equal(describeCompatibility(a,b).fields.find(f=>f.field==="implementation."+file)?.action,"NEW_GROUP");
+    b.manifest.implementation[file]="a";
+  }
+  b.manifest.nativeV5Policy.executableTools=["Read"];
+  assert.equal(describeCompatibility(a,b).action,"NEW_GROUP");
+  delete b.manifest.implementation[files[0]];
+  assert.equal(describeCompatibility(a,b).action,"REFERENCE_ONLY");
+});

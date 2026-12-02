@@ -51,6 +51,7 @@ interface Slot {
 }
 interface FrozenExperiment {
   reportVersion?: 2;
+  comparisonEdition?: "native-batch";
   kind: "experiment";
   version: 1;
   id: string;
@@ -218,6 +219,7 @@ function prepare(file: string) {
   });
   const plan: FrozenExperiment = {
     reportVersion: 2,
+    comparisonEdition: "native-batch",
     kind: "experiment",
     version: 1,
     id: raw.id,
@@ -411,12 +413,13 @@ function terminalReport(
 ) {
   const { slots, references } = inputs;
   requireThat(
-    plan.reportVersion === undefined || plan.reportVersion === 2,
+    (plan.reportVersion === undefined && plan.comparisonEdition === undefined) ||
+      (plan.reportVersion === 2 && (plan.comparisonEdition === undefined || plan.comparisonEdition === "native-batch")),
     "Unknown experiment report version",
   );
   const edition =
     plan.reportVersion === 2
-      ? "counterexample"
+      ? plan.comparisonEdition ?? "counterexample"
       : historicalPolicyEdition(slots, references.length > 0);
   const rows = plan.slots.map((slot, i) => {
     const end = slotFile(root, slot.repeat, "finished");

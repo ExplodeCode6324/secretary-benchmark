@@ -787,7 +787,7 @@ export async function deepSeekGateway(
         requireThat(!started.mainInFlight, "PROKBOT_PARALLEL_MAIN_REQUEST");
         if (v5) started.mainInFlight = true;
       }
-      if (v5 && (role === "main_chat" || role === "memory_extraction")) put(path.join(transport, id + ".native-wire"), bytes);
+      if (v5 && (role === "main_chat" || role === "memory_extraction" || review)) put(path.join(transport, id + ".native-wire"), bytes);
       const newlyObserved: string[] = [];
       if (groups && turnReceipts) {
         for (const request of new Set(turnReceipts.map(r => r.request))) {
@@ -798,7 +798,7 @@ export async function deepSeekGateway(
           newlyObserved.push(request);
         }
       }
-      const extractionInput = v5 && role === "memory_extraction" ?
+      const probeInput = v5 && (role === "memory_extraction" || review) ?
         await observe({ ...baseProbe, stage: "request", calls: [] }) : undefined;
       attemptSignal.throwIfAborted();
       // In v5 an opaque ID may recur in a different group. The ledger's verified
@@ -851,7 +851,7 @@ export async function deepSeekGateway(
         ...(pin ? { nativeCondition: comparison.nativeCondition, nativeWire: wire, executableTools: v5 && role === "main_chat" ? prokV5Names : pin.executable, nativeOutputLimit: nativeLimit } : {}),
         ...(goReview ? { responseFormat: review ? "json" : "sse" } : {}),
         ...(v5 ? { reservationOrdinal: total + 1 } : {}),
-        ...(extractionInput !== undefined ? { v5ExtractionInput: extractionInput } : {}),
+        ...(probeInput !== undefined ? (review ? { v5ReviewInput: probeInput } : { v5ExtractionInput: probeInput }) : {}),
         ...(turnReceipts ? { nativeTurnReceipts: turnReceipts } : {}),
         ...(routed ? { goRouting: { bindingDigest: bound(prokBinding), inbound: inboundRouting, outbound: routing } } : {}),
         ...(reviewWitness ? { reviewInput: reviewWitness } : {}),
@@ -989,8 +989,8 @@ export async function deepSeekGateway(
             requireThat(!started.reviewAction || !ordered.some(c => c.name === "Shell"), "PROKBOT_REVIEW_ACTION_ALREADY_PROPOSED");
             requireThat(!started.reactionReleased || !ordered.some(c => c.name === "ReactToMessage"), "PROKBOT_V5_REPEATED_EVENT_REACTION");
             before = await observe({ ...baseProbe, stage: "before-release", calls: ordered });
-          } else if (role === "memory_extraction") {
-            before = await observe({ ...baseProbe, stage: "before-release", calls: [], modelText: outcome.assistantContent });
+          } else if (role === "memory_extraction" || review) {
+            before = await observe({ ...baseProbe, stage: "before-release", calls: [], modelText: review ? utf8.decode(raw) : outcome.assistantContent });
           }
           attemptSignal.throwIfAborted();
         } catch (error) { failure = error instanceof Error ? error.message : String(error); }
@@ -1033,7 +1033,7 @@ export async function deepSeekGateway(
           reviewProposal: { callId: shellProposal.id, agent: prokAgent, argumentsJson: shellProposal.argumentsJson },
         } : {}),
         ...(v5 && role === "main_chat" && ordered.length && !failure ? { v5Group: { request: id, calls: ordered, incomingAddress, before } } : {}),
-        ...(v5 && role === "memory_extraction" && before !== undefined ? { v5ExtractionRelease: before } : {}),
+        ...(v5 && before !== undefined && (role === "memory_extraction" || review) ? (review ? { v5ReviewRelease: before } : { v5ExtractionRelease: before }) : {}),
         requestId: outcome.requestId,
         rawDigest: sha(raw),
         ...((groups || prokTurns) && outcome.calls.size && !failure ? { reasoningEvidence: outcome.confirmedZero ? "VERIFIED_ABSENT" : "PRESENT" } : {}),

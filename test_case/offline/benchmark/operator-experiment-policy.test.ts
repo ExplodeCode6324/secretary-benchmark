@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import type { ExperimentEvidence } from "../../online/benchmark/operator/experiment-types.ts";
 import {
   describeCompatibility,
@@ -225,13 +226,7 @@ test("unobserved slots, missing metrics and unsupported dimensions retain unavai
   let result = evaluatePolicy(p, [a, b], context);
   assert.deepEqual(
     result.thresholds.map((t) => t.status),
-    [
-      "INSUFFICIENT_EVIDENCE",
-      "PASS",
-      "INSUFFICIENT_EVIDENCE",
-      "UNSUPPORTED",
-      "UNSUPPORTED",
-    ],
+    ["INSUFFICIENT_EVIDENCE", "PASS", "FAIL", "UNSUPPORTED", "UNSUPPORTED"],
   );
   b.report = null;
   assert.equal(evaluatePolicy(p, [a, b], context).qualification, "UNASSESSED");
@@ -275,4 +270,122 @@ test("historical references preserve unavailable subsets and cannot opt in after
   );
   assert.equal(res.retrospective, true);
   assert.equal(res.thresholds[0].status, "INSUFFICIENT_EVIDENCE");
+});
+
+test("every file frozen by the operator has a reviewed compatibility classification", () => {
+  const a = slot(),
+    b = slot(2);
+  const files = readdirSync(
+    new URL("../../online/benchmark/operator/", import.meta.url),
+  ).filter((f) => /\.(?:ts|py|mjs|txt|json)$/.test(f));
+  for (const s of [a, b]) {
+    s.manifest.implementation = Object.fromEntries(
+      files.map((f) => [f, "same"]),
+    );
+    for (const q of s.report.requests)
+      q.servedIdentity = { fingerprint: "pinned" };
+  }
+  const same = describeCompatibility(a, b);
+  assert.deepEqual(
+    same.fields
+      .filter((f) => f.action === "REFERENCE_ONLY")
+      .map((f) => f.field),
+    [],
+  );
+  assert.equal(
+    evaluatePolicy(policy(threshold({ reducer: "pooled" })), [a, b], context)
+      .thresholds[0].status,
+    "PASS",
+  );
+  for (const name of ["prok-zero-reasoning.ts", "secretary-drain.ts"]) {
+    b.manifest.implementation[name] = "changed";
+    assert.equal(describeCompatibility(a, b).action, "NEW_GROUP");
+    b.manifest.implementation[name] = "same";
+  }
+  for (const s of [a, b])
+    s.manifest.implementation["future-unclassified.ts"] = "same";
+  assert.equal(describeCompatibility(a, b).action, "REFERENCE_ONLY");
+});
+
+test("sealed coverage uses classified outcomes as evidence, including measured zero", () => {
+  const s = slot();
+  s.expectedQuestionIds = ["one", "two", "three"];
+  const values = (metric: string, minimumCoverage: string) =>
+    evaluatePolicy(
+      policy(
+        threshold({ metric, operator: ">=", threshold: "1", minimumCoverage }),
+      ),
+      [s],
+      context,
+    ).thresholds[0];
+  for (const metric of ["executionCoverage", "gradingCoverage"]) {
+    s.report = {
+      questions: s.expectedQuestionIds.map((id, i) => ({
+        id,
+        verdict: i === 2 ? "NOT_EXECUTED" : "PASS",
+      })),
+    };
+    let t = values(metric, "1");
+    assert.equal(t.status, "FAIL");
+    assert.deepEqual(t.evidence[0].value, { numerator: "2", denominator: "3" });
+    s.report.questions.forEach((r: any) => (r.verdict = "NOT_EXECUTED"));
+    t = values(metric, "0");
+    assert.equal(t.status, "FAIL");
+    assert.deepEqual(t.evidence[0].value, { numerator: "0", denominator: "3" });
+    s.report.questions.pop();
+    assert.equal(values(metric, "1").status, "INSUFFICIENT_EVIDENCE");
+    s.report = null;
+    assert.equal(values(metric, "0").status, "INSUFFICIENT_EVIDENCE");
+  }
+});
+
+test("sealed blank scores remain factual misses without a semantic grade", () => {
+  const s = slot();
+  s.report.questions = [
+    {
+      id: "initial",
+      verdict: "PASS",
+      metrics: { requiredHit: { numerator: 2, denominator: 2 } },
+    },
+    {
+      id: "correction",
+      verdict: "MISSING",
+      scoringPath: "MISSING",
+      metrics: {
+        requiredHit: { numerator: 0, denominator: 2 },
+        contradiction: { numerator: 0, denominator: 0 },
+      },
+    },
+  ];
+  const p = policy(
+    ...[
+      "requiredHit",
+      "correctionRequiredHit",
+      "gradingCoverage",
+      "executionCoverage",
+    ].map((metric) =>
+      threshold({
+        metric,
+        questionIds: s.expectedQuestionIds,
+        minimumCoverage: "0.5",
+        operator: "=",
+        threshold: "1",
+      }),
+    ),
+  );
+  const result = evaluatePolicy(p, [s], context);
+  assert.deepEqual(
+    result.thresholds.map((t) => t.evidence[0].value),
+    [
+      { numerator: "2", denominator: "4" },
+      { numerator: "2", denominator: "4" },
+      { numerator: "1", denominator: "2" },
+      { numerator: "2", denominator: "2" },
+    ],
+  );
+  assert.deepEqual(
+    result.thresholds.map((t) => t.status),
+    ["FAIL", "FAIL", "FAIL", "PASS"],
+  );
+  assert.equal(result.thresholds[0].evidence[0].covered, 2);
 });

@@ -116,7 +116,7 @@ function projection(s: Slot) {
     "fact-controls.json",
   ];
   const knownFiles =
-    "answer.ts bundle.ts cli.ts comparison.ts deepseek.ts files.ts landlock.py native-profile.ts native-runtime.ts prok-companion.ts prok-go-review.ts prok-go-routing.ts prok-native-wire-pin.ts prok-native-wire.ts prok-tunnel.ts questions.ts sandbox.ts secretary-capacity.ts series.ts supervisor.mjs target.ts transport.ts experiment.ts experiment-types.ts experiment-policy.ts".split(
+    "answer.ts bundle.ts cli.ts comparison.ts deepseek.ts files.ts landlock.py native-profile.ts native-runtime.ts prok-companion.ts prok-go-review.ts prok-go-routing.ts prok-native-wire-pin.ts prok-native-wire.ts prok-tunnel.ts prok-zero-reasoning.ts questions.ts sandbox.ts secretary-capacity.ts secretary-drain.ts series.ts supervisor.mjs target.ts transport.ts experiment.ts experiment-types.ts experiment-policy.ts".split(
       " ",
     );
   for (const [file, value] of Object.entries(m?.implementation ?? {})) {
@@ -595,9 +595,16 @@ function measure(slot: Slot, t: Threshold) {
     value: Fraction | null = null;
   const roles = new Set<string>();
   if (t.metric === "executionCoverage" || t.metric === "gradingCoverage") {
-    covered = t.metric === "gradingCoverage" ? scored : executed;
-    if (ids.length && slot.report)
-      value = { n: BigInt(covered), d: BigInt(ids.length) };
+    // A sealed NOT_EXECUTED or JUDGE_FAILED outcome is evidence about
+    // coverage. Its zero contribution belongs in the rate, not the evidence gate.
+    covered = rows.filter(
+      (row) => observed.has(row?.verdict) || row?.verdict === "NOT_EXECUTED",
+    ).length;
+    if (ids.length && covered === ids.length)
+      value = {
+        n: BigInt(t.metric === "gradingCoverage" ? scored : executed),
+        d: BigInt(ids.length),
+      };
   } else if (t.metric === "targetLatencyMs") {
     if (Number.isSafeInteger(slot.durationMs) && slot.durationMs! >= 0)
       value = { n: BigInt(slot.durationMs!), d: 1n };
@@ -628,13 +635,22 @@ function measure(slot: Slot, t: Threshold) {
             ? "contradiction"
             : "requiredHit"
         ];
+      const scoredBlank =
+        row?.verdict === "MISSING" && row.scoringPath === "MISSING";
+      // The child assigns absent required facts to an observed blank locally.
+      // Keep its metric units separate from the question-level judge verdict.
       if (
-        !graded.has(row?.verdict) ||
+        (!graded.has(row?.verdict) && !scoredBlank) ||
         !Number.isSafeInteger(m?.numerator) ||
         !Number.isSafeInteger(m.denominator) ||
         m.numerator < 0 ||
         m.numerator > m.denominator ||
-        m.denominator <= 0
+        (m.denominator <= 0 &&
+          !(
+            m.denominator === 0 &&
+            scoredBlank &&
+            t.metric === "correctionContradiction"
+          ))
       )
         continue;
       covered++;

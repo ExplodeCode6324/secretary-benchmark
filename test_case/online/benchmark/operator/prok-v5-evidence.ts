@@ -6,7 +6,7 @@ import { assertNativeMemoryObservation, NATIVE_MEMORY_OBSERVER_CONTAINER_PATH, N
 import type { ProkObserverPin } from "./native-runtime.ts";
 import { parseProkV5Json } from "./prok-v5-turns.ts";
 import { checkProkGroup } from "./prok-v5-policy.ts";
-import { prokV7Condition, prokV8Condition } from "./prok-zero-reasoning.ts";
+import { prokV7Condition, prokV8Condition, prokV9Condition } from "./prok-zero-reasoning.ts";
 import { classifyProkFeedback, isProkFeedbackResult, normalizeProkFeedbackMode, type ProkFeedbackMode, type ProkFeedbackAdmission } from "./prok-v8-feedback.ts";
 
 type Call = { id: string; name: string; argumentsJson: string };
@@ -124,14 +124,14 @@ function readSlice(s: ProkV5Snapshot, args: any) {
   if (clipped && total > end) rendered += `\n... ${total-end} ${total-end===1?"line":"lines"} not shown ...`;
   return { rel, exists: true, source: selected, rendered };
 }
-function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: ProkV5EvidenceRow, feedback: ProkFeedbackMode) {
+function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: ProkV5EvidenceRow, feedback: ProkFeedbackMode, condition?: unknown) {
   const p = r.probe!;
   const owned = incoming(begin, r);
   if (p.incomingAddress !== undefined) must(p.incomingAddress === owned.id, "INCOMING_ADDRESS_MISMATCH");
   const before = p.stage === "after-result" ? rows.find(b => b.sequence === r.sequence && b.probe?.request === p.request && b.probe.stage === "before-release") : r;
   must(before && (p.stage !== "after-result" || equal(before.probe?.calls,p.calls)), "GROUP_BEFORE_MISSING");
   const states = [...rows.slice(rows.indexOf(before!)),r].map(a => a.snapshot);
-  const invalid = feedback !== "none" && checkProkGroup(p.calls, p, feedback === "v8" ? prokV8Condition : prokV7Condition) !== "SCOPED_EXECUTABLE";
+  const invalid = feedback !== "none" && checkProkGroup(p.calls, p, condition === prokV9Condition ? condition : feedback === "v8" ? prokV8Condition : prokV7Condition) !== "SCOPED_EXECUTABLE";
   return p.calls.map(c => {
     const a = JSON.parse(c.argumentsJson), after = p.stage === "after-result", output = after ? resultFor(p,c) : "";
     if (invalid) {
@@ -343,7 +343,7 @@ function boundEventReports(begin: ProkV5EvidenceRow, request: ProkV5EvidenceRow,
     (nativeFailure(r.outcome) || r.forwarded && ["no-work", "committed"].includes(r.outcome)));
 }
 
-function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin: ProkObserverPin | undefined, feedback: ProkFeedbackMode) {
+function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin: ProkObserverPin | undefined, feedback: ProkFeedbackMode, condition?: unknown) {
   const rows = all.filter(r=>r.sequence===drain.sequence), begin=rows.find(r=>r.kind==="begin")!;
   const requests=rows.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request");
   const opened=rows.find(r=>r.kind==="drain-open");
@@ -377,7 +377,7 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin: Pr
   };
   const factIn = (model: any) => !drain.smokeToken ? "UNKNOWN" : model.currentMemories.some((m: any) =>
     typeof m?.content === "string" && m.content.includes(drain.smokeToken)) ? "YES" : "NO";
-  const explicit = () => rows.filter(r=>r.probe?.stage==="after-result").flatMap(r=>checkGroup(all.slice(0,all.indexOf(r)),r,begin,feedback))
+  const explicit = () => rows.filter(r=>r.probe?.stage==="after-result").flatMap(r=>checkGroup(all.slice(0,all.indexOf(r)),r,begin,feedback,condition))
     .some(e=>e.outcome==="EXPLICIT_TOOL_WRITE" && e.content && (!drain.smokeToken||e.content.includes(drain.smokeToken)) && actualFact(drain.snapshot,e.content));
   const rejected = (source: any[]) => verification.some(v => equal(payload(v.probe!.messages).evidence, source) &&
     rows.some(r => r.probe?.request === v.probe!.request && r.probe.stage === "settled" && strictMemoryJSON(r.probe.modelText)?.approved === false));
@@ -481,7 +481,7 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin: Pr
 }
 
 /** Re-evaluate scoped witnesses from immutable native samples, without consulting a model. */
-export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserverPin, feedbackInput: boolean | ProkFeedbackMode = false) {
+export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserverPin, feedbackInput: boolean | ProkFeedbackMode = false, condition?: unknown) {
   const feedback = normalizeProkFeedbackMode(feedbackInput);
   const facts: Record<number,ReturnType<typeof maintenance>>={};
   const history:ProkV5EvidenceRow[]=[];
@@ -530,21 +530,21 @@ export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserv
     if(r.probe){
       const p=r.probe;
       must(r.kind==="probe" && p.sequence===r.sequence && p.run===r.run && p.agent===r.agent && p.eventText===r.eventText,"PROBE_OWNERSHIP");
-      if(p.role==="main_chat" && ["after-result","before-release"].includes(p.stage)) checkGroup(history,r,begin!,feedback);
+      if(p.role==="main_chat" && ["after-result","before-release"].includes(p.stage)) checkGroup(history,r,begin!,feedback,condition);
     }
-    if(r.kind==="drain") facts[r.sequence]=maintenance(history,r,pin,feedback);
+    if(r.kind==="drain") facts[r.sequence]=maintenance(history,r,pin,feedback,condition);
     history.push(r);
   }
   return facts;
 }
 
-export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[], feedbackInput: boolean | ProkFeedbackMode = false) {
+export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[], feedbackInput: boolean | ProkFeedbackMode = false, condition?: unknown) {
   const feedback = normalizeProkFeedbackMode(feedbackInput);
   const row=rows.at(-1), p=row?.probe;
   if(!row||!p) return [];
   if(p.role==="main_chat" && ["before-release","after-result"].includes(p.stage)){
     const begin=rows.find(r=>r.kind==="begin"&&r.sequence===row.sequence)!;
-    return checkGroup(rows.slice(0,-1),row,begin,feedback);
+    return checkGroup(rows.slice(0,-1),row,begin,feedback,condition);
   }
   if(p.role==="memory_extraction" && p.stage==="request"){
     const q=payload(p.messages), e=q.newEvidence??q.evidence;

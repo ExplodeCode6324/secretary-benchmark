@@ -1,3 +1,4 @@
+import { prokV9Condition } from "./prok-zero-reasoning.ts";
 import { createHash } from "node:crypto";
 import { goCanonicalModel, goModel } from "../stage-c-go-provider.ts";
 import { isProkReceiptCondition, isProkV5Family, prokV7Condition, prokV8Condition } from "./prok-zero-reasoning.ts";
@@ -142,7 +143,12 @@ function projection(s: Slot, edition: PolicyEdition) {
   const nativeBatch = isProkV5Family(c?.comparison?.nativeCondition);
   const observedBatch = isProkReceiptCondition(c?.comparison?.nativeCondition);
   const v7FeedbackBatch = c?.comparison?.nativeCondition === prokV7Condition;
-  const v8FeedbackBatch = c?.comparison?.nativeCondition === prokV8Condition;
+  const v9ShellBatch = c?.comparison?.nativeCondition === prokV9Condition;
+  const v8FeedbackBatch = c?.comparison?.nativeCondition === prokV8Condition || v9ShellBatch;
+  if (edition === "native-batch" && v9ShellBatch) {
+    out["manifest.nativeV9ShellPolicy"] = { value: m?.nativeV9ShellPolicy, action: "NEW_GROUP" };
+    for (const name of ["prok-v9-shell.ts", "prok-v9-shell.json", "prok-v9-archive.ts"]) out["implementation." + name] = { value: m?.implementation?.[name], action: "NEW_GROUP" };
+  }
   if (edition === "native-batch" && (nativeBatch || Object.hasOwn(m ?? {}, "nativeV5Policy"))) {
     // This object seals tool scopes, evidence attribution and role budgets.
     out["manifest.nativeV5Policy"] = { value: m?.nativeV5Policy, action: "NEW_GROUP" };

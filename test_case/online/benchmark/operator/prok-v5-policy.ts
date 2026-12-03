@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { requireThat } from "../io.ts";
+import { checkProkV9Group } from "./prok-v9-shell.ts";
+import { prokV8Condition, prokV9Condition } from "./prok-zero-reasoning.ts";
 import { parseProkV5Json } from "./prok-zero-reasoning.ts";
 import { prokDeliveryText } from "./prok-v7-feedback.ts";
 
@@ -96,13 +98,14 @@ export function checkProkV5Group(calls: ProkV5Call[], ctx: Context): void {
 export function checkProkGroup(calls: ProkV5Call[], ctx: Context, condition: unknown):
   "SCOPED_EXECUTABLE" | ProkFeedbackAdmission {
   try {
-    checkProkV5Group(calls, ctx);
+    if (condition === prokV9Condition) checkProkV9Group(calls, ctx);
+    else checkProkV5Group(calls, ctx);
     return "SCOPED_EXECUTABLE";
   } catch (error) {
     // Only the original delivery refusal is eligible. Ownership, JSON, group
     // conflicts and unsafe siblings retain their original failure unchanged.
     if (!(error instanceof Error) || error.message !== "PROKBOT_V5_UNSCOPED_DELIVERY" || calls.length !== 1) throw error;
-    const admission = classifyProkFeedback(calls[0], feedbackModeForCondition(condition));
+    const admission = classifyProkFeedback(calls[0], feedbackModeForCondition(condition === prokV9Condition ? prokV8Condition : condition));
     if (!admission) throw error;
     return admission;
   }

@@ -1,3 +1,5 @@
+import prokV9ShellPolicy from "./prok-v9-shell.json" with { type: "json" };
+import { prokV9Condition, prokV8Condition as inheritedV8Condition } from "./prok-zero-reasoning.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -231,6 +233,7 @@ const nativeMaintenanceLines = (comparison: any): string[] => isProkReceiptCondi
 
 const nativeFeedbackLines = (comparison: any): string[] => isProkFeedbackCondition(comparison?.nativeCondition) && comparison.nativeValidationFeedback
   ? [
+      comparison.nativeCondition === prokV9Condition ? `Native validation feedback: ${comparison.nativeValidationFeedback.admitted} admitted · ${comparison.nativeValidationFeedback.observed} observed · ${comparison.nativeValidationFeedback.unobserved} unobserved (unchanged v8 singleton feedback eligibility; v9 finite memory Shell with per-call native review and guarded execution; review allocations total 17 smoke / 65 formal).` :
       `Native validation feedback: ${comparison.nativeValidationFeedback.admitted} admitted · ${comparison.nativeValidationFeedback.observed} observed · ${comparison.nativeValidationFeedback.unobserved} unobserved (${comparison.nativeCondition === prokV8Condition ? "singleton SendToUser missing-type or bounded flat type:text refinement invalid only" : "singleton SendToUser missing-type only"}; unchanged [3,3] smoke main_chat headroom and role/deadline budgets; Secretary's pinned pi agent loop returns tool errors for any argument-validation failure)`,
       ...comparison.nativeValidationFeedback.calls.map((c: { sequence: number; request: string; callId: string; admission: string; outcome: string; argumentsSha256: string; resultSha256: string | null }) =>
         `Native validation feedback call event ${c.sequence}: ${c.request} · ${c.callId} · ${c.admission} · ${c.outcome} · args ${c.argumentsSha256} · result ${c.resultSha256 ?? "unobserved"}`),
@@ -341,7 +344,9 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         firstFrameMs: totals(rows, (q) => q.firstFrameMs),
       };
     }),
-    limitation: m.config.comparison.nativeCondition === prokV8Condition
+    limitation: m.config.comparison.nativeCondition === prokV9Condition
+      ? "One ordered trajectory. v9 admits only the frozen finite own-memory read-only Shell grammar, with native per-call approval and post-approval execution receipts. Native sandbox_enabled remains false. Inherited v8 singleton validation feedback is unchanged; v9 review allocations total 17 smoke and 65 formal. This is not full-shell parity. Unreported cost or mechanism evidence remains unknown."
+      : m.config.comparison.nativeCondition === prokV8Condition
       ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v8 native validation feedback covers only singleton missing-type and bounded flat type:text refinement-invalid SendToUser calls (with dual-branch preparse raw invariance, unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets); Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
       : m.config.comparison.nativeCondition === prokV7Condition
         ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v7 native validation feedback covers only singleton missing-type SendToUser calls with unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets; Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
@@ -717,12 +722,13 @@ export function verifySmoke(m: any) {
           bound(m.nativeV7FeedbackPolicy) === bound(earlier.nativeV7FeedbackPolicy) &&
           bound(m.nativeV7FeedbackPolicy) === bound(prokV7FeedbackPolicy)
         : !Object.hasOwn(m, "nativeV7FeedbackPolicy") && !Object.hasOwn(earlier, "nativeV7FeedbackPolicy")) &&
-      (now.nativeCondition === prokV8Condition
+      ([prokV8Condition, prokV9Condition].includes(now.nativeCondition)
         ? !Object.hasOwn(m, "nativeV7FeedbackPolicy") &&
           !Object.hasOwn(earlier, "nativeV7FeedbackPolicy") &&
           bound(m.nativeV8FeedbackPolicy) === bound(earlier.nativeV8FeedbackPolicy) &&
           bound(m.nativeV8FeedbackPolicy) === bound(prokV8FeedbackPolicy)
         : !Object.hasOwn(m, "nativeV8FeedbackPolicy") && !Object.hasOwn(earlier, "nativeV8FeedbackPolicy")) &&
+      (now.nativeCondition === prokV9Condition ? bound(m.nativeV9ShellPolicy) === bound(prokV9ShellPolicy) && bound(m.nativeV9ShellPolicy) === bound(earlier.nativeV9ShellPolicy) : !Object.hasOwn(m,"nativeV9ShellPolicy") && !Object.hasOwn(earlier,"nativeV9ShellPolicy")) &&
       bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
       bound(now.release) === bound(then.release) &&
@@ -1056,7 +1062,8 @@ async function execute(
     if (installed?.native === "prokbot")
       companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, v5: isProkV5Family(comparison?.nativeCondition),
         memoryObserver: installed.pin.memoryObserver,
-        feedback: feedbackModeForCondition(comparison?.nativeCondition),
+        shellGuard: comparison?.nativeCondition === prokV9Condition ? installed.pin.shellGuard : undefined,
+        feedback: feedbackModeForCondition(comparison?.nativeCondition === prokV9Condition ? inheritedV8Condition : comparison?.nativeCondition),
         multitaskOff: !!prokZeroSettings(comparison?.nativeCondition) || comparison?.nativeCondition === prokMultitaskOffCondition,
         verifiedContext: prokZeroSettings(comparison?.nativeCondition), signal: lifetime });
     const launch = async (resume?: TargetStart["resume"], limit?: number, parkedBefore?: ParkedWorld) => {
@@ -1426,7 +1433,8 @@ export function prepareOperatorChild(c: any, evaluating: boolean) {
     } } : {}),
     ...(isProkReceiptCondition(condition) ? { nativeV6MemoryPolicy: prokV6MemoryPolicy } : {}),
     ...(condition === prokV7Condition ? { nativeV7FeedbackPolicy: prokV7FeedbackPolicy } : {}),
-    ...(condition === prokV8Condition ? { nativeV8FeedbackPolicy: prokV8FeedbackPolicy } : {}),
+    ...(condition === prokV9Condition ? { nativeV9ShellPolicy: prokV9ShellPolicy } : {}),
+    ...([prokV8Condition, prokV9Condition].includes(condition) ? { nativeV8FeedbackPolicy: prokV8FeedbackPolicy } : {}),
     ...(isProkRouted(condition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
   verifySmoke(m);
   return { m, installed };

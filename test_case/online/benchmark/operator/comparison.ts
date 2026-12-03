@@ -1,3 +1,5 @@
+import { prokV9Condition } from "./prok-zero-reasoning.ts";
+import { prokV9Allocations } from "./prok-v9-shell.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -158,7 +160,7 @@ export function validateGoWork(x: Comparison, live: boolean) {
     requireThat(exact(x.roles, Object.keys(template)) && Object.entries(template).every(([role, p]: [string, any]) => {
       const r = x.roles[role];
       return exact(r, ["effort", "temperature", "tools", "allocations"]) && r.effort === p.effort && r.temperature === p.temperature &&
-        JSON.stringify(r.allocations) === JSON.stringify(v5 ? prokV5Allocations(role, x.phase, p[x.phase]) : p[x.phase]) &&
+        JSON.stringify(r.allocations) === JSON.stringify(x.nativeCondition === prokV9Condition ? prokV9Allocations(role, x.phase, p[x.phase]) : v5 ? prokV5Allocations(role, x.phase, p[x.phase]) : p[x.phase]) &&
         JSON.stringify(r.tools) === JSON.stringify(role === "auto_review" ? ["classify_auto_review_action"] : v5 && role === "main_chat" ? prokV5Names : p.tools);
     }), "ProkBot Go role settings and allocations must match the pinned plan");
   }
@@ -377,7 +379,7 @@ export function validateComparison(c: any) {
           c.timeline.length <= 6 &&
           c.workloadCallsPerEvent === 12
         : c.timeline.length === 6 &&
-          c.workloadCallsPerEvent === 8 &&
+          c.workloadCallsPerEvent === (c.comparison.nativeCondition === prokV9Condition ? 11 : 8) &&
           c.timeline.filter((e: any) => e.type === "question").length === 3) &&
       (c.target === "secretary"
         ? x.boundary === "secretary-reopen"
@@ -479,11 +481,11 @@ export function validateComparison(c: any) {
   }
   requireThat(
     totals.every((n) => n > 0 && n <= c.workloadCallsPerEvent) &&
-      (!smoke || totals.reduce((a, b) => a + b, 0) <= 12),
+      (!smoke || totals.reduce((a, b) => a + b, 0) <= (c.comparison.nativeCondition === prokV9Condition ? 17 : 12)),
     "Role allocations exceed event or smoke ceiling",
   );
 }
 
 export function comparisonCeiling(c: any) {
-  return c.comparison.phase === "smoke" ? 12 : 48;
+  return c.comparison.nativeCondition === prokV9Condition ? (c.comparison.phase === "smoke" ? 17 : 65) : c.comparison.phase === "smoke" ? 12 : 48;
 }

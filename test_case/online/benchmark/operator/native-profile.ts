@@ -6,17 +6,19 @@ import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
 import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
-import { isProkReceiptCondition, isProkV5Family, prokV5Condition, prokV5System, prokV6Condition, prokV6System, prokV7Condition, prokV7System, prokV8Condition, prokV8System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
+import { isProkReceiptCondition, isProkV5Family, prokV5Condition, prokV5System, prokV6Condition, prokV6System, prokV7Condition, prokV7System, prokV8Condition, prokV8System, prokV9Condition, prokV9System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition, prokMultitaskOffSystem } from "./prok-go-routing.ts";
 import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
 
+import { prokV9Allocations } from "./prok-v9-shell.ts";
 import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
 
-const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System, prokV6System, prokV7System, prokV8System] as const;
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System, prokV6System, prokV7System, prokV8System, prokV9System] as const;
 type System = typeof systems[number];
 // Intentional distinct selector identities: each prospective system selects its own frozen condition.
 const routedConditionFor = (system: System) =>
-  system === prokV8System ? prokV8Condition
+  system === prokV9System ? prokV9Condition
+  : system === prokV8System ? prokV8Condition
   : system === prokV7System ? prokV7Condition
   : system === prokV6System ? prokV6Condition
   : system === prokV5System ? prokV5Condition
@@ -72,7 +74,7 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
     tariff: settings?.tariff ?? null,
     roles: Object.fromEntries(Object.entries(template.roles).map(([role, value]) => {
       const { effort, temperature, tools, [phase]: allocations } = value as any;
-      return [role, { effort, temperature, tools: goReview && role === "auto_review" ? ["classify_auto_review_action"] : v5 && role === "main_chat" ? prokV5Names : tools, allocations: v5 ? prokV5Allocations(role,phase,allocations) : allocations }];
+      return [role, { effort, temperature, tools: goReview && role === "auto_review" ? ["classify_auto_review_action"] : v5 && role === "main_chat" ? prokV5Names : tools, allocations: routedCondition === prokV9Condition ? prokV9Allocations(role,phase,allocations) : v5 ? prokV5Allocations(role,phase,allocations) : allocations }];
     })),
     ...(wideContext ? { capacityCondition: parkedWorld ? secretaryParkedWorldCondition : secretaryWideContextCondition } : {}),
     ...(nativeWire ? { nativeCondition: "prokbot-native-wire-v1" } : {}),
@@ -89,7 +91,7 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
   }
   return { ...base, target: isNative ? "native" : "secretary", workload: settings ? "deepseek" : "deepseek-rehearsal",
     judge: settings && phase === "formal" ? "hermes-go" : "fixture", cohort, comparison,
-    maxJudgeCalls: phase === "smoke" ? 0 : 40, workloadCallsPerEvent: phase === "smoke" ? 12 : 8,
+    maxJudgeCalls: phase === "smoke" ? 0 : 40, workloadCallsPerEvent: phase === "smoke" ? 12 : routedCondition === prokV9Condition ? 11 : 8,
     timeline: phase === "smoke" ? [
       { type: "information", text: smoke[target][0] },
       { type: "question", text: smoke[target][1], id: "mechanism-probe", reference: { abstention: "NOT_ACCEPTABLE",

@@ -10,7 +10,7 @@ import { PROKBOT_DEFAULT_CONTEXT_WINDOW, PROKBOT_DEFAULT_SUMMARY_THRESHOLD, PROK
 import { prokBotMemoryObserverSourceDigests } from "../prokbot/runtime.ts";
 import { bound } from "./files.ts";
 import { isolatedLima } from "./prok-tunnel.ts";
-import { isProkReceiptCondition } from "./prok-zero-reasoning.ts";
+import { isProkReceiptCondition, prokV9Condition } from "./prok-zero-reasoning.ts";
 
 export type ProkObserverPin = ReturnType<typeof prokBotMemoryObserverSourceDigests>;
 export const prokObserverSource = "prokbot/native-memory-observer.mjs";
@@ -21,7 +21,8 @@ export function nativeSourceDigests(native: "pi" | "prokbot", condition?: unknow
   const files = ["operator-adapters/protocol.ts", `operator-adapters/${native}.ts`,
     ...(native === "pi" ? ["pi/target.ts", "pi/launcher.mjs", "pi/drain.ts", "pi/pin.ts", "pi/broker.ts", "pi/install.ts", "pi/store.ts"]
       : ["prokbot/run_daemon.py", "prokbot/runtime.ts", "prokbot/broker.ts", "prokbot/pin.ts", "prokbot/install.ts", "prokbot/guest.ts",
-        ...(isProkReceiptCondition(condition) ? [prokObserverSource, prokReceiptSource] : [])])];
+        ...(isProkReceiptCondition(condition) ? [prokObserverSource, prokReceiptSource] : []),
+        ...(condition === prokV9Condition ? ["prokbot/native-shell-guard.mjs", "prokbot/native-shell-attestation.mjs"] : [])])];
   return Object.fromEntries(files.map((f) => [f, sha(fs.readFileSync(path.join(repository, base, f)))]));
 }
 
@@ -40,9 +41,15 @@ export function verifiedNative(native: "pi" | "prokbot", condition?: unknown) {
   const executor = resolveProkBotExecutor();
   const vm = isolatedLima(executor);
   const runtime = verifyProkBotRuntime(executor);
-  const memoryObserver = isProkReceiptCondition(condition) ? prokBotMemoryObserverSourceDigests() : undefined;
+  const memoryObserver = isProkReceiptCondition(condition) ? prokBotMemoryObserverSourceDigests(condition === prokV9Condition) : undefined;
   const pin = { kind: native, upstream: runtime.upstream, images: runtime.images, emulation: runtime.emulation, docker: runtime.docker,
     ...(memoryObserver ? { memoryObserver } : {}),
+    ...(condition === prokV9Condition ? { shellGuard: {
+      schema: "prok-native-shell-guard-v1", guardSourceSha256: sha(fs.readFileSync(path.join(repository,"test_case/online/benchmark/prokbot/native-shell-guard.mjs"))),
+      attestationSourceSha256: sha(fs.readFileSync(path.join(repository,"test_case/online/benchmark/prokbot/native-shell-attestation.mjs"))),
+      policySha256: sha(fs.readFileSync(path.join(repository,"test_case/online/benchmark/operator/prok-v9-shell.json"))),
+      overlaySha256: memoryObserver!.overlaySha256,
+    } } : {}),
     vm: { arch: vm.arch, imageDigests: vm.imageDigests, lima: vm.version },
     settings: { harness: PROKBOT_FROZEN_HARNESS_SETTINGS, timers: PROKBOT_NATIVE_MEMORY_TIMERS, context: PROKBOT_DEFAULT_CONTEXT_WINDOW,
       summaryThreshold: PROKBOT_DEFAULT_SUMMARY_THRESHOLD, fallback: false, tz: "UTC", mounts: "package-b-scoped-read-only" } };

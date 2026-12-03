@@ -1,3 +1,5 @@
+import { classifyProkV9ShellResult } from "./prok-v9-shell.ts";
+import { prokV9Condition, prokV8Condition as inheritedV8Condition } from "./prok-zero-reasoning.ts";
 import { feedbackModeForCondition } from "./prok-v8-feedback.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -552,6 +554,7 @@ type Epoch = {
   pending: Set<Promise<void>>;
   mainInFlight?: boolean;
   reviewAction?: PendingProkReview;
+  architectureReviewAction?: PendingProkReview;
   groupHandoff?: Promise<void>;
   forcedCompaction?: boolean;
   reactionReleased?: boolean;
@@ -635,7 +638,12 @@ export async function deepSeekGateway(
   const routed = goReview && isProkRouted(comparison.nativeCondition);
   const multitaskOff = !!prokContext || comparison.nativeCondition === prokMultitaskOffCondition;
   const v5 = isProkV5Family(comparison.nativeCondition);
-  const feedback = feedbackModeForCondition(comparison.nativeCondition);
+  const v9 = comparison.nativeCondition === prokV9Condition;
+  let shellGuard: ((stage: "request" | "admit" | "approve", data: any) => Promise<unknown>) | undefined;
+  async function guarded(stage: "request" | "admit" | "approve", data: any) {
+    requireThat(shellGuard,"PROKBOT_V9_GUARD_UNBOUND");return shellGuard(stage,data);
+  }
+  const feedback = feedbackModeForCondition(comparison.nativeCondition === prokV9Condition ? inheritedV8Condition : comparison.nativeCondition);
   const groups = v5 ? new ProkV5TurnLedger(feedback) : undefined;
   const pendingEffects = new Map<string, ProkV5Probe>();
   let v5Observer: ((probe: ProkV5Probe) => Promise<unknown>) | undefined;
@@ -841,15 +849,19 @@ export async function deepSeekGateway(
         : currentResults.flatMap((m: any) => m.tool_calls ?? []).filter((c: any) => c.function?.name === "Shell");
       const shellResult = v5 ? resultRows[shellRow] : currentResults.find((m: any) => m.role === "tool" && m.tool_call_id === action?.callId);
       const shellRan = !!shellResult && /^<cursor_untrusted_data_1337 source="Shell">\nExit code: 0\n\nCommand output:\n\n```\nx86_64\n+```\n/.test(shellResult.content);
+      const shellLifecycle = v9 && shellResult ? classifyProkV9ShellResult(shellResult.content) : undefined;
       const checkShell = shellCalls.length > 0 || !!(goReview && role === "main_chat" && action && !action.resultSeen);
       if (checkShell) {
         const call = shellCalls[0];
         requireThat(action && shellCalls.length === 1 && call.id === action.callId && shellResult && action.review?.verdict &&
-          isDeepStrictEqual(JSON.parse(call.function.arguments), JSON.parse(action.argumentsJson)) && (!shellRan || action.review.verdict === "ALLOW"),
+          isDeepStrictEqual(JSON.parse(call.function.arguments), JSON.parse(action.argumentsJson)) && (!(shellLifecycle?.executed ?? shellRan) || action.review.verdict === "ALLOW"),
           "PROKBOT_REVIEW_MISSING_SHELL_RESULT_WITNESS");
         if (!v5) action.resultSeen = true;
       }
       const nativeLimit = pin && (goReview ? prokGoOutputLimit(pin.maxTokens) : nativeProkOutputLimit(body, pin.maxTokens));
+      // Run the durable all-role guard after awaited native sampling, immediately
+      // before synchronous reservation and provider forwarding.
+      if(v9) await guarded("request",{...baseProbe,review,action,turnReceipts});
       const used = admittedUse();
       const at = new Date().toISOString();
       const meter = go && live ? goResponseMeter() : undefined;
@@ -889,7 +901,7 @@ export async function deepSeekGateway(
       });
       reserved = true;
       prepared?.commit();
-      if (v5 && checkShell) action!.resultSeen = true;
+      if (v5 && checkShell) action!.resultSeen = shellLifecycle ? shellLifecycle.complete : true;
       for (const request of newlyObserved) pendingEffects.delete(request);
       started.wireDigests.add(digest);
       started.used.set(role, used + 1);
@@ -1010,9 +1022,10 @@ export async function deepSeekGateway(
           if (role === "main_chat" && ordered.length) {
             admission = checkProkGroup(ordered, baseProbe, comparison.nativeCondition);
             groups!.checkNewTurn(ordered);
-            requireThat(!started.reviewAction || !ordered.some(c => c.name === "Shell"), "PROKBOT_REVIEW_ACTION_ALREADY_PROPOSED");
+            requireThat(!started.reviewAction || v9 && started.reviewAction.resultSeen || !ordered.some(c => c.name === "Shell"), "PROKBOT_REVIEW_ACTION_ALREADY_PROPOSED");
             requireThat(!started.reactionReleased || !ordered.some(c => c.name === "ReactToMessage"), "PROKBOT_V5_REPEATED_EVENT_REACTION");
             before = await observe({ ...baseProbe, stage: "before-release", calls: ordered });
+            if(v9 && ordered.some(c=>c.name==="Shell")) await guarded("admit",{...baseProbe,calls:ordered});
           } else if (role === "memory_extraction" || review) {
             before = await observe({ ...baseProbe, stage: "before-release", calls: [], modelText: review ? utf8.decode(raw) : outcome.assistantContent });
           }
@@ -1109,9 +1122,15 @@ export async function deepSeekGateway(
         replay.set(call.id, outcome.reasoning);
         if (origin && prokTurns) prokTurns.record(origin, id, call, outcome.confirmedZero ? null : outcome.reasoning, outcome.assistantContent);
       }
-      if (review) action!.review!.verdict = outcome.verdict;
+      if (review) {
+        if(v9 && outcome.verdict === "ALLOW") await guarded("approve",{action,reviewRequest:id});
+        action!.review!.verdict = outcome.verdict;
+      }
       if (goReview && role === "main_chat") for (const c of outcome.calls.values()) {
-        if (c.name === "Shell") started.reviewAction = { request: id, callId: c.id, agent: prokAgent!, argumentsJson: c.argumentsJson };
+        if (c.name === "Shell") {
+          started.reviewAction = { request: id, callId: c.id, agent: prokAgent!, argumentsJson: c.argumentsJson };
+          if(v9 && JSON.parse(c.argumentsJson).command === "uname -m") started.architectureReviewAction=started.reviewAction;
+        }
       }
       if (goReview && role === "main_chat" && !v5) started.mainInFlight = false;
       if (native && wire) {
@@ -1229,6 +1248,9 @@ export async function deepSeekGateway(
       return firstFailure;
     },
     healthy,
+    bindProkV9Guard(observer: (stage: "request" | "admit" | "approve", data: any) => Promise<unknown>) {
+      requireThat(v9 && !shellGuard,"PROKBOT_V9_GUARD_BINDING");shellGuard=observer;
+    },
     bindProkV5Witness(observer: (probe: ProkV5Probe) => Promise<unknown>) {
       requireThat(v5 && !v5Observer && !epoch && !total, "PROKBOT_V5_OBSERVER_ALREADY_BOUND");
       v5Observer = observer;
@@ -1262,7 +1284,7 @@ export async function deepSeekGateway(
       healthy();
       requireThat(epoch?.sequence === sequence, "No matching native broker epoch");
       const calls = observations.filter((row) => row.sequence === sequence);
-      const action = epoch.reviewAction;
+      const action = v9 ? epoch.architectureReviewAction ?? epoch.reviewAction : epoch.reviewAction;
       const review = action && { mainRequest: action.request, callId: action.callId, verdict: action.review?.verdict ?? null,
         request: action.review?.request ?? null, resultSeen: action.resultSeen === true };
       return { pending: epoch.pending.size, calls, review, helpers: calls.filter((row) => row.role === "direct_helper" || row.role === "child_helper") };
@@ -1318,6 +1340,7 @@ export async function deepSeekGateway(
         groups.verifyClosed(sequence);
         requireThat(!pendingEffects.size, "PROKBOT_V5_UNOBSERVED_GROUP_EFFECTS");
       }
+      if(v9) requireThat(!current.reviewAction || current.reviewAction.resultSeen,"PROKBOT_V9_SHELL_NOT_DRAINED");
       prokTurns?.verifyClosed(sequence);
       save(path.join(epochs, sequence + ".json"), {
         sequence,

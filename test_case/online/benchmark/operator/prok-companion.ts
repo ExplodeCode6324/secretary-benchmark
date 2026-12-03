@@ -1,3 +1,6 @@
+import { prokV9Condition } from "./prok-zero-reasoning.ts";
+import policy from "./prok-v9-shell.json" with { type:"json" };
+import { parseProkV9Shell, assertProkV9ExecutionReceipt, reconcileProkV9ShellResults, assertProkV9Lifecycle } from "./prok-v9-shell.ts";
 import { normalizeProkFeedbackMode, type ProkFeedbackMode } from "./prok-v8-feedback.ts";
 import fs from "node:fs";
 import http from "node:http";
@@ -57,8 +60,8 @@ export function recoverProkCompanion(root: string) {
   seal(stopFile(root), { recovered: true, at: stamp(), result });
 }
 
-export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, verifiedContext, v5 = false, memoryObserver, feedback: feedbackInput = false, signal }: {
-  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; verifiedContext?: ReturnType<typeof prokZeroSettings>; v5?: boolean; memoryObserver?: ProkObserverPin; feedback?: boolean | ProkFeedbackMode; signal: AbortSignal;
+export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, verifiedContext, v5 = false, memoryObserver, shellGuard, feedback: feedbackInput = false, signal }: {
+  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; verifiedContext?: ReturnType<typeof prokZeroSettings>; v5?: boolean; memoryObserver?: ProkObserverPin; shellGuard?: any; feedback?: boolean | ProkFeedbackMode; signal: AbortSignal;
 }) {
   const feedback = normalizeProkFeedbackMode(feedbackInput);
   requireThat(!memoryObserver || v5, "ProkBot observer requires a native batch condition");
@@ -105,7 +108,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
       nativeRows.push(row);
       checkTransition?.(snapshot);
       if (activeObserver && kind === "begin") checkObservedSnapshot(snapshot, activeObserver.host, activeObserver.header);
-      return { row, mechanism: verifyProkV5Evidence(nativeRows,memoryObserver,feedback)[row.sequence] };
+      return { row, mechanism: verifyProkV5Evidence(nativeRows,memoryObserver,feedback,shellGuard?prokV9Condition:undefined)[row.sequence] };
     });
   }
   const shutdown = () => cleanup ??= (async () => {
@@ -115,12 +118,14 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
         recoverProkCompanion(root);
         return { stopped: true, evidence: openSeal(stopFile(root)) };
       }
-      const s = await session.stop();
+      const s = await session.stop(shellGuard?{guarded:true}:{});
+      if(shellGuard)seal(path.join(root,"native","v9-shell-closure.json"),(s as any).shellGuardClosure);
       const inventory = inspectProkBotResources(executor, { project });
       requireThat(noResources(s.cleanup) && s.runDirRemoved && !inventory.containers.length && !inventory.networks.length && !inventory.volumes.length,
         "ProkBot stop lacks verified owned resource removal");
       const result = { stopped: true, evidence: { stop: s, inventory, at: stamp(), project } };
       seal(stopFile(root), result);
+      if(shellGuard)assertProkV9Lifecycle((s as any).shellGuardClosure,policy,true);
       return result;
     } finally { await tunnel?.close(); }
   })();
@@ -136,6 +141,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
       started = true;
       start = await session.start({ project, operatorOwner: owner, ...(multitaskOff ? { disableMultitask: true } : {}), preVerifiedRuntime: runtime,
         ...(memoryObserver ? { observeMemoryCompletion: true } : {}),
+        ...(shellGuard ? {guardMemoryShell:true} : {}),
         ...verifiedContext,
         brokerMode: "external", externalBrokerCapability: cap.token,
         ...(broker.workModel ? { model: broker.workModel.id } : {}),
@@ -148,10 +154,53 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
       if (verifiedContext) requireThat(start.operatorSettings?.contextWindowTokens === verifiedContext.contextWindowTokens &&
         start.operatorSettings.summaryThresholdTokens === verifiedContext.summaryThresholdTokens, "ProkBot native context/summary readback mismatch");
       if (memoryObserver) checkObservedSnapshot(await session.operatorEvidence(), start.hostContainer, start.memoryObserver);
+      if(shellGuard) {
+        const readiness=await session.shellGuard();
+        requireThat(readiness.ready && !readiness.sealed && readiness.guardSourceSha256===shellGuard.guardSourceSha256 && readiness.wrapperSha256===shellGuard.overlaySha256,"PROKBOT_V9_GUARD_READINESS");
+        seal(path.join(root,"native","v9-shell-readiness.json"),readiness);
+        let ordinal=0;
+        const admissions=new Map<string,any>();
+        const record=async(action:string,payload:any={})=>{
+          const observation=await session.shellGuard(action,payload);
+          seal(path.join(root,"native",`v9-shell-observation-${++ordinal}.json`),{ordinal,action,payload,observation});
+          requireThat(observation.ready&&!observation.sealed && observation.guardSourceSha256===shellGuard.guardSourceSha256,"PROKBOT_V9_GUARD_SEALED");
+          assertProkV9Lifecycle(observation,policy);
+          return observation;
+        };
+        broker.bindProkV9Guard(async(stage,data)=>{
+          if(stage==="admit") {
+            const callIndex=data.calls.findIndex((c:any)=>c.name==="Shell"),call=data.calls[callIndex],args=JSON.parse(call.argumentsJson);
+            const state=await record("read");
+            const binding={run:path.basename(root),bootId:state.bootId,processStartTicks:state.processStartTicks,agent:start!.bot.agentId,
+              sequence:data.sequence,parentRequest:data.request,callId:call.id,callIndex,argumentsSha256:sha(call.argumentsJson),commandSha256:sha(args.command),guardSourceSha256:state.guardSourceSha256};
+            const admission={calls:data.calls,binding,bindingSha256:sha(JSON.stringify(binding)),argumentsJson:call.argumentsJson,command:args.command,parsed:parseProkV9Shell(args.command,start!.bot.agentId)};
+            await record("admit",admission);admissions.set(data.request,admission);return admission.bindingSha256;
+          }
+          if(stage==="approve") {
+            const admission=admissions.get(data.action.request);requireThat(admission && admission.binding.callId===data.action.callId,"PROKBOT_V9_APPROVAL_BINDING");
+            await record("approve",{bindingSha256:admission.bindingSha256,verdict:"ALLOW",reviewRequest:data.reviewRequest});admission.approved=true;return;
+          }
+          const resultBindings=reconcileProkV9ShellResults(data.messages,[...admissions.values()],data.turnReceipts??[]);
+          const reviewParent=data.review?data.action?.request:undefined;
+          const state=await record("read",{request:data.request,role:data.role,sequence:data.sequence,resultBindings,...(reviewParent?{reviewParent}:{})});
+          requireThat(!resultBindings.ambiguous,"PROKBOT_V9_RESULT_PARENT_AMBIGUOUS");
+          for(const admission of admissions.values()) {
+            const referenced=resultBindings.parents.includes(admission.binding.parentRequest);
+            if(!referenced)continue;
+            requireThat(admission.approved,"PROKBOT_V9_UNAPPROVED_RESULT");
+            const receipt=state.receipts.find((r:any)=>r.bindingSha256===admission.bindingSha256);
+            requireThat(receipt?.verdict==="ALLOW" && JSON.stringify(receipt.binding)===JSON.stringify(admission.binding),"PROKBOT_V9_POSITIVE_RECEIPT_MISSING");
+            const context=state.contexts.find((c:any)=>c.bindingSha256===admission.bindingSha256);
+            assertProkV9ExecutionReceipt(receipt,context,admission,policy);
+            requireThat(context.evidence.hostDataVolume===project+"_host-data","PROKBOT_V9_VOLUME_BINDING");
+          }
+          return state;
+        });
+      }
       broker.bindProkAgent(start.bot.agentId);
       if(v5) broker.bindProkV5Witness(async (p:ProkV5ProbeInput)=>{
         const { row } = await sample("probe",p);
-        return {ordinal:row.ordinal,outcomes:prokV5ProbeOutcomes(nativeRows.slice(0,row.ordinal),feedback)};
+        return {ordinal:row.ordinal,outcomes:prokV5ProbeOutcomes(nativeRows.slice(0,row.ordinal),feedback,shellGuard?prokV9Condition:undefined)};
       });
       return { identity: identify(start, start.hostContainer, start.sse), evidence: { ...start, runtime: { images: runtime.images,
         upstream: runtime.upstream, emulation: runtime.emulation }, tunnel: { guestLoopback: true, hostLoopback: true, vmImageDigests: vm.imageDigests }, at: stamp() } };
@@ -322,6 +371,7 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
     // Broker abort prevents new inference and unblocks pending native requests.
     await closed;
     if (busy) await Promise.race([busy, sleep(5000)]);
+    if(busy&&shellGuard){try{await shutdown();}finally{await Promise.race([busy,sleep(5000)]);}return;}
     if (busy) {
       await session.interrupt();
       await busy;

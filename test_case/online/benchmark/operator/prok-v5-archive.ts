@@ -1,3 +1,4 @@
+import { prokV9Condition, prokV8Condition as inheritedV8Condition } from "./prok-zero-reasoning.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -18,7 +19,7 @@ type Hooks = {
   scope(calls: ProkV5Call[], context: Context, condition: unknown): void | string;
   address(messages: any[], eventText: string): string | undefined;
   native: typeof verifyProkV5Evidence;
-  outcomes(rows: any[], feedback?: boolean | ProkFeedbackMode): unknown[];
+  outcomes(rows: any[], feedback?: boolean | ProkFeedbackMode, condition?: unknown): unknown[];
 };
 
 export function verifyProkV5Archive(root: string, members: Record<string, string>, execution: any, agent: string | undefined, hooks: Hooks) {
@@ -39,7 +40,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
   const phase = execution.manifest.config.comparison.phase;
   const condition = execution.manifest.config.comparison.nativeCondition;
   const observed = isProkReceiptCondition(condition);
-  const feedback = feedbackModeForCondition(condition);
+  const feedback = feedbackModeForCondition(condition === prokV9Condition ? inheritedV8Condition : condition);
   const pin = observed ? execution.manifest.nativeRuntime?.memoryObserver : undefined;
   if (observed) requireThat(pin, "PROKBOT_V6_OBSERVER_PIN_MISSING");
   const texts = eventTexts(execution.manifest.suite);
@@ -62,7 +63,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
   const failures = names.filter(n => /^failures\/\d+\.json$/.test(n)).sort();
   let facts: ReturnType<typeof verifyProkV5Evidence>, validRows = rows;
   try {
-    facts = hooks.native(rows, pin, feedback);
+    facts = hooks.native(rows, pin, feedback, condition);
   } catch (error) {
     // The original failing sample is sealed before the live check. A stopped
     // export must reproduce that exact last failure and the valid prefix.
@@ -70,9 +71,9 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     requireThat(execution.partial && last && !has("epochs/"+last.sequence+".json") && failures.length &&
       error instanceof Error && json(failures[0]).error === error.message, "PROKBOT_V5_NATIVE_STOP_DIFFERS");
     validRows = rows.slice(0,-1);
-    facts = hooks.native(validRows, pin, feedback);
+    facts = hooks.native(validRows, pin, feedback, condition);
   }
-  const witness = (row: any) => ({ordinal:row.ordinal, outcomes:hooks.outcomes(rows.slice(0,row.ordinal),feedback)});
+  const witness = (row: any) => ({ordinal:row.ordinal, outcomes:hooks.outcomes(rows.slice(0,row.ordinal),feedback,condition)});
   const counts = new Map<number, Record<string,number>>();
   const reacts = new Set<number>();
   for (const [i,{req,stem}] of sends.entries()) {
@@ -379,7 +380,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
  * A before-release sample without delivery is not an admitted native attempt. */
 export function readProkFeedbackSummary(root: string, execution: any, members?: Record<string,string>) {
   const comparison = execution.manifest.config.comparison;
-  const mode = feedbackModeForCondition(comparison.nativeCondition);
+  const mode = feedbackModeForCondition(comparison.nativeCondition === prokV9Condition ? inheritedV8Condition : comparison.nativeCondition);
   requireThat(mode !== "none", "PROKBOT_FEEDBACK_CONDITION_REQUIRED");
   const has = (name: string) => members ? Object.hasOwn(members,name) : fs.existsSync(path.join(root,name));
   const read = (name: string) => {

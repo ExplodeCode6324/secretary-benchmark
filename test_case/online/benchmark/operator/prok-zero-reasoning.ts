@@ -10,9 +10,11 @@ export const prokV7System = "prokbot-go-native-batch-56000-feedback";
 export const prokV7Condition = "prokbot-go-native-batch-56000-feedback-v7";
 export const prokV8System = "prokbot-go-native-batch-56000-text-feedback";
 export const prokV8Condition = "prokbot-go-native-batch-56000-text-feedback-v8";
-export type ProkFeedbackCondition = typeof prokV7Condition | typeof prokV8Condition;
+export const prokV9System = "prokbot-go-native-batch-56000-memory-shell";
+export const prokV9Condition = "prokbot-go-native-batch-56000-memory-shell-v9";
+export type ProkFeedbackCondition = typeof prokV7Condition | typeof prokV8Condition | typeof prokV9Condition;
 export function isProkFeedbackCondition(condition: unknown): condition is ProkFeedbackCondition {
-  return condition === prokV7Condition || condition === prokV8Condition;
+  return condition === prokV7Condition || condition === prokV8Condition || condition === prokV9Condition;
 }
 export type ProkReceiptCondition = typeof prokV6Condition | ProkFeedbackCondition;
 export function isProkReceiptCondition(condition: unknown): condition is ProkReceiptCondition {

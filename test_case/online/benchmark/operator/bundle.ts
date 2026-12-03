@@ -1,3 +1,6 @@
+import { verifyProkV9GuardArchive } from "./prok-v9-archive.ts";
+import { prokV9Condition } from "./prok-zero-reasoning.ts";
+import prokV9ShellPolicy from "./prok-v9-shell.json" with { type: "json" };
 import { isDeepStrictEqual } from "node:util";
 import { gradeJSONBytes } from "../grading-transaction.ts";
 import fs from "node:fs";
@@ -112,14 +115,16 @@ export function verifyProkMaintenanceArchive(root: string, execution: any, agent
   } else {
     requireThat(!Object.hasOwn(m, "nativeV7FeedbackPolicy"), "PROKBOT_V7_FROZEN_FEEDBACK_POLICY_DIFFERS");
   }
-  if (condition === prokV8Condition) {
+  if (condition === prokV8Condition || condition === prokV9Condition) {
     requireThat(isDeepStrictEqual(m.nativeV8FeedbackPolicy, prokV8FeedbackPolicy), "PROKBOT_V8_FROZEN_FEEDBACK_POLICY_DIFFERS");
   } else {
     requireThat(!Object.hasOwn(m, "nativeV8FeedbackPolicy"), "PROKBOT_V8_FROZEN_FEEDBACK_POLICY_DIFFERS");
   }
+  requireThat(condition === prokV9Condition ? isDeepStrictEqual(m.nativeV9ShellPolicy, prokV9ShellPolicy) : !Object.hasOwn(m, "nativeV9ShellPolicy"), "PROKBOT_V9_FROZEN_SHELL_POLICY_DIFFERS");
   const index = members ?? Object.fromEntries(entries(root)
     .filter(n => /^(native|epochs|transport|failures|events)\//.test(n) || n === "dispatch-closed.json")
     .map(n => [n, sha(fs.readFileSync(path.join(root, n)))]));
+  if(condition === prokV9Condition) verifyProkV9GuardArchive(root,index,execution,agent);
   return Object.values(verifyProkV5Archive(root, index, execution, agent, {
     scope: checkProkGroup, address: prokV5IncomingAddress, native: verifyProkV5Evidence, outcomes: prokV5ProbeOutcomes,
   }));

@@ -5,6 +5,9 @@ import { assertNativeMemoryObservation, NATIVE_MEMORY_OBSERVER_CONTAINER_PATH, N
   NATIVE_MEMORY_WRAPPER_CONTAINER_PATH, type NativeMemoryObservation } from "../prokbot/maintenance-receipt.ts";
 import type { ProkObserverPin } from "./native-runtime.ts";
 import { parseProkV5Json } from "./prok-v5-turns.ts";
+import { checkProkGroup } from "./prok-v5-policy.ts";
+import { prokV7Condition } from "./prok-zero-reasoning.ts";
+import { isProkMissingTypeCall, isProkMissingTypeResult } from "./prok-v7-feedback.ts";
 
 type Call = { id: string; name: string; argumentsJson: string };
 export interface ProkV5ProbeInput {
@@ -121,15 +124,25 @@ function readSlice(s: ProkV5Snapshot, args: any) {
   if (clipped && total > end) rendered += `\n... ${total-end} ${total-end===1?"line":"lines"} not shown ...`;
   return { rel, exists: true, source: selected, rendered };
 }
-function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: ProkV5EvidenceRow) {
+function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: ProkV5EvidenceRow, feedback = false) {
   const p = r.probe!;
   const owned = incoming(begin, r);
   if (p.incomingAddress !== undefined) must(p.incomingAddress === owned.id, "INCOMING_ADDRESS_MISMATCH");
   const before = p.stage === "after-result" ? rows.find(b => b.sequence === r.sequence && b.probe?.request === p.request && b.probe.stage === "before-release") : r;
   must(before && (p.stage !== "after-result" || equal(before.probe?.calls,p.calls)), "GROUP_BEFORE_MISSING");
   const states = [...rows.slice(rows.indexOf(before!)),r].map(a => a.snapshot);
+  const invalid = feedback && checkProkGroup(p.calls, p, prokV7Condition) === "NATIVE_INVALID_SEND_MISSING_TYPE";
   return p.calls.map(c => {
     const a = JSON.parse(c.argumentsJson), after = p.stage === "after-result", output = after ? resultFor(p,c) : "";
+    if (invalid) {
+      if (after) {
+        must(isProkMissingTypeResult(p.messages[p.resultStart! + 1]?.content), "NATIVE_VALIDATION_RESULT_DIFFERS");
+        must(states.every(s => sameProkHost(before!.snapshot.host, s.host) && s.agent === before!.snapshot.agent &&
+          s.protectedDigest === before!.snapshot.protectedDigest && equal(s.users, before!.snapshot.users) &&
+          sameFacts(before!.snapshot, s)), "NATIVE_VALIDATION_EFFECT_CHANGED");
+      }
+      return { id:c.id, outcome:after?"NATIVE_VALIDATION_ERROR_OBSERVED":"NATIVE_VALIDATION_PENDING" };
+    }
     if (c.name === "ReactToMessage") {
       must(p.incomingAddress === owned.id && a.message_address === owned.id, "REACTION_TARGET");
       const had = incoming(begin,before!).reactions.some(z => z.by===r.agent && z.emoji===a.emoji);
@@ -330,7 +343,7 @@ function boundEventReports(begin: ProkV5EvidenceRow, request: ProkV5EvidenceRow,
     (nativeFailure(r.outcome) || r.forwarded && ["no-work", "committed"].includes(r.outcome)));
 }
 
-function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin?: ProkObserverPin) {
+function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin?: ProkObserverPin, feedback = false) {
   const rows = all.filter(r=>r.sequence===drain.sequence), begin=rows.find(r=>r.kind==="begin")!;
   const requests=rows.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request");
   const opened=rows.find(r=>r.kind==="drain-open");
@@ -364,7 +377,7 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin?: P
   };
   const factIn = (model: any) => !drain.smokeToken ? "UNKNOWN" : model.currentMemories.some((m: any) =>
     typeof m?.content === "string" && m.content.includes(drain.smokeToken)) ? "YES" : "NO";
-  const explicit = () => rows.filter(r=>r.probe?.stage==="after-result").flatMap(r=>checkGroup(all.slice(0,all.indexOf(r)),r,begin))
+  const explicit = () => rows.filter(r=>r.probe?.stage==="after-result").flatMap(r=>checkGroup(all.slice(0,all.indexOf(r)),r,begin,feedback))
     .some(e=>e.outcome==="EXPLICIT_TOOL_WRITE" && e.content && (!drain.smokeToken||e.content.includes(drain.smokeToken)) && actualFact(drain.snapshot,e.content));
   const rejected = (source: any[]) => verification.some(v => equal(payload(v.probe!.messages).evidence, source) &&
     rows.some(r => r.probe?.request === v.probe!.request && r.probe.stage === "settled" && strictMemoryJSON(r.probe.modelText)?.approved === false));
@@ -468,7 +481,7 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin?: P
 }
 
 /** Re-evaluate scoped witnesses from immutable native samples, without consulting a model. */
-export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserverPin) {
+export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserverPin, feedback = false) {
   const facts: Record<number,ReturnType<typeof maintenance>>={};
   const history:ProkV5EvidenceRow[]=[];
   const boots = new Set<string>();
@@ -516,20 +529,20 @@ export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserv
     if(r.probe){
       const p=r.probe;
       must(r.kind==="probe" && p.sequence===r.sequence && p.run===r.run && p.agent===r.agent && p.eventText===r.eventText,"PROBE_OWNERSHIP");
-      if(p.role==="main_chat" && ["after-result","before-release"].includes(p.stage)) checkGroup(history,r,begin!);
+      if(p.role==="main_chat" && ["after-result","before-release"].includes(p.stage)) checkGroup(history,r,begin!,feedback);
     }
-    if(r.kind==="drain") facts[r.sequence]=maintenance(history,r,pin);
+    if(r.kind==="drain") facts[r.sequence]=maintenance(history,r,pin,feedback);
     history.push(r);
   }
   return facts;
 }
 
-export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[]) {
+export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[], feedback = false) {
   const row=rows.at(-1), p=row?.probe;
   if(!row||!p) return [];
   if(p.role==="main_chat" && ["before-release","after-result"].includes(p.stage)){
     const begin=rows.find(r=>r.kind==="begin"&&r.sequence===row.sequence)!;
-    return checkGroup(rows.slice(0,-1),row,begin);
+    return checkGroup(rows.slice(0,-1),row,begin,feedback);
   }
   if(p.role==="memory_extraction" && p.stage==="request"){
     const q=payload(p.messages), e=q.newEvidence??q.evidence;
@@ -538,4 +551,42 @@ export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[]) {
     return [{outcome:delivered&&matched?"CURRENT_EVENT_SYNTHESIS":"OFF_WINDOW_SYNTHESIS",sourceEvidenceIds:Array.isArray(e)?e.map((a:any)=>a.id):[]}];
   }
   return [];
+}
+
+export type ProkV7FeedbackSummary = {
+  admitted: number; observed: number; unobserved: number;
+  calls: Array<{
+    request: string; callId: string; sequence: number; role: string;
+    admission: "NATIVE_INVALID_SEND_MISSING_TYPE";
+    outcome: "NATIVE_VALIDATION_PENDING" | "NATIVE_VALIDATION_ERROR_OBSERVED";
+    argumentsSha256: string; resultSha256: string | null;
+  }>;
+};
+
+/** Derive separately from maintenance/delivery credit; callers validate the full archive first. */
+export function prokV7FeedbackSummary(rows: ProkV5EvidenceRow[]): ProkV7FeedbackSummary {
+  const calls: ProkV7FeedbackSummary["calls"] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const p = row.probe;
+    if (p?.role !== "main_chat" || p.stage !== "before-release" || p.calls.length !== 1 || !isProkMissingTypeCall(p.calls[0])) continue;
+    must(!seen.has(p.request), "NATIVE_VALIDATION_DUPLICATE_ADMISSION");
+    seen.add(p.request);
+    checkProkGroup(p.calls, p, prokV7Condition);
+    const observed = rows.filter(r => r.probe?.stage === "after-result" && r.probe.request === p.request);
+    must(observed.length <= 1, "NATIVE_VALIDATION_DUPLICATE_RESULT");
+    const after = observed[0], result = after?.probe;
+    if (after) {
+      must(after.ordinal > row.ordinal && after.sequence === row.sequence && after.run === row.run &&
+        after.agent === row.agent && result?.role === p.role, "NATIVE_VALIDATION_RESULT_OWNER");
+      const begin = rows.find(r => r.kind === "begin" && r.sequence === row.sequence);
+      must(begin, "NATIVE_VALIDATION_BEGIN_MISSING");
+      checkGroup(rows.filter(r => r.ordinal < after.ordinal), after, begin!, true);
+    }
+    calls.push({ request:p.request, callId:p.calls[0].id, sequence:p.sequence, role:p.role,
+      admission:"NATIVE_INVALID_SEND_MISSING_TYPE", outcome:after?"NATIVE_VALIDATION_ERROR_OBSERVED":"NATIVE_VALIDATION_PENDING",
+      argumentsSha256:sha(p.calls[0].argumentsJson), resultSha256:result ? sha(result.messages[result.resultStart! + 1].content) : null });
+  }
+  const observed = calls.filter(c => c.outcome === "NATIVE_VALIDATION_ERROR_OBSERVED").length;
+  return { admitted:calls.length, observed, unobserved:calls.length-observed, calls };
 }

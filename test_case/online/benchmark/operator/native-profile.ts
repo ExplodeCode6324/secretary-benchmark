@@ -6,14 +6,23 @@ import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
 import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
-import { isProkV5Family, prokV5Condition, prokV5System, prokV6Condition, prokV6System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
+import { isProkReceiptCondition, isProkV5Family, prokV5Condition, prokV5System, prokV6Condition, prokV6System, prokV7Condition, prokV7System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition, prokMultitaskOffSystem } from "./prok-go-routing.ts";
 import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
 
 import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
 
-const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System, prokV6System] as const;
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System, prokV6System, prokV7System] as const;
 type System = typeof systems[number];
+// Intentional distinct selector identities: each prospective system selects its own frozen condition.
+const routedConditionFor = (system: System) =>
+  system === prokV7System ? prokV7Condition
+  : system === prokV6System ? prokV6Condition
+  : system === prokV5System ? prokV5Condition
+  : system === prokZeroHighSystem ? prokZeroHighCondition
+  : system === prokZeroSystem ? prokZeroCondition
+  : system === prokMultitaskOffSystem ? prokMultitaskOffCondition
+  : prokGoRoutingCondition;
 export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
   system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
   runtimeDigest?: string | (() => string); rehearsalWorkProfile?: string;
@@ -23,7 +32,7 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
   const parkedWorld = system === secretaryParkedWorldSystem;
   const wideContext = parkedWorld || system === secretaryWideContextSystem;
   const nativeWire = system === "prokbot-native-wire";
-  const routedCondition = system === prokV6System ? prokV6Condition : system === prokV5System ? prokV5Condition : system === prokZeroHighSystem ? prokZeroHighCondition : system === prokZeroSystem ? prokZeroCondition : system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
+  const routedCondition = routedConditionFor(system);
   const v5 = isProkV5Family(routedCondition);
   const routed = v5 || system === "prokbot-go-auto-review-routed" || system === prokMultitaskOffSystem || system === prokZeroSystem || system === prokZeroHighSystem;
   const goReview = system === "prokbot-go-auto-review" || routed;
@@ -101,9 +110,10 @@ export function comparisonConfigCommand(args: string[]) {
   const rel = path.relative(repository, output);
   requireThat(rel.startsWith(".local/" ) || rel.startsWith("../"), "Comparison config output must be outside Git or under .local");
   const system = a["--system"] as System;
+  const condition = routedConditionFor(system);
   const profile = comparisonProfile({ system, phase: a["--phase"] as "smoke" | "formal",
     cohort: a["--cohort"], endpoint: a["--rehearsal"], liveSettings: a["--live-settings"], rehearsalWorkProfile: a["--work-profile"],
-    runtimeDigest: () => verifiedNative(system === "pi" ? "pi" : "prokbot", system === prokV6System ? prokV6Condition : undefined).digest });
+    runtimeDigest: () => verifiedNative(system === "pi" ? "pi" : "prokbot", isProkReceiptCondition(condition) ? condition : undefined).digest });
   // Live adapter admission also checks tracked state. Keep that check in freeze/evaluate.
   put(output, Buffer.from(JSON.stringify(profile, null, 2) + "\n"));
   if (a["--rehearsal"]) config(output);

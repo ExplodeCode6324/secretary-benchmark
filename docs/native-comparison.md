@@ -178,3 +178,47 @@ BENCHMARK_PROKBOT_CONFIG=/private/reusable/prokbot-runtime.json \
 ```
 
 This checks the real configuration and freeze handlers in loopback rehearsal mode. It does not evaluate a trajectory or call a model. The default `npm test` glob does not include this runtime-dependent check.
+
+### ProkBot bounded native missing-type feedback (v7)
+
+Select `--system prokbot-go-native-batch-56000-feedback` for the prospective `prokbot-go-native-batch-56000-feedback-v7` condition. Use the same `comparison-config`, `freeze`, `evaluate`, `export-run`, `regrade` and `report` commands above. It inherits the unchanged v6 [maintenance rules](../test_case/online/benchmark/operator/prok-v6-memory.json), observer identity, readiness, restart clock review, workloads, tools, native prompts, 65,536/56,000 context settings, role allocations, deadlines, grading and retest rules, and freezes the separate [v7 feedback policy](../test_case/online/benchmark/operator/prok-v7-feedback.json) (`manifest.nativeV7FeedbackPolicy`) alongside `prok-v7-feedback.ts`. Existing v5 and v6 selectors, policies and sealed runs (including the incomplete 0/2 v6 missing-type run) remain unchanged and replay byte-identically without new fields or report lines.
+
+Its sole behavioral delta is admitting a `main_chat` singleton `SendToUser` call whose lossless, duplicate-rejecting JSON arguments contain only `content` satisfying the unchanged v5 plain-text delivery restrictions (no `type` key, no extra keys and no `SendMessage` alias). On the pinned Host library, native Zod `safeParse` rejects the missing required `type` enum before handler, awaiting/block checks or send callbacks; unknown keys are stripped rather than rejected, so generic JSON-schema rejection is not used as a no-effect proof. Whenever an eligible missing-type call appears with any sibling (valid, invalid or unknown), the whole response is refused without splitting, filtering or argument repair.
+
+The broker forwards the original raw provider bytes unchanged and binds only the Host's exact native error rendering (`Failed to send the message to the user: Invalid arguments:\ntype: Required`) inside the native untrusted tool-result wrapper. Reports record validation feedback separately under `comparison.nativeValidationFeedback` (`NATIVE_VALIDATION_PENDING` at release, `NATIVE_VALIDATION_ERROR_OBSERVED` only when the bound native error appears in the next native request, including a stopped-prefix witness refused before a new provider reservation). Validation feedback never grants delivery, explicit persistence or maintenance-completion credit, and every report, bundle verification and target-disabled regrade rederives both `nativeMaintenance` and `nativeValidationFeedback` from archived raw wire and observations before any judge dispatch.
+
+Scope and limits:
+
+- **Singleton missing-type coverage only:** other malformed arguments, aliases, extra keys, `type: null`/invalid enum values and mixed groups remain terminal refusals.
+- **Remaining Secretary asymmetry:** Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error; v7 narrows this asymmetry to one proven shape and does not establish general schema-error or batch-error parity.
+- **Unchanged `[3,3]` smoke headroom and budgets:** smoke `main_chat` remains capped at `[3,3]` with no retry loop, budget extension or deadline extension. After one feedback round, smoke event one completes only if the second call issues Shell, explicit write and valid `SendToUser` together and the third finishes.
+- **Native early termination:** repeated invalid calls may end earlier in the native loop instead of continuing until allocation exhaustion; genuine native early termination is recognized while unrecognized behavior fails closed.
+- **Separate optional diagnostic:** any optional OpenCode/Grok diagnostic probe is separate, nonblocking and outside all frozen v7 evidence and allocations.
+
+With the isolated ProkBot runtime installed, run the offline native mechanism fixture (loopback provider, real stock Host, zero live model calls):
+
+```sh
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts recover
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts persistent
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts mixed-invalid-first
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts mixed-invalid-last
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts mixed-unsafe-first
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts mixed-unsafe-last
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts v6
+```
+
+Run v6/v7 smoke and formal freeze parity against the installed isolated runtime separately from `npm run verify`:
+
+```sh
+BENCHMARK_PROKBOT_CONFIG=/private/reusable/prokbot-runtime.json \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v7-freeze-parity.test.ts
+```
+
+Run the real exported-bundle tamper control (report and target-disabled regrade rejection before judge dispatch for altered `nativeMaintenance` and `nativeValidationFeedback`) against an actual exported v7 bundle:
+
+```sh
+BENCHMARK_PROKBOT_V7_BUNDLE=/private/path/to/exported-v7-formal-bundle \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v7-tamper.test.ts
+```

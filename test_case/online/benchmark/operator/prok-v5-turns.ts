@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { requireThat, sha } from "../io.ts";
 import { provenZeroUsage } from "./prok-zero-reasoning.ts";
+import { isProkMissingTypeCall, isProkMissingTypeResult } from "./prok-v7-feedback.ts";
 
 export const prokV5System = "prokbot-go-native-batch-56000";
 export const prokV5Condition = "prokbot-go-native-batch-56000-v5";
@@ -200,7 +201,7 @@ type Receipt = {
   tool: string; reasoning: "VERIFIED_ABSENT" | "PRESENT"; resultSha256: string;
 };
 
-function resultDigests(group: Group, results: any[]): string[] {
+function resultDigests(group: Group, results: any[], feedback: boolean): string[] {
   return group.calls.map((call, index) => {
     const result = results[index];
     const wrapper = '<cursor_untrusted_data_1337 source="' + call.name + '">\n';
@@ -209,7 +210,9 @@ function resultDigests(group: Group, results: any[]): string[] {
       result.content.startsWith(wrapper) && /\n<\/cursor_untrusted_data_1337>\n?$/.test(result.content),
       "PROKBOT_V5_UNOWNED_OR_REORDERED_RESULT");
     if (call.name === "SendToUser")
-      requireThat(/^<cursor_untrusted_data_1337 source="SendToUser">\nMessage sent to user\. \(id: t\d+s\d+\)\n<\/cursor_untrusted_data_1337>\n?$/.test(result.content),
+      requireThat(feedback && group.calls.length === 1 && isProkMissingTypeCall(call)
+        ? isProkMissingTypeResult(result.content)
+        : /^<cursor_untrusted_data_1337 source="SendToUser">\nMessage sent to user\. \(id: t\d+s\d+\)\n<\/cursor_untrusted_data_1337>\n?$/.test(result.content),
         "PROKBOT_UNRECOGNIZED_PAIRED_DELIVERY_RECEIPT");
     return sha(result.content);
   });
@@ -217,6 +220,7 @@ function resultDigests(group: Group, results: any[]): string[] {
 
 export class ProkV5TurnLedger {
   private groups = new Map<string, Group>();
+  constructor(private readonly feedback = false) {}
 
   checkNewTurn(calls: ProkV5Call[]) {
     validateCalls(calls);
@@ -248,7 +252,7 @@ export class ProkV5TurnLedger {
         (group.owner.sequence === owner.sequence || (group.results && group.owner.sequence < owner.sequence)) &&
         matchesCallVector(message, group) ? [index] : []);
       requireThat(candidates.length, "PROKBOT_V5_GROUP_ORIGIN_MISSING");
-      const digests = resultDigests(groups[candidates[0]], messages.slice(i+1,i+1+message.tool_calls.length));
+      const digests = resultDigests(groups[candidates[0]], messages.slice(i+1,i+1+message.tool_calls.length), this.feedback);
       const matching = candidates.filter(index => !groups[index].results || isDeepStrictEqual(groups[index].results,digests));
       requireThat(matching.length, "PROKBOT_V5_RESULT_CHANGED");
       observations.push({candidates:matching,digests});

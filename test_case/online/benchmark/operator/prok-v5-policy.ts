@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { requireThat } from "../io.ts";
-import { parseProkV5Json } from "./prok-zero-reasoning.ts";
+import { parseProkV5Json, prokV7Condition } from "./prok-zero-reasoning.ts";
+import { isProkMissingTypeCall, prokDeliveryText } from "./prok-v7-feedback.ts";
 
 export type ProkV5Call = { id: string; name: string; argumentsJson: string };
 type Context = { phase: string; sequence: number; agent: string; incomingAddress?: string };
@@ -37,7 +38,6 @@ function fields(args: any, required: string[], optional: string[] = []) {
 }
 const unicode = (s: unknown): s is string => typeof s === "string" && !/[\uD800-\uDFFF]/u.test(s);
 const scalarText = (s: unknown): s is string => unicode(s) && s.trim().length > 0 && Buffer.byteLength(s) <= 16_384;
-const linked = /(?:[a-z][a-z0-9+.-]*:\/\/|\b(?:mailto|file|data|javascript|https?):[^\s]|(?:^|[\s(])(?:www\.|\/\/)[^\s/]|!?\[[^\]\n]*\]\s*(?:\(|\[)|^\s*\[[^\]\n]+\]:\s*\S|<\s*(?:a|img|audio|video|iframe|source|object|embed|svg)\b)/im;
 const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
 function emoji(value: unknown) {
   return unicode(value) && value.length <= 16 && [...segmenter.segment(value)].length === 1 &&
@@ -80,12 +80,27 @@ export function checkProkV5Group(calls: ProkV5Call[], ctx: Context): void {
       seen.add(call.name);
       if (call.name === "Shell") requireThat(smoke && ctx.sequence === 1 && fields(a, ["command","description"]) &&
         a.command === "uname -m" && unicode(a.description) && a.description.length <= 160, "PROKBOT_V5_UNSCOPED_SHELL");
-      else if (call.name === "SendToUser") requireThat(fields(a, ["type","content"]) && a.type === "text" && scalarText(a.content) &&
-        !/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(a.content) && !linked.test(a.content), "PROKBOT_V5_UNSCOPED_DELIVERY");
+      else if (call.name === "SendToUser") requireThat(fields(a, ["type","content"]) && a.type === "text" && prokDeliveryText(a.content),
+        "PROKBOT_V5_UNSCOPED_DELIVERY");
       else if (call.name === "ReactToMessage") requireThat(!smoke && [1,3,4].includes(ctx.sequence) &&
         fields(a, ["message_address","emoji"]) && typeof ctx.incomingAddress === "string" && /^t\d+u$/.test(ctx.incomingAddress) &&
         a.message_address === ctx.incomingAddress && emoji(a.emoji), "PROKBOT_V5_UNSCOPED_REACTION");
       else throw Error("PROKBOT_V5_UNAPPROVED_TOOL");
     }
+  }
+}
+
+/** Full group admission; the explicit prospective selector is never inferred from arguments. */
+export function checkProkGroup(calls: ProkV5Call[], ctx: Context, condition: unknown):
+  "SCOPED_EXECUTABLE" | "NATIVE_INVALID_SEND_MISSING_TYPE" {
+  try {
+    checkProkV5Group(calls, ctx);
+    return "SCOPED_EXECUTABLE";
+  } catch (error) {
+    // Only the original delivery refusal is eligible. Ownership, JSON, group
+    // conflicts and unsafe siblings retain their original failure unchanged.
+    if (condition !== prokV7Condition || !(error instanceof Error) || error.message !== "PROKBOT_V5_UNSCOPED_DELIVERY" ||
+        calls.length !== 1 || !isProkMissingTypeCall(calls[0])) throw error;
+    return "NATIVE_INVALID_SEND_MISSING_TYPE";
   }
 }

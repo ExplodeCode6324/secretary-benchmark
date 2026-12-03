@@ -10,7 +10,7 @@ import { PROKBOT_DEFAULT_CONTEXT_WINDOW, PROKBOT_DEFAULT_SUMMARY_THRESHOLD, PROK
 import { prokBotMemoryObserverSourceDigests } from "../prokbot/runtime.ts";
 import { bound } from "./files.ts";
 import { isolatedLima } from "./prok-tunnel.ts";
-import { prokV6Condition } from "./prok-zero-reasoning.ts";
+import { isProkReceiptCondition } from "./prok-zero-reasoning.ts";
 
 export type ProkObserverPin = ReturnType<typeof prokBotMemoryObserverSourceDigests>;
 export const prokObserverSource = "prokbot/native-memory-observer.mjs";
@@ -21,7 +21,7 @@ export function nativeSourceDigests(native: "pi" | "prokbot", condition?: unknow
   const files = ["operator-adapters/protocol.ts", `operator-adapters/${native}.ts`,
     ...(native === "pi" ? ["pi/target.ts", "pi/launcher.mjs", "pi/drain.ts", "pi/pin.ts", "pi/broker.ts", "pi/install.ts", "pi/store.ts"]
       : ["prokbot/run_daemon.py", "prokbot/runtime.ts", "prokbot/broker.ts", "prokbot/pin.ts", "prokbot/install.ts", "prokbot/guest.ts",
-        ...(condition === prokV6Condition ? [prokObserverSource, prokReceiptSource] : [])])];
+        ...(isProkReceiptCondition(condition) ? [prokObserverSource, prokReceiptSource] : [])])];
   return Object.fromEntries(files.map((f) => [f, sha(fs.readFileSync(path.join(repository, base, f)))]));
 }
 
@@ -40,7 +40,7 @@ export function verifiedNative(native: "pi" | "prokbot", condition?: unknown) {
   const executor = resolveProkBotExecutor();
   const vm = isolatedLima(executor);
   const runtime = verifyProkBotRuntime(executor);
-  const memoryObserver = condition === prokV6Condition ? prokBotMemoryObserverSourceDigests() : undefined;
+  const memoryObserver = isProkReceiptCondition(condition) ? prokBotMemoryObserverSourceDigests() : undefined;
   const pin = { kind: native, upstream: runtime.upstream, images: runtime.images, emulation: runtime.emulation, docker: runtime.docker,
     ...(memoryObserver ? { memoryObserver } : {}),
     vm: { arch: vm.arch, imageDigests: vm.imageDigests, lima: vm.version },

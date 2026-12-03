@@ -13,8 +13,8 @@ import { classifyProkBotRequestRole } from "../prokbot/broker.ts";
 import { goResponseMeter, goTariff } from "../stage-c-go-provider.ts";
 import { nativeProkOutputLimit, nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { bindReviewAction, prokGoOutputLimit, prokGoOutputPolicy, prokGoReviewPin, prokGoReviewWire, validateReviewResult, type PendingProkReview } from "./prok-go-review.ts";
-import { checkProkV5Group, prokV5Names, prokV5IncomingAddress, type ProkV5Call, type ProkV5Probe } from "./prok-v5-policy.ts";
-import { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, isProkV5Family, archivedToolTurn, ProkTurnLedger, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { checkProkGroup, prokV5Names, prokV5IncomingAddress, type ProkV5Call, type ProkV5Probe } from "./prok-v5-policy.ts";
+import { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, isProkV5Family, archivedToolTurn, ProkTurnLedger, prokZeroSettings, prokV7Condition } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoInbound } from "./prok-go-routing.ts";
 import {
   comparisonCeiling,
@@ -634,7 +634,8 @@ export async function deepSeekGateway(
   const routed = goReview && isProkRouted(comparison.nativeCondition);
   const multitaskOff = !!prokContext || comparison.nativeCondition === prokMultitaskOffCondition;
   const v5 = isProkV5Family(comparison.nativeCondition);
-  const groups = v5 ? new ProkV5TurnLedger() : undefined;
+  const feedback = comparison.nativeCondition === prokV7Condition;
+  const groups = v5 ? new ProkV5TurnLedger(feedback) : undefined;
   const pendingEffects = new Map<string, ProkV5Probe>();
   let v5Observer: ((probe: ProkV5Probe) => Promise<unknown>) | undefined;
   async function observe(probe: ProkV5Probe) {
@@ -1002,10 +1003,11 @@ export async function deepSeekGateway(
         failure = "DeepSeek prompt exceeded offered context";
       const ordered = [...outcome.calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
       let before: unknown;
+      let admission: ReturnType<typeof checkProkGroup> | undefined;
       if (v5 && !failure) {
         try {
           if (role === "main_chat" && ordered.length) {
-            checkProkV5Group(ordered, baseProbe);
+            admission = checkProkGroup(ordered, baseProbe, comparison.nativeCondition);
             groups!.checkNewTurn(ordered);
             requireThat(!started.reviewAction || !ordered.some(c => c.name === "Shell"), "PROKBOT_REVIEW_ACTION_ALREADY_PROPOSED");
             requireThat(!started.reactionReleased || !ordered.some(c => c.name === "ReactToMessage"), "PROKBOT_V5_REPEATED_EVENT_REACTION");
@@ -1053,7 +1055,8 @@ export async function deepSeekGateway(
         ...(goReview && !failure && role === "main_chat" && shellProposal?.name === "Shell" ? {
           reviewProposal: { callId: shellProposal.id, agent: prokAgent, argumentsJson: shellProposal.argumentsJson },
         } : {}),
-        ...(v5 && role === "main_chat" && ordered.length && !failure ? { v5Group: { request: id, calls: ordered, incomingAddress, before } } : {}),
+        ...(v5 && role === "main_chat" && ordered.length && !failure ? { v5Group: { request: id, calls: ordered, incomingAddress, before,
+          ...(feedback ? { admission } : {}) } } : {}),
         ...(v5 && before !== undefined && (role === "memory_extraction" || review) ? (review ? { v5ReviewRelease: before } : { v5ExtractionRelease: before }) : {}),
         requestId: outcome.requestId,
         rawDigest: sha(raw),

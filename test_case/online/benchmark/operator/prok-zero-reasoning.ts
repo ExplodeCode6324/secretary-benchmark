@@ -6,9 +6,15 @@ export { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, prokV5Condition,
 
 export const prokV6System = "prokbot-go-native-batch-56000-receipt";
 export const prokV6Condition = "prokbot-go-native-batch-56000-receipt-v6";
-export type ProkV5FamilyCondition = typeof prokV5Condition | typeof prokV6Condition;
+export const prokV7System = "prokbot-go-native-batch-56000-feedback";
+export const prokV7Condition = "prokbot-go-native-batch-56000-feedback-v7";
+export type ProkReceiptCondition = typeof prokV6Condition | typeof prokV7Condition;
+export function isProkReceiptCondition(condition: unknown): condition is ProkReceiptCondition {
+  return condition === prokV6Condition || condition === prokV7Condition;
+}
+export type ProkV5FamilyCondition = typeof prokV5Condition | ProkReceiptCondition;
 export function isProkV5Family(condition: unknown): condition is ProkV5FamilyCondition {
-  return condition === prokV5Condition || condition === prokV6Condition;
+  return condition === prokV5Condition || isProkReceiptCondition(condition);
 }
 
 export const prokZeroSystem = "prokbot-go-verified-zero";

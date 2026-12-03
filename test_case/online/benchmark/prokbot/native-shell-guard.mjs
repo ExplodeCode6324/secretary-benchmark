@@ -74,6 +74,17 @@ export function attestMemoryTree(agent, operands, type, base = "/data/runtime/ho
   return { root, rows, sha256: jsonHash(rows) };
 }
 function current(dir) { const c=read(path.join(dir,"current.json")); return read(path.join(dir,`state-${c.bootId}.json`)); }
+export function pendingForCurrentBoot(state,pending,contexts,closures,states) {
+  return pending.filter(row=>{
+    if(row.binding.bootId!==state.bootId){
+      const prior=states.find(s=>s.bootId===row.binding.bootId),closure=closures.find(c=>c.bootId===row.binding.bootId);
+      must(prior&&!prior.sealed&&closure?.valid===true&&/^[a-f0-9]{64}$/.test(closure.snapshotSha256)&&
+        ["stop","restart"].includes(closure.reason)&&Date.parse(closure.stoppedAt)>=Date.parse(row.at),"PRIOR_PENDING_UNCLOSED");
+      return false;
+    }
+    return !contexts.some(c=>c.bindingSha256===row.bindingSha256);
+  });
+}
 function save(h) { durable(path.join(h.dir,`state-${h.state.bootId}.json`),h.state); }
 function fail(h, code, admission) {
   if(h.state.sealed) throw Error("PROKBOT_V9_GUARD_VIOLATION");
@@ -189,7 +200,10 @@ export function admin(action, data, dir=directory) {
     durable(path.join(dir,"admissions",data.bindingSha256+".json"),data,true);
   } else if(action==="approve") {must(/^[a-f0-9]{64}$/.test(data.bindingSha256)&&data.verdict==="ALLOW","APPROVAL");durable(path.join(dir,"approvals",data.bindingSha256+".json"),data,true);}
   else must(action==="read","ADMIN_ACTION");
-  return {...state,states:fs.readdirSync(dir).filter(n=>/^state-.*\.json$/.test(n)).map(n=>read(path.join(dir,n))),lifecycleBefore:fs.readdirSync(path.join(dir,"lifecycle-before")).filter(n=>n.endsWith(".json")).map(n=>read(path.join(dir,"lifecycle-before",n))),lifecycleAfter:fs.readdirSync(path.join(dir,"lifecycle-after")).filter(n=>n.endsWith(".json")).map(n=>read(path.join(dir,"lifecycle-after",n))),closures:fs.readdirSync(path.join(dir,"closures")).filter(n=>n.endsWith(".json")).map(n=>read(path.join(dir,"closures",n))),contexts:fs.readdirSync(path.join(dir,"contexts")).filter(n=>/^[a-f0-9]{64}\.json$/.test(n)).map(n=>read(path.join(dir,"contexts",n))),pending:fs.readdirSync(path.join(dir,"pending")).filter(n=>/^[a-f0-9]{64}\.json$/.test(n)&&!fs.existsSync(path.join(dir,"contexts",n))).map(n=>read(path.join(dir,"pending",n))),receipts:fs.readdirSync(path.join(dir,"receipts")).filter(n=>/^[a-f0-9]{64}\.json$/.test(n)).map(n=>read(path.join(dir,"receipts",n)))};
+  const rows=name=>fs.readdirSync(path.join(dir,name)).filter(n=>n.endsWith(".json")).map(n=>read(path.join(dir,name,n)));
+  const states=fs.readdirSync(dir).filter(n=>/^state-.*\.json$/.test(n)).map(n=>read(path.join(dir,n))),contexts=rows("contexts"),closures=rows("closures"),pendingRecords=rows("pending");
+  return {...state,states,contexts,closures,pendingRecords,pending:pendingForCurrentBoot(state,pendingRecords,contexts,closures,states),
+    lifecycleBefore:rows("lifecycle-before"),lifecycleAfter:rows("lifecycle-after"),receipts:rows("receipts")};
 }
 export function readCli() {process.stdout.write(JSON.stringify(admin("read",{}))+"\n");}
 export function adminCli(action, encoded) {process.stdout.write(JSON.stringify(admin(action,JSON.parse(Buffer.from(encoded,"base64").toString("utf8"))))+"\n");}

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 // @ts-ignore Standalone native module is also mounted in the pinned Host.
-import {wrapNativeShellHost,installNavigationProvenance,navigationProvenanceFor} from "../../online/benchmark/prokbot/native-shell-guard.mjs";
+import {wrapNativeShellHost,installNavigationProvenance,navigationProvenanceFor,pendingForCurrentBoot} from "../../online/benchmark/prokbot/native-shell-guard.mjs";
 const names=["shellStreamExecutorResource","backgroundShellExecutorResource","shellExecutorResource"];
 test("post-approval delegate covers prepared, ensureReady and reconnect without changing native args or results",async()=>{
  const resources=Object.fromEntries(names.map(n=>[n,Symbol(n)])),log:string[]=[];
@@ -59,4 +59,12 @@ test("navigation provenance follows original detached callbacks and flush, never
  seen.length=0;await original.captureBaseline({},accessor,2);assert.deepEqual(seen,[undefined]);
  // A new baseline accessor cannot authorize the old target retained by stock flush.
  await probe.captureBaseline({}, {},2);seen.length=0;await probe.flush();assert.deepEqual(seen,[undefined]);
+});
+test("pending at stop survives archive but cannot enter a new boot's live queue without prior closure",()=>{
+ const old={binding:{bootId:"old"},bindingSha256:"old-pending",at:"2026-12-03T00:00:00Z"},fresh={binding:{bootId:"new"},bindingSha256:"new-pending",at:"2026-12-03T00:00:02Z"};
+ const states=[{bootId:"old",sealed:false}],closure={bootId:"old",valid:true,reason:"restart",stoppedAt:"2026-12-03T00:00:01Z",snapshotSha256:"a".repeat(64)};
+ const records=[old,fresh];assert.deepEqual(pendingForCurrentBoot({bootId:"new"},records,[],[closure],states),[fresh]);assert.deepEqual(records,[old,fresh]);
+ assert.deepEqual(pendingForCurrentBoot({bootId:"new"},records,[{bindingSha256:"new-pending"}],[closure],states),[]);
+ for(const bad of [[],[{...closure,valid:false}],[{...closure,stoppedAt:"2026-12-02T23:59:59Z"}],[{...closure,snapshotSha256:"unknown"}]])assert.throws(()=>pendingForCurrentBoot({bootId:"new"},records,[],bad,states),/PRIOR_PENDING_UNCLOSED/);
+ assert.throws(()=>pendingForCurrentBoot({bootId:"new"},records,[],[closure],[{bootId:"old",sealed:true}]),/PRIOR_PENDING_UNCLOSED/);
 });

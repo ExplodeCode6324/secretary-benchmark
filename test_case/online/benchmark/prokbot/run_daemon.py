@@ -1576,7 +1576,7 @@ class ProkBotRunController:
         receipt = {"schema": "prok-native-shell-closure-v1", "valid": not errors, "errors": errors, "reason": reason,
             "hostContainerId": host["Id"], "hostStopped": True, "stoppedAt": stopped_at,
             "states": states, "lifecycleBefore": before, "lifecycleAfter": after, "interruptions": interruptions,
-            "priorClosures": list(previous_closures.values()), "contexts": rows("contexts"), "receipts": rows("receipts"), "at": now_iso()}
+            "priorClosures": list(previous_closures.values()), "pendingRecords": rows("pending"), "contexts": rows("contexts"), "receipts": rows("receipts"), "at": now_iso()}
         for state in states:
             if state["bootId"] in previous_closures:
                 continue

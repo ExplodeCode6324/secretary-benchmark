@@ -6,13 +6,13 @@ import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
 import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
-import { prokV5Condition, prokV5System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
+import { isProkV5Family, prokV5Condition, prokV5System, prokV6Condition, prokV6System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition, prokMultitaskOffSystem } from "./prok-go-routing.ts";
 import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
 
 import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
 
-const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System] as const;
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System, prokV6System] as const;
 type System = typeof systems[number];
 export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
   system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
@@ -23,11 +23,11 @@ export function comparisonProfile({ system, phase, endpoint, cohort, liveSetting
   const parkedWorld = system === secretaryParkedWorldSystem;
   const wideContext = parkedWorld || system === secretaryWideContextSystem;
   const nativeWire = system === "prokbot-native-wire";
-  const v5 = system === prokV5System;
+  const routedCondition = system === prokV6System ? prokV6Condition : system === prokV5System ? prokV5Condition : system === prokZeroHighSystem ? prokZeroHighCondition : system === prokZeroSystem ? prokZeroCondition : system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
+  const v5 = isProkV5Family(routedCondition);
   const routed = v5 || system === "prokbot-go-auto-review-routed" || system === prokMultitaskOffSystem || system === prokZeroSystem || system === prokZeroHighSystem;
-  const routedCondition = v5 ? prokV5Condition : system === prokZeroHighSystem ? prokZeroHighCondition : system === prokZeroSystem ? prokZeroCondition : system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
   const goReview = system === "prokbot-go-auto-review" || routed;
-  const target = nativeWire || goReview ? "prokbot" : wideContext ? "secretary" : system;
+  const target = system === "pi" ? "pi" : system === "secretary" || wideContext ? "secretary" : "prokbot";
   const master = load(path.join(repository, "examples/issue122-native-profiles.json"));
   const base = load(path.join(repository, "examples", master.base));
   const template = master.profiles[target];
@@ -103,7 +103,7 @@ export function comparisonConfigCommand(args: string[]) {
   const system = a["--system"] as System;
   const profile = comparisonProfile({ system, phase: a["--phase"] as "smoke" | "formal",
     cohort: a["--cohort"], endpoint: a["--rehearsal"], liveSettings: a["--live-settings"], rehearsalWorkProfile: a["--work-profile"],
-    runtimeDigest: () => verifiedNative(system === "pi" ? "pi" : "prokbot").digest });
+    runtimeDigest: () => verifiedNative(system === "pi" ? "pi" : "prokbot", system === prokV6System ? prokV6Condition : undefined).digest });
   // Live adapter admission also checks tracked state. Keep that check in freeze/evaluate.
   put(output, Buffer.from(JSON.stringify(profile, null, 2) + "\n"));
   if (a["--rehearsal"]) config(output);

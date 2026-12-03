@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat, sha } from "../io.ts";
+import { assertNativeMemoryObservation, NATIVE_MEMORY_OBSERVER_CONTAINER_PATH, NATIVE_MEMORY_OBSERVER_SCHEMA,
+  NATIVE_MEMORY_WRAPPER_CONTAINER_PATH, type NativeMemoryObservation } from "../prokbot/maintenance-receipt.ts";
+import type { ProkObserverPin } from "./native-runtime.ts";
+import { parseProkV5Json } from "./prok-v5-turns.ts";
 
 type Call = { id: string; name: string; argumentsJson: string };
 export interface ProkV5ProbeInput {
@@ -14,13 +18,43 @@ export interface ProkV5Snapshot {
   host: { containerId: string; pid: number; startedAt: string };
   users: { id: string; textHash: string; reactions: { by: string; emoji: string }[] }[];
   api: { id: string; content: string; kind: string }[];
+  memoryObserver?: NativeMemoryObservation;
 }
 export interface ProkV5EvidenceRow {
   ordinal: number; run: string; agent: string; device: string; sequence: number; eventText: string;
-  kind: "begin" | "probe" | "drain-open" | "drain" | "restart" | "delivered"; snapshot: ProkV5Snapshot;
+  kind: "begin" | "probe" | "drain-open" | "drain" | "restart" | "restart-drain" | "delivered"; snapshot: ProkV5Snapshot;
   probe?: ProkV5ProbeInput; smokeToken?: string;
 }
 const must = (ok: unknown, reason: string): void => requireThat(ok, "PROKBOT_V5_" + reason);
+type ObserverIdentity = Pick<NativeMemoryObservation, "bootId" | "pid" | "processStartedAt">;
+type ObserverHeader = Pick<NativeMemoryObservation, "schema" | "readiness" | "digests"> & ObserverIdentity;
+export const sameProkObserverBoot = (a: ObserverIdentity, b: ObserverIdentity) =>
+  a.bootId === b.bootId && a.pid === b.pid && a.processStartedAt === b.processStartedAt;
+export const sameProkHost = (a: ProkV5Snapshot["host"], b: ProkV5Snapshot["host"]) =>
+  a.containerId === b.containerId && a.pid === b.pid && a.startedAt === b.startedAt;
+
+function observerReady(value: ObserverHeader | undefined, host: ProkV5Snapshot["host"], pin: ProkObserverPin): value is ObserverHeader {
+  if (!value || value.schema !== NATIVE_MEMORY_OBSERVER_SCHEMA || typeof value.bootId !== "string" || !value.bootId ||
+      !Number.isSafeInteger(value.pid) || value.pid <= 0 || !host?.containerId || !Number.isSafeInteger(host.pid) || host.pid <= 0) return false;
+  const started = Date.parse(value.processStartedAt), attached = Date.parse(value.readiness?.attachedAt ?? "");
+  const d = value.digests;
+  // The reader's pid is in the container namespace; host.pid is Docker's guest pid.
+  return Number.isFinite(started) && started >= Date.parse(host.startedAt) - 2_000 && attached >= started &&
+    value.readiness.attached === true && value.readiness.currentService === "observed" && !value.readiness.attachError &&
+    Number.isSafeInteger(value.readiness.serviceGeneration) && value.readiness.serviceGeneration > 0 &&
+    d?.wrapper?.path === NATIVE_MEMORY_WRAPPER_CONTAINER_PATH && d.wrapper.sha256 === pin.overlaySha256 && !d.wrapper.error &&
+    d.observer?.path === NATIVE_MEMORY_OBSERVER_CONTAINER_PATH && d.observer.sha256 === pin.observerSha256 && !d.observer.error &&
+    !!d.library?.path && d.library.sha256 === pin.librarySha256 && !d.library.error &&
+    d.loadedWrapperSha256 === pin.overlaySha256 && d.loadedObserverSha256 === pin.observerSha256;
+}
+
+export function checkProkObserverReady(value: ObserverHeader | undefined, host: ProkV5Snapshot["host"], pin: ProkObserverPin): asserts value is ObserverHeader {
+  requireThat(observerReady(value, host, pin), "PROKBOT_V6_MEMORY_OBSERVER_NOT_READY");
+}
+
+export const prokV6MaintenanceError = (state: string) => "PROKBOT_V6_MAINTENANCE_" + state;
+export const isProkMaintenanceSuccess = (state: string) =>
+  state === "AUTONOMOUS_INSERTED" || state === "VERIFIED_DEDUP" || state === "EMPTY_PROPOSAL_COMPLETED";
 const normalized = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 500);
 const factId = (s: string) => createHash("sha1").update(normalized(s).toLowerCase()).digest("hex").slice(0, 16);
 const decoded = (file: FileSample) => Buffer.from(file.base64, "base64").toString("utf8");
@@ -189,7 +223,48 @@ function scopeUnchangedExcept(a:ProkV5Snapshot,b:ProkV5Snapshot,allowed:Set<stri
 export function prokV5MemoryJSON(text:string) {
   try{return JSON.parse(text.slice(text.indexOf("{"),text.lastIndexOf("}")+1))}catch{return undefined}
 }
+function strictMemoryJSON(text: string | undefined) {
+  try { return text === undefined ? undefined : parseProkV5Json(text); } catch { return undefined; }
+}
 const refresh = (s: ProkV5Snapshot) => s.own[".dreaming/next-refresh-at"] ? Number(decoded(s.own[".dreaming/next-refresh-at"]).trim()) : undefined;
+const offWindowGraceMs = 15_000;
+const isEmptyProposal = (text: string | undefined) => {
+  const parsed = strictMemoryJSON(text);
+  return parsed && Object.hasOwn(parsed, "changes") && Array.isArray(parsed.changes) && parsed.changes.length === 0;
+};
+
+/** Startup can queue a clock-only review before the restart RPC returns. It has
+ * no current evidence ID and is never credited to the event that owns the epoch. */
+export function prokV6RestartQuiescence(rows: ProkV5EvidenceRow[], sequence: number, pin: ProkObserverPin) {
+  const end = rows.at(-1), restart = rows.find(r => r.kind === "restart" && r.sequence === sequence);
+  if (!end || !restart || end.sequence !== sequence || !["restart", "restart-drain"].includes(end.kind)) return;
+  const before = restart.snapshot, after = end.snapshot, o = after.memoryObserver;
+  if (!o?.pidAlive || o.readError || o.writeErrors !== 0 || !orderedReports(o) || !observerReady(o, after.host, pin) ||
+      !before.memoryObserver || !sameProkObserverBoot(before.memoryObserver, o) || !sameProkHost(before.host, after.host)) return;
+  const latestDrain = rows.findLast(r => r.kind === "drain" && r.sequence === sequence && r.ordinal < restart.ordinal);
+  if (!latestDrain || Object.keys(after.own).some(rel => rel.startsWith(".dreaming/evidence/"))) return;
+  const requests = rows.filter(r => r.ordinal > latestDrain.ordinal && r.probe?.role === "memory_extraction" && r.probe.stage === "request");
+  const next = refresh(before), now = Date.parse(after.at);
+  if (!requests.length && (!before.api.length || Number.isSafeInteger(next) && next! > now))
+    return { ordinal: end.ordinal, clockReview: null };
+  if (requests.length !== 1 || requests[0].ordinal <= restart.ordinal) return;
+  const req = requests[0], p = req.probe!, q = payload(p.messages);
+  if (!Array.isArray(q.newEvidence) || q.newEvidence.length !== 0 || !Array.isArray(q.currentMemories) || !q.currentMemories.length ||
+      typeof q.today !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(q.today)) return;
+  const release = rows.filter(r => r.probe?.request === p.request && r.probe.stage === "before-release");
+  const settled = rows.filter(r => r.probe?.request === p.request && r.probe.stage === "settled");
+  if (release.length !== 1 || settled.length !== 1 || req.ordinal >= release[0].ordinal || release[0].ordinal >= settled[0].ordinal ||
+      release[0].probe!.modelText !== settled[0].probe!.modelText || !isEmptyProposal(settled[0].probe!.modelText) ||
+      Date.parse(settled[0].snapshot.at) + offWindowGraceMs >= now || !sameFacts(before, after)) return;
+  const afterRefresh = refresh(after), prior = req.snapshot.memoryObserver;
+  if (!prior || !sameProkObserverBoot(prior, o) || prior.readError || !orderedReports(prior) ||
+      !Number.isSafeInteger(afterRefresh) || afterRefresh! <= now || afterRefresh === next) return;
+  const reports = o.records.filter(r => r.ordinal > (prior.records.at(-1)?.ordinal ?? 0) &&
+    r.binding === "invocation" && (r.invocation ?? 0) > 0 && r.bot === restart.agent && r.generation === o.readiness.serviceGeneration &&
+    r.finishObserved && r.finishCount === 1 && r.forwarded && r.outcome === "no-work" && r.evidenceIds.length === 0 &&
+    r.evidenceCount === 0 && r.inputMemoryCount === q.currentMemories.length && r.changeCount === 0);
+  if (reports.length === 1) return { ordinal: end.ordinal, clockReview: { request: p.request, bootId: o.bootId, ordinal: reports[0].ordinal } };
+}
 
 function hasCurrentApply(begin:ProkV5EvidenceRow, extraction:ProkV5EvidenceRow, post:ProkV5Snapshot) {
   const nextRefresh=refresh(post);
@@ -199,40 +274,63 @@ function hasCurrentApply(begin:ProkV5EvidenceRow, extraction:ProkV5EvidenceRow, 
 }
 
 // Stock Host can still be applying an approved verifier after its HTTP response finishes.
-export function prokV5DrainTerminal(rows:ProkV5EvidenceRow[],sequence:number) {
-  let approved=false;
+export function prokV5DrainTerminal(rows:ProkV5EvidenceRow[],sequence:number, observed = false) {
+  let approved=false, awaitingReport=false;
   for(const row of rows){
     const p=row.probe;
     if(row.sequence!==sequence || p?.role!=="memory_extraction" || p.stage!=="settled") continue;
     const input=payload(p.messages), output=p.modelText && prokV5MemoryJSON(p.modelText);
     if(Array.isArray(input.proposedChanges)){
-      if(!equal(output,{approved:true})) return "NO_APPLY";
-      approved=true;
-    } else if(Array.isArray(input.newEvidence) && (!Array.isArray(output?.changes) || !output.changes.length)) {
-      return "NO_APPLY";
+      if(equal(output,{approved:true})) approved=true;
+      else if(!observed || strictMemoryJSON(p.modelText)?.approved === false) return "NO_APPLY";
+      else awaitingReport=true;
+    } else if(Array.isArray(input.newEvidence)) {
+      if(observed) awaitingReport=true;
+      else if(!Array.isArray(output?.changes) || !output.changes.length) return "NO_APPLY";
     }
   }
-  return approved ? "APPROVED" : "PENDING";
+  return approved ? "APPROVED" : awaitingReport ? "AWAITING_REPORT" : "PENDING";
 }
 
 export async function prokV5DrainDisposition<T extends {maintenance:string}>(
-  rows:ProkV5EvidenceRow[], sequence:number, sample:()=>Promise<T|undefined>, hostIdle:boolean,
+  rows:ProkV5EvidenceRow[], sequence:number, sample:()=>Promise<T|undefined>, hostIdle:boolean, observed = false,
 ):Promise<T|undefined> {
-  const terminal=prokV5DrainTerminal(rows,sequence);
-  if(terminal==="PENDING" || terminal==="APPROVED" && !hostIdle) return;
+  const terminal=prokV5DrainTerminal(rows,sequence,observed);
+  if(terminal==="PENDING" || !observed && terminal==="APPROVED" && !hostIdle) return;
   const mechanism=await sample();
-  if(mechanism && !["UNKNOWN","AMBIGUOUS"].includes(mechanism.maintenance)) return mechanism;
+  if(observed && mechanism?.maintenance === "NATIVE_FAILED") throw Error(prokV6MaintenanceError("NATIVE_FAILED"));
+  if(mechanism && isProkMaintenanceSuccess(mechanism.maintenance))
+    return terminal === "APPROVED" && !hostIdle ? undefined : mechanism;
   const begin=rows.find(r=>r.sequence===sequence && r.kind==="begin");
   const post=rows.findLast(r=>r.sequence===sequence && r.kind==="drain");
   const applied=begin && post && rows.some(r=>r.sequence===sequence && r.probe?.role==="memory_extraction" &&
     r.probe.stage==="request" && Array.isArray(payload(r.probe.messages).newEvidence) &&
     hasCurrentApply(begin,r,post.snapshot));
-  if(terminal==="NO_APPLY" || mechanism?.maintenance==="AMBIGUOUS" || applied)
-    throw Error("PROKBOT_V5_MAINTENANCE_"+(mechanism?.maintenance??"UNKNOWN"));
+  if(terminal==="NO_APPLY" || mechanism?.maintenance==="AMBIGUOUS" || applied && (!observed || terminal === "APPROVED" && hostIdle)) {
+    const outcome = mechanism?.maintenance ?? "UNKNOWN";
+    throw Error(observed ? prokV6MaintenanceError(outcome) : "PROKBOT_V5_MAINTENANCE_" + outcome);
+  }
   // The HTTP verifier has settled, but the owned store has not yet acknowledged
   // this application. The caller keeps its existing deadline and reports UNKNOWN on expiry.
 }
-function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow) {
+const nativeFailure = (outcome: string) => ["failed", "invalid-output", "rejected"].includes(outcome);
+function orderedReports(o: NativeMemoryObservation) {
+  return o.records.every((r, i) => r.bootId === o.bootId && r.ordinal > (o.records[i - 1]?.ordinal ?? 0));
+}
+
+function boundEventReports(begin: ProkV5EvidenceRow, request: ProkV5EvidenceRow, drain: ProkV5EvidenceRow, id: string, pin: ProkObserverPin) {
+  const post = drain.snapshot, current = post.memoryObserver, first = begin.snapshot.memoryObserver, atRequest = request.snapshot.memoryObserver;
+  const lastBefore = atRequest && !atRequest.readError && orderedReports(atRequest) ? atRequest : first;
+  if (!current || !first || !lastBefore || current.readError || !current.pidAlive || !orderedReports(current) ||
+      !observerReady(current, post.host, pin) || !sameProkObserverBoot(first, current) || !sameProkObserverBoot(lastBefore, current) ||
+      !sameProkHost(begin.snapshot.host, post.host) || !sameProkHost(request.snapshot.host, post.host)) return [];
+  return current.records.filter(r => r.ordinal > (lastBefore.records.at(-1)?.ordinal ?? 0) &&
+    r.binding === "invocation" && (r.invocation ?? 0) > 0 && r.generation === current.readiness.serviceGeneration &&
+    r.bot === drain.agent && r.finishObserved && r.finishCount > 0 && equal(r.evidenceIds, [id]) &&
+    (nativeFailure(r.outcome) || r.forwarded && ["no-work", "committed"].includes(r.outcome)));
+}
+
+function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin?: ProkObserverPin) {
   const rows = all.filter(r=>r.sequence===drain.sequence), begin=rows.find(r=>r.kind==="begin")!;
   const requests=rows.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request");
   const opened=rows.find(r=>r.kind==="drain-open");
@@ -252,24 +350,76 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow) {
         !e.some((v:any)=>v.user===r.eventText && typeof v.id==="string"); })());
   for(const off of offWindow){
     const terminal=all.find(r=>r.probe?.stage==="settled" && r.probe.request===off.probe!.request);
-    const end=terminal?Date.parse(terminal.snapshot.at)+15000:Infinity;
+    const end=terminal?Date.parse(terminal.snapshot.at)+offWindowGraceMs:Infinity;
     if(Date.parse(off.snapshot.at)<=Date.parse(drain.snapshot.at) && end>=Date.parse(begin.snapshot.at)) return unknown("AMBIGUOUS");
   }
+  const sourceFor = (extract: ProkV5EvidenceRow) => {
+    const model = payload(extract.probe!.messages), source = model.newEvidence;
+    const id = source[0]?.id;
+    if (source.length !== 1 || !Array.isArray(model.currentMemories) || !Number.isSafeInteger(source[0]?.occurredAt) ||
+        source[0].user !== begin.eventText || !/^[0-9a-f-]{36}$/.test(id) ||
+        source[0].occurredAt < Date.parse(begin.snapshot.at) || source[0].occurredAt > Date.parse(extract.snapshot.at) ||
+        (pin && (typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)))) return;
+    return { model, source, id: id as string };
+  };
+  const factIn = (model: any) => !drain.smokeToken ? "UNKNOWN" : model.currentMemories.some((m: any) =>
+    typeof m?.content === "string" && m.content.includes(drain.smokeToken)) ? "YES" : "NO";
+  const explicit = () => rows.filter(r=>r.probe?.stage==="after-result").flatMap(r=>checkGroup(all.slice(0,all.indexOf(r)),r,begin))
+    .some(e=>e.outcome==="EXPLICIT_TOOL_WRITE" && e.content && (!drain.smokeToken||e.content.includes(drain.smokeToken)) && actualFact(drain.snapshot,e.content));
+  const rejected = (source: any[]) => verification.some(v => equal(payload(v.probe!.messages).evidence, source) &&
+    rows.some(r => r.probe?.request === v.probe!.request && r.probe.stage === "settled" && strictMemoryJSON(r.probe.modelText)?.approved === false));
+  if (pin) {
+    // The Host can retry the same native source within one invocation. The
+    // terminal report does not name an HTTP attempt: retain all matching wires.
+    const bound = extraction.flatMap(r => {
+      const input = sourceFor(r);
+      return input ? boundEventReports(begin, r, drain, input.id, pin).map(receipt => ({ receipt, input, request: r.probe!.request })) : [];
+    });
+    const terminal = new Set(bound.map(b => b.receipt.ordinal));
+    if (terminal.size > 1) return unknown("AMBIGUOUS");
+    const match = bound[0];
+    if (match && nativeFailure(match.receipt.outcome) && !(match.receipt.outcome === "rejected" && rejected(match.input.source))) {
+      const { receipt, input, request } = match;
+      const inputFacts = new Set(bound.map(b => factIn(b.input.model)));
+      return {...unknown("NATIVE_FAILED"), persistence:explicit()?"EXPLICIT_TOOL_WRITE":null, sourceEvidenceIds:[input.id],
+        existingFactInExtractionInput:inputFacts.size === 1 ? factIn(input.model) : "UNKNOWN",
+        nativeReport:{bootId:receipt.bootId, ordinal:receipt.ordinal, outcome:receipt.outcome, request,
+          ...(bound.length > 1 ? {attemptRequests:bound.map(b => b.request)} : {})}};
+    }
+  }
   if(extraction.length!==1) return unknown();
-  const extract=extraction[0], model=payload(extract.probe!.messages), source=model.newEvidence;
-  if(source.length!==1 || !source[0] || !Array.isArray(model.currentMemories) || !Number.isSafeInteger(source[0].occurredAt) || source[0].user!==begin.eventText || !/^[0-9a-f-]{36}$/.test(source[0].id) ||
-    source[0].occurredAt<Date.parse(begin.snapshot.at) || source[0].occurredAt>Date.parse(extract.snapshot.at)) return unknown();
+  const extract=extraction[0], input=sourceFor(extract);
+  if(!input) return unknown();
+  const { model, source, id } = input;
   const proposals=rows.filter(r=>r.probe?.request===extract.probe!.request && r.probe.stage==="before-release");
+  const pre=extract.snapshot, post=drain.snapshot, token=drain.smokeToken;
+  if (pin) {
+    if (rejected(source)) return unknown();
+    const current = post.memoryObserver;
+    const receipt = boundEventReports(begin, extract, drain, id, pin)[0];
+    if (current && receipt) {
+      const nativeReport = { bootId: receipt.bootId, ordinal: receipt.ordinal, outcome: receipt.outcome, request: extract.probe!.request };
+      const settled = rows.filter(r => r.probe?.request === extract.probe!.request && r.probe.stage === "settled");
+      const proposal = proposals.length === 1 ? proposals[0].probe!.modelText : undefined;
+      const delivered = settled.length === 1 && proposals.length === 1 && extract.ordinal < proposals[0].ordinal &&
+        proposals[0].ordinal < settled[0].ordinal && settled[0].probe!.modelText === proposal;
+      if (receipt.outcome === "no-work" && receipt.forwarded && receipt.finishCount === 1 && current.writeErrors === 0 &&
+          receipt.evidenceCount === 1 && receipt.inputMemoryCount === model.currentMemories.length && receipt.changeCount === 0 &&
+          requests.length === 1 && !verification.length && delivered && isEmptyProposal(proposal) && sameFacts(pre, post)) {
+        const fact = factIn(model);
+        return {...unknown("EMPTY_PROPOSAL_COMPLETED"), persistence: explicit()?"EXPLICIT_TOOL_WRITE":null,
+          sourceEvidenceIds:[id], existingFactInExtractionInput:fact, missedExtraction:fact === "NO", nativeReport};
+      }
+    }
+  }
   if(proposals.length!==1 || !proposals[0].probe?.modelText) return unknown();
   const changes=prokV5MemoryJSON(proposals[0].probe.modelText)?.changes;
-  // The production entry point exposes no positive completion receipt for an empty proposal.
   if(!Array.isArray(changes)||!changes.length || verification.length!==1) return unknown();
   const v=verification[0], vinput=payload(v.probe!.messages);
   const expectedChanges=changes.map((c:any)=>c && typeof c.content==="string"?{...c,content:normalized(c.content)}:c);
   if(!equal(vinput.evidence,source)||!equal(vinput.currentMemories,model.currentMemories)||!equal(vinput.proposedChanges,expectedChanges)) return unknown();
   const releases=rows.filter(r=>r.probe?.request===v.probe!.request && r.probe.stage==="before-release");
   if(releases.length!==1 || !releases[0].probe?.modelText || !equal(prokV5MemoryJSON(releases[0].probe.modelText),{approved:true})) return unknown();
-  const pre=extract.snapshot, post=drain.snapshot;
   // Stock applySynthesis alone advances this timestamp for a successful non-temporal application.
   // It records the synthesis start, before the first provider response. Coupled role/actor/turn
   // receipts and the prior file state rule out using a preceding writer's timestamp.
@@ -310,21 +460,19 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow) {
   if(!scopeUnchangedExcept(pre,post,allowedIds)) return unknown("AMBIGUOUS");
   const mutated=effects.some(e=>e.action!=="dedup");
   if(!mutated && !sameFacts(pre,post)) return unknown();
-  const token=drain.smokeToken;
-  const explicit=rows.filter(r=>r.probe?.stage==="after-result").flatMap(r=>checkGroup(all.slice(0,all.indexOf(r)),r,begin))
-    .some(e=>e.outcome==="EXPLICIT_TOOL_WRITE" && e.content && (!token||e.content.includes(token)) && actualFact(post,e.content));
-  const sourceContains=token ? model.currentMemories.some((m:any)=>typeof m.content==="string"&&m.content.includes(token)) : undefined;
-  return {maintenance:mutated?"AUTONOMOUS_INSERTED":"VERIFIED_DEDUP",persistence:explicit?"EXPLICIT_TOOL_WRITE":
+  return {maintenance:mutated?"AUTONOMOUS_INSERTED":"VERIFIED_DEDUP",persistence:explicit()?"EXPLICIT_TOOL_WRITE":
     written.some(c=>(!token||c.includes(token))&&actualFact(post,c))?"AUTONOMOUS_INSERTED":null,effects,
     sourceEvidenceIds:[source[0].id],bot:drain.agent,sequence:drain.sequence,
-    existingFactInExtractionInput:sourceContains===undefined?"UNKNOWN":sourceContains?"YES":"NO",
+    existingFactInExtractionInput:factIn(model),
     missedExtraction:false,receipt:"native/v5-observation-"+drain.ordinal+".json"};
 }
 
 /** Re-evaluate scoped witnesses from immutable native samples, without consulting a model. */
-export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[]) {
+export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserverPin) {
   const facts: Record<number,ReturnType<typeof maintenance>>={};
   const history:ProkV5EvidenceRow[]=[];
+  const boots = new Set<string>();
+  let boot: ObserverIdentity | undefined, lastReadable: NativeMemoryObservation | undefined;
   for(const r of rows){
     const s=r.snapshot, first=rows[0], prev=history.at(-1);
     must(r.ordinal===history.length+1 && r.agent===s.agent && r.device===s.device && first.run===r.run &&
@@ -333,6 +481,31 @@ export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[]) {
     must(s.protectedDigest===first.snapshot.protectedDigest,"FOREIGN_SCOPE_CHANGED");
     must(s.host.containerId===first.snapshot.host.containerId && s.host.pid>0 && (!prev||r.kind==="restart" ||
       s.host.startedAt===prev.snapshot.host.startedAt && s.host.pid===prev.snapshot.host.pid),"HOST_CHANGED");
+    if (pin) {
+      const o = s.memoryObserver;
+      if (o !== undefined) assertNativeMemoryObservation(o);
+      if (r.kind === "begin" || r.kind === "restart") {
+        checkProkObserverReady(o, s.host, pin);
+        requireThat(o?.pidAlive && Date.parse(o.processStartedAt) <= Date.parse(s.at) + 2_000,
+          "PROKBOT_V6_MEMORY_OBSERVER_NOT_READY");
+        if (r.kind === "restart")
+          requireThat(prev && prev.snapshot.host.startedAt !== s.host.startedAt && !boots.has(o.bootId), "PROKBOT_V6_OBSERVER_RESTART");
+        if (!boot || r.kind === "restart") {
+          boot = o;
+          boots.add(o.bootId);
+          lastReadable = undefined;
+        }
+      }
+      if (o) {
+        requireThat(boot && sameProkObserverBoot(boot, o), "PROKBOT_V6_OBSERVER_BOOT_CHANGED");
+        if (!o.readError && orderedReports(o)) {
+          requireThat(!lastReadable || (o.readiness.serviceGeneration >= lastReadable.readiness.serviceGeneration &&
+            o.writeErrors >= lastReadable.writeErrors && equal(lastReadable.records, o.records.slice(0, lastReadable.records.length))),
+            "PROKBOT_V6_OBSERVER_HISTORY_CHANGED");
+          lastReadable = o;
+        }
+      }
+    }
     for(const file of Object.values(s.own)){
       const data=Buffer.from(file.base64,"base64");
       must(file.bytes===data.length && file.sha256===sha(data) && file.ino>0,"FILE_WITNESS");
@@ -345,7 +518,7 @@ export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[]) {
       must(r.kind==="probe" && p.sequence===r.sequence && p.run===r.run && p.agent===r.agent && p.eventText===r.eventText,"PROBE_OWNERSHIP");
       if(p.role==="main_chat" && ["after-result","before-release"].includes(p.stage)) checkGroup(history,r,begin!);
     }
-    if(r.kind==="drain") facts[r.sequence]=maintenance(history,r);
+    if(r.kind==="drain") facts[r.sequence]=maintenance(history,r,pin);
     history.push(r);
   }
   return facts;

@@ -11,6 +11,7 @@ Ownership & safety guarantees:
 - Stamps unique per-run owner labels on every created container, network, and volume, and verifies exact owner labels
   before removing any resource during stop, failed-start rollback, or unexpected stdin EOF.
 """
+import base64
 import errno
 import fcntl
 import hashlib
@@ -31,6 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from datetime import datetime
 from uuid import uuid4
 
 PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,44}$")
@@ -40,6 +42,44 @@ LABEL_MANAGED = "io.secretary.benchmark.managed"
 LABEL_PROJECT = "io.secretary.benchmark.project"
 LABEL_OWNER = "io.secretary.benchmark.owner"
 LABEL_RETAINED = "io.secretary.benchmark.retained"
+
+MEMORY_OBSERVER_PATH = "/opt/prok-observer/native-memory-observer.mjs"
+MEMORY_WRAPPER_PATH = "/opt/grokbot/runtime/host-capabilities.mjs"
+MEMORY_WRAPPER_BASE_SHA256 = "3915a8ab48e600a16a11df6f938bc8fd2e6ef92df70c2e088e3b9a5fb7b8502d"
+MEMORY_WRAPPER_OVERLAY_SHA256 = "62f9498691a8db64a95727b5a38848c1298d9830c90cc2bcbb5d83b68c1db115"
+MEMORY_LIBRARY_SHA256 = "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062"
+MEMORY_WRAPPER_ANCHOR = "  const service = await extension.start({ ...context, deps: { ...context.deps, experiments } });\n"
+MEMORY_WRAPPER_INSERT = '  try { (await import("/opt/prok-observer/native-memory-observer.mjs")).attachNativeMemoryObserver(service); } catch {}\n'
+
+
+def memory_wrapper_overlay(source):
+    if sha256_text(source) != MEMORY_WRAPPER_BASE_SHA256:
+        raise RuntimeError("PROKBOT_MEMORY_OBSERVER_WRAPPER_BASE_MISMATCH")
+    if source.count(MEMORY_WRAPPER_ANCHOR) != 1:
+        raise RuntimeError("PROKBOT_MEMORY_OBSERVER_WRAPPER_ANCHOR_MISMATCH")
+    overlay = source.replace(MEMORY_WRAPPER_ANCHOR, MEMORY_WRAPPER_ANCHOR + MEMORY_WRAPPER_INSERT)
+    if sha256_text(overlay) != MEMORY_WRAPPER_OVERLAY_SHA256:
+        raise RuntimeError("PROKBOT_MEMORY_OBSERVER_WRAPPER_OVERLAY_MISMATCH")
+    return overlay
+
+
+def memory_observer_source(data):
+    enabled = data.get("observeMemoryCompletion", False)
+    if not isinstance(enabled, bool):
+        raise RuntimeError("PROKBOT_INVALID_MEMORY_OBSERVER_OPTION")
+    if not enabled:
+        if "memoryObserverSourceBase64" in data or "memoryObserverSha256" in data:
+            raise RuntimeError("PROKBOT_MEMORY_OBSERVER_NOT_OPTED_IN")
+        return None
+    try:
+        source = base64.b64decode(data["memoryObserverSourceBase64"], validate=True)
+        expected = data["memoryObserverSha256"]
+        if not source or not isinstance(expected, str) or hashlib.sha256(source).hexdigest() != expected:
+            raise ValueError("source digest")
+        source.decode("utf-8")
+        return source
+    except (KeyError, ValueError, TypeError):
+        raise RuntimeError("PROKBOT_MEMORY_OBSERVER_SOURCE_MISMATCH") from None
 
 SCOPED_MEMORY_SUBPATHS = [
     ("agents", "runtime/host-data/agents", "/data/runtime/host-data/agents"),
@@ -77,7 +117,7 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def sh(cmd, *, check=True, timeout=60, input_text=None):
+def sh(cmd, *, check=True, timeout: float = 60, input_text=None):
     r = subprocess.run(
         cmd,
         text=True,
@@ -1095,6 +1135,10 @@ class ProkBotRunController:
         self.terminal_failure = None
         self.restart_count = 0
         self.host_boot_before = None
+        self.observe_memory_completion = False
+        self.memory_observer_sha256 = None
+        self.memory_observer_ready = False
+        self.memory_observer_boot = None
 
     def has_owned_resources(self) -> bool:
         return bool(
@@ -1489,8 +1533,81 @@ class ProkBotRunController:
                  for e in entries if e.get("kind") == "message" and e.get("role") == "user" and isinstance(e.get("content"), str)]
         sampled_at = time.time()
         return {**disk, "users": users, "agent": self.agent_id, "device": self.device_id,
+                **({"memoryObserver": self._read_memory_observer(host["containerId"])} if self.observe_memory_completion else {}),
                 "host": host, "api": self._api_call("getAgentMemories", {"id": self.agent_id}, timeout=15) or [],
                 "at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(sampled_at)) + ".%03dZ" % int((sampled_at % 1) * 1000)}
+
+    def _prepare_memory_observer(self, source):
+        if source is None:
+            return []
+        if self.run_dir is None:
+            raise RuntimeError("PROKBOT_MEMORY_OBSERVER_RUN_DIR_REQUIRED")
+        raw = sh(["docker", "run", "--rm", "--network", "none", "--entrypoint", "/exec-daemon/node",
+                  self.host_image_id, "-e", f"process.stdout.write(require('fs').readFileSync({json.dumps(MEMORY_WRAPPER_PATH)},'utf8'))"]).stdout
+        overlay = memory_wrapper_overlay(raw)
+        directory = self.run_dir / "observer"
+        directory.mkdir(mode=0o755)
+        files = [("host-capabilities.mjs", overlay.encode(), MEMORY_WRAPPER_PATH),
+                 ("native-memory-observer.mjs", source, MEMORY_OBSERVER_PATH)]
+        mounts = []
+        for name, content, target in files:
+            local = directory / name
+            local.write_bytes(content)
+            local.chmod(0o444)
+            mounts.extend(["-v", f"{local}:{target}:ro"])
+        return mounts
+
+    def _read_memory_observer(self, container=None, timeout: float = 20):
+        script = f"import({json.dumps(MEMORY_OBSERVER_PATH)}).then(m=>m.readCli())"
+        return json.loads(sh(["docker", "exec", container or f"{self.project}-host", "/exec-daemon/node",
+                              "--input-type=module", "-e", script], timeout=timeout).stdout)
+
+    def _memory_observer_ready_reason(self, observation, host, previous_boot=None):
+        try:
+            r, d = observation["readiness"], observation["digests"]
+            if observation["schema"] != "prok-native-memory-observer-v1" or not observation["pidAlive"]:
+                return "identity"
+            if not observation["bootId"] or observation["bootId"] == previous_boot:
+                return "old-boot"
+            if not r["attached"] or r["currentService"] != "observed" or r.get("attachError"):
+                return "attachment"
+            if observation["writeErrors"] != 0 or observation.get("readError"):
+                return "io"
+            expected = {"wrapper": MEMORY_WRAPPER_OVERLAY_SHA256, "observer": self.memory_observer_sha256,
+                        "library": MEMORY_LIBRARY_SHA256}
+            if any(d[k]["sha256"] != v or d[k].get("error") for k, v in expected.items()):
+                return "digest"
+            if d["loadedWrapperSha256"] != expected["wrapper"] or d["loadedObserverSha256"] != expected["observer"]:
+                return "loaded-digest"
+            if d["wrapper"]["path"] != MEMORY_WRAPPER_PATH or d["observer"]["path"] != MEMORY_OBSERVER_PATH:
+                return "path"
+            start = datetime.fromisoformat(observation["processStartedAt"].replace("Z", "+00:00")).timestamp()
+            container_start = datetime.fromisoformat(host["startedAt"].replace("Z", "+00:00")).timestamp()
+            if start < container_start - 2 or start > time.time() + 2:
+                return "stale-process"
+            return None
+        except (KeyError, TypeError, ValueError):
+            return "shape"
+
+    def _wait_for_memory_observer(self, deadline, host, previous_boot=None):
+        started = time.monotonic()
+        deadline = min(deadline, started + 20)
+        reason = "deadline"
+        self.memory_observer_ready = False
+        while time.monotonic() < deadline:
+            try:
+                observation = self._read_memory_observer(host["containerId"], timeout=max(0.01, deadline - time.monotonic()))
+                reason = self._memory_observer_ready_reason(observation, host, previous_boot)
+                if reason is None:
+                    self.memory_observer_ready = True
+                    self.memory_observer_boot = observation["bootId"]
+                    return {"memoryObserver": {k: observation[k] for k in
+                            ("schema", "bootId", "pid", "processStartedAt", "readiness", "digests")},
+                            "memoryObserverReadyLatencyMs": round((time.monotonic() - started) * 1000)}
+            except Exception:
+                reason = "reader"
+            time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+        raise RuntimeError(f"PROKBOT_MEMORY_OBSERVER_NOT_READY: {reason}")
 
     def _wait_for_host_ready(self, timeout_s=90):
         deadline = time.monotonic() + timeout_s
@@ -1514,6 +1631,7 @@ class ProkBotRunController:
         if not isinstance(project, str) or not PROJECT_RE.match(project):
             raise RuntimeError(f"PROKBOT_INVALID_PROJECT_NAME: {project}")
         broker_mode, ext_url, ext_cap, route_meta = validate_broker_config(data)
+        observer_source = memory_observer_source(data)
         operator_owner = data.get("operatorOwner")
         if operator_owner is not None:
             if broker_mode != "external" or not isinstance(operator_owner, str) or not re.fullmatch(r"[a-f0-9]{32}", operator_owner):
@@ -1573,6 +1691,10 @@ class ProkBotRunController:
             }, indent=2) + "\n", encoding="utf-8")
             os.chmod(owner_file, 0o600)
 
+            self.observe_memory_completion = observer_source is not None
+            self.memory_observer_sha256 = data.get("memoryObserverSha256") if self.observe_memory_completion else None
+            observer_mounts = self._prepare_memory_observer(observer_source)
+
             label_args = [
                 "--label", f"{LABEL_MANAGED}=true",
                 "--label", f"{LABEL_PROJECT}={project}",
@@ -1608,7 +1730,9 @@ class ProkBotRunController:
                 '"/data/runtime/host-data/agents","/data/runtime/host-data/user-memory",'
                 '"/data/runtime/host-data/workflows","/data/runtime/host-data/plugins",'
                 '"/data/runtime/host-data/managed-skills"]){'
-                'fs.mkdirSync(d,{recursive:true,mode:0o750});fs.chownSync(d,1000,1000);fs.chmodSync(d,0o750);}',
+                'fs.mkdirSync(d,{recursive:true,mode:0o750});fs.chownSync(d,1000,1000);fs.chmodSync(d,0o750);}'
+                + ('fs.mkdirSync("/data/prok-observer",{mode:0o700});fs.chownSync("/data/prok-observer",1000,1000);'
+                   if self.observe_memory_completion else ''),
             ])
 
             # Phase 4: Bind explicitly requested broker route (external vs offline_fixture)
@@ -1676,6 +1800,7 @@ class ProkBotRunController:
                 *(["-e", "SAND_MULTITASK=0"] if disable_multitask else []),
                 "-e", f"TZ={tz}",
                 "-v", f"{project}_host-data:/data",
+                *observer_mounts,
                 self.host_image_id,
             ]).stdout.strip()
             self.owned_containers.append({"name": f"{project}-host", "id": host_cid})
@@ -1744,7 +1869,9 @@ class ProkBotRunController:
                 # This would be an inference call outside the shared broker epoch.
                 model_test = {"status": "NOT_SENT", "reason": "operator gates first inference on event admission"}
             self._admin_req("PUT", "/admin/api/model", model_cfg)
+            observer_deadline = time.monotonic() + startup_timeout
             self._wait_for_host_ready(timeout_s=startup_timeout)
+            observer_receipt = self._wait_for_memory_observer(observer_deadline, host_info) if self.observe_memory_completion else {}
             operator_settings = {}
             if operator_owner:
                 effective = self._admin_req("GET", "/admin/api/model")
@@ -1817,6 +1944,7 @@ class ProkBotRunController:
             self.started = True
             return {
                 "ready": True,
+                **observer_receipt,
                 "project": project,
                 "ownerToken": self.owner_token,
                 "routeMetadata": dict(self.route_metadata),
@@ -1875,6 +2003,8 @@ class ProkBotRunController:
     def _assert_admissible(self):
         if not self.started:
             raise RuntimeError("TARGET_NOT_STARTED")
+        if self.observe_memory_completion and not self.memory_observer_ready:
+            raise RuntimeError("PROKBOT_MEMORY_OBSERVER_NOT_READY: input blocked")
         if self.terminal_failure:
             raise RuntimeError(f"PROKBOT_RUN_FAILED_CLOSED: {self.terminal_failure['code']} ({self.terminal_failure['reason']})")
 
@@ -2067,6 +2197,7 @@ class ProkBotRunController:
             self.sse.close()
             self.sse = None
 
+        self.memory_observer_ready = False
         sh(["docker", "stop", "-t", "25", f"{self.project}-host"], timeout=40)
         sh(["docker", "start", f"{self.project}-host"], timeout=30)
         self.restart_count += 1
@@ -2084,7 +2215,10 @@ class ProkBotRunController:
             raise RuntimeError("PROKBOT_HOST_RESTART_HTTP_NOT_READY")
 
         self._admin_req("POST", "/admin/api/login", {"password": self.admin_password})
-        self._wait_for_host_ready(timeout_s=int(data.get("startupTimeoutSec", 90)))
+        startup_timeout = int(data.get("startupTimeoutSec", 90))
+        observer_deadline = time.monotonic() + startup_timeout
+        self._wait_for_host_ready(timeout_s=startup_timeout)
+        observer_receipt = self._wait_for_memory_observer(observer_deadline, after_host, self.memory_observer_boot) if self.observe_memory_completion else {}
 
         verified_dev = self._verify_device_status()
         if verified_dev.get("deviceId") != self.device_id:
@@ -2116,6 +2250,7 @@ class ProkBotRunController:
 
         return {
             "restarted": True,
+            **observer_receipt,
             **operator_context,
             "restartCount": self.restart_count,
             "beforeHost": before_host,

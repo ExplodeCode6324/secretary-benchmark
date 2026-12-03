@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { goCanonicalModel, goModel } from "../stage-c-go-provider.ts";
-import { prokV5Condition } from "./prok-v5-turns.ts";
+import { isProkV5Family, prokV6Condition } from "./prok-zero-reasoning.ts";
 import type { ExperimentEvidence as Slot } from "./experiment-types.ts";
 
 const ranks = [
@@ -135,10 +135,15 @@ function projection(s: Slot, edition: PolicyEdition) {
     "implementation",
     "sut",
   ]);
-  const nativeBatch = c?.comparison?.nativeCondition === prokV5Condition;
+  const nativeBatch = isProkV5Family(c?.comparison?.nativeCondition);
+  const observedBatch = c?.comparison?.nativeCondition === prokV6Condition;
   if (edition === "native-batch" && (nativeBatch || Object.hasOwn(m ?? {}, "nativeV5Policy"))) {
     // This object seals tool scopes, evidence attribution and role budgets.
     out["manifest.nativeV5Policy"] = { value: m?.nativeV5Policy, action: "NEW_GROUP" };
+  }
+  if (edition === "native-batch" && observedBatch) {
+    out["manifest.nativeV6MemoryPolicy"] = { value: m?.nativeV6MemoryPolicy, action: "NEW_GROUP" };
+    out["implementation.prok-v6-memory.json"] = { value: m?.implementation?.["prok-v6-memory.json"], action: "NEW_GROUP" };
   }
   classify(out, "config.", c, configGroups, ["comparison", "controlSuite"]);
   if (c?.controlSuite)
@@ -176,7 +181,7 @@ function projection(s: Slot, edition: PolicyEdition) {
       out["implementation." + file] = { value: m?.implementation?.[file], action: "NEW_GROUP" };
   }
   for (const [file, value] of Object.entries(m?.implementation ?? {})) {
-    if (edition === "native-batch" && nativeBatchFiles.has(file)) continue;
+    if (edition === "native-batch" && (nativeBatchFiles.has(file) || file === "prok-v6-memory.json")) continue;
     out["implementation." + file] = {
       value,
       action: judgeFiles.includes(file)

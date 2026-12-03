@@ -77,7 +77,7 @@ import {
   sealInterruptedGrade,
 } from "./series.ts";
 import { eventTexts, questions } from "./questions.ts";
-import { pack, verifyBundle } from "./bundle.ts";
+import { pack, verifyBundle, verifyProkMaintenanceArchive } from "./bundle.ts";
 import {
   adapterProgram,
   checkBoundary,
@@ -99,13 +99,14 @@ import {
 } from "./secretary-capacity.ts";
 import { checkParkedDrain, checkParkedReopen, parkedReport, parkedReportLines, verifyParkedEvidence, type ParkedWorld } from "./secretary-drain.ts";
 import { deepSeekGateway } from "./deepseek.ts";
-import { nativeSourceDigests, prepareNativeProject, verifiedNative } from "./native-runtime.ts";
+import { nativeSourceDigests, prepareNativeProject, prokObserverSource, verifiedNative } from "./native-runtime.ts";
 import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
 import { prokGoMultitaskOffContract, prokGoSseContract, prokNativeContract } from "./prok-native-wire-pin.ts";
 import { prokNativeOutputPolicy } from "./prok-native-wire.ts";
 import { prokGoOutputPolicy, prokGoReviewPin } from "./prok-go-review.ts";
 import { prokV5Names } from "./prok-v5-policy.ts";
-import { prokV5Condition, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { isProkV5Family, prokV6Condition, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import prokV6MemoryPolicy from "./prok-v6-memory.json" with { type: "json" };
 import { isProkRouted, prokMultitaskOffCondition, prokGoRoutingPolicy } from "./prok-go-routing.ts";
 
 import { snapshotPiStore } from "../pi/store.ts";
@@ -185,6 +186,24 @@ export function meter(root: string) {
       };
     });
 }
+function observedMaintenance(root: string, execution?: any) {
+  const file = path.join(root, "execution.json");
+  if (!execution && !fs.existsSync(file)) return [];
+  const route = path.join(root, "native/go-routing.json");
+  return verifyProkMaintenanceArchive(root, execution ?? openSeal(file),
+    fs.existsSync(route) ? openSeal(route).conversation : undefined);
+}
+
+function checkObservedMaintenance(root: string, comparison: any, execution?: any) {
+  requireThat(comparison?.nativeCondition === prokV6Condition &&
+    bound(comparison.nativeMaintenance ?? null) === bound(observedMaintenance(root, execution)),
+    "PROKBOT_V6_REPORT_MAINTENANCE_DIFFERS");
+}
+
+const nativeMaintenanceLines = (comparison: any): string[] => comparison?.nativeCondition === prokV6Condition
+  ? comparison.nativeMaintenance.map((row: { sequence: number; maintenance: string }) => `Native maintenance event ${row.sequence}: ${row.maintenance}`)
+  : [];
+
 function comparisonRecord(root: string, m: any, requests = meter(root)) {
   const read = (file: string, sealed = false) => {
     const p = path.join(root, file);
@@ -251,6 +270,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         outputLimit: "Native output cap differs by role (absent for chat and synthesis, 32000 for native compaction); broker output-usage limit controls forwarding, not upstream generation or spend",
       }) } : {}),
     ...(m.nativeRuntime ? { runtime: m.nativeRuntime } : {}),
+    ...(m.config.comparison.nativeCondition === prokV6Condition ? { nativeMaintenance: observedMaintenance(root) } : {}),
     events: (m.suite.timeline as unknown[]).map((_, i) => {
       const sequence = i + 1;
       const work = requests.filter((r) => r.kind === "workload" && r.sequence === sequence);
@@ -326,6 +346,7 @@ export function writeReport(root: string, id: string, output?: string) {
   );
   if (run.manifest.suite.timeline) {
     const r = seriesRecord(run, g, summary, path.dirname(gradePath));
+    if (run.manifest.config.comparison?.nativeCondition === prokV6Condition) checkObservedMaintenance(root, r.comparison, run);
     if (run.manifest.config.judgeProtocol && id !== "original") {
       const originalDir = path.join(root, "grades", "original");
       const originalGrade = openSeal(path.join(originalDir, "grade.json"));
@@ -345,7 +366,8 @@ export function writeReport(root: string, id: string, output?: string) {
     }
     const out =
       output ?? path.join(root, "reports", ...(id === "original" ? [] : [id]));
-    emitReports(out, r, seriesMarkdown(r));
+    const maintenanceLines = nativeMaintenanceLines(r.comparison);
+    emitReports(out, r, seriesMarkdown(r) + (maintenanceLines.length ? "\n" + maintenanceLines.join("\n") + "\n" : ""));
     return {
       run: run.id,
       grade: id,
@@ -477,9 +499,9 @@ function incomplete(
   history?: Awaited<ReturnType<typeof claimHistory>>,
 ) {
   const file = path.join(root, "incomplete.json");
+  const m = openSeal(path.join(root, "manifest.json"));
   if (!fs.existsSync(file)) {
-    const m = openSeal(path.join(root, "manifest.json")),
-      hasRun = fs.existsSync(path.join(root, "execution.json"));
+    const hasRun = fs.existsSync(path.join(root, "execution.json"));
     const failures = path.join(root, "failures");
     const execution = hasRun
       ? openSeal(path.join(root, "execution.json"))
@@ -519,6 +541,7 @@ function incomplete(
   }
   const record = openSeal(file),
     out = output ?? path.join(root, "reports");
+  if (m.config.comparison?.nativeCondition === prokV6Condition) checkObservedMaintenance(root, record.comparison);
   dir(out);
   const md = [
     "# Secretary benchmark",
@@ -528,6 +551,7 @@ function incomplete(
     ...(record.comparison?.workRoute ? [`Work route: ${record.comparison.workRoute.profile} · ${record.comparison.mode}`, ""] : []),
     ...(record.comparison?.capacityCondition ? [`Capacity condition: ${record.comparison.capacityCondition} · context ${record.comparison.limits?.contextTokens} · output ${record.comparison.limits?.outputTokens}`, ""] : []),
     ...parkedReportLines(record.comparison),
+    ...nativeMaintenanceLines(record.comparison),
     ...(record.comparison?.nativeOutputPolicy ? [record.comparison.outputLimit, ""] : []),
     ...(record.recoveryFormat === 2 ? record.questions : []).map(
       (row: any) =>
@@ -583,6 +607,9 @@ function publishSmoke(root: string) {
 }
 function writeSmoke(root: string, output = path.join(root, "reports")) {
   const r = openSeal(path.join(root, "smoke.json"));
+  const m = openSeal(path.join(root, "manifest.json"));
+  if (m.config.comparison?.nativeCondition === prokV6Condition) checkObservedMaintenance(root, r.comparison);
+  const maintenanceLines = nativeMaintenanceLines(r.comparison);
   emitReports(
     output,
     r,
@@ -590,7 +617,8 @@ function writeSmoke(root: string, output = path.join(root, "reports")) {
       (r.comparison?.workRoute ? `\nWork route: ${r.comparison.workRoute.profile} · ${r.comparison.mode}\n` : "") +
       (r.comparison?.capacityCondition ? `\nCapacity condition: ${r.comparison.capacityCondition} · context ${r.comparison.limits?.contextTokens} · output ${r.comparison.limits?.outputTokens}\n` : "") +
       (r.comparison?.parkedWorldContinuation ? `\n${parkedReportLines(r.comparison).join("\n")}\n` : "") +
-      (r.comparison?.nativeOutputPolicy ? `\n${r.comparison.outputLimit}\n` : ""),
+      (r.comparison?.nativeOutputPolicy ? `\n${r.comparison.outputLimit}\n` : "") +
+      (maintenanceLines.length ? "\n" + maintenanceLines.join("\n") + "\n" : ""),
   );
   return {
     run: r.run,
@@ -641,6 +669,7 @@ export function verifySmoke(m: any) {
       bound(m.workRoute ?? null) === bound(earlier.workRoute ?? null) &&
       bound(m.nativeOutputPolicy ?? null) === bound(earlier.nativeOutputPolicy ?? null) &&
       bound(m.goRoutingPolicy ?? null) === bound(earlier.goRoutingPolicy ?? null) &&
+      (now.nativeCondition !== prokV6Condition || bound(m.nativeV6MemoryPolicy) === bound(earlier.nativeV6MemoryPolicy)) &&
       bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
       bound(now.release) === bound(then.release) &&
@@ -689,8 +718,9 @@ export function verifySmoke(m: any) {
     execution.events,
     report.comparison.boundary,
     now.nativeCondition,
-    now.nativeCondition === prokV5Condition ? /D-SMOKE-[0-9A-F]{16}/.exec(earlier.config.timeline[0].text)?.[0] : undefined,
+    isProkV5Family(now.nativeCondition) ? /D-SMOKE-[0-9A-F]{16}/.exec(earlier.config.timeline[0].text)?.[0] : undefined,
   );
+  if (now.nativeCondition === prokV6Condition) checkObservedMaintenance(root, report.comparison, execution);
   requireThat(
     bound(proof) === bound(openSeal(path.join(root, "native/mechanism.json"))),
     "Live smoke mechanism witness changed",
@@ -971,7 +1001,8 @@ async function execute(
       );
     if (installed?.native === "pi") project = prepareNativeProject();
     if (installed?.native === "prokbot")
-      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, v5: comparison?.nativeCondition === prokV5Condition,
+      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, v5: isProkV5Family(comparison?.nativeCondition),
+        memoryObserver: installed.pin.memoryObserver,
         multitaskOff: !!prokZeroSettings(comparison?.nativeCondition) || comparison?.nativeCondition === prokMultitaskOffCondition,
         verifiedContext: prokZeroSettings(comparison?.nativeCondition), signal: lifetime });
     const launch = async (resume?: TargetStart["resume"], limit?: number, parkedBefore?: ParkedWorld) => {
@@ -1322,20 +1353,25 @@ export function prepareOperatorChild(c: any, evaluating: boolean) {
   const integration = nativeIntegration(c.comparison?.adapter?.entry);
   if (integration && evaluating)
     requireThat(process.env.BENCHMARK_DISABLE_TARGET !== "1", "Target disabled by operator");
-  const installed = integration ? verifiedNative(integration) : undefined;
+  const condition = c.comparison?.nativeCondition;
+  const installed = integration ? verifiedNative(integration, condition) : undefined;
   if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
-  const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
+  const sources = installed ? nativeSourceDigests(installed.native, condition) : undefined;
+  if (condition === prokV6Condition) requireThat(installed?.native === "prokbot" && installed.pin.memoryObserver &&
+    sources?.[prokObserverSource] === installed.pin.memoryObserver.observerSha256, "Frozen ProkBot observer source differs from the runtime pin");
+  const m = { ...manifest(c, installed ? { pin: installed.pin, sources: sources! } : undefined),
     ...(isProkGoReview(c.comparison?.nativeCondition) ? {
       nativeWirePolicy: { ...(prokZeroSettings(c.comparison.nativeCondition) || c.comparison.nativeCondition === prokMultitaskOffCondition ? prokGoMultitaskOffContract : prokGoSseContract),
-        ...(c.comparison.nativeCondition === prokV5Condition ? { main_chat: { ...prokGoMultitaskOffContract.main_chat, executable: prokV5Names } } : {}), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
+        ...(isProkV5Family(condition) ? { main_chat: { ...prokGoMultitaskOffContract.main_chat, executable: prokV5Names } } : {}), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
     } : c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}),
-    ...(c.comparison?.nativeCondition === prokV5Condition ? { nativeV5Policy: {
+    ...(isProkV5Family(condition) ? { nativeV5Policy: {
       executableTools: prokV5Names,
       toolTable: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-tools.json")),
       arguments: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-arguments.json")),
       memory: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-memory.json")),
     } } : {}),
-    ...(isProkRouted(c.comparison?.nativeCondition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
+    ...(condition === prokV6Condition ? { nativeV6MemoryPolicy: prokV6MemoryPolicy } : {}),
+    ...(isProkRouted(condition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
   verifySmoke(m);
   return { m, installed };
 }

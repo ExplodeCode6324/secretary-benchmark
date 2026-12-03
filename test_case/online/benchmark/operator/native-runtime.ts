@@ -7,18 +7,25 @@ import { resolveInstallPrefixOrDefault, runtimeDirForPrefix, verifyPiRuntime } f
 import { resolveProkBotExecutor } from "../prokbot/guest.ts";
 import { verifyProkBotRuntime } from "../prokbot/install.ts";
 import { PROKBOT_DEFAULT_CONTEXT_WINDOW, PROKBOT_DEFAULT_SUMMARY_THRESHOLD, PROKBOT_FROZEN_HARNESS_SETTINGS, PROKBOT_NATIVE_MEMORY_TIMERS } from "../prokbot/pin.ts";
+import { prokBotMemoryObserverSourceDigests } from "../prokbot/runtime.ts";
 import { bound } from "./files.ts";
 import { isolatedLima } from "./prok-tunnel.ts";
+import { prokV6Condition } from "./prok-zero-reasoning.ts";
 
-export function nativeSourceDigests(native: "pi" | "prokbot") {
+export type ProkObserverPin = ReturnType<typeof prokBotMemoryObserverSourceDigests>;
+export const prokObserverSource = "prokbot/native-memory-observer.mjs";
+export const prokReceiptSource = "prokbot/maintenance-receipt.ts";
+
+export function nativeSourceDigests(native: "pi" | "prokbot", condition?: unknown) {
   const base = "test_case/online/benchmark/";
   const files = ["operator-adapters/protocol.ts", `operator-adapters/${native}.ts`,
     ...(native === "pi" ? ["pi/target.ts", "pi/launcher.mjs", "pi/drain.ts", "pi/pin.ts", "pi/broker.ts", "pi/install.ts", "pi/store.ts"]
-      : ["prokbot/run_daemon.py", "prokbot/runtime.ts", "prokbot/broker.ts", "prokbot/pin.ts", "prokbot/install.ts", "prokbot/guest.ts"])];
+      : ["prokbot/run_daemon.py", "prokbot/runtime.ts", "prokbot/broker.ts", "prokbot/pin.ts", "prokbot/install.ts", "prokbot/guest.ts",
+        ...(condition === prokV6Condition ? [prokObserverSource, prokReceiptSource] : [])])];
   return Object.fromEntries(files.map((f) => [f, sha(fs.readFileSync(path.join(repository, base, f)))]));
 }
 
-export function verifiedNative(native: "pi" | "prokbot") {
+export function verifiedNative(native: "pi" | "prokbot", condition?: unknown) {
   if (native === "pi") {
     const runtime = verifyPiRuntime(runtimeDirForPrefix(resolveInstallPrefixOrDefault()));
     const m = runtime.manifest;
@@ -33,7 +40,9 @@ export function verifiedNative(native: "pi" | "prokbot") {
   const executor = resolveProkBotExecutor();
   const vm = isolatedLima(executor);
   const runtime = verifyProkBotRuntime(executor);
+  const memoryObserver = condition === prokV6Condition ? prokBotMemoryObserverSourceDigests() : undefined;
   const pin = { kind: native, upstream: runtime.upstream, images: runtime.images, emulation: runtime.emulation, docker: runtime.docker,
+    ...(memoryObserver ? { memoryObserver } : {}),
     vm: { arch: vm.arch, imageDigests: vm.imageDigests, lima: vm.version },
     settings: { harness: PROKBOT_FROZEN_HARNESS_SETTINGS, timers: PROKBOT_NATIVE_MEMORY_TIMERS, context: PROKBOT_DEFAULT_CONTEXT_WINDOW,
       summaryThreshold: PROKBOT_DEFAULT_SUMMARY_THRESHOLD, fallback: false, tz: "UTC", mounts: "package-b-scoped-read-only" } };

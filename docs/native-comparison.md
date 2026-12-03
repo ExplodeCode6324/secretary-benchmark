@@ -147,3 +147,24 @@ Two additional offline checks exercise the installed Host. Supply a fresh privat
 node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-stock-effects.ts "$NEW_PRIVATE_DIRECTORY"
 node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts smoke --empty-at-recall
 ```
+
+
+### ProkBot observed native maintenance (v6)
+
+Select `--system prokbot-go-native-batch-56000-receipt` for the prospective `prokbot-go-native-batch-56000-receipt-v6` condition. Use the same comparison-config, freeze, evaluate, export and report commands above. It preserves the v5 workload, tools, native prompts, 65,536/56,000 context settings, role allocations and grading. Its separately frozen [maintenance rules](../test_case/online/benchmark/operator/prok-v6-memory.json) and observer identity distinguish it from v5; historical v5 results keep their original meaning.
+
+An opt-in Host wrapper observes the existing native synthesis invocation, successful finish and actual terminal report. The pinned native library remains unchanged. Before input and after restart, the operator verifies attachment and actual wrapper, observer and library digests. An empty proposal completes only with a matching current Host/Bot/source receipt, strict delivered `changes:[]`, exact native counts and unchanged facts. `EMPTY_PROPOSAL_COMPLETED` records zero automatic writes; an explicit write is credited separately. A bound native failure stops as `NATIVE_FAILED`; missing completion stays UNKNOWN. Rejected nonempty verification retains UNKNOWN.
+
+Restart can initiate a native clock-only review with `newEvidence:[]`. The adapter records restart readiness before its queued broker witnesses, lets that work use the existing allocation, and waits within the existing boundary deadline for its native completion and the existing off-window exclusion interval. This temporal work is archived separately from current-event maintenance. It does not earn a user-event completion.
+
+The v6 rule allows authorized implementation retests after preserving the first failure, reproducing the defect offline, recording the correction and freezing again. Model mistakes and native silence remain results. Each formal attempt requires its own preregistered contemporaneous Secretary reference immediately after sealing the ProkBot trajectory and before inspecting answers or scores.
+
+With the isolated runtime installed, these loopback controls exercise actual native execution without external model calls:
+
+```sh
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v6-rehearsal.ts smoke
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v6-rehearsal.ts formal
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v6-rehearsal.ts failure
+```
+
+Smoke requires empty completion at both events, real Shell execution and explicit-write recall. Formal covers six inputs, three questions, empty completion before and after restart, regrading and replay. The failure control proposes removal of the actual explicit fact and approves verification; native application rejects it, preserving the fact and stopping before the next input. These are program-correctness controls, not memory-performance results.

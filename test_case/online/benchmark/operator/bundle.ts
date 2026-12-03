@@ -14,7 +14,9 @@ import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok
 import { verifyProkV5Archive } from "./prok-v5-archive.ts";
 import { checkProkV5Group, prokV5IncomingAddress } from "./prok-v5-policy.ts";
 import { verifyProkV5Evidence, prokV5ProbeOutcomes } from "./prok-v5-evidence.ts";
-import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, prokV5Condition, parseProkV5Json } from "./prok-zero-reasoning.ts";
+import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, isProkV5Family, prokV6Condition, parseProkV5Json } from "./prok-zero-reasoning.ts";
+import prokV6MemoryPolicy from "./prok-v6-memory.json" with { type: "json" };
+import { prokObserverSource, prokReceiptSource } from "./native-runtime.ts";
 import { nativeProkWire, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
@@ -62,6 +64,27 @@ function entries(root: string) {
     if (fs.existsSync(path.join(root, name))) visit(name);
   return files;
 }
+
+/** Common interpretation for report generation, bundle validation and formal admission. */
+export function verifyProkMaintenanceArchive(root: string, execution: any, agent: string | undefined, members?: Record<string, string>) {
+  const m = execution.manifest;
+  if (m.config.comparison.nativeCondition === prokV6Condition) {
+    const pin = m.nativeRuntime?.memoryObserver;
+    const digest = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+    requireThat(pin && Object.keys(pin).length === 4 &&
+      [pin.observerSha256, pin.overlayBaseSha256, pin.overlaySha256, pin.librarySha256, m.nativeSources?.[prokReceiptSource]].every(digest) &&
+      m.nativeSources?.[prokObserverSource] === pin.observerSha256 && m.config.comparison.nativeRuntime === bound(m.nativeRuntime),
+      "PROKBOT_V6_FROZEN_OBSERVER_DIFFERS");
+    requireThat(isDeepStrictEqual(m.nativeV6MemoryPolicy, prokV6MemoryPolicy), "PROKBOT_V6_FROZEN_MEMORY_POLICY_DIFFERS");
+  }
+  const index = members ?? Object.fromEntries(entries(root)
+    .filter(n => /^(native|epochs|transport|failures|events)\//.test(n) || n === "dispatch-closed.json")
+    .map(n => [n, sha(fs.readFileSync(path.join(root, n)))]));
+  return Object.values(verifyProkV5Archive(root, index, execution, agent, {
+    scope: checkProkV5Group, address: prokV5IncomingAddress, native: verifyProkV5Evidence, outcomes: prokV5ProbeOutcomes,
+  }));
+}
+
 export function pack(root: string, out: string) {
   noLinks(out);
   requireThat(
@@ -307,12 +330,11 @@ export function verifyBundle(root: string) {
         }
       }
     }
-    if (condition === prokV5Condition) {
+    let nativeMaintenance;
+    if (isProkV5Family(condition)) {
       for (const name of ["bundle.json","manifest.json","execution.json"])
         parseProkV5Json(fs.readFileSync(path.join(root,name)));
-      verifyProkV5Archive(root,index.members,e,routing?.conversation,{
-        scope:checkProkV5Group, address:prokV5IncomingAddress, native:verifyProkV5Evidence, outcomes:prokV5ProbeOutcomes,
-      });
+      nativeMaintenance = verifyProkMaintenanceArchive(root,e,routing?.conversation,index.members);
     } else if (zero) {
       const turns = new ProkTurnLedger();
       const sends = Object.keys(index.members).filter(name => /^transport\/[a-f0-9-]+\.request\.json$/.test(name))
@@ -354,12 +376,18 @@ export function verifyBundle(root: string) {
         );
       if (routed) requireThat(bound(smoke.comparison?.goRouting ?? null) === bound({ policy: prokGoRoutingPolicy, binding: routing }),
         "Smoke routing differs from the sealed ProkBot Go binding");
+      if (condition === prokV6Condition) requireThat(isDeepStrictEqual(smoke.comparison?.nativeMaintenance, nativeMaintenance),
+        "PROKBOT_V6_SMOKE_MAINTENANCE_DIFFERS");
       requireThat(
         smoke.run === e.id &&
           smoke.execution === sha(gradeJSONBytes(e)) &&
           smoke.coverage.observed === e.events.length,
         "Smoke evidence mismatch",
       );
+    }
+    if (condition === prokV6Condition) for (const name of Object.keys(index.members)) {
+      if (name === "incomplete.json" || /^grades\/(?:original|[a-f0-9-]+)\/accounting\.json$/.test(name))
+        requireThat(isDeepStrictEqual(member(name)?.comparison?.nativeMaintenance, nativeMaintenance), "PROKBOT_V6_REPORT_MAINTENANCE_DIFFERS");
     }
   }
   const texts = eventTexts(e.manifest.suite);

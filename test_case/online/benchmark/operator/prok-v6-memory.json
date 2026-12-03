@@ -1,0 +1,8 @@
+{
+  "condition": "prokbot-go-native-batch-56000-receipt-v6",
+  "observeMemoryCompletion": true,
+  "readiness": "Before input and after same-Bot restart, verify the active Host synthesis service is observed and match the in-container wrapper, observer and pinned library to the frozen digests. Readiness is not completion; polling stays inside the existing startup budget.",
+  "emptyCompletion": "Require exactly one current-event native extraction and no verifier, strictly parsed and delivered changes:[], matching Host boot, Bot and single native source ID, successful native finish and forwarded no-work report, exact evidence/input-memory/change counts and unchanged facts. Record zero autonomous effects, separate explicit persistence and YES/NO/UNKNOWN fact presence in extraction input. Wait only within the existing drain deadline; missing evidence stays UNKNOWN and overlapping attribution stays AMBIGUOUS.",
+  "nativeFailure": "A bound terminal native failure is sealed as NATIVE_FAILED, with no successful drain or harness retry. A rejected non-empty verification remains UNKNOWN even when the raw native report says rejected.",
+  "retest": "For v6 only, this rule supersedes the v5 no-repeat wording. Preserve the first run; an authorized implementation retest requires an offline reproducer, corrective diff, re-freeze and recorded repeat decision before answers or scores. A missing receipt requires offline proof that the observer missed an actual native report; native silence and model mistakes are results, not retry reasons. Every formal attempt has its own contemporaneous Secretary reference immediately after sealing and before reviewing answers or scores."
+}

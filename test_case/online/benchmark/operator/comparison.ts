@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
-import { prokV5Condition, prokZeroCondition, prokZeroHighCondition } from "./prok-zero-reasoning.ts";
+import { isProkV5Family, prokZeroCondition, prokZeroHighCondition, type ProkV5FamilyCondition } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition } from "./prok-go-routing.ts";
 import {
   checkCapacityWitness,
@@ -118,7 +118,7 @@ export type Comparison = {
   rehearsalEndpoint?: string;
   smoke?: { run: string; sha256: string };
   nativeRuntime?: string;
-  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | typeof prokV5Condition;
+  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | ProkV5FamilyCondition;
   capacityCondition?: SecretaryCapacityCondition;
 };
 
@@ -153,7 +153,7 @@ export function validateGoWork(x: Comparison, live: boolean) {
     (isProkGoReview(x.nativeCondition) && nativeIntegration(x.adapter?.entry) === "prokbot" &&
       x.boundary === "same-conversation-reconnect"), "The ProkBot native wire exception is approved only for direct DeepSeek");
   if (isProkGoReview(x.nativeCondition)) {
-    const v5 = x.nativeCondition === prokV5Condition;
+    const v5 = isProkV5Family(x.nativeCondition);
     const template = JSON.parse(fs.readFileSync(path.join(repository, "examples/issue122-native-profiles.json"), "utf8")).profiles.prokbot.roles;
     requireThat(exact(x.roles, Object.keys(template)) && Object.entries(template).every(([role, p]: [string, any]) => {
       const r = x.roles[role];
@@ -205,7 +205,7 @@ export function smokeMechanism(
     kind === "fresh-session"
       ? ["write", "read"]
       : ["executorRoundTrip", "maintenance", "linkedStoreChange", ...(isProkGoReview(nativeCondition) ? ["autoReview"] : []),
-          ...(nativeCondition === prokV5Condition ? ["nativeMemory"] : [])];
+          ...(isProkV5Family(nativeCondition) ? ["nativeMemory"] : [])];
   requireThat(
     exact(proof, keys) && keys.every((k) => witness(proof[k])),
     "Native smoke did not attest the selected mechanism",
@@ -214,7 +214,7 @@ export function smokeMechanism(
     proof.autoReview.agent === boundary.before.conversation && proof.autoReview.callId === proof.executorRoundTrip.id &&
     proof.autoReview.request === proof.executorRoundTrip.reviewRequest && proof.executorRoundTrip.executorArchitecture === "x86_64",
     "Native Go smoke lacks an action-bound automatic review and executor result");
-  if (nativeCondition === prokV5Condition) {
+  if (isProkV5Family(nativeCondition)) {
     const maintenance = proof.nativeMemory;
     requireThat(["AUTONOMOUS_INSERTED","VERIFIED_DEDUP","EMPTY_PROPOSAL_COMPLETED"].includes(maintenance.maintenance) &&
       ["AUTONOMOUS_INSERTED","EXPLICIT_TOOL_WRITE"].includes(maintenance.persistence) &&

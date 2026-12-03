@@ -7,6 +7,7 @@ import {sha} from "../../online/benchmark/io.ts";
 import {bound} from "../../online/benchmark/operator/files.ts";
 import {parseProkV9Shell,prokV9RequestHasShellResult,reconcileProkV9ShellResults} from "../../online/benchmark/operator/prok-v9-shell.ts";
 import {verifyProkV9GuardArchive} from "../../online/benchmark/operator/prok-v9-archive.ts";
+import {v9ArgumentPolicy,nativeArguments,observedSelection} from './fixtures/v9-shell-receipt.ts';
 const agent="aaaabbbb-2333-4444-8555-888888888888";
 function fixture(role:string,positive:boolean,carries=true,restarted=false,pending:false|"admitted"|"approved"=false) {
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"v9-archive-")),members:Record<string,string>={};
@@ -14,6 +15,7 @@ function fixture(role:string,positive:boolean,carries=true,restarted=false,pendi
  const pin={schema:"prok-native-shell-guard-v1",guardSourceSha256:"g",attestationSourceSha256:"a",policySha256:"p",overlaySha256:"w"};
  const execution={id:"run",manifest:{nativeV9ShellPolicy:{guard:{runtimeFiles:{},restore:"restore",boxImageId:"image",daemonProcessExecutable:{link:"exe",sha256:"d".repeat(64)}}},nativeRuntime:{shellGuard:pin,memoryObserver:{overlaySha256:"w"}},nativeSources:{"prokbot/native-shell-guard.mjs":"g","prokbot/native-shell-attestation.mjs":"a"},implementation:{"prok-v9-shell.json":"p"}}};
  const state={...pin,ready:true,sealed:false,bootId:"boot",processStartTicks:"1",wrapperSha256:"w",receipts:[] as any[],contexts:[] as any[]};
+ Object.assign(execution.manifest.nativeV9ShellPolicy.guard,v9ArgumentPolicy);
  put("native/v9-shell-readiness.json",state,true);
  const command=`cat /data/runtime/host-data/agents/${agent}/memory/profile.md`,argumentsJson=JSON.stringify({command,description:"read"});
  const binding={run:"run",agent,bootId:"boot",processStartTicks:"1",guardSourceSha256:"g",parentRequest:"parent",callId:"reused",callIndex:0,sequence:1,commandSha256:sha(command),argumentsSha256:sha(argumentsJson)};
@@ -26,9 +28,11 @@ function fixture(role:string,positive:boolean,carries=true,restarted=false,pendi
  if(positive){
   const selected={windowIndex:2,daemonPort:14002,routerPort:1339,ownerTokenSha256:"a".repeat(64)};
   const evidence={selected,files:[],processes:[{port:14002,pid:2,processStartTicks:"2",cwd:"/workspace",restore:"restore",executableLink:"exe",executableSha256:"d".repeat(64)}],agentsMountSha256:"a".repeat(64),image:"image",boxContainerId:"b".repeat(64),hostDataVolume:"prokb-d-run_host-data"};
+  observedSelection(evidence,selected);
   const rows=[{path:`/data/runtime/host-data/agents/${agent}/memory`,absent:true},{path:`/data/runtime/host-data/agents/${agent}/memory/profile.md`,absent:true}],contextAttestationSha256=sha(JSON.stringify(evidence));
   state.contexts.push({ready:true,bootId:"boot",agent,bindingSha256:digest,selected,evidence,contextAttestationSha256});
   state.receipts.push({verdict:"ALLOW",bootId:"boot",bindingSha256:digest,binding,selected,contextAttestationSha256,nativeRequestIdSha256:"c".repeat(64),boxId:agent,resource:"shellStreamExecutorResource",pathAttestationSha256:sha(JSON.stringify(rows)),pathAttestation:{root:`/data/runtime/host-data/agents/${agent}/memory`,rows,sha256:sha(JSON.stringify(rows))}});
+  Object.assign(state.receipts.at(-1),{nativeArguments:nativeArguments(admission),nativeArgumentsSha256:sha(JSON.stringify(nativeArguments(admission))),nativeRequestIdSha256:sha(nativeArguments(admission).requestId)});
  }
  if(restarted)state.bootId="newboot";
  let ordinal=5;
@@ -132,6 +136,33 @@ test("outer execution selection cannot diverge from the actual outside observer 
    state.receipts[0].selected[key]=value;state.contexts[0].selected[key]=value;
    f.put("native/v9-shell-observation-5.json",{ordinal:5,action:"read",payload:{request:"next",role:"memory_extraction",resultBindings:{parents:["parent"],ambiguous:false}},observation:state},true);
    assert.throws(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent),/EXECUTION_RECEIPT_DIFFERS/);
+  }finally{f.cleanup();}
+ }
+});
+test('invalid unsealed closure and retained capture failure export only as genuine INCOMPLETE evidence',()=>{
+ for(const kind of ['unpaired','capture']){
+  const f=fixture('main_chat',true);try{
+   (f.execution as any).partial=true;
+   const closure=kind==='unpaired'?{schema:'prok-native-shell-closure-v1',valid:false,hostStopped:true,stoppedAt:'2026-12-03T00:00:02Z',
+    states:[f.state],errors:['after_without_before'],lifecycleBefore:[],lifecycleAfter:[{bootId:'boot',bindingSha256:'f'.repeat(64),resultSha256:'e'.repeat(64),at:'2026-12-03T00:00:01Z'}],interruptions:[]}:
+    {schema:'prok-native-shell-closure-v1',valid:false,captureFailed:true,errors:['PROKBOT_V9_CLOSURE_CAPTURE_FAILED'],evidenceRetained:true,
+      nativeStopCompleted:true,retainedGuardDirectory:'/data/prok-shell-guard',retainedRunDirectory:'/owned/private/run',retainedVolumes:['prokb-d-run_host-data']};
+   f.put('native/v9-shell-closure.json',closure,true);f.put('failures/terminal.json',{error:'PROKBOT_V9_LIFECYCLE_DIFFERS'});
+   assert.doesNotThrow(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent));
+   (f.execution as any).partial=false;assert.throws(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent),/GUARD_ARCHIVE_DIFFERS/);
+   (f.execution as any).partial=true;closure.errors=['invented'];f.put('native/v9-shell-closure.json',closure,true);
+   assert.throws(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent),/GUARD_ARCHIVE_DIFFERS|LIFECYCLE_DIFFERS/);
+  }finally{f.cleanup();}
+ }
+});
+test('bound nonexecuted native rejection requires no execution receipt or context in any role',()=>{
+ for(const role of ['main_chat','auto_review','memory_extraction','compaction_summary'])for(const positive of [false,true]){
+  const f=fixture(role,positive);try{
+   const original=JSON.parse(fs.readFileSync(path.join(f.root,'transport/next.request.json'),'utf8'));
+   const history=JSON.parse(original.body.messages[0].content);history.history[1].content='<cursor_untrusted_data_1337 source="Shell">\nRejected: native user declined\n</cursor_untrusted_data_1337>';
+   original.body.messages[0].content=JSON.stringify(history);f.put('transport/next.request.json',original);
+   if(positive)assert.throws(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent),/GUARD_ARCHIVE_DIFFERS/);
+   else assert.doesNotThrow(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent));
   }finally{f.cleanup();}
  }
 });

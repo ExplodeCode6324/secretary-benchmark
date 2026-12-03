@@ -3,7 +3,7 @@ import path from "node:path";
 import {isDeepStrictEqual as equal} from "node:util";
 import {requireThat,sha} from "../io.ts";
 import {bound} from "./files.ts";
-import {parseProkV9Shell,assertProkV9ExecutionReceipt,reconcileProkV9ShellResults,assertProkV9Lifecycle} from "./prok-v9-shell.ts";
+import {parseProkV9Shell,assertProkV9ExecutionReceipt,reconcileProkV9ShellResults,collectProkV9ShellResults,classifyProkV9ShellResult,assertProkV9Lifecycle} from "./prok-v9-shell.ts";
 export function verifyProkV9GuardArchive(root:string,members:Record<string,string>,execution:any,agent:string|undefined) {
   const pin=execution.manifest.nativeRuntime?.shellGuard;
   const must=(v:unknown)=>requireThat(v,"PROKBOT_V9_GUARD_ARCHIVE_DIFFERS");
@@ -40,6 +40,7 @@ export function verifyProkV9GuardArchive(root:string,members:Record<string,strin
       const requestFile=`transport/${id}.request.json`;
       const request=members[requestFile]?json(requestFile):undefined;
       const bindings=request?reconcileProkV9ShellResults(request.body?.messages??[],[...admissions.values()],request.nativeTurnReceipts??[]):row.payload.resultBindings;
+      const matched=request?collectProkV9ShellResults(request.body?.messages??[],[...admissions.values()],request.nativeTurnReceipts??[]):undefined;
       must(equal(bindings,row.payload.resultBindings));
       must(!bindings.ambiguous);
       const reviewParent=request?.role==="auto_review"?request.reviewInput?.mainRequest:row.payload.reviewParent;
@@ -47,8 +48,11 @@ export function verifyProkV9GuardArchive(root:string,members:Record<string,strin
       for(const [digest,admission]of admissions) {
         const referenced=bindings.parents.includes(admission.binding.parentRequest);
         if(!referenced)continue;
-        must(approvals.has(digest));
         const a=admissions.get(digest),r=s.receipts.find((r:any)=>r.bindingSha256===digest),c=s.contexts.find((c:any)=>c.bindingSha256===digest);
+        const executed=new Set(matched?.results.filter(x=>x.parentRequest===admission.binding.parentRequest).map(x=>classifyProkV9ShellResult(x.content).executed));
+        must(executed.size<=1);
+        if(executed.has(false)){must(!r&&!c);continue;}
+        must(approvals.has(digest));
         must(r?.verdict==="ALLOW"&&equal(r.binding,a.binding)&&c?.ready&&c.bootId===r.bootId&&c.agent===agent&&equal(c.selected,r.selected)&&
           sha(JSON.stringify(c.evidence))===r.contextAttestationSha256&&c.contextAttestationSha256===r.contextAttestationSha256&&
           sha(JSON.stringify(r.pathAttestation.rows))===r.pathAttestation.sha256);
@@ -68,10 +72,16 @@ export function verifyProkV9GuardArchive(root:string,members:Record<string,strin
       // A stopped guard violation is valid INCOMPLETE evidence, never a valid
       // completed run. Reproduce the exact terminal failure and retained seal.
       must(execution.partial&&error instanceof Error&&error.message==="PROKBOT_V9_LIFECYCLE_DIFFERS"&&
-        closure.schema==="prok-native-shell-closure-v1"&&closure.valid===false&&closure.hostStopped===true&&Number.isFinite(Date.parse(closure.stoppedAt))&&
-        closure.states?.some((s:any)=>s.sealed===true&&/^PROKBOT_V9_GUARD_[A-Z_]+$/.test(s.violation)&&closure.errors?.includes(s.violation))&&
-        closure.states.every((s:any)=>s.guardSourceSha256===pin.guardSourceSha256&&s.wrapperSha256===pin.overlaySha256)&&
+        closure.schema==="prok-native-shell-closure-v1"&&closure.valid===false&&
         Object.keys(members).filter(n=>/^failures\/[^/]+\.json$/.test(n)).some(n=>json(n).error===error.message));
+      if(closure.captureFailed===true){
+        must(equal(closure.errors,['PROKBOT_V9_CLOSURE_CAPTURE_FAILED'])&&closure.evidenceRetained===true&&
+          closure.retainedGuardDirectory==='/data/prok-shell-guard'&&typeof closure.retainedRunDirectory==='string'&&closure.retainedRunDirectory.length>0&&
+          closure.retainedVolumes?.includes('prokb-d-'+execution.id.replaceAll('-','')+'_host-data')&&typeof closure.nativeStopCompleted==='boolean');
+      }else{
+        must(Array.isArray(closure.states)&&closure.states.every((s:any)=>s.guardSourceSha256===pin.guardSourceSha256&&s.wrapperSha256===pin.overlaySha256));
+        assertProkV9Lifecycle(closure,execution.manifest.nativeV9ShellPolicy,true,true);
+      }
     }
   }
   else must(execution.partial);

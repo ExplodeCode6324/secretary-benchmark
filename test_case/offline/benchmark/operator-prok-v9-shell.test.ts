@@ -10,11 +10,27 @@ import { prokV9Condition,prokV8Condition,prokV9System,prokV8System } from "../..
 import { comparisonProfile } from "../../online/benchmark/operator/native-profile.ts";
 import { comparisonCeiling,goWorkRoute,validateGoWork } from "../../online/benchmark/operator/comparison.ts";
 // @ts-ignore JavaScript guard deliberately has no import-time side effects.
-import { attestMemoryTree } from "../../online/benchmark/prokbot/native-shell-guard.mjs";
+import { attestMemoryTree,assertNativeModelArguments,attestNativeModelArguments } from "../../online/benchmark/prokbot/native-shell-guard.mjs";
+import {nativeArguments,v9ArgumentPolicy} from './fixtures/v9-shell-receipt.ts';
 const agent="aaaabbbb-2333-4444-8555-888888888888",root=`/data/runtime/host-data/agents/${agent}/memory/`;
 const ctx={phase:"formal",sequence:1,agent,incomingAddress:"t7u"};
 const call=(name:string,args:unknown,id=name)=>({name,id,argumentsJson:JSON.stringify(args)});
 const shell=(command:string)=>call("Shell",{command,description:"fixture"});
+test('full native model argument shape binds defaults and refuses transport-only environment or stdin options',()=>{
+ const command=`cat ${root}profile.md`,admission={argumentsJson:JSON.stringify({command,description:'fixture'}),binding:{agent,callId:'call'},parsed:parseProkV9Shell(command,agent)},policy={guard:v9ArgumentPolicy};
+ const original=nativeArguments(admission);assert.doesNotThrow(()=>assertNativeModelArguments(original,admission,policy));
+ for(const [key,value]of Object.entries({workingDirectory:'/tmp',timeout:1,hardTimeout:1,timeoutBehavior:'TIMEOUT_BEHAVIOR_UNSPECIFIED',closeStdin:true,
+  requestedSandboxPolicy:{type:'TYPE_WORKSPACE_READWRITE'},requestScopedEnv:{BASH_ENV:'/tmp/hook'},askpassConfig:{helperPath:'/tmp/helper'},pipeStdin:true,
+  smartModeApproval:{reason:'other'},classifierResult:{commands:[]},outputNotification:{enabled:true},adminCommandDenylist:['cat'],extraEnvProvider:'injected'})){
+  assert.throws(()=>assertNativeModelArguments({...original,[key]:value},admission,policy),/MODEL_ARGUMENT/);
+ }
+ class Native {toJson(){return structuredClone(original);}}
+ assert.doesNotThrow(()=>attestNativeModelArguments(new Native(),admission,policy));
+ for(const key of ['requestScopedEnv','askpassConfig','pipeStdin','extraEnvProvider']){
+  const args:any=new Native();args[key]={};assert.throws(()=>attestNativeModelArguments(args,admission,policy),/MODEL_ARGUMENT_FIELDS/);
+ }
+ const symbolArgs:any=new Native();symbolArgs[Symbol('unknown protobuf')]=[];assert.throws(()=>attestNativeModelArguments(symbolArgs,admission,policy),/MODEL_ARGUMENT_FIELDS/);
+});
 test("v9 admits the unchanged held rg shape and finite literal utilities",()=>{
  for(const command of [`rg -n "D-SMOKE" ${root} || true`,`rg -i -F -n -- 'literal phrase' ${root}profile.md`,
   `rg --files ${root}`,`cat -- ${root}profile.md ${root}log/2026-12.md`,`ls -la -- ${root}`,
@@ -54,6 +70,7 @@ test("regular-tree attestation permits absent suffix and rejects symlinks, hardl
  const tmp=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'prok-v9-tree-'));const base=path.join(tmp,'agents'),memory=path.join(base,agent,'memory');fs.mkdirSync(memory,{recursive:true});
  try{
   fs.writeFileSync(path.join(memory,'profile.md'),'fixture');assert.doesNotThrow(()=>attestMemoryTree(agent,[path.join(memory,'missing','note.md')],'file',base));
+  fs.mkdirSync(path.join(memory,'log'));assert.doesNotThrow(()=>attestMemoryTree(agent,[path.join(memory,'log')],'file',base));
   fs.symlinkSync('/etc/passwd',path.join(memory,'escape'));assert.throws(()=>attestMemoryTree(agent,[memory],'tree',base),/PATH_TYPE/);fs.unlinkSync(path.join(memory,'escape'));
   fs.linkSync(path.join(memory,'profile.md'),path.join(memory,'hard'));assert.throws(()=>attestMemoryTree(agent,[memory],'tree',base),/PATH_TYPE/);fs.unlinkSync(path.join(memory,'hard'));
   execFileSync("mkfifo",[path.join(memory,"pipe")]);assert.throws(()=>attestMemoryTree(agent,[memory],"tree",base),/PATH_TYPE/);

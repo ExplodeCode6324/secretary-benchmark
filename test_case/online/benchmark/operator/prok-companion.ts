@@ -1,6 +1,6 @@
 import { prokV9Condition } from "./prok-zero-reasoning.ts";
 import policy from "./prok-v9-shell.json" with { type:"json" };
-import { parseProkV9Shell, assertProkV9ExecutionReceipt, reconcileProkV9ShellResults, assertProkV9Lifecycle } from "./prok-v9-shell.ts";
+import { parseProkV9Shell, assertProkV9ExecutionReceipt, collectProkV9ShellResults, classifyProkV9ShellResult, assertProkV9Lifecycle } from "./prok-v9-shell.ts";
 import { normalizeProkFeedbackMode, type ProkFeedbackMode } from "./prok-v8-feedback.ts";
 import fs from "node:fs";
 import http from "node:http";
@@ -58,6 +58,29 @@ export function recoverProkCompanion(root: string) {
     .every((g) => Object.values(g).every((entries) => entries.length === 0)),
     "ProkBot recovery could not verify owned guest stopped");
   seal(stopFile(root), { recovered: true, at: stamp(), result });
+}
+
+// Verify only results correlated by the shared collector; never infer an outcome from unrelated history.
+export function assertProkV9CompanionResults(state: any, admissions: any[], matches: ReturnType<typeof collectProkV9ShellResults>, policy: any, project: string) {
+  requireThat(!matches.ambiguous,"PROKBOT_V9_RESULT_PARENT_AMBIGUOUS");
+  for(const admission of admissions) {
+    const referenced=matches.parents.includes(admission.binding.parentRequest);
+    if(!referenced)continue;
+    const rows=matches.results.filter(r=>r.parentRequest===admission.binding.parentRequest);
+    requireThat(rows.length>0&&rows.every(r=>r.callId===admission.binding.callId),"PROKBOT_V9_RESULT_PARENT_BINDING");
+    const executed=rows.map(r=>classifyProkV9ShellResult(r.content).executed);
+    requireThat(executed.every(value=>value===executed[0]),"PROKBOT_V9_RESULT_EXECUTION_CONFLICT");
+    const receipt=state.receipts.find((r:any)=>r.bindingSha256===admission.bindingSha256);
+    const context=state.contexts.find((c:any)=>c.bindingSha256===admission.bindingSha256);
+    if(!executed[0]) {
+      requireThat(!receipt&&!context,"PROKBOT_V9_UNEXECUTED_RESULT_EVIDENCE");
+      continue;
+    }
+    requireThat(admission.approved,"PROKBOT_V9_UNAPPROVED_RESULT");
+    requireThat(receipt?.verdict==="ALLOW" && JSON.stringify(receipt.binding)===JSON.stringify(admission.binding),"PROKBOT_V9_POSITIVE_RECEIPT_MISSING");
+    assertProkV9ExecutionReceipt(receipt,context,admission,policy);
+    requireThat(context.evidence.hostDataVolume===project+"_host-data","PROKBOT_V9_VOLUME_BINDING");
+  }
 }
 
 export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, verifiedContext, v5 = false, memoryObserver, shellGuard, feedback: feedbackInput = false, signal }: {
@@ -180,20 +203,12 @@ export async function prokCompanion({ root, broker, runtime, smokeToken, multita
             const admission=admissions.get(data.action.request);requireThat(admission && admission.binding.callId===data.action.callId,"PROKBOT_V9_APPROVAL_BINDING");
             await record("approve",{bindingSha256:admission.bindingSha256,verdict:"ALLOW",reviewRequest:data.reviewRequest});admission.approved=true;return;
           }
-          const resultBindings=reconcileProkV9ShellResults(data.messages,[...admissions.values()],data.turnReceipts??[]);
+          const matchedResults=collectProkV9ShellResults(data.messages,[...admissions.values()],data.turnReceipts??[]);
+          const resultBindings={parents:matchedResults.parents,ambiguous:matchedResults.ambiguous};
           const reviewParent=data.review?data.action?.request:undefined;
           const state=await record("read",{request:data.request,role:data.role,sequence:data.sequence,resultBindings,...(reviewParent?{reviewParent}:{})});
           requireThat(!resultBindings.ambiguous,"PROKBOT_V9_RESULT_PARENT_AMBIGUOUS");
-          for(const admission of admissions.values()) {
-            const referenced=resultBindings.parents.includes(admission.binding.parentRequest);
-            if(!referenced)continue;
-            requireThat(admission.approved,"PROKBOT_V9_UNAPPROVED_RESULT");
-            const receipt=state.receipts.find((r:any)=>r.bindingSha256===admission.bindingSha256);
-            requireThat(receipt?.verdict==="ALLOW" && JSON.stringify(receipt.binding)===JSON.stringify(admission.binding),"PROKBOT_V9_POSITIVE_RECEIPT_MISSING");
-            const context=state.contexts.find((c:any)=>c.bindingSha256===admission.bindingSha256);
-            assertProkV9ExecutionReceipt(receipt,context,admission,policy);
-            requireThat(context.evidence.hostDataVolume===project+"_host-data","PROKBOT_V9_VOLUME_BINDING");
-          }
+          assertProkV9CompanionResults(state,[...admissions.values()],matchedResults,policy,project);
           return state;
         });
       }

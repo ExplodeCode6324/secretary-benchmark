@@ -5,6 +5,8 @@ import { prokDeliveryText } from "./prok-v7-feedback.ts";
 import { requireThat, sha } from "../io.ts";
 import { prokV9Condition } from "./prok-zero-reasoning.ts";
 import { checkProkV5Group, prokV5FactKey, type ProkV5Call } from "./prok-v5-policy.ts";
+// @ts-ignore Pinned standalone guard is also loaded inside the native Host.
+import {assertNativeModelArguments} from "../prokbot/native-shell-guard.mjs";
 
 export const prokV9Limits = Object.freeze({ commandBytes: 8192, tokens: 24, patternBytes: 1024, pathBytes: 4096, files: 8 });
 export type ProkV9Shell = { kind: "architecture" | "memory"; utility: string; argv: string[]; operands: string[]; operandType: "file" | "tree"; ignoreFailure: boolean };
@@ -154,6 +156,8 @@ export function classifyProkV9ShellResult(content: string): ProkV9ShellResult {
 export function assertProkV9ExecutionReceipt(receipt: any, context: any, admission: any, policy: any) {
   const must=(v:unknown)=>requireThat(v,"PROKBOT_V9_EXECUTION_RECEIPT_DIFFERS");
   const b=admission.binding, selected=receipt?.selected, evidence=context?.evidence;
+  must(receipt?.nativeArguments&&receipt?.nativeArgumentsSha256===sha(JSON.stringify(receipt.nativeArguments)));
+  must(assertNativeModelArguments(receipt.nativeArguments,admission,policy)===receipt.nativeArgumentsSha256&&sha(receipt.nativeArguments.requestId)===receipt.nativeRequestIdSha256);
   must(receipt?.verdict==="ALLOW" && context?.ready && selected && evidence && Array.isArray(receipt.pathAttestation?.rows) &&
     receipt.bindingSha256===admission.bindingSha256 && context.bindingSha256===admission.bindingSha256 &&
     JSON.stringify(receipt.binding)===JSON.stringify(b) && receipt.bootId===b.bootId && context.bootId===b.bootId && context.agent===b.agent &&
@@ -168,6 +172,7 @@ export function assertProkV9ExecutionReceipt(receipt: any, context: any, admissi
   must(daemons?.length===1&&Number.isSafeInteger(daemons[0].pid)&&daemons[0].pid>0&&/^\d+$/.test(daemons[0].processStartTicks)&&
     daemons[0].cwd==="/workspace"&&daemons[0].restore===policy.guard.restore&&daemons[0].executableLink===policy.guard.daemonProcessExecutable.link&&
     daemons[0].executableSha256===policy.guard.daemonProcessExecutable.sha256&&/^[a-f0-9]{64}$/.test(evidence.agentsMountSha256));
+  assertProkV9ObservedSelection(evidence,selected,policy);
   must(Array.isArray(evidence.files)&&evidence.files.length===Object.keys(policy.guard.runtimeFiles).length&&new Set(evidence.files.map((f:any)=>f.path)).size===evidence.files.length);
   for(const file of evidence.files){const pin=policy.guard.runtimeFiles[file.path];must(pin && (pin.error==="ENOENT" ? file.absent===true :
     !file.absent && file.type===pin.type && file.real===pin.real && file.sha256===(pin.sha256??null)));}
@@ -177,6 +182,17 @@ export function assertProkV9ExecutionReceipt(receipt: any, context: any, admissi
     (row.absent===true || Number.isSafeInteger(row.ino)&&row.ino>0&&Number.isSafeInteger(row.dev)&&row.dev>=0&&
       (row.type==="directory" || row.type==="file"&&row.nlink===1)));
   for(const operand of admission.parsed.operands)must(paths.rows.some((r:any)=>r.path===(operand.endsWith("/")?operand.slice(0,-1):operand)));
+}
+
+function assertProkV9ObservedSelection(e:any,s:any,policy:any) {
+  const must=(v:unknown)=>requireThat(v,"PROKBOT_V9_OBSERVED_SELECTION_DIFFERS"),owner=e.windowOwner;
+  const daemon=e.processes?.find((p:any)=>p.port===s.daemonPort),mount=e.agentsMount;
+  must(owner&&owner.path===`/tmp/sand-window-tokens.d/${s.windowIndex}`&&owner.ownerTokenSha256===s.ownerTokenSha256&&
+    owner.bootstrapCommandSha256===s.bootstrapCommandSha256&&/^[a-f0-9]{64}$/.test(s.bootstrapCommandSha256)&&
+    s.endpointHostSha256===sha('box')&&owner.daemonPort===s.daemonPort&&owner.daemonPid===daemon?.pid&&owner.daemonProcessStartTicks===daemon?.processStartTicks);
+  must(daemon.argvSha256===sha(JSON.stringify(policy.guard.daemonArgv.map((a:string)=>a==='<daemonPort>'?String(s.daemonPort):a==='<ptyPort>'?String(13600+s.windowIndex):a))));
+  must(mount?.mountPoint==='/data/runtime/host-data/agents'&&mount.options?.includes('ro')&&!mount.options.includes('rw')&&mount.mountSha256===e.agentsMountSha256&&
+    isDeepStrictEqual(mount.overlappingMountPoints,['/data/runtime/host-data/agents']));
 }
 
 /** Native roles can nest JSON transcripts inside content strings. Never search JSON.stringify output for an unescaped envelope. */
@@ -204,13 +220,19 @@ export function prokV9RequestHasShellResult(value: unknown): boolean {
   return visit(value,0);
 }
 
-export function reconcileProkV9ShellResults(messages: any[], admissions: any[], ledger: any[] = []) {
+export function collectProkV9ShellResults(messages: any[], admissions: any[], ledger: any[] = []) {
   const parents=new Set<string>(), covered=new Set<object>(); let ambiguous=false;
+  const results:Array<{parentRequest:string;callId:string;content:string;resultSha256:string}>=[];
+  function matched(a:any,row:any) {
+    requireThat(typeof row.content==="string","PROKBOT_V9_RESULT_PARENT_BINDING");
+    parents.add(a.binding.parentRequest);covered.add(row);
+    results.push({parentRequest:a.binding.parentRequest,callId:a.binding.callId,content:row.content,resultSha256:sha(row.content)});
+  }
   const toolRows=messages.filter(m=>m?.role==="tool");
   for(const [i,r]of ledger.entries())if(r.tool==="Shell"){
     const a=admissions.find(a=>a.binding.parentRequest===r.request&&a.binding.callId===r.callId),row=toolRows[i];
     requireThat(a&&row?.tool_call_id===r.callId&&typeof row.content==="string"&&sha(row.content)===r.resultSha256,"PROKBOT_V9_RESULT_PARENT_BINDING");
-    parents.add(a.binding.parentRequest);covered.add(row);
+    matched(a,row);
   }
   function sameCalls(calls:any[],a:any) {
     const original=a.calls??[{id:a.binding.callId,name:"Shell",argumentsJson:a.argumentsJson}];
@@ -237,7 +259,7 @@ export function reconcileProkV9ShellResults(messages: any[], admissions: any[], 
         if(resultRows.length!==calls.length||!resultRows.every((r:any,j:number)=>r?.role==="tool"&&r.tool_call_id===calls[j].id))continue;
         const matches=admissions.filter(a=>sameCalls(calls,a));
         for(const [j,c]of calls.entries())if(c.function?.name==="Shell"&&!covered.has(resultRows[j])) {
-          if(matches.length===1){parents.add(matches[0].binding.parentRequest);covered.add(resultRows[j]);}else ambiguous=true;
+          if(matches.length===1){matched(matches[0],resultRows[j]);}else ambiguous=true;
         }
       }
       for(const item of value)walk(item,depth+1);
@@ -248,17 +270,42 @@ export function reconcileProkV9ShellResults(messages: any[], admissions: any[], 
     }
   }
   walk(messages,0);
-  return {parents:[...parents].sort(),ambiguous};
+  return {parents:[...parents].sort(),ambiguous,results};
+}
+
+export function reconcileProkV9ShellResults(messages:any[],admissions:any[],ledger:any[]=[]) {
+  const {parents,ambiguous}=collectProkV9ShellResults(messages,admissions,ledger);
+  return {parents,ambiguous};
 }
 
 /** Native probes can swallow refusal; check every forward and reconcile after the Host has stopped. */
-export function assertProkV9Lifecycle(state:any,policy:any,closed=false) {
+export function prokV9ClosureErrors(state:any):string[] {
+  const errors:string[]=[],before=state.lifecycleBefore??[],after=state.lifecycleAfter??[],stopped=Date.parse(state.stoppedAt);
+  for(const s of state.states??[])if(s.sealed)errors.push(s.violation??'sealed');
+  for(const r of before){
+    const at=Date.parse(r.at),end=after.find((a:any)=>a.bindingSha256===r.bindingSha256);
+    if(at>stopped){errors.push('before_after_stop');continue;}
+    if(end){if(end.bootId!==r.binding.bootId||!(at<=Date.parse(end.at)&&Date.parse(end.at)<=stopped))errors.push('invalid_after_order');}
+    else {
+      const prior=state.priorClosures?.find((p:any)=>p.bootId===r.binding.bootId),interrupted=prior?.interruptions?.find((i:any)=>i.bindingSha256===r.bindingSha256);
+      if(prior&&(!prior.valid||!interrupted))errors.push('unpaired_prior_boot');
+      else if(!prior&&!state.states?.some((s:any)=>s.bootId===r.binding.bootId&&s.activeNavigation?.includes(r.bindingSha256)))errors.push('missing_completed_after');
+    }
+  }
+  if(after.some((a:any)=>!before.some((b:any)=>b.bindingSha256===a.bindingSha256)))errors.push('after_without_before');
+  return errors;
+}
+export function assertProkV9Lifecycle(state:any,policy:any,closed=false,allowInvalidClosed=false) {
   const must=(v:unknown)=>requireThat(v,"PROKBOT_V9_LIFECYCLE_DIFFERS");
   must(state&&typeof state==="object");
-  must(!state.sealed&&(!state.states||state.states.every((s:any)=>!s.sealed)));
+  must(closed&&allowInvalidClosed||!state.sealed&&(!state.states||state.states.every((s:any)=>!s.sealed)));
   const before=state.lifecycleBefore??[],after=state.lifecycleAfter??[],contexts=state.contexts??[];
   must(Array.isArray(before)&&Array.isArray(after)&&new Set(before.map((r:any)=>r.bindingSha256)).size===before.length&&new Set(after.map((r:any)=>r.bindingSha256)).size===after.length);
-  if(closed)must(state.schema==="prok-native-shell-closure-v1"&&state.valid===true&&state.hostStopped===true&&Array.isArray(state.errors)&&state.errors.length===0&&Number.isFinite(Date.parse(state.stoppedAt)));
+  if(closed){
+    must(state.schema==="prok-native-shell-closure-v1"&&state.hostStopped===true&&Array.isArray(state.errors)&&Number.isFinite(Date.parse(state.stoppedAt)));
+    const errors=prokV9ClosureErrors(state);
+    must(isDeepStrictEqual(state.errors,errors)&&state.valid===(errors.length===0)&&(allowInvalidClosed||errors.length===0));
+  }
   for(const r of before){
     const b=r.binding,s=r.selected,c=contexts.find((c:any)=>c.bindingSha256===r.bindingSha256);
     must(b?.kind==="native-navigation"&&["captureBaseline","probe","flush"].includes(b.method)&&sha(JSON.stringify(b))===r.bindingSha256&&
@@ -266,6 +313,7 @@ export function assertProkV9Lifecycle(state:any,policy:any,closed=false) {
     must(c?.ready&&c.bootId===b.bootId&&c.agent===b.agent&&isDeepStrictEqual(c.selected,s)&&isDeepStrictEqual(c.evidence?.selected,s)&&sha(JSON.stringify(c.evidence))===r.contextAttestationSha256&&
       c.contextAttestationSha256===r.contextAttestationSha256&&s.daemonPort===14000+s.windowIndex&&s.routerPort===1339&&s.windowIndex>1&&/^[a-f0-9]{64}$/.test(s.ownerTokenSha256));
     const e=c.evidence;
+    assertProkV9ObservedSelection(e,s,policy);
     const daemons=e.processes?.filter((p:any)=>p.port===s.daemonPort);
     must(daemons?.length===1&&daemons[0].cwd==="/workspace"&&daemons[0].restore===policy.guard.restore&&
       daemons[0].executableLink===policy.guard.daemonProcessExecutable.link&&daemons[0].executableSha256===policy.guard.daemonProcessExecutable.sha256);
@@ -274,12 +322,18 @@ export function assertProkV9Lifecycle(state:any,policy:any,closed=false) {
     must(e.files?.length===Object.keys(policy.guard.runtimeFiles).length&&new Set(e.files.map((f:any)=>f.path)).size===e.files.length);
     for(const f of e.files){const pin=policy.guard.runtimeFiles[f.path];must(pin&&(pin.error==="ENOENT"?f.absent===true:f.type===pin.type&&f.real===pin.real&&f.sha256===(pin.sha256??null)));}
     const end=after.find((a:any)=>a.bindingSha256===r.bindingSha256);
-    if(end)must(end.bootId===b.bootId&&/^[a-f0-9]{64}$/.test(end.resultSha256)&&Date.parse(end.at)>=Date.parse(r.at)&&(!closed||Date.parse(end.at)<=Date.parse(state.stoppedAt)));
+    must(Number.isFinite(Date.parse(r.at)));
+    if(end)must(/^[a-f0-9]{64}$/.test(end.resultSha256)&&Number.isFinite(Date.parse(end.at))&&
+      (closed&&allowInvalidClosed||end.bootId===b.bootId&&Date.parse(end.at)>=Date.parse(r.at)&&(!closed||Date.parse(end.at)<=Date.parse(state.stoppedAt))));
     else if(closed){const interrupted=state.interruptions?.filter((i:any)=>i.bindingSha256===r.bindingSha256),i=interrupted?.[0];
+      const previous=state.priorClosures?.find((p:any)=>p.bootId===b.bootId);
+      const missing=Date.parse(r.at)>Date.parse(state.stoppedAt)||previous&&(!previous.valid||!previous.interruptions?.some((x:any)=>x.bindingSha256===r.bindingSha256))||
+        !previous&&!state.states?.some((s:any)=>s.bootId===b.bootId&&s.activeNavigation?.includes(r.bindingSha256));
+      if(allowInvalidClosed&&missing){must(!interrupted?.length);continue;}
       const prior=state.priorClosures?.find((p:any)=>p.bootId===b.bootId&&p.valid===true&&p.stoppedAt===i?.stoppedAt&&p.interruptions?.some((old:any)=>isDeepStrictEqual(old,i)));
       must(interrupted?.length===1&&i.bootId===b.bootId&&i.beforeAt===r.at&&(i.stoppedAt===state.stoppedAt||prior)&&i.activeAtStop===true&&
         (prior||state.states?.some((s:any)=>s.bootId===b.bootId&&s.activeNavigation?.includes(r.bindingSha256)))&&i.noAfterInStoppedSnapshot===true&&Date.parse(r.at)<=Date.parse(i.stoppedAt)&&Date.parse(i.stoppedAt)<=Date.parse(state.stoppedAt));}
   }
-  must(after.every((a:any)=>before.some((b:any)=>b.bindingSha256===a.bindingSha256)));
+  must(closed&&allowInvalidClosed||after.every((a:any)=>before.some((b:any)=>b.bindingSha256===a.bindingSha256)));
   if(closed)must((state.interruptions??[]).every((i:any)=>before.some((b:any)=>b.bindingSha256===i.bindingSha256)&&!after.some((a:any)=>a.bindingSha256===i.bindingSha256)));
 }

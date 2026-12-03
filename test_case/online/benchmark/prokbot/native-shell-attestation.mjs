@@ -4,6 +4,13 @@ import os from "node:os";
 import {createHash} from "node:crypto";
 const hash=x=>createHash("sha256").update(x).digest("hex");
 const must=(v,c)=>{if(!v)throw Error("PROKBOT_V9_CONTEXT_"+c);};
+export function attestAgentsMounts(text) {
+  const root='/data/runtime/host-data/agents';
+  const rows=text.trim().split('\n').filter(Boolean).map(line=>({line,point:line.split(' ')[4].replace(/\\([0-7]{3})/g,(_,n)=>String.fromCharCode(parseInt(n,8))),options:line.split(' ')[5].split(',')}));
+  const overlap=rows.filter(r=>r.point!=='/'&&(r.point===root||r.point.startsWith(root+'/')||root.startsWith(r.point+'/')));
+  must(overlap.length===1&&overlap[0].point===root&&overlap[0].options.includes('ro'),'READONLY_AGENTS_MOUNT');
+  return {mountPoint:root,options:overlap[0].options,mountSha256:hash(overlap[0].line),overlappingMountPoints:overlap.map(r=>r.point)};
+}
 export function attest(selected, policy) {
   const files=[];
   for(const [p,pin] of Object.entries(policy.guard.runtimeFiles)) {
@@ -33,27 +40,31 @@ export function attest(selected, policy) {
     if(!argv.includes('/exec-daemon/index.js'))continue;
     const port=Number(argv[argv.indexOf('--port')+1]);
     must(env.HOME==='/root'&&env.PATH===policy.guard.actualChild.path&&!env.SHELL,'STARTUP_ENV');
-    must(!Object.keys(env).some(k=>/^(?:BASH_ENV|ENV|SHELLOPTS|BASHOPTS|RIPGREP_CONFIG_PATH|NODE_OPTIONS|SAND_DESKTOP_UNIT_LIB)$/.test(k)||k.startsWith('BASH_FUNC_')||k.startsWith('LD_')),'INJECTED_ENV');
+    must(!Object.keys(env).some(k=>/^(?:BASH_ENV|ENV|SHELLOPTS|BASHOPTS|RIPGREP_CONFIG_PATH|NODE_OPTIONS|SAND_DESKTOP_UNIT_LIB|CURSOR_AGENT_STORE_FILES_DIR|CURSOR_AGENT_STORE_SHARED_PATHS|SUDO_ASKPASS|CURSOR_ASKPASS_SOCKET|CURSOR_ASKPASS_SECRET)$/.test(k)||k.startsWith('BASH_FUNC_')||k.startsWith('LD_')),'INJECTED_ENV');
     must(!Object.keys(env).some(k=>/^(?:CURL_HOME|XDG_CONFIG_HOME|http_proxy|https_proxy|all_proxy|no_proxy|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|CURL_CA_BUNDLE|SSL_CERT_FILE|SSL_CERT_DIR)$/.test(k)),'CURL_ENV');
     must(!env.__CURSOR_SANDBOX_ENV_RESTORE||env.__CURSOR_SANDBOX_ENV_RESTORE===policy.guard.restore,'RESTORE');
-    must(argv[0]==='/exec-daemon/node'&&argv[1]==='/exec-daemon/index.js'&&argv[2]==='serve'&&argv[argv.indexOf('--rg-path')+1]==='/exec-daemon/rg','DAEMON_ARGV');
+    const expected=policy.guard.daemonArgv.map(a=>a==='<daemonPort>'?String(port):a==='<ptyPort>'?String(port===1337?1338:13600+port-14000):a);
+    if(port===1337)expected.splice(11,0,'--pty-auth-token','local-pty');
+    must((port===1337||port>14001)&&JSON.stringify(argv)===JSON.stringify(expected),'DAEMON_ARGV');
     const executableLink=fs.readlinkSync(`/proc/${pid}/exe`),executableSha256=hash(fs.readFileSync(`/proc/${pid}/exe`));
     must(executableLink===policy.guard.daemonProcessExecutable.link&&executableSha256===policy.guard.daemonProcessExecutable.sha256,'DAEMON_EXECUTABLE');
     const stat=fs.readFileSync(`/proc/${pid}/stat`,'utf8');
     processes.push({pid:Number(pid),processStartTicks:stat.slice(stat.lastIndexOf(')')+2).split(' ')[19],port,executableLink,executableSha256,argvSha256:hash(JSON.stringify(argv)),envSha256:hash(raw),restore:env.__CURSOR_SANDBOX_ENV_RESTORE??null,cwd:fs.realpathSync(`/proc/${pid}/cwd`)});
   }
   must(processes.length>0,'NO_DAEMON');
+  let windowOwner=null;
   if(selected){
     const matches=processes.filter(p=>p.port===selected.daemonPort);
     must(matches.length===1&&selected.daemonPort===14000+selected.windowIndex&&matches[0].cwd==='/workspace','SELECTED_DAEMON');
     const tokenFile=`/tmp/sand-window-tokens.d/${selected.windowIndex}`,st=fs.lstatSync(tokenFile);
-    must(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&hash(fs.readFileSync(tokenFile))===selected.ownerTokenSha256,'WINDOW_OWNER');
+    const token=fs.readFileSync(tokenFile,'utf8'),ownerTokenSha256=hash(token),bootstrapCommandSha256=hash(`/usr/local/bin/start-window ${selected.windowIndex} ${token}`);
+    must(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&ownerTokenSha256===selected.ownerTokenSha256&&bootstrapCommandSha256===selected.bootstrapCommandSha256,'WINDOW_OWNER');
+    windowOwner={path:tokenFile,ownerTokenSha256,bootstrapCommandSha256,daemonPort:matches[0].port,daemonPid:matches[0].pid,daemonProcessStartTicks:matches[0].processStartTicks};
     must(matches[0].restore===policy.guard.restore,'SECONDARY_RESTORE');
     must(fs.lstatSync(`/tmp/.X11-unix/X${selected.windowIndex}`).isSocket()&&desktop.length>0,'SELECTED_DESKTOP');
     must(listeners.every(l=>listenerOwners.some(p=>p.inode===l.inode)),'CDP_LISTENER_UNOWNED');
   }
-  const mounts=fs.readFileSync('/proc/self/mountinfo','utf8').split('\n').filter(l=>l.includes(' /data/runtime/host-data/agents '));
-  must(mounts.length===1&&mounts[0].split(' ')[5].split(',').includes('ro'),'READONLY_AGENTS_MOUNT');
-  return {files,processes,desktop,cdp:{port:selected?9222+selected.windowIndex:null,listenerAbsent:listeners.length===0,listeners,owners:listenerOwners},passwordDatabaseHome:'/root',selected:selected??null,agentsMountSha256:hash(mounts[0]),at:new Date().toISOString()};
+  const agentsMount=attestAgentsMounts(fs.readFileSync('/proc/self/mountinfo','utf8'));
+  return {files,processes,desktop,windowOwner,cdp:{port:selected?9222+selected.windowIndex:null,listenerAbsent:listeners.length===0,listeners,owners:listenerOwners},passwordDatabaseHome:'/root',selected:selected??null,agentsMount,agentsMountSha256:agentsMount.mountSha256,at:new Date().toISOString()};
 }
 export function readCli(encoded){const input=JSON.parse(Buffer.from(encoded,'base64').toString('utf8'));process.stdout.write(JSON.stringify(attest(input.selected,input.policy))+'\n');}

@@ -2,7 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 // @ts-ignore Standalone native module is also mounted in the pinned Host.
 import {wrapNativeShellHost,installNavigationProvenance,navigationProvenanceFor,pendingForCurrentBoot} from "../../online/benchmark/prokbot/native-shell-guard.mjs";
+// @ts-ignore Standalone outside-session native observer.
+import {attestAgentsMounts} from '../../online/benchmark/prokbot/native-shell-attestation.mjs';
 const names=["shellStreamExecutorResource","backgroundShellExecutorResource","shellExecutorResource"];
+test('Host wrapper retains class methods/getters and handles an unused prepared rejection',async()=>{
+ class Host {private value=7;get answer(){return this.value;}getConversationId(){return 'a';}resolveBoxId(){return 'a';}method(){return this.value;}
+  remoteBox={ensureReady:async()=>({remoteAccessor:{get(){return {};}}})};preparedRemoteBoxConnection=Promise.reject(Error('native prepared failure'));}
+ const host=new Host(),wrapped=wrapNativeShellHost(host,{},async()=>{});
+ assert.equal(Object.getPrototypeOf(wrapped),Host.prototype);assert.equal(wrapped.answer,7);assert.equal(wrapped.method(),7);
+ await new Promise(r=>setImmediate(r));await assert.rejects(wrapped.preparedRemoteBoxConnection,/native prepared failure/);
+ assert.ok((await wrapped.remoteBox.ensureReady()).remoteAccessor);
+});
+test('mount attestation rejects shadow mounts under or above the agents subtree',()=>{
+ const row=(point:string,flags='ro')=>`1 0 0:1 / ${point} ${flags} - ext4 /dev/test ${flags}`;
+ const root='/data/runtime/host-data/agents',base=row('/')+'\n'+row(root);
+ assert.doesNotThrow(()=>attestAgentsMounts(base));
+ for(const extra of [row(root+'/agent/memory'),row('/data'),row('/data/runtime'),row(root),row(root+'/agent\\040name')])
+  assert.throws(()=>attestAgentsMounts(base+'\n'+extra),/READONLY_AGENTS_MOUNT/);
+ assert.throws(()=>attestAgentsMounts(row(root,'rw')),/READONLY_AGENTS_MOUNT/);
+});
 test("post-approval delegate covers prepared, ensureReady and reconnect without changing native args or results",async()=>{
  const resources=Object.fromEntries(names.map(n=>[n,Symbol(n)])),log:string[]=[];
  const command={command:'rg -n "D-SMOKE" /own/memory/ || true',toolCallId:'reused'},options={signal:new AbortController().signal},ctx={};

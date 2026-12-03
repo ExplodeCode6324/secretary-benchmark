@@ -598,6 +598,13 @@ function ownDispatch(root: string) {
   syncDir(path.dirname(root));
 }
 
+// Architecture control has its own retained witness, independent of later memory reads.
+export function prokReviewInspection(condition: unknown, epoch: Pick<Epoch, "architectureReviewAction" | "reviewAction">) {
+  const action = condition === prokV9Condition ? epoch.architectureReviewAction : epoch.reviewAction;
+  return action && { mainRequest: action.request, callId: action.callId, verdict: action.review?.verdict ?? null,
+    request: action.review?.request ?? null, resultSeen: action.resultSeen === true };
+}
+
 export async function deepSeekGateway(
   root: string,
   m: any,
@@ -1284,9 +1291,7 @@ export async function deepSeekGateway(
       healthy();
       requireThat(epoch?.sequence === sequence, "No matching native broker epoch");
       const calls = observations.filter((row) => row.sequence === sequence);
-      const action = v9 ? epoch.architectureReviewAction ?? epoch.reviewAction : epoch.reviewAction;
-      const review = action && { mainRequest: action.request, callId: action.callId, verdict: action.review?.verdict ?? null,
-        request: action.review?.request ?? null, resultSeen: action.resultSeen === true };
+      const review = prokReviewInspection(comparison.nativeCondition, epoch);
       return { pending: epoch.pending.size, calls, review, helpers: calls.filter((row) => row.role === "direct_helper" || row.role === "child_helper") };
     },
     async admit() {

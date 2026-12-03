@@ -48,6 +48,31 @@ function durable(file, value, exclusive = false) {
   } finally { try { fs.unlinkSync(tmp); } catch {} }
 }
 function ticks(pid) { const s = fs.readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2).split(" ")[19]; }
+export function assertNativeModelArguments(value,admission,policy) {
+  const shape=policy.guard.modelShellArguments,raw=JSON.parse(admission.argumentsJson),b=admission.binding;
+  must(value&&shape&&Object.keys(value).length===Object.keys(shape.constantFields).length+shape.dynamicFields.length,"MODEL_ARGUMENT_FIELDS");
+  for(const [key,expected]of Object.entries(shape.constantFields))must(jsonHash(value[key])===jsonHash(expected),"MODEL_ARGUMENT_"+key.toUpperCase());
+  must(value.command===raw.command&&value.description===raw.description&&value.toolCallId===b.callId&&value.conversationId===b.agent&&
+    /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.requestId),"MODEL_ARGUMENT_BINDING");
+  must(Object.keys(value).every(k=>Object.hasOwn(shape.constantFields,k)||shape.dynamicFields.includes(k)),"MODEL_ARGUMENT_FIELDS");
+  // Parsing metadata cannot inject core options: the pinned daemon analyzes the
+  // original command again. Retain its entire native JSON under the receipt hash.
+  const p=value.parsingResult;
+  must(p&&Object.keys(p).sort().join(',')==='executableCommands,hasCommandSubstitution,hasRedirects,parsingFailed,redirects'&&
+    p.parsingFailed===false&&p.hasRedirects===false&&p.hasCommandSubstitution===false&&Array.isArray(p.redirects)&&p.redirects.length===0&&
+    Array.isArray(p.executableCommands)&&p.executableCommands.length===(admission.parsed.ignoreFailure?2:1)&&
+    Array.isArray(value.simpleCommands)&&value.simpleCommands.length===p.executableCommands.length,"MODEL_PARSING");
+  for(const [i,c]of p.executableCommands.entries())must(c&&Object.keys(c).sort().join(',')==='args,fullText,name'&&
+    typeof c.name==='string'&&c.name===value.simpleCommands[i]&&typeof c.fullText==='string'&&Array.isArray(c.args)&&
+    c.args.every(a=>Object.keys(a).sort().join(',')==='type,value'&&['word','string','number'].includes(a.type)&&typeof a.value==='string'),"MODEL_PARSING");
+  return jsonHash(value);
+}
+export function attestNativeModelArguments(args,admission,policy) {
+  must(typeof args.toJson==='function'&&Object.getOwnPropertySymbols(args).length===0&&
+    Object.keys(args).every(k=>policy.guard.modelShellArguments.protobufFields.includes(k)),"MODEL_ARGUMENT_FIELDS");
+  const nativeArguments=args.toJson({emitDefaultValues:true});
+  return {nativeArguments,nativeArgumentsSha256:assertNativeModelArguments(nativeArguments,admission,policy)};
+}
 /** Source-proved native writers only mkdir, regular temp/write/rename and unlink. No lstat/check/use security claim alone. */
 export function attestMemoryTree(agent, operands, type, base = "/data/runtime/host-data/agents") {
   must(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(agent), "AGENT");
@@ -68,12 +93,16 @@ export function attestMemoryTree(agent, operands, type, base = "/data/runtime/ho
     must((p === root || p.startsWith(root + "/")) && !p.includes("//") && !p.split("/").some(x=>x==="."||x===".."), "OPERAND");
     let existing = root;
     for (const segment of p.slice(root.length).split("/").filter(Boolean)) { existing += "/" + segment; entry(existing, false); }
-    try { const st=fs.lstatSync(p); must(type !== "file" || st.isFile(), "OPERAND_TYPE"); }
-    catch (e) { if (e.code !== "ENOENT") throw e; }
+    // A trusted directory is a valid read-only operand. cat/head/tail/wc return
+    // their genuine native EISDIR result; only unsafe node types violate isolation.
   }
   return { root, rows, sha256: jsonHash(rows) };
 }
-function current(dir) { const c=read(path.join(dir,"current.json")); return read(path.join(dir,`state-${c.bootId}.json`)); }
+function current(dir) {
+  const c=read(path.join(dir,"current.json")),state=read(path.join(dir,`state-${c.bootId}.json`)),file=path.join(dir,`violation-${c.bootId}.json`);
+  if(fs.existsSync(file)){state.sealed=true;state.violation=read(file).code;}
+  return state;
+}
 export function pendingForCurrentBoot(state,pending,contexts,closures,states) {
   return pending.filter(row=>{
     if(row.binding.bootId!==state.bootId){
@@ -85,7 +114,11 @@ export function pendingForCurrentBoot(state,pending,contexts,closures,states) {
     return !contexts.some(c=>c.bindingSha256===row.bindingSha256);
   });
 }
-function save(h) { durable(path.join(h.dir,`state-${h.state.bootId}.json`),h.state); }
+function save(h) {
+  const file=path.join(h.dir,`state-${h.state.bootId}.json`);
+  if(fs.existsSync(file)){const prior=read(file);if(prior.sealed){h.state.sealed=true;h.state.violation=prior.violation;}}
+  durable(file,h.state);
+}
 function fail(h, code, admission) {
   if(h.state.sealed) throw Error("PROKBOT_V9_GUARD_VIOLATION");
   h.state.sealed = true; h.state.violation = code; save(h);
@@ -101,6 +134,7 @@ async function contextFor(h,identity,binding,bindingSha256,options,kind="model")
     await new Promise(resolve=>setTimeout(resolve,50));
   }
   const attestation=read(contextFile);
+  must(!current(h.dir).sealed,"SEALED");
   must(attestation.bootId===h.state.bootId&&attestation.agent===identity.agent&&attestation.ready===true&&attestation.bindingSha256===bindingSha256&&
     jsonHash(attestation.selected)===jsonHash(selected)&&attestation.contextAttestationSha256===jsonHash(attestation.evidence),"CONTEXT_ATTESTATION");
   must(jsonHash(identity.selection())===jsonHash(selected),"CONTEXT_CONNECTION_CHANGED");
@@ -134,9 +168,11 @@ async function navigationGuard(h,identity,args,options) {
 async function delegateGuard(h, identity, args, options) {
   let admission;
   try {
+    const durableState=current(h.dir);if(durableState.sealed){h.state.sealed=true;h.state.violation=durableState.violation;}
     if(!h.state.sealed){h.state.lastAttempt={agent:identity.agent,boxId:identity.boxId,toolCallId:args.toolCallId,conversationId:args.conversationId,
       requestIdPresent:typeof args.requestId==="string"&&args.requestId.length>0,commandSha256:hash(String(args.command)),skipApproval:args.skipApproval,
-      hasInputRedirect:args.hasInputRedirect,hasOutputRedirect:args.hasOutputRedirect,isBackground:args.isBackground,optionKeys:Object.keys(options??{})};save(h);}
+      hasInputRedirect:args.hasInputRedirect,hasOutputRedirect:args.hasOutputRedirect,isBackground:args.isBackground,optionKeys:Object.keys(options??{}),
+      nativeArguments:typeof args.toJson==="function"?args.toJson({emitDefaultValues:true}):null};save(h);}
     must(!h.state.sealed && h.state.ready, "SEALED");
     must(hash(fs.readFileSync(h.libraryPath)) === libraryPin && hash(fs.readFileSync(source)) === h.state.guardSourceSha256 &&
       hash(fs.readFileSync(h.wrapperPath)) === h.state.wrapperSha256, "LOADED_PIN");
@@ -156,11 +192,14 @@ async function delegateGuard(h, identity, args, options) {
         options.deliverAgentStoreConflictNotices===(options.hookContextCollector!==undefined)),"CALL_BINDING");
     const raw=JSON.parse(admission.argumentsJson);
     must(raw.command===args.command && raw.description===args.description,"ORIGINAL_ARGUMENTS");
+    const {nativeArguments,nativeArgumentsSha256}=attestNativeModelArguments(args,admission,h.policy);
     const approval=read(path.join(h.dir,"approvals",admission.bindingSha256+".json"));
     must(approval.bindingSha256===admission.bindingSha256 && approval.verdict==="ALLOW","NATIVE_ALLOW");
     const {selected,attestation}=await contextFor(h,identity,b,admission.bindingSha256,options);
+    must(!current(h.dir).sealed,"SEALED");
     const paths=attestMemoryTree(identity.agent,admission.parsed.operands,admission.parsed.operandType,h.memoryBase);
     const receipt={schema, verdict:"ALLOW", binding:b, bindingSha256:admission.bindingSha256, bootId:h.state.bootId,
+      nativeArguments,nativeArgumentsSha256,
       nativeRequestIdSha256:hash(args.requestId), boxId:identity.boxId, resource:identity.resource,
       pathAttestation:paths, pathAttestationSha256:paths.sha256, contextAttestationSha256:attestation.contextAttestationSha256, selected, at:new Date().toISOString()};
     // Consume first. Crash between consumption and receipt is a missing-positive stop, never a retry.
@@ -183,14 +222,14 @@ export function installNativeShellGuard({ dir=directory, wrapperPath="/opt/grokb
   for(const name of resourceNames)must(resources[name],"SEAM_"+name);
   fs.mkdirSync(dir,{recursive:true,mode:0o700});for(const name of ["admissions","approvals","consumed","receipts","pending","contexts","lifecycle-before","lifecycle-after","closures"])fs.mkdirSync(path.join(dir,name),{recursive:true,mode:0o700});
   for(const name of fs.readdirSync(dir).filter(n=>/^state-.*\.json$/.test(n))){const old=read(path.join(dir,name)),file=path.join(dir,"closures",old.bootId+".json");must(!old.sealed&&fs.existsSync(file)&&read(file).valid===true,"PRIOR_BOOT_UNCLOSED");}
-  const h={dir,wrapperPath,libraryPath,memoryBase,state:{schema,bootId:randomUUID(),pid:process.pid,
+  const h={dir,wrapperPath,libraryPath,memoryBase,policy:read(path.join(path.dirname(source),'prok-v9-shell.json')),state:{schema,bootId:randomUUID(),pid:process.pid,
     processStartTicks:process.platform==="linux"?ticks(process.pid):"fixture",guardSourceSha256:hash(fs.readFileSync(source)),
     wrapperSha256:hash(fs.readFileSync(wrapperPath)),librarySha256:libraryPin,ready:false,sealed:false,activeNavigation:[]}};
   proto.remoteBoxResourceHost=function(...args){const host=Reflect.apply(original,this,args);installNavigationProvenance(host.computerUse);return wrapNativeShellHost(host,resources,(identity,args,options)=>delegateGuard(h,identity,args,options));};
   h.state.ready=true;save(h);durable(path.join(dir,"current.json"),{bootId:h.state.bootId});installed=h;return h.state;
 }
 export function admin(action, data, dir=directory) {
-  const state=current(dir);must(action==="read" || state.ready&&!state.sealed,"NOT_READY");must(process.platform!=="linux"||ticks(state.pid)===state.processStartTicks,"HOST_INCARCATION");
+  const state=current(dir);must(action==="read" || state.ready&&!state.sealed,"NOT_READY");must(process.platform!=="linux"||ticks(state.pid)===state.processStartTicks,"HOST_INCARNATION");
   if(action==="attest") {
     must(data.bootId===state.bootId&&data.ready===true&&/^[a-f0-9]{64}$/.test(data.bindingSha256),"ATTESTATION");
     durable(path.join(dir,"contexts",data.bindingSha256+".json"),data,true);
@@ -198,10 +237,14 @@ export function admin(action, data, dir=directory) {
   else if(action==="admit") {
     const b=data.binding;must(b.bootId===state.bootId&&b.guardSourceSha256===state.guardSourceSha256&&jsonHash(b)===data.bindingSha256,"ADMISSION");
     durable(path.join(dir,"admissions",data.bindingSha256+".json"),data,true);
+  } else if(action==="violate") {
+    must(data.code==="PROKBOT_V9_GUARD_OBSERVER_FAILED","VIOLATION_CODE");
+    durable(path.join(dir,`violation-${state.bootId}.json`),{bootId:state.bootId,code:data.code,at:new Date().toISOString()},true);
+    state.sealed=true;state.violation=data.code;
   } else if(action==="approve") {must(/^[a-f0-9]{64}$/.test(data.bindingSha256)&&data.verdict==="ALLOW","APPROVAL");durable(path.join(dir,"approvals",data.bindingSha256+".json"),data,true);}
   else must(action==="read","ADMIN_ACTION");
   const rows=name=>fs.readdirSync(path.join(dir,name)).filter(n=>n.endsWith(".json")).map(n=>read(path.join(dir,name,n)));
-  const states=fs.readdirSync(dir).filter(n=>/^state-.*\.json$/.test(n)).map(n=>read(path.join(dir,n))),contexts=rows("contexts"),closures=rows("closures"),pendingRecords=rows("pending");
+  const states=fs.readdirSync(dir).filter(n=>/^state-.*\.json$/.test(n)).map(n=>{const s=read(path.join(dir,n)),v=path.join(dir,`violation-${s.bootId}.json`);return fs.existsSync(v)?{...s,sealed:true,violation:read(v).code}:s;}),contexts=rows("contexts"),closures=rows("closures"),pendingRecords=rows("pending");
   return {...state,states,contexts,closures,pendingRecords,pending:pendingForCurrentBoot(state,pendingRecords,contexts,closures,states),
     lifecycleBefore:rows("lifecycle-before"),lifecycleAfter:rows("lifecycle-after"),receipts:rows("receipts")};
 }
@@ -243,11 +286,19 @@ export function wrapNativeShellHost(host,resources,beforeDelegate) {
         };
         const v=Reflect.get(target,key);return typeof v==="function"?v.bind(target):v;
       }});
-      const out=new Proxy(c,{get(t,k){return k==="remoteAccessor"?proxy:Reflect.get(t,k);}});decorated.set(c,out);return out;
+      const out=new Proxy(c,{get(t,k){if(k==="remoteAccessor")return proxy;const value=Reflect.get(t,k,t);return typeof value==="function"?value.bind(t):value;}});decorated.set(c,out);return out;
     }
     const remoteBox=new Proxy(host.remoteBox,{get(target,key){
       if(key==="ensureReady")return async(...args)=>connection(await Reflect.apply(target.ensureReady,target,args));
       const value=Reflect.get(target,key);return typeof value==="function"?value.bind(target):value;
     }});
-    return {...host,remoteBox,preparedRemoteBoxConnection:host.preparedRemoteBoxConnection?.then(connection)};
+    const prepared=host.preparedRemoteBoxConnection?.then(connection);
+    // A consumer may select ensureReady instead. Observe rejection now while
+    // preserving the original rejection for any later prepared-path consumer.
+    prepared?.catch(()=>{});
+    return new Proxy(host,{get(target,key){
+      if(key==="remoteBox")return remoteBox;
+      if(key==="preparedRemoteBoxConnection")return prepared;
+      const value=Reflect.get(target,key,target);return typeof value==="function"?value.bind(target):value;
+    }});
 }

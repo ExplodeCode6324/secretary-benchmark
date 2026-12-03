@@ -1143,6 +1143,9 @@ class ProkBotRunController:
         self.host_boot_before = None
         self.observe_memory_completion = False
         self.shell_guard_lock = threading.Lock()
+        self.shell_guard_observer_stop = threading.Event()
+        self.shell_guard_observer_thread = None
+        self.shell_guard_observer_error = None
         self.shell_guard = None
         self.shell_guard_policy = None
         self.memory_observer_sha256 = None
@@ -1498,13 +1501,47 @@ class ProkBotRunController:
     def _shell_guard_admin(self, action="read", data=None):
         if not self.shell_guard:
             raise RuntimeError("PROKBOT_V9_GUARD_NOT_ENABLED")
+        if self.shell_guard_observer_error and action != "violate":
+            raise RuntimeError(self.shell_guard_observer_error)
         encoded = base64.b64encode(json.dumps(data or {}, separators=(",", ":")).encode()).decode()
         script = f"import({json.dumps(SHELL_GUARD_PATH)}).then(m=>m.adminCli({json.dumps(action)},{json.dumps(encoded)}))"
         return json.loads(sh(["docker", "exec", f"{self.project}-host", "/exec-daemon/node", "--input-type=module", "-e", script], timeout=25).stdout)
 
     def _shell_guard_observe(self):
         with self.shell_guard_lock:
+            if self.shell_guard_observer_error:
+                raise RuntimeError(self.shell_guard_observer_error)
             return self._shell_guard_observe_locked()
+
+    def _start_shell_guard_observer(self):
+        if not self.shell_guard:
+            return
+        if self.shell_guard_observer_thread is not None:
+            raise RuntimeError("PROKBOT_V9_OBSERVER_ALREADY_RUNNING")
+        self.shell_guard_observer_stop.clear()
+        self.shell_guard_observer_error = None
+        def observe():
+            while not self.shell_guard_observer_stop.wait(0.25):
+                try:
+                    self._shell_guard_observe()
+                except Exception as exc:
+                    self.shell_guard_observer_error = "PROKBOT_V9_OBSERVER_FAILED: " + str(exc)
+                    try:
+                        self._shell_guard_admin("violate", {"code": "PROKBOT_V9_GUARD_OBSERVER_FAILED"})
+                    except Exception:
+                        pass
+                    return
+        self.shell_guard_observer_thread = threading.Thread(target=observe, daemon=True)
+        self.shell_guard_observer_thread.start()
+
+    def _stop_shell_guard_observer(self):
+        self.shell_guard_observer_stop.set()
+        thread = self.shell_guard_observer_thread
+        if thread is not None:
+            thread.join(timeout=45)
+            if thread.is_alive():
+                raise RuntimeError("PROKBOT_V9_OBSERVER_JOIN_FAILED")
+            self.shell_guard_observer_thread = None
 
     def _shell_guard_observe_locked(self):
         state = self._shell_guard_admin()
@@ -1521,8 +1558,9 @@ class ProkBotRunController:
             inspected = json.loads(sh(["docker", "inspect", f"{self.project}-box"]).stdout)[0]
             if inspected["Image"] != self.box_image_id or not self._is_owned_by_self(inspected["Config"]["Labels"]):
                 raise RuntimeError("PROKBOT_V9_GUARD_BOX_IDENTITY")
-            mount = [m for m in inspected["Mounts"] if m["Destination"] == "/data/runtime/host-data/agents"]
-            if len(mount) != 1 or mount[0]["RW"] or mount[0].get("Name") != self.project + "_host-data":
+            agents = "/data/runtime/host-data/agents"
+            mount = [m for m in inspected["Mounts"] if m["Destination"] == agents or m["Destination"].startswith(agents + "/") or agents.startswith(m["Destination"].rstrip("/") + "/")]
+            if len(mount) != 1 or mount[0]["Destination"] != agents or mount[0]["RW"] or mount[0].get("Name") != self.project + "_host-data":
                 raise RuntimeError("PROKBOT_V9_GUARD_MOUNT_IDENTITY")
             evidence["boxContainerId"] = inspected["Id"]
             evidence["image"] = inspected["Image"]
@@ -1543,6 +1581,10 @@ class ProkBotRunController:
         sh(["docker", "cp", f"{self.project}-host:/data/prok-shell-guard/.", str(snapshot)], timeout=20)
         rows = lambda folder: [json.loads(p.read_text()) for p in sorted((snapshot / folder).glob("*.json"))]
         states = [json.loads(p.read_text()) for p in sorted(snapshot.glob("state-*.json"))]
+        for state in states:
+            violation = snapshot / ("violation-" + state["bootId"] + ".json")
+            if violation.exists():
+                state.update(sealed=True, violation=json.loads(violation.read_text())["code"])
         before, after = rows("lifecycle-before"), rows("lifecycle-after")
         previous_closures = {r["bootId"]: r for r in rows("closures")}
         after_by_id = {r["bindingSha256"]: r for r in after}
@@ -1656,7 +1698,7 @@ class ProkBotRunController:
         files = [("host-capabilities.mjs", overlay.encode(), MEMORY_WRAPPER_PATH),
                  ("native-memory-observer.mjs", source, MEMORY_OBSERVER_PATH)]
         if self.shell_guard:
-            files.extend([(name, base64.b64decode(item["base64"]), "/opt/prok-shell-guard/" + name) for name, item in self.shell_guard.items() if name.endswith(".mjs")])
+            files.extend([(name, base64.b64decode(item["base64"]), "/opt/prok-shell-guard/" + name) for name, item in self.shell_guard.items()])
         mounts = []
         for name, content, target in files:
             local = directory / name
@@ -2063,6 +2105,7 @@ class ProkBotRunController:
                 raise RuntimeError(f"PROKBOT_ISOLATION_AUDIT_FAILED: {json.dumps(isolation)}")
 
             self.started = True
+            self._start_shell_guard_observer()
             return {
                 "ready": True,
                 **observer_receipt,
@@ -2323,6 +2366,7 @@ class ProkBotRunController:
             self.sse = None
 
         self.memory_observer_ready = False
+        self._stop_shell_guard_observer()
         sh(["docker", "stop", "-t", "25", f"{self.project}-host"], timeout=40)
         guard_closure = self._shell_guard_stopped_snapshot("restart") if self.shell_guard else None
         if guard_closure is not None and not guard_closure["valid"]:
@@ -2347,6 +2391,7 @@ class ProkBotRunController:
         observer_deadline = time.monotonic() + startup_timeout
         self._wait_for_host_ready(timeout_s=startup_timeout)
         observer_receipt = self._wait_for_memory_observer(observer_deadline, after_host, self.memory_observer_boot) if self.observe_memory_completion else {}
+        self._start_shell_guard_observer()
 
         verified_dev = self._verify_device_status()
         if verified_dev.get("deviceId") != self.device_id:
@@ -2414,16 +2459,24 @@ class ProkBotRunController:
             self.forwarder = None
 
         guard_closure = None
+        guard_capture_failed = False
+        native_stop_completed = False
         if self.shell_guard and self.started:
             try:
+                self._stop_shell_guard_observer()
                 sh(["docker", "stop", "-t", "25", f"{self.project}-host", f"{self.project}-box"], timeout=70)
+                native_stop_completed = True
                 guard_closure = self._shell_guard_stopped_snapshot("stop")
             except Exception as exc:
-                guard_closure = {"schema": "prok-native-shell-closure-v1", "valid": False, "errors": [str(exc)], "at": now_iso()}
+                guard_capture_failed = True
+                guard_closure = {"schema": "prok-native-shell-closure-v1", "valid": False, "captureFailed": True,
+                    "errors": ["PROKBOT_V9_CLOSURE_CAPTURE_FAILED"], "captureError": str(exc), "nativeStopCompleted": native_stop_completed,
+                    "evidenceRetained": True, "retainedGuardDirectory": "/data/prok-shell-guard", "retainedRunDirectory": str(self.run_dir),
+                    "retainedVolumes": [v["name"] for v in self.owned_volumes], "at": now_iso()}
         cleanup = None
         retained_volumes = []
-        remove_volumes = data.get("removeVolumes", True) is not False
-        remove_run_dir = data.get("removeRunDir", True) is not False
+        remove_volumes = not guard_capture_failed and data.get("removeVolumes", True) is not False
+        remove_run_dir = not guard_capture_failed and data.get("removeRunDir", True) is not False
         if not remove_volumes and self.owned_volumes and self.project:
             retained_volumes = [v["name"] for v in self.owned_volumes]
             if self.lock_path is not None:

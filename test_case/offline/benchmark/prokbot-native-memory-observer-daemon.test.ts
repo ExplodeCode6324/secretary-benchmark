@@ -18,6 +18,50 @@ function python(t: any, body: string) {
   assert.match(result.stdout, /PASS/);
 }
 
+test('v9 observer services pending work during a blocking call and joins before stop',t=>{
+ python(t,`
+import threading
+c=m.ProkBotRunController(); c.shell_guard={"enabled":True}
+pending=threading.Event(); seen=threading.Event(); calls=[]
+def observe():
+    calls.append("observe")
+    if pending.is_set(): seen.set()
+c._shell_guard_observe_locked=observe
+c._start_shell_guard_observer()
+pending.set()
+assert seen.wait(2), "blocking native summarize starved context observer"
+c._stop_shell_guard_observer()
+count=len(calls); time.sleep(0.4)
+assert len(calls)==count and c.shell_guard_observer_thread is None
+c._shell_guard_observe_locked=lambda: (_ for _ in ()).throw(RuntimeError("context failure"))
+sealed=[]; c._shell_guard_admin=lambda action,data: sealed.append((action,data))
+c._start_shell_guard_observer(); time.sleep(0.5); c._stop_shell_guard_observer()
+assert sealed==[("violate",{"code":"PROKBOT_V9_GUARD_OBSERVER_FAILED"})]
+assert "context failure" in c.shell_guard_observer_error
+`);
+});
+
+test('failed stopped guard capture retains its owned volume and private directory',t=>{
+ python(t,`
+c=m.ProkBotRunController(); c.shell_guard={"enabled":True}; c.started=True
+c.project="prokb-d-fixture"; c.owner_token="a"*32; c.run_dir=root; c.owns_run_dir=True
+c.owned_volumes=[{"name":"prokb-d-fixture_host-data"}]
+(root/"owner.json").write_text(json.dumps({"ownerToken":c.owner_token,"project":c.project}))
+(root/"guard-copy").write_text("preserved")
+c._shell_guard_stopped_snapshot=lambda reason: (_ for _ in ()).throw(RuntimeError("docker cp failed"))
+calls=[]
+c._cleanup_owned_docker=lambda **kw: calls.append(kw) or {}
+with patch.object(m,"sh",lambda *args,**kw: SimpleNamespace(stdout="",stderr="",returncode=0)):
+    result=c.handle_stop({})
+assert calls==[{"remove_volumes":False}]
+assert (root/"guard-copy").read_text()=="preserved"
+assert result["retainedVolumes"]==["prokb-d-fixture_host-data"] and not result["runDirRemoved"]
+closure=result["shellGuardClosure"]
+assert closure["captureFailed"] and closure["evidenceRetained"] and closure["nativeStopCompleted"]
+assert closure["errors"]==["PROKBOT_V9_CLOSURE_CAPTURE_FAILED"]
+`);
+});
+
 test("daemon rejects malformed opt-in/source before locks or Docker; digest pins match runtime export", (t) => {
   const pins = prokBotMemoryObserverSourceDigests();
   python(t, `

@@ -7,7 +7,7 @@ function fixture(){
  const selected={windowIndex:2,daemonPort:14002,routerPort:1339,ownerTokenSha256:'a'.repeat(64)};
  const binding={bootId:'boot',agent:'agent',id:'id',kind:'native-navigation',method:'probe',commandSha256:sha('curl -sf --max-time 2 "http://127.0.0.1:9224/json/list"'),argumentsSha256:'b'.repeat(64)};
  const bindingSha256=sha(JSON.stringify(binding));
- const evidence={image:'image',passwordDatabaseHome:'/root',desktop:[{pid:3}],cdp:{port:9224,listenerAbsent:true,listeners:[],owners:[]},files:[],processes:[{port:14002,cwd:'/workspace',restore:'restore',executableLink:'exe',executableSha256:'d'.repeat(64)}]};
+ const evidence={selected,image:'image',passwordDatabaseHome:'/root',desktop:[{pid:3}],cdp:{port:9224,listenerAbsent:true,listeners:[],owners:[]},files:[],processes:[{port:14002,cwd:'/workspace',restore:'restore',executableLink:'exe',executableSha256:'d'.repeat(64)}]};
  const contextAttestationSha256=sha(JSON.stringify(evidence));
  const before={binding,bindingSha256,selected,contextAttestationSha256,at:'2026-12-03T12:00:00Z'};
  const after={bindingSha256,bootId:'boot',resultSha256:'c'.repeat(64),outcome:'failure',exitCode:7,at:'2026-12-03T12:00:01Z'};
@@ -39,5 +39,11 @@ test('swallowed lifecycle refusal seals non-result helper traffic and post-final
   if(defect==='wrong-boot')state.lifecycleAfter[0].bootId='other';
   if(defect==='missing-context')state.contexts=[];
   assert.throws(()=>assertProkV9Lifecycle(state,policy,true),/LIFECYCLE_DIFFERS/);
+ }
+});
+test('native lifecycle outer identity must equal the outside observer identity',()=>{
+ for(const key of ['ownerTokenSha256','daemonPort']){const f=fixture(),state=JSON.parse(JSON.stringify(f.state)),value=key==='daemonPort'?14003:'f'.repeat(64);
+  state.lifecycleBefore[0].selected[key]=value;state.contexts[0].selected[key]=value;
+  assert.throws(()=>assertProkV9Lifecycle(state,f.policy,true),/LIFECYCLE_DIFFERS/);
  }
 });

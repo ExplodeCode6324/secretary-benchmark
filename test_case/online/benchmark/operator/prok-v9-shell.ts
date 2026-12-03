@@ -157,7 +157,7 @@ export function assertProkV9ExecutionReceipt(receipt: any, context: any, admissi
   must(receipt?.verdict==="ALLOW" && context?.ready && selected && evidence && Array.isArray(receipt.pathAttestation?.rows) &&
     receipt.bindingSha256===admission.bindingSha256 && context.bindingSha256===admission.bindingSha256 &&
     JSON.stringify(receipt.binding)===JSON.stringify(b) && receipt.bootId===b.bootId && context.bootId===b.bootId && context.agent===b.agent &&
-    JSON.stringify(context.selected)===JSON.stringify(selected) &&
+    JSON.stringify(context.selected)===JSON.stringify(selected) && isDeepStrictEqual(evidence.selected,selected) &&
     sha(JSON.stringify(evidence))===receipt.contextAttestationSha256 && receipt.contextAttestationSha256===context.contextAttestationSha256 &&
     sha(JSON.stringify(receipt.pathAttestation?.rows))===receipt.pathAttestation?.sha256 && receipt.pathAttestationSha256===receipt.pathAttestation?.sha256);
   must(Number.isSafeInteger(selected.windowIndex)&&selected.windowIndex>1&&selected.daemonPort===14000+selected.windowIndex&&selected.routerPort===1339&&
@@ -263,7 +263,7 @@ export function assertProkV9Lifecycle(state:any,policy:any,closed=false) {
     const b=r.binding,s=r.selected,c=contexts.find((c:any)=>c.bindingSha256===r.bindingSha256);
     must(b?.kind==="native-navigation"&&["captureBaseline","probe","flush"].includes(b.method)&&sha(JSON.stringify(b))===r.bindingSha256&&
       b.commandSha256===sha(`curl -sf --max-time 2 "http://127.0.0.1:${9222+s?.windowIndex}/json/list"`)&&/^[a-f0-9]{64}$/.test(b.argumentsSha256));
-    must(c?.ready&&c.bootId===b.bootId&&c.agent===b.agent&&isDeepStrictEqual(c.selected,s)&&sha(JSON.stringify(c.evidence))===r.contextAttestationSha256&&
+    must(c?.ready&&c.bootId===b.bootId&&c.agent===b.agent&&isDeepStrictEqual(c.selected,s)&&isDeepStrictEqual(c.evidence?.selected,s)&&sha(JSON.stringify(c.evidence))===r.contextAttestationSha256&&
       c.contextAttestationSha256===r.contextAttestationSha256&&s.daemonPort===14000+s.windowIndex&&s.routerPort===1339&&s.windowIndex>1&&/^[a-f0-9]{64}$/.test(s.ownerTokenSha256));
     const e=c.evidence;
     const daemons=e.processes?.filter((p:any)=>p.port===s.daemonPort);

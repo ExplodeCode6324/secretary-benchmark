@@ -25,7 +25,7 @@ function fixture(role:string,positive:boolean,carries=true,restarted=false,pendi
  put("transport/review.request.json",{kind:"workload"});put("transport/review.response.json",{hold:false,review:{verdict:"ALLOW",mainRequest:"parent",callId:"reused"}});
  if(positive){
   const selected={windowIndex:2,daemonPort:14002,routerPort:1339,ownerTokenSha256:"a".repeat(64)};
-  const evidence={files:[],processes:[{port:14002,pid:2,processStartTicks:"2",cwd:"/workspace",restore:"restore",executableLink:"exe",executableSha256:"d".repeat(64)}],agentsMountSha256:"a".repeat(64),image:"image",boxContainerId:"b".repeat(64),hostDataVolume:"prokb-d-run_host-data"};
+  const evidence={selected,files:[],processes:[{port:14002,pid:2,processStartTicks:"2",cwd:"/workspace",restore:"restore",executableLink:"exe",executableSha256:"d".repeat(64)}],agentsMountSha256:"a".repeat(64),image:"image",boxContainerId:"b".repeat(64),hostDataVolume:"prokb-d-run_host-data"};
   const rows=[{path:`/data/runtime/host-data/agents/${agent}/memory`,absent:true},{path:`/data/runtime/host-data/agents/${agent}/memory/profile.md`,absent:true}],contextAttestationSha256=sha(JSON.stringify(evidence));
   state.contexts.push({ready:true,bootId:"boot",agent,bindingSha256:digest,selected,evidence,contextAttestationSha256});
   state.receipts.push({verdict:"ALLOW",bootId:"boot",bindingSha256:digest,binding,selected,contextAttestationSha256,nativeRequestIdSha256:"c".repeat(64),boxId:agent,resource:"shellStreamExecutorResource",pathAttestationSha256:sha(JSON.stringify(rows)),pathAttestation:{root:`/data/runtime/host-data/agents/${agent}/memory`,rows,sha256:sha(JSON.stringify(rows))}});
@@ -124,4 +124,14 @@ test("failed-start archive prefix cannot contain workload dispatch or guard admi
   f.put("transport/blocked.request.json",{kind:"workload"});assert.throws(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent),/GUARD_ARCHIVE_DIFFERS/);
   delete f.members["transport/blocked.request.json"];f.put("native/v9-shell-observation-1.json",{},true);assert.throws(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent),/GUARD_ARCHIVE_DIFFERS/);
  }finally{f.cleanup();}
+});
+test("outer execution selection cannot diverge from the actual outside observer selection",()=>{
+ for(const key of ["ownerTokenSha256","daemonPort"]){
+  const f=fixture("memory_extraction",true);try{
+   const state=JSON.parse(JSON.stringify(f.state)),value=key==="daemonPort"?14003:"f".repeat(64);
+   state.receipts[0].selected[key]=value;state.contexts[0].selected[key]=value;
+   f.put("native/v9-shell-observation-5.json",{ordinal:5,action:"read",payload:{request:"next",role:"memory_extraction",resultBindings:{parents:["parent"],ambiguous:false}},observation:state},true);
+   assert.throws(()=>verifyProkV9GuardArchive(f.root,f.members,f.execution,agent),/EXECUTION_RECEIPT_DIFFERS/);
+  }finally{f.cleanup();}
+ }
 });

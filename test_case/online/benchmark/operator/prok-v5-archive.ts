@@ -7,8 +7,8 @@ import { parseSseOutcome } from "../pi/broker.ts";
 import { eventTexts } from "./questions.ts";
 import { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, type ProkV5Call } from "./prok-v5-turns.ts";
 import { isProkReceiptCondition, prokV7Condition } from "./prok-zero-reasoning.ts";
-import { prokV7FeedbackSummary } from "./prok-v5-evidence.ts";
-import { isProkMissingTypeCall } from "./prok-v7-feedback.ts";
+import { prokFeedbackSummary, type ProkV7FeedbackSummary } from "./prok-v5-evidence.ts";
+import { classifyProkFeedback, feedbackModeForCondition, type ProkFeedbackMode } from "./prok-v8-feedback.ts";
 import { checkProkGroup } from "./prok-v5-policy.ts";
 import { checkProkObserverReady, isProkMaintenanceSuccess, prokV6MaintenanceError, prokV6RestartQuiescence, sameProkHost, sameProkObserverBoot,
   type verifyProkV5Evidence } from "./prok-v5-evidence.ts";
@@ -18,7 +18,7 @@ type Hooks = {
   scope(calls: ProkV5Call[], context: Context, condition: unknown): void | string;
   address(messages: any[], eventText: string): string | undefined;
   native: typeof verifyProkV5Evidence;
-  outcomes(rows: any[], feedback?: boolean): unknown[];
+  outcomes(rows: any[], feedback?: boolean | ProkFeedbackMode): unknown[];
 };
 
 export function verifyProkV5Archive(root: string, members: Record<string, string>, execution: any, agent: string | undefined, hooks: Hooks) {
@@ -39,7 +39,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
   const phase = execution.manifest.config.comparison.phase;
   const condition = execution.manifest.config.comparison.nativeCondition;
   const observed = isProkReceiptCondition(condition);
-  const feedback = condition === prokV7Condition;
+  const feedback = feedbackModeForCondition(condition);
   const pin = observed ? execution.manifest.nativeRuntime?.memoryObserver : undefined;
   if (observed) requireThat(pin, "PROKBOT_V6_OBSERVER_PIN_MISSING");
   const texts = eventTexts(execution.manifest.suite);
@@ -147,7 +147,7 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     }
     const incomingAddress = hooks.address(body.messages,texts[sequence-1]);
     const admission = hooks.scope(parsed.calls,{phase,sequence,agent:agent!,incomingAddress},condition);
-    if (feedback) requireThat(reply.v5Group?.admission === admission, "PROKBOT_V7_ADMISSION_DIFFERS");
+    if (feedback !== "none") requireThat(reply.v5Group?.admission === admission, "PROKBOT_V7_ADMISSION_DIFFERS");
     requireThat(reply.disposition === "SETTLED" && reply.finishReason === "tool_calls" && reply.rawDigest === sha(bytes) &&
       equal(reply.usage,parsed.usage) && reply.reasoningEvidence === (parsed.reasoning === null ? "VERIFIED_ABSENT" : "PRESENT") &&
       reply.v5Group?.request === request && equal(reply.v5Group.calls,parsed.calls) && reply.v5Group.incomingAddress === incomingAddress &&
@@ -377,9 +377,10 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
 /** Read/derive only: callers MUST first verifyProkV5Archive (normally via
  * verifyProkMaintenanceArchive), including raw wire, snapshots and stopped prefix.
  * A before-release sample without delivery is not an admitted native attempt. */
-export function readProkV7FeedbackSummary(root: string, execution: any, members?: Record<string,string>) {
+export function readProkFeedbackSummary(root: string, execution: any, members?: Record<string,string>) {
   const comparison = execution.manifest.config.comparison;
-  requireThat(comparison.nativeCondition === prokV7Condition, "PROKBOT_V7_FEEDBACK_CONDITION_REQUIRED");
+  const mode = feedbackModeForCondition(comparison.nativeCondition);
+  requireThat(mode !== "none", "PROKBOT_FEEDBACK_CONDITION_REQUIRED");
   const has = (name: string) => members ? Object.hasOwn(members,name) : fs.existsSync(path.join(root,name));
   const read = (name: string) => {
     requireThat(has(name), "PROKBOT_V7_FEEDBACK_MEMBER_MISSING");
@@ -397,16 +398,22 @@ export function readProkV7FeedbackSummary(root: string, execution: any, members?
   }).sort((a,b) => a.ordinal-b.ordinal);
   const admittedRows = rows.filter(r => {
     const p = r.probe;
-    if (p?.stage !== "before-release" || p.role !== "main_chat" || p.calls.length !== 1 || !isProkMissingTypeCall(p.calls[0])) return true;
+    if (p?.stage !== "before-release" || p.role !== "main_chat" || p.calls.length !== 1 || !classifyProkFeedback(p.calls[0], mode)) return true;
     const stem = "transport/"+p.request;
     if (!has(stem+".release.json")) return false;
     const raw = read(stem+".sse"), turn = archivedProkV5Turn(raw,comparison.release.returnedModel);
     const release = parseProkV5Json(read(stem+".release.json"));
     requireThat(turn && equal(turn.calls,p.calls) &&
-      checkProkGroup(turn.calls,p,comparison.nativeCondition) === "NATIVE_INVALID_SEND_MISSING_TYPE" &&
+      checkProkGroup(turn.calls,p,comparison.nativeCondition) === classifyProkFeedback(p.calls[0], mode) &&
       release.request === p.request && release.sequence === p.sequence && release.agent === p.agent &&
       release.outcome === "DELIVERED" && release.rawDigest === sha(raw), "PROKBOT_V7_FEEDBACK_RELEASE_DIFFERS");
     return true;
   });
-  return prokV7FeedbackSummary(admittedRows);
+  return prokFeedbackSummary(admittedRows, mode as "v7" | "v8");
+}
+
+/** Legacy reader remains restricted to the v7 sealed condition. Full verification is still required first. */
+export function readProkV7FeedbackSummary(root: string, execution: any, members?: Record<string,string>): ProkV7FeedbackSummary {
+  requireThat(execution.manifest.config.comparison.nativeCondition === prokV7Condition, "PROKBOT_V7_FEEDBACK_CONDITION_REQUIRED");
+  return readProkFeedbackSummary(root, execution, members) as ProkV7FeedbackSummary;
 }

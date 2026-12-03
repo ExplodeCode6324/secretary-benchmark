@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { goCanonicalModel, goModel } from "../stage-c-go-provider.ts";
-import { isProkReceiptCondition, isProkV5Family, prokV7Condition } from "./prok-zero-reasoning.ts";
+import { isProkReceiptCondition, isProkV5Family, prokV7Condition, prokV8Condition } from "./prok-zero-reasoning.ts";
 import type { ExperimentEvidence as Slot } from "./experiment-types.ts";
 
 const ranks = [
@@ -125,7 +125,10 @@ const nativeBatchFiles = new Set([
   "prok-v5-archive.ts", "prok-v5-arguments.json", "prok-v5-evidence.ts",
   "prok-v5-memory.json", "prok-v5-policy.ts", "prok-v5-tools.json", "prok-v5-turns.ts",
 ]);
-const feedbackFiles = new Set(["prok-v7-feedback.ts", "prok-v7-feedback.json"]);
+const feedbackFiles = new Set([
+  "prok-v7-feedback.ts", "prok-v7-feedback.json",
+  "prok-v8-feedback.ts", "prok-v8-feedback.json",
+]);
 function projection(s: Slot, edition: PolicyEdition) {
   const out: Projection = {};
   const m = s.manifest,
@@ -138,7 +141,8 @@ function projection(s: Slot, edition: PolicyEdition) {
   ]);
   const nativeBatch = isProkV5Family(c?.comparison?.nativeCondition);
   const observedBatch = isProkReceiptCondition(c?.comparison?.nativeCondition);
-  const feedbackBatch = c?.comparison?.nativeCondition === prokV7Condition;
+  const v7FeedbackBatch = c?.comparison?.nativeCondition === prokV7Condition;
+  const v8FeedbackBatch = c?.comparison?.nativeCondition === prokV8Condition;
   if (edition === "native-batch" && (nativeBatch || Object.hasOwn(m ?? {}, "nativeV5Policy"))) {
     // This object seals tool scopes, evidence attribution and role budgets.
     out["manifest.nativeV5Policy"] = { value: m?.nativeV5Policy, action: "NEW_GROUP" };
@@ -147,15 +151,26 @@ function projection(s: Slot, edition: PolicyEdition) {
     out["manifest.nativeV6MemoryPolicy"] = { value: m?.nativeV6MemoryPolicy, action: "NEW_GROUP" };
     out["implementation.prok-v6-memory.json"] = { value: m?.implementation?.["prok-v6-memory.json"], action: "NEW_GROUP" };
   }
-  if (edition === "native-batch" && feedbackBatch) {
+  if (edition === "native-batch" && v7FeedbackBatch) {
     out["manifest.nativeV7FeedbackPolicy"] = { value: m?.nativeV7FeedbackPolicy, action: "NEW_GROUP" };
     out["implementation.prok-v7-feedback.json"] = { value: m?.implementation?.["prok-v7-feedback.json"], action: "NEW_GROUP" };
     out["implementation.prok-v7-feedback.ts"] = { value: m?.implementation?.["prok-v7-feedback.ts"], action: "NEW_GROUP" };
   }
-  if (edition === "native-batch" && nativeBatch && !feedbackBatch && Object.hasOwn(m?.implementation ?? {}, "prok-v7-feedback.ts")) {
+  if (edition === "native-batch" && v8FeedbackBatch) {
+    out["manifest.nativeV8FeedbackPolicy"] = { value: m?.nativeV8FeedbackPolicy, action: "NEW_GROUP" };
+    out["implementation.prok-v8-feedback.json"] = { value: m?.implementation?.["prok-v8-feedback.json"], action: "NEW_GROUP" };
+    out["implementation.prok-v8-feedback.ts"] = { value: m?.implementation?.["prok-v8-feedback.ts"], action: "NEW_GROUP" };
+    out["implementation.prok-v7-feedback.ts"] = { value: m?.implementation?.["prok-v7-feedback.ts"], action: "NEW_GROUP" };
+  }
+  if (edition === "native-batch" && nativeBatch && !v7FeedbackBatch && !v8FeedbackBatch && Object.hasOwn(m?.implementation ?? {}, "prok-v7-feedback.ts")) {
     // v5/v6 import prokDeliveryText from prok-v7-feedback.ts on newer candidates;
     // historical v5/v6 manifests predate the file and keep their original semantics.
     out["implementation.prok-v7-feedback.ts"] = { value: m.implementation["prok-v7-feedback.ts"], action: "NEW_GROUP" };
+  }
+  if (edition === "native-batch" && nativeBatch && !v8FeedbackBatch && Object.hasOwn(m?.implementation ?? {}, "prok-v8-feedback.ts")) {
+    // Newer v5/v6/v7 candidates import feedback mode helpers from prok-v8-feedback.ts;
+    // historical v5/v6/v7 manifests predate the file and keep their original semantics.
+    out["implementation.prok-v8-feedback.ts"] = { value: m.implementation["prok-v8-feedback.ts"], action: "NEW_GROUP" };
   }
   classify(out, "config.", c, configGroups, ["comparison", "controlSuite"]);
   if (c?.controlSuite)

@@ -11,12 +11,13 @@ import { isProkGoReview } from "./comparison.ts";
 import { checkCapacityWitness, secretaryCapacityPolicy, secretaryParkedWorldCondition } from "./secretary-capacity.ts";
 import { verifyParkedEvidence } from "./secretary-drain.ts";
 import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
-import { readProkV7FeedbackSummary, verifyProkV5Archive } from "./prok-v5-archive.ts";
+import { readProkFeedbackSummary, verifyProkV5Archive } from "./prok-v5-archive.ts";
 import { checkProkGroup, prokV5IncomingAddress } from "./prok-v5-policy.ts";
-import { verifyProkV5Evidence, prokV5ProbeOutcomes, type ProkV7FeedbackSummary } from "./prok-v5-evidence.ts";
-import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, isProkV5Family, isProkReceiptCondition, prokV6Condition, prokV7Condition, parseProkV5Json } from "./prok-zero-reasoning.ts";
+import { verifyProkV5Evidence, prokV5ProbeOutcomes, type ProkFeedbackSummary } from "./prok-v5-evidence.ts";
+import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, isProkV5Family, isProkReceiptCondition, isProkFeedbackCondition, prokV6Condition, prokV7Condition, prokV8Condition, parseProkV5Json } from "./prok-zero-reasoning.ts";
 import prokV6MemoryPolicy from "./prok-v6-memory.json" with { type: "json" };
 import prokV7FeedbackPolicy from "./prok-v7-feedback.json" with { type: "json" };
+import prokV8FeedbackPolicy from "./prok-v8-feedback.json" with { type: "json" };
 import { prokObserverSource, prokReceiptSource } from "./native-runtime.ts";
 import { nativeProkWire, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
@@ -81,6 +82,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 export function isHistoricalProkV6PolicyManifest(m: any): boolean {
   return m?.config?.comparison?.nativeCondition === prokV6Condition &&
     !Object.hasOwn(m ?? {}, "nativeV7FeedbackPolicy") &&
+    !Object.hasOwn(m ?? {}, "nativeV8FeedbackPolicy") &&
     m.source === historicalProkV6B602.source &&
     isPlainObject(m.implementation) &&
     bound(m.implementation) === historicalProkV6B602.implementationBound &&
@@ -107,6 +109,13 @@ export function verifyProkMaintenanceArchive(root: string, execution: any, agent
   }
   if (condition === prokV7Condition) {
     requireThat(isDeepStrictEqual(m.nativeV7FeedbackPolicy, prokV7FeedbackPolicy), "PROKBOT_V7_FROZEN_FEEDBACK_POLICY_DIFFERS");
+  } else {
+    requireThat(!Object.hasOwn(m, "nativeV7FeedbackPolicy"), "PROKBOT_V7_FROZEN_FEEDBACK_POLICY_DIFFERS");
+  }
+  if (condition === prokV8Condition) {
+    requireThat(isDeepStrictEqual(m.nativeV8FeedbackPolicy, prokV8FeedbackPolicy), "PROKBOT_V8_FROZEN_FEEDBACK_POLICY_DIFFERS");
+  } else {
+    requireThat(!Object.hasOwn(m, "nativeV8FeedbackPolicy"), "PROKBOT_V8_FROZEN_FEEDBACK_POLICY_DIFFERS");
   }
   const index = members ?? Object.fromEntries(entries(root)
     .filter(n => /^(native|epochs|transport|failures|events)\//.test(n) || n === "dispatch-closed.json")
@@ -116,16 +125,16 @@ export function verifyProkMaintenanceArchive(root: string, execution: any, agent
   }));
 }
 
-/** Revalidate the full native archive before deriving v7 validation-feedback provenance. */
+/** Revalidate the full native archive before deriving v7/v8 validation-feedback provenance. */
 export function verifyProkFeedbackArchive(root: string, execution: any, agent: string | undefined, members?: Record<string, string>): {
   nativeMaintenance: ReturnType<typeof verifyProkMaintenanceArchive>;
-  nativeValidationFeedback: ProkV7FeedbackSummary;
+  nativeValidationFeedback: ProkFeedbackSummary;
 } {
   const index = members ?? Object.fromEntries(entries(root)
     .filter(n => /^(native|epochs|transport|failures|events)\//.test(n) || n === "dispatch-closed.json")
     .map(n => [n, sha(fs.readFileSync(path.join(root, n)))]));
   const nativeMaintenance = verifyProkMaintenanceArchive(root, execution, agent, index);
-  const nativeValidationFeedback = readProkV7FeedbackSummary(root, execution, index);
+  const nativeValidationFeedback = readProkFeedbackSummary(root, execution, index);
   return { nativeMaintenance, nativeValidationFeedback };
 }
 
@@ -375,11 +384,11 @@ export function verifyBundle(root: string) {
       }
     }
     let nativeMaintenance;
-    let nativeValidationFeedback: ProkV7FeedbackSummary | undefined;
+    let nativeValidationFeedback: ProkFeedbackSummary | undefined;
     if (isProkV5Family(condition)) {
       for (const name of ["bundle.json","manifest.json","execution.json"])
         parseProkV5Json(fs.readFileSync(path.join(root,name)));
-      if (condition === prokV7Condition) {
+      if (isProkFeedbackCondition(condition)) {
         ({ nativeMaintenance, nativeValidationFeedback } = verifyProkFeedbackArchive(root, e, routing?.conversation, index.members));
       } else {
         nativeMaintenance = verifyProkMaintenanceArchive(root, e, routing?.conversation, index.members);
@@ -429,8 +438,11 @@ export function verifyBundle(root: string) {
         requireThat(smoke.comparison?.nativeCondition === condition &&
           isDeepStrictEqual(smoke.comparison?.nativeMaintenance, nativeMaintenance),
           "PROKBOT_V6_SMOKE_MAINTENANCE_DIFFERS");
-        if (condition === prokV7Condition)
+        if (isProkFeedbackCondition(condition))
           requireThat(isDeepStrictEqual(smoke.comparison?.nativeValidationFeedback, nativeValidationFeedback),
+            "PROKBOT_V7_SMOKE_FEEDBACK_DIFFERS");
+        else
+          requireThat(!Object.hasOwn(smoke.comparison ?? {}, "nativeValidationFeedback"),
             "PROKBOT_V7_SMOKE_FEEDBACK_DIFFERS");
       }
       requireThat(
@@ -445,8 +457,11 @@ export function verifyBundle(root: string) {
         const comparison = member(name)?.comparison;
         requireThat(comparison?.nativeCondition === condition &&
           isDeepStrictEqual(comparison?.nativeMaintenance, nativeMaintenance), "PROKBOT_V6_REPORT_MAINTENANCE_DIFFERS");
-        if (condition === prokV7Condition)
+        if (isProkFeedbackCondition(condition))
           requireThat(isDeepStrictEqual(comparison?.nativeValidationFeedback, nativeValidationFeedback),
+            "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
+        else
+          requireThat(!Object.hasOwn(comparison ?? {}, "nativeValidationFeedback"),
             "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
       }
     }

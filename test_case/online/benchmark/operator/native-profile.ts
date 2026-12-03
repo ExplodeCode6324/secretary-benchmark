@@ -6,17 +6,18 @@ import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
 import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
 import { config, load, put } from "./files.ts";
 import { verifiedNative } from "./native-runtime.ts";
-import { isProkReceiptCondition, isProkV5Family, prokV5Condition, prokV5System, prokV6Condition, prokV6System, prokV7Condition, prokV7System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
+import { isProkReceiptCondition, isProkV5Family, prokV5Condition, prokV5System, prokV6Condition, prokV6System, prokV7Condition, prokV7System, prokV8Condition, prokV8System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition, prokMultitaskOffSystem } from "./prok-go-routing.ts";
 import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
 
 import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
 
-const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System, prokV6System, prokV7System] as const;
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System, prokV6System, prokV7System, prokV8System] as const;
 type System = typeof systems[number];
 // Intentional distinct selector identities: each prospective system selects its own frozen condition.
 const routedConditionFor = (system: System) =>
-  system === prokV7System ? prokV7Condition
+  system === prokV8System ? prokV8Condition
+  : system === prokV7System ? prokV7Condition
   : system === prokV6System ? prokV6Condition
   : system === prokV5System ? prokV5Condition
   : system === prokZeroHighSystem ? prokZeroHighCondition

@@ -1,0 +1,129 @@
+{
+  "condition": "prokbot-go-native-batch-56000-text-feedback-v8",
+  "inheritsCondition": "prokbot-go-native-batch-56000-receipt-v6",
+  "inheritsV6MemoryPolicySha256": "afa28d4e5ef057acdbef2110f99ec71a244eafcd565c0ea2f25388ff946b278d",
+  "inheritsV7FeedbackPolicySha256": "66854e15257203e145863eaed5c20a987534105937cf750f59f282dedff6eb16",
+  "inheritsV7FeedbackSourceSha256": "9c23cc1f96d4990035b56e8fddda33bf4f9765326bd719d91b16efa2b55e79d3",
+  "nativeValidationFeedback": true,
+  "feedbackMode": "v8",
+  "admittedShapes": {
+    "inheritedMissingType": {
+      "role": "main_chat",
+      "singletonOnly": true,
+      "tool": "SendToUser",
+      "classification": "NATIVE_INVALID_SEND_MISSING_TYPE",
+      "arguments": "Unchanged v7 rule: lossless duplicate-rejecting flat JSON object with exactly one own key, content, satisfying the unchanged v5 plain-text delivery restrictions (nonempty trimmed scalar Unicode text, <=16,384 UTF-8 bytes, no prohibited C0 controls, links or markup); no type key and no extra keys.",
+      "expectedNativeError": "Failed to send the message to the user: Invalid arguments:\ntype: Required"
+    },
+    "textRefinementFamily": {
+      "role": "main_chat",
+      "singletonOnly": true,
+      "tool": "SendToUser",
+      "allowedOwnKeys": [
+        "type",
+        "content",
+        "url"
+      ],
+      "typeValue": "text",
+      "stringBounds": "Lossless duplicate-rejecting plain flat JSON object with own type:\"text\" and no keys outside {type, content, url}. Optional content and url must be strings when present, each <=16,384 UTF-8 bytes, scalar Unicode without lone surrogates, and free of prohibited C0 controls (\\x00-\\x08, \\x0B, \\x0C, \\x0E-\\x1F; TAB/LF/CR permitted). Actual URLs or markup in content/url stay inert strings when positively proved invalid pre-handler.",
+      "preparseRawInvariance": "Guard runs on the production-decoded, ordered-concatenated function.arguments / argumentsJson string, never raw SSE envelope bytes. Require stripDsv3TokensFromArgs(raw, false) === raw AND stripDsv3TokensFromArgs(raw, true) === raw across all 18 pinned DSV3_TOOL_TOKENS_TO_STRIP literals before positive invalidity classification. Any raw literal token anywhere in argumentsJson causes whole-response refusal without stripping or rewriting. Tokens escaped only in the SSE envelope decode to literal tokens in argumentsJson and are refused; JSON Unicode escapes inside argumentsJson remain raw-invariant and eligible.",
+      "invalidityPredicate": "Evaluated with native JavaScript String.prototype.trim() only to classify (never rewriting raw bytes): (content absent OR content.trim() === \"\") OR (url present AND url.trim().length > 0). No sample-specific url string literal matching. Non-failing combinations (nonempty trimmed content with absent/empty/whitespace url, including link-bearing text) lack a pre-handler native rejection proof and remain refused unless admissible through unchanged valid delivery.",
+      "mixedGroups": "Whole-response refusal whenever an eligible invalid SendToUser call has any sibling (valid, invalid or unknown); no splitting, filtering, partial release, argument repair or synthetic error.",
+      "variants": {
+        "NATIVE_INVALID_SEND_TEXT_CONTENT": {
+          "predicate": "content absent or content.trim() === \"\", and url absent or url.trim() === \"\"",
+          "expectedNativeError": "Failed to send the message to the user: Invalid arguments:\ncontent: content is required when type is text"
+        },
+        "NATIVE_INVALID_SEND_TEXT_URL": {
+          "predicate": "content present with content.trim().length > 0, and url present with url.trim().length > 0",
+          "expectedNativeError": "Failed to send the message to the user: Invalid arguments:\nurl: url is only valid with type:attachment and cannot ride a type:text message — it would be silently dropped. Nothing was sent. Re-send as separate SendToUser calls, one per type: this field on its own properly-typed message (type:attachment), and any text as its own type:text message."
+        },
+        "NATIVE_INVALID_SEND_TEXT_URL_AND_CONTENT": {
+          "predicate": "url present with url.trim().length > 0, and content absent or content.trim() === \"\"",
+          "expectedNativeError": "Failed to send the message to the user: Invalid arguments:\nurl: url is only valid with type:attachment and cannot ride a type:text message — it would be silently dropped. Nothing was sent. Re-send as separate SendToUser calls, one per type: this field on its own properly-typed message (type:attachment), and any text as its own type:text message.\ncontent: content is required when type is text",
+          "expectedNativeErrorSha256": "4b6b9db7b8bbb51a761191a025ae2ea696167cb887dbc045a04c8c0f25cf8f80"
+        }
+      }
+    }
+  },
+  "nativeProof": {
+    "originalHostMainSha256": "d7ffb02b831337f6e4618a2604fb6ecd00a7f75f4c4bf96f5075f54d473b7f67",
+    "pinnedReliableLibrarySha256": "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062",
+    "spans": {
+      "sendSchemaThroughFactory": {
+        "original": "[689323,689744)",
+        "reliable": "[689364,689785)",
+        "sha256": "297fc5c5b2c20e9247b5c7c82dcbc219f242a18ddec4602e92262c7bf97aa867"
+      },
+      "toolConstructor": {
+        "original": "[500068,500101)",
+        "reliable": "[500070,500103)",
+        "sha256": "99362a8ef1b7ed3882a36994034dd4be776483c86ae17923887baadb5d3a5a9c"
+      },
+      "schemaPublication": {
+        "original": "[500027,500042)",
+        "reliable": "[500029,500044)",
+        "sha256": "caa02a19d491932a0e8493656fd83c8a0dfd7bc8eaf6185f3f5da50f7a6526a2"
+      },
+      "argumentParserAndGate": {
+        "original": "[500178,500244)",
+        "reliable": "[500180,500246)",
+        "sha256": "f13b43deb9e0c303ce47b353d2924140906e8c52667e0556bb94a54b5b622994"
+      },
+      "errorClassifySerializeRender": {
+        "original": "[499663,499837)",
+        "reliable": "[499665,499839)",
+        "sha256": "529f46a7448a9aab2590ab2828ba8da25a3e2996bb900c5bd18685b540acb05e"
+      },
+      "modelClassifierAnd18TokenConstants": {
+        "reliable": "[212694,212729)",
+        "sha256": "a6d929374d2871990e686134aabffeecda91294492aa3834d1a6c7b379792b90"
+      },
+      "isDsv3FromMeta": {
+        "reliable": "[499981,499988)",
+        "sha256": "ec3ef8a8a7a1363f4f352b79cda2e3558679c1009b84d396575daf86f3dea5f4"
+      },
+      "stripDsv3TokensFromArgs": {
+        "reliable": "[499988,500004)",
+        "sha256": "b0b5f1eff6f5ffbbdb35be868ab754009273333e0d01652348015a7ea9f44a7e"
+      },
+      "stateHandlerIsDsv3": {
+        "reliable": "[545035,545038)",
+        "sha256": "a34fd0aa766512b154164ec4c167215f2a9ee4d03f7c4490af5a5773d9024da2"
+      },
+      "preparseGate": {
+        "reliable": "[500199,500246)",
+        "sha256": "44bf91713985e7a8a2abfb46727c0a59cb7d54693984526328afda68485561fa"
+      }
+    },
+    "dsv3ToolTokensToStrip": [
+      "<｜tool▁calls▁begin｜>",
+      "<｜tool▁calls▁end｜>",
+      "<｜tool▁call▁begin｜>",
+      "<｜tool▁call▁end｜>",
+      "<｜tool▁outputs▁begin｜>",
+      "<｜tool▁outputs▁end｜>",
+      "<｜tool▁output▁begin｜>",
+      "<｜tool▁output▁end｜>",
+      "<｜tool▁sep｜>",
+      "<|redacted_tool_calls_begin|>",
+      "<|redacted_tool_calls_end|>",
+      "<|redacted_tool_call_begin|>",
+      "<|redacted_tool_call_end|>",
+      "<|redacted_tool_outputs_begin|>",
+      "<|redacted_tool_outputs_end|>",
+      "<|redacted_tool_output_begin|>",
+      "<|redacted_tool_output_end|>",
+      "<|redacted_tool_sep|>"
+    ],
+    "basis": "Pinned native sendMessageObjectSchema.superRefine(refineSendMessage) and withSafeParsedArgs reject these shapes before the execution handler, attachment resolution, awaiting/block checks, or onSendMessage delivery callback. Published JSON schema omits superRefine (advertising only required:[\"type\"]), so validity is never inferred from the published schema. Partial tool-call emission and parse-failure error telemetry/metrics can still occur; the proven invariant is zero delivery handler or user-effect callbacks. Requiring dual-branch raw invariance under stripDsv3TokensFromArgs makes safety independent of runtime model metadata; any drift in pinned spans, strip tokens, normalizer or renderer fails closed."
+  },
+  "resultAndAccounting": "Forward exact original raw provider bytes unchanged; Host must produce the exact complete wrapped native error matching the derived admission variant (never an arbitrary error prefix). Public receipts record only hashes and admission/outcome labels, never raw argument text. Record NATIVE_VALIDATION_PENDING at release and NATIVE_VALIDATION_ERROR_OBSERVED only when the bound native error appears in the next native request (including a stopped-prefix witness refused before a new reservation) with unchanged host, agent, protectedDigest, users and memory facts. Never credit as delivery, explicit persistence or maintenance completion. Preserve unchanged role/event budgets, deadlines and [3,3] smoke main_chat headroom: no retry loop, budget extension or deadline extension. Recognize genuine native early termination after repeated errors rather than assuming endless continuation; unrecognized native behavior fails closed.",
+  "limitations": {
+    "boundedSingletonShapesOnly": "Covers only the inherited v7 singleton missing-type shape (retaining v7 link-free plain-text content restrictions) and the three source-proved flat type:text refinement-failure variants under dual-branch preparse raw invariance; all other malformed arguments, raw DSV3-token-bearing arguments, aliases (SendMessage), extra keys, non-text types, valid-but-unscoped sends and mixed groups remain terminal refusals.",
+    "secretaryAsymmetry": "Secretary's pinned pi agent loop turns any argument-validation failure into a tool error result for the model; v8 narrows this asymmetry only to these four bounded singleton SendToUser shapes and does not establish general schema-error or batch-error parity.",
+    "noRetroactiveRepair": "Versioned v5, v6 and v7 policy files, the v7 helper (prok-v7-feedback.ts), historical condition semantics and sealed runs (including the INCOMPLETE 0/2 v6 and v7 live smokes) remain unchanged, and historical report output replays byte-identically without rewriting manifests; shared decoder, evidence and operator files necessarily evolve for v8.",
+    "optionalDiagnosticProbe": "Any optional OpenCode/Grok diagnostic probe is separate, nonblocking and outside all frozen v8 evidence and allocations."
+  },
+  "retest": "Inherits the unchanged v6 memory observation, readiness, restart clock review and implementation-retest rules. Further invalid/out-of-scope model calls, native early termination or allocation exhaustion are experimental results, not implementation-retest excuses. Each formal attempt pairs with its own contemporaneous Secretary reference immediately after sealing and before reviewing answers or scores."
+}

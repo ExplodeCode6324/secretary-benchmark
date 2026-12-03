@@ -105,9 +105,11 @@ import { prokGoMultitaskOffContract, prokGoSseContract, prokNativeContract } fro
 import { prokNativeOutputPolicy } from "./prok-native-wire.ts";
 import { prokGoOutputPolicy, prokGoReviewPin } from "./prok-go-review.ts";
 import { prokV5Names } from "./prok-v5-policy.ts";
-import { isProkReceiptCondition, isProkV5Family, prokV7Condition, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { isProkFeedbackCondition, isProkReceiptCondition, isProkV5Family, prokV7Condition, prokV8Condition, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { feedbackModeForCondition } from "./prok-v8-feedback.ts";
 import prokV6MemoryPolicy from "./prok-v6-memory.json" with { type: "json" };
 import prokV7FeedbackPolicy from "./prok-v7-feedback.json" with { type: "json" };
+import prokV8FeedbackPolicy from "./prok-v8-feedback.json" with { type: "json" };
 import { isProkRouted, prokMultitaskOffCondition, prokGoRoutingPolicy } from "./prok-go-routing.ts";
 
 import { snapshotPiStore } from "../pi/store.ts";
@@ -187,7 +189,7 @@ export function meter(root: string) {
       };
     });
 }
-const emptyV7FeedbackSummary = { admitted: 0, observed: 0, unobserved: 0, calls: [] };
+const emptyFeedbackSummary = { admitted: 0, observed: 0, unobserved: 0, calls: [] };
 
 function observedNativeArchive(root: string, condition: unknown, execution?: any): {
   nativeMaintenance: ReturnType<typeof verifyProkMaintenanceArchive>;
@@ -197,13 +199,13 @@ function observedNativeArchive(root: string, condition: unknown, execution?: any
   if (!execution && !fs.existsSync(file)) {
     return {
       nativeMaintenance: [],
-      ...(condition === prokV7Condition ? { nativeValidationFeedback: emptyV7FeedbackSummary } : {}),
+      ...(isProkFeedbackCondition(condition) ? { nativeValidationFeedback: emptyFeedbackSummary } : {}),
     };
   }
   const run = execution ?? openSeal(file);
   const route = path.join(root, "native/go-routing.json");
   const agent = fs.existsSync(route) ? openSeal(route).conversation : undefined;
-  if (condition === prokV7Condition) return verifyProkFeedbackArchive(root, run, agent);
+  if (isProkFeedbackCondition(condition)) return verifyProkFeedbackArchive(root, run, agent);
   return { nativeMaintenance: verifyProkMaintenanceArchive(root, run, agent) };
 }
 
@@ -213,9 +215,12 @@ function checkObservedMaintenance(root: string, comparison: any, expectedConditi
   const observed = observedNativeArchive(root, expectedCondition, execution);
   requireThat(bound(comparison.nativeMaintenance ?? null) === bound(observed.nativeMaintenance),
     "PROKBOT_V6_REPORT_MAINTENANCE_DIFFERS");
-  if (expectedCondition === prokV7Condition) {
+  if (isProkFeedbackCondition(expectedCondition)) {
     requireThat(observed.nativeValidationFeedback !== undefined &&
       bound(comparison.nativeValidationFeedback ?? null) === bound(observed.nativeValidationFeedback),
+      "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
+  } else {
+    requireThat(!Object.hasOwn(comparison ?? {}, "nativeValidationFeedback"),
       "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
   }
 }
@@ -224,9 +229,9 @@ const nativeMaintenanceLines = (comparison: any): string[] => isProkReceiptCondi
   ? comparison.nativeMaintenance.map((row: { sequence: number; maintenance: string }) => `Native maintenance event ${row.sequence}: ${row.maintenance}`)
   : [];
 
-const nativeFeedbackLines = (comparison: any): string[] => comparison?.nativeCondition === prokV7Condition && comparison.nativeValidationFeedback
+const nativeFeedbackLines = (comparison: any): string[] => isProkFeedbackCondition(comparison?.nativeCondition) && comparison.nativeValidationFeedback
   ? [
-      `Native validation feedback: ${comparison.nativeValidationFeedback.admitted} admitted · ${comparison.nativeValidationFeedback.observed} observed · ${comparison.nativeValidationFeedback.unobserved} unobserved (singleton SendToUser missing-type only; unchanged [3,3] smoke main_chat headroom and role/deadline budgets; Secretary's pinned pi agent loop returns tool errors for any argument-validation failure)`,
+      `Native validation feedback: ${comparison.nativeValidationFeedback.admitted} admitted · ${comparison.nativeValidationFeedback.observed} observed · ${comparison.nativeValidationFeedback.unobserved} unobserved (${comparison.nativeCondition === prokV8Condition ? "singleton SendToUser missing-type or bounded flat type:text refinement invalid only" : "singleton SendToUser missing-type only"}; unchanged [3,3] smoke main_chat headroom and role/deadline budgets; Secretary's pinned pi agent loop returns tool errors for any argument-validation failure)`,
       ...comparison.nativeValidationFeedback.calls.map((c: { sequence: number; request: string; callId: string; admission: string; outcome: string; argumentsSha256: string; resultSha256: string | null }) =>
         `Native validation feedback call event ${c.sequence}: ${c.request} · ${c.callId} · ${c.admission} · ${c.outcome} · args ${c.argumentsSha256} · result ${c.resultSha256 ?? "unobserved"}`),
     ]
@@ -336,9 +341,11 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         firstFrameMs: totals(rows, (q) => q.firstFrameMs),
       };
     }),
-    limitation: m.config.comparison.nativeCondition === prokV7Condition
-      ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v7 native validation feedback covers only singleton missing-type SendToUser calls with unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets; Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
-      : "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown.",
+    limitation: m.config.comparison.nativeCondition === prokV8Condition
+      ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v8 native validation feedback covers only singleton missing-type and bounded flat type:text refinement-invalid SendToUser calls (with dual-branch preparse raw invariance, unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets); Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
+      : m.config.comparison.nativeCondition === prokV7Condition
+        ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v7 native validation feedback covers only singleton missing-type SendToUser calls with unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets; Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
+        : "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown.",
   };
 }
 export function writeReport(root: string, id: string, output?: string) {
@@ -704,7 +711,18 @@ export function verifySmoke(m: any) {
       (!isProkReceiptCondition(now.nativeCondition) ||
         (bound(m.nativeV6MemoryPolicy) === bound(earlier.nativeV6MemoryPolicy) &&
           bound(m.nativeV6MemoryPolicy) === bound(prokV6MemoryPolicy))) &&
-      (now.nativeCondition !== prokV7Condition || bound(m.nativeV7FeedbackPolicy) === bound(earlier.nativeV7FeedbackPolicy)) &&
+      (now.nativeCondition === prokV7Condition
+        ? !Object.hasOwn(m, "nativeV8FeedbackPolicy") &&
+          !Object.hasOwn(earlier, "nativeV8FeedbackPolicy") &&
+          bound(m.nativeV7FeedbackPolicy) === bound(earlier.nativeV7FeedbackPolicy) &&
+          bound(m.nativeV7FeedbackPolicy) === bound(prokV7FeedbackPolicy)
+        : !Object.hasOwn(m, "nativeV7FeedbackPolicy") && !Object.hasOwn(earlier, "nativeV7FeedbackPolicy")) &&
+      (now.nativeCondition === prokV8Condition
+        ? !Object.hasOwn(m, "nativeV7FeedbackPolicy") &&
+          !Object.hasOwn(earlier, "nativeV7FeedbackPolicy") &&
+          bound(m.nativeV8FeedbackPolicy) === bound(earlier.nativeV8FeedbackPolicy) &&
+          bound(m.nativeV8FeedbackPolicy) === bound(prokV8FeedbackPolicy)
+        : !Object.hasOwn(m, "nativeV8FeedbackPolicy") && !Object.hasOwn(earlier, "nativeV8FeedbackPolicy")) &&
       bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
       bound(now.release) === bound(then.release) &&
@@ -1038,7 +1056,7 @@ async function execute(
     if (installed?.native === "prokbot")
       companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, v5: isProkV5Family(comparison?.nativeCondition),
         memoryObserver: installed.pin.memoryObserver,
-        feedback: comparison?.nativeCondition === prokV7Condition,
+        feedback: feedbackModeForCondition(comparison?.nativeCondition),
         multitaskOff: !!prokZeroSettings(comparison?.nativeCondition) || comparison?.nativeCondition === prokMultitaskOffCondition,
         verifiedContext: prokZeroSettings(comparison?.nativeCondition), signal: lifetime });
     const launch = async (resume?: TargetStart["resume"], limit?: number, parkedBefore?: ParkedWorld) => {
@@ -1408,6 +1426,7 @@ export function prepareOperatorChild(c: any, evaluating: boolean) {
     } } : {}),
     ...(isProkReceiptCondition(condition) ? { nativeV6MemoryPolicy: prokV6MemoryPolicy } : {}),
     ...(condition === prokV7Condition ? { nativeV7FeedbackPolicy: prokV7FeedbackPolicy } : {}),
+    ...(condition === prokV8Condition ? { nativeV8FeedbackPolicy: prokV8FeedbackPolicy } : {}),
     ...(isProkRouted(condition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
   verifySmoke(m);
   return { m, installed };

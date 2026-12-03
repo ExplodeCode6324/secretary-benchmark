@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { requireThat, sha } from "../io.ts";
 import { provenZeroUsage } from "./prok-zero-reasoning.ts";
-import { isProkMissingTypeCall, isProkMissingTypeResult } from "./prok-v7-feedback.ts";
+import { classifyProkFeedback, isProkFeedbackResult, normalizeProkFeedbackMode, type ProkFeedbackMode } from "./prok-v8-feedback.ts";
 
 export const prokV5System = "prokbot-go-native-batch-56000";
 export const prokV5Condition = "prokbot-go-native-batch-56000-v5";
@@ -201,7 +201,7 @@ type Receipt = {
   tool: string; reasoning: "VERIFIED_ABSENT" | "PRESENT"; resultSha256: string;
 };
 
-function resultDigests(group: Group, results: any[], feedback: boolean): string[] {
+function resultDigests(group: Group, results: any[], feedback: ProkFeedbackMode): string[] {
   return group.calls.map((call, index) => {
     const result = results[index];
     const wrapper = '<cursor_untrusted_data_1337 source="' + call.name + '">\n';
@@ -210,8 +210,8 @@ function resultDigests(group: Group, results: any[], feedback: boolean): string[
       result.content.startsWith(wrapper) && /\n<\/cursor_untrusted_data_1337>\n?$/.test(result.content),
       "PROKBOT_V5_UNOWNED_OR_REORDERED_RESULT");
     if (call.name === "SendToUser")
-      requireThat(feedback && group.calls.length === 1 && isProkMissingTypeCall(call)
-        ? isProkMissingTypeResult(result.content)
+      requireThat(group.calls.length === 1 && classifyProkFeedback(call, feedback)
+        ? isProkFeedbackResult(call, result.content, feedback)
         : /^<cursor_untrusted_data_1337 source="SendToUser">\nMessage sent to user\. \(id: t\d+s\d+\)\n<\/cursor_untrusted_data_1337>\n?$/.test(result.content),
         "PROKBOT_UNRECOGNIZED_PAIRED_DELIVERY_RECEIPT");
     return sha(result.content);
@@ -220,7 +220,10 @@ function resultDigests(group: Group, results: any[], feedback: boolean): string[
 
 export class ProkV5TurnLedger {
   private groups = new Map<string, Group>();
-  constructor(private readonly feedback = false) {}
+  private readonly feedback: ProkFeedbackMode;
+  constructor(feedback: boolean | ProkFeedbackMode = false) {
+    this.feedback = normalizeProkFeedbackMode(feedback);
+  }
 
   checkNewTurn(calls: ProkV5Call[]) {
     validateCalls(calls);

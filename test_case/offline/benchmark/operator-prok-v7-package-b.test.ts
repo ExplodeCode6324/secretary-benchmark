@@ -25,6 +25,7 @@ import { nativeSourceDigests, prokObserverSource, prokReceiptSource } from "../.
 import { isProkRouted, prokGoRoutingBinding, prokGoRoutingCondition, prokGoRoutingPolicy, prokMultitaskOffCondition } from "../../online/benchmark/operator/prok-go-routing.ts";
 import { prokGoOutputPolicy } from "../../online/benchmark/operator/prok-go-review.ts";
 import { prokV5Names } from "../../online/benchmark/operator/prok-v5-policy.ts";
+import { readProkV7FeedbackSummary } from "../../online/benchmark/operator/prok-v5-archive.ts";
 import { prokV5ProbeOutcomes, verifyProkV5Evidence, type ProkV5EvidenceRow, type ProkV5Snapshot } from "../../online/benchmark/operator/prok-v5-evidence.ts";
 import { prokMissingTypeError } from "../../online/benchmark/operator/prok-v7-feedback.ts";
 import {
@@ -998,10 +999,11 @@ test("verifyProkFeedbackArchive runs full maintenance/archive checks before deri
   badObserver.manifest.nativeRuntime.memoryObserver.observerSha256 = "0".repeat(64);
   assert.throws(() => verifyProkFeedbackArchive(obsDir, badObserver, bot), /PROKBOT_V6_FROZEN_OBSERVER_DIFFERS/);
 
-  // Non-v7 refuses verifyProkFeedbackArchive.
+  // Non-feedback condition (v6) refuses shared verifyProkFeedbackArchive and legacy v7-only reader.
   const v6Dir = path.join(root, "v6");
   const v6 = makeRunDir(v6Dir, { condition: prokV6Condition, phase: "formal", includeFeedback: "none" });
-  assert.throws(() => verifyProkFeedbackArchive(v6Dir, v6.execution, bot), /PROKBOT_V7_FEEDBACK_CONDITION_REQUIRED/);
+  assert.throws(() => verifyProkFeedbackArchive(v6Dir, v6.execution, bot), /PROKBOT_FEEDBACK_CONDITION_REQUIRED/);
+  assert.throws(() => readProkV7FeedbackSummary(v6Dir, v6.execution), /PROKBOT_V7_FEEDBACK_CONDITION_REQUIRED/);
 
   // Stopped-prefix unobserved feedback keeps exact pending provenance without delivery/maintenance credit.
   const unobsDir = path.join(root, "unobserved");

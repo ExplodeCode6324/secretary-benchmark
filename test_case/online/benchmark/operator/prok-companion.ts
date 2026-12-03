@@ -1,3 +1,4 @@
+import { normalizeProkFeedbackMode, type ProkFeedbackMode } from "./prok-v8-feedback.ts";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -56,11 +57,12 @@ export function recoverProkCompanion(root: string) {
   seal(stopFile(root), { recovered: true, at: stamp(), result });
 }
 
-export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, verifiedContext, v5 = false, memoryObserver, feedback = false, signal }: {
-  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; verifiedContext?: ReturnType<typeof prokZeroSettings>; v5?: boolean; memoryObserver?: ProkObserverPin; feedback?: boolean; signal: AbortSignal;
+export async function prokCompanion({ root, broker, runtime, smokeToken, multitaskOff = false, verifiedContext, v5 = false, memoryObserver, feedback: feedbackInput = false, signal }: {
+  root: string; broker: Broker; runtime: ProkBotRuntimeVerification; smokeToken?: string; multitaskOff?: boolean; verifiedContext?: ReturnType<typeof prokZeroSettings>; v5?: boolean; memoryObserver?: ProkObserverPin; feedback?: boolean | ProkFeedbackMode; signal: AbortSignal;
 }) {
+  const feedback = normalizeProkFeedbackMode(feedbackInput);
   requireThat(!memoryObserver || v5, "ProkBot observer requires a native batch condition");
-  requireThat(!feedback || (v5 && memoryObserver), "ProkBot feedback requires observed native batch condition");
+  requireThat(feedback === "none" || (v5 && memoryObserver), "ProkBot feedback requires observed native batch condition");
   const executor = resolveProkBotExecutor();
   const vm = isolatedLima(executor);
   const token = randomUUID();

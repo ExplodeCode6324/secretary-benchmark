@@ -1,3 +1,4 @@
+import { feedbackModeForCondition } from "./prok-v8-feedback.ts";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
@@ -14,7 +15,7 @@ import { goResponseMeter, goTariff } from "../stage-c-go-provider.ts";
 import { nativeProkOutputLimit, nativeProkWire, prokNativeCondition, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { bindReviewAction, prokGoOutputLimit, prokGoOutputPolicy, prokGoReviewPin, prokGoReviewWire, validateReviewResult, type PendingProkReview } from "./prok-go-review.ts";
 import { checkProkGroup, prokV5Names, prokV5IncomingAddress, type ProkV5Call, type ProkV5Probe } from "./prok-v5-policy.ts";
-import { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, isProkV5Family, archivedToolTurn, ProkTurnLedger, prokZeroSettings, prokV7Condition } from "./prok-zero-reasoning.ts";
+import { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, isProkV5Family, archivedToolTurn, ProkTurnLedger, prokZeroSettings } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoInbound } from "./prok-go-routing.ts";
 import {
   comparisonCeiling,
@@ -634,7 +635,7 @@ export async function deepSeekGateway(
   const routed = goReview && isProkRouted(comparison.nativeCondition);
   const multitaskOff = !!prokContext || comparison.nativeCondition === prokMultitaskOffCondition;
   const v5 = isProkV5Family(comparison.nativeCondition);
-  const feedback = comparison.nativeCondition === prokV7Condition;
+  const feedback = feedbackModeForCondition(comparison.nativeCondition);
   const groups = v5 ? new ProkV5TurnLedger(feedback) : undefined;
   const pendingEffects = new Map<string, ProkV5Probe>();
   let v5Observer: ((probe: ProkV5Probe) => Promise<unknown>) | undefined;
@@ -1056,7 +1057,7 @@ export async function deepSeekGateway(
           reviewProposal: { callId: shellProposal.id, agent: prokAgent, argumentsJson: shellProposal.argumentsJson },
         } : {}),
         ...(v5 && role === "main_chat" && ordered.length && !failure ? { v5Group: { request: id, calls: ordered, incomingAddress, before,
-          ...(feedback ? { admission } : {}) } } : {}),
+          ...(feedback !== "none" ? { admission } : {}) } } : {}),
         ...(v5 && before !== undefined && (role === "memory_extraction" || review) ? (review ? { v5ReviewRelease: before } : { v5ExtractionRelease: before }) : {}),
         requestId: outcome.requestId,
         rawDigest: sha(raw),

@@ -224,3 +224,49 @@ BENCHMARK_PROKBOT_V7_BUNDLE=/private/path/to/exported-v7-formal-bundle \
   node_modules/.bin/tsx --test --test-concurrency=1 \
   test_case/offline/benchmark/fixtures/d-prok-v7-tamper.test.ts
 ```
+
+### ProkBot bounded text-send refinement feedback (v8)
+
+Select `--system prokbot-go-native-batch-56000-text-feedback` for the prospective `prokbot-go-native-batch-56000-text-feedback-v8` condition. Use the same `comparison-config`, `freeze`, `evaluate`, `export-run`, `regrade` and `report` commands above. It inherits the unchanged v6 [maintenance rules](../test_case/online/benchmark/operator/prok-v6-memory.json), observer identity, readiness, restart clock review, workloads, tools, native prompts, 65,536/56,000 context settings, role allocations, deadlines, grading and retest rules, and freezes its own separate [v8 feedback policy](../test_case/online/benchmark/operator/prok-v8-feedback.json) (`manifest.nativeV8FeedbackPolicy`, without carrying `manifest.nativeV7FeedbackPolicy`) alongside `prok-v8-feedback.ts`. Existing v5, v6 and v7 selectors, versioned policy files, the v7 helper (`prok-v7-feedback.ts`), historical condition semantics and sealed runs (including the incomplete 0/2 v6 and v7 live smokes) remain unchanged and replay byte-identically without rewriting manifests or report output; shared decoder, evidence and operator files necessarily evolve for v8.
+
+V8 inherits the unchanged v7 singleton missing-type `SendToUser` rule (`NATIVE_INVALID_SEND_MISSING_TYPE`, retaining v7's link-free plain-text content restrictions) and adds one bounded `main_chat` singleton `SendToUser` text-refinement failure family: a lossless, duplicate-rejecting flat JSON object with own `type: "text"` and no keys outside `{type, content, url}`, optional `content` and `url` as scalar Unicode strings each `<= 16,384` UTF-8 bytes without prohibited C0 controls (TAB/LF/CR allowed), where native JavaScript `.trim()` proves `(content absent or trim-empty) OR (url present and trim-nonempty)`. This derives three exact source-bound native error variants without sample-specific string literals, argument repair or synthetic errors:
+
+- `NATIVE_INVALID_SEND_TEXT_CONTENT`: absent/trim-empty `content` with absent/trim-empty `url`.
+- `NATIVE_INVALID_SEND_TEXT_URL`: nonempty trimmed `url` with nonempty trimmed `content`.
+- `NATIVE_INVALID_SEND_TEXT_URL_AND_CONTENT`: nonempty trimmed `url` with absent/trim-empty `content` (native issue order: `url` line first, `content` line second).
+
+Because the pinned Host's `withSafeParsedArgs` invokes `stripDsv3TokensFromArgs` before JSON parsing and `sendMessageObjectSchema.superRefine(refineSendMessage)`, every new v8 text-refinement candidate must first pass a dual-branch preparse raw-invariance guard (`strip(raw, false) === raw && strip(raw, true) === raw`) across all 18 pinned `DSV3_TOOL_TOKENS_TO_STRIP` literals, evaluated on the production-decoded, ordered-concatenated `function.arguments` / `argumentsJson` string (never raw SSE envelope bytes). Any raw literal token causes whole-response refusal without stripping or rewriting, making safety independent of runtime model metadata. Native `superRefine` rules are omitted from the published JSON schema (`required: ["type"]`), so validity is never inferred from the published schema. Partial tool-call emission and parse-failure error telemetry may still occur; the proven invariant is zero delivery-handler, attachment-resolution, awaiting/block-check or user-effect callbacks. Non-failing combinations (such as nonempty `content` with absent/blank `url`, including link-bearing text) lack a pre-handler rejection proof and remain refused outside unchanged valid delivery; mixed groups with any sibling remain refused whole.
+
+The broker forwards exact original provider bytes unchanged and binds only the complete native untrusted-wrapper error matching the derived admission variant. Public reports and receipts record only hashes and admission/outcome labels under `comparison.nativeValidationFeedback` (never raw argument text), separate from delivery, explicit persistence and maintenance credit. Every report, bundle check and target-disabled regrade rederives both `nativeMaintenance` and `nativeValidationFeedback` from archived raw wire and observations before any judge dispatch, rejecting maintenance, feedback, and cross-version (`v8 -> v7` / `v8 -> v6`) tampering. Unchanged `[3,3]` smoke `main_chat` headroom, role/deadline budgets, genuine native early termination recognition, remaining Secretary pi agent loop asymmetry, and optional diagnostic probe independence apply as in v7.
+
+With the isolated ProkBot runtime installed, run the offline native mechanism fixture (loopback provider, real stock Host, zero live model calls):
+
+```sh
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts recover-content
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts recover-url
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts recover-both
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts recover-missing
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts persistent
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-invalid-first
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-invalid-last
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-unsafe-first
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-unsafe-last
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-invalid-invalid
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts v7-refusal
+```
+
+Run v6/v7/v8 smoke and formal freeze parity against the installed isolated runtime separately from `npm run verify`:
+
+```sh
+BENCHMARK_PROKBOT_CONFIG=/private/reusable/prokbot-runtime.json \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v8-freeze-parity.test.ts
+```
+
+Run the real exported-bundle tamper control (report and target-disabled regrade rejection before judge dispatch for altered `nativeMaintenance`, altered `nativeValidationFeedback`, and `v8 -> v7` / `v8 -> v6` downgrades) against an actual exported v8 bundle:
+
+```sh
+BENCHMARK_PROKBOT_V8_BUNDLE=/private/path/to/exported-v8-formal-bundle \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v8-tamper.test.ts
+```

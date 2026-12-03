@@ -6,8 +6,8 @@ import { assertNativeMemoryObservation, NATIVE_MEMORY_OBSERVER_CONTAINER_PATH, N
 import type { ProkObserverPin } from "./native-runtime.ts";
 import { parseProkV5Json } from "./prok-v5-turns.ts";
 import { checkProkGroup } from "./prok-v5-policy.ts";
-import { prokV7Condition } from "./prok-zero-reasoning.ts";
-import { isProkMissingTypeCall, isProkMissingTypeResult } from "./prok-v7-feedback.ts";
+import { prokV7Condition, prokV8Condition } from "./prok-zero-reasoning.ts";
+import { classifyProkFeedback, isProkFeedbackResult, normalizeProkFeedbackMode, type ProkFeedbackMode, type ProkFeedbackAdmission } from "./prok-v8-feedback.ts";
 
 type Call = { id: string; name: string; argumentsJson: string };
 export interface ProkV5ProbeInput {
@@ -124,19 +124,19 @@ function readSlice(s: ProkV5Snapshot, args: any) {
   if (clipped && total > end) rendered += `\n... ${total-end} ${total-end===1?"line":"lines"} not shown ...`;
   return { rel, exists: true, source: selected, rendered };
 }
-function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: ProkV5EvidenceRow, feedback = false) {
+function checkGroup(rows: ProkV5EvidenceRow[], r: ProkV5EvidenceRow, begin: ProkV5EvidenceRow, feedback: ProkFeedbackMode) {
   const p = r.probe!;
   const owned = incoming(begin, r);
   if (p.incomingAddress !== undefined) must(p.incomingAddress === owned.id, "INCOMING_ADDRESS_MISMATCH");
   const before = p.stage === "after-result" ? rows.find(b => b.sequence === r.sequence && b.probe?.request === p.request && b.probe.stage === "before-release") : r;
   must(before && (p.stage !== "after-result" || equal(before.probe?.calls,p.calls)), "GROUP_BEFORE_MISSING");
   const states = [...rows.slice(rows.indexOf(before!)),r].map(a => a.snapshot);
-  const invalid = feedback && checkProkGroup(p.calls, p, prokV7Condition) === "NATIVE_INVALID_SEND_MISSING_TYPE";
+  const invalid = feedback !== "none" && checkProkGroup(p.calls, p, feedback === "v8" ? prokV8Condition : prokV7Condition) !== "SCOPED_EXECUTABLE";
   return p.calls.map(c => {
     const a = JSON.parse(c.argumentsJson), after = p.stage === "after-result", output = after ? resultFor(p,c) : "";
     if (invalid) {
       if (after) {
-        must(isProkMissingTypeResult(p.messages[p.resultStart! + 1]?.content), "NATIVE_VALIDATION_RESULT_DIFFERS");
+        must(isProkFeedbackResult(c, p.messages[p.resultStart! + 1]?.content, feedback), "NATIVE_VALIDATION_RESULT_DIFFERS");
         must(states.every(s => sameProkHost(before!.snapshot.host, s.host) && s.agent === before!.snapshot.agent &&
           s.protectedDigest === before!.snapshot.protectedDigest && equal(s.users, before!.snapshot.users) &&
           sameFacts(before!.snapshot, s)), "NATIVE_VALIDATION_EFFECT_CHANGED");
@@ -343,7 +343,7 @@ function boundEventReports(begin: ProkV5EvidenceRow, request: ProkV5EvidenceRow,
     (nativeFailure(r.outcome) || r.forwarded && ["no-work", "committed"].includes(r.outcome)));
 }
 
-function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin?: ProkObserverPin, feedback = false) {
+function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin: ProkObserverPin | undefined, feedback: ProkFeedbackMode) {
   const rows = all.filter(r=>r.sequence===drain.sequence), begin=rows.find(r=>r.kind==="begin")!;
   const requests=rows.filter(r=>r.probe?.role==="memory_extraction" && r.probe.stage==="request");
   const opened=rows.find(r=>r.kind==="drain-open");
@@ -481,7 +481,8 @@ function maintenance(all: ProkV5EvidenceRow[], drain: ProkV5EvidenceRow, pin?: P
 }
 
 /** Re-evaluate scoped witnesses from immutable native samples, without consulting a model. */
-export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserverPin, feedback = false) {
+export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserverPin, feedbackInput: boolean | ProkFeedbackMode = false) {
+  const feedback = normalizeProkFeedbackMode(feedbackInput);
   const facts: Record<number,ReturnType<typeof maintenance>>={};
   const history:ProkV5EvidenceRow[]=[];
   const boots = new Set<string>();
@@ -537,7 +538,8 @@ export function verifyProkV5Evidence(rows: ProkV5EvidenceRow[], pin?: ProkObserv
   return facts;
 }
 
-export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[], feedback = false) {
+export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[], feedbackInput: boolean | ProkFeedbackMode = false) {
+  const feedback = normalizeProkFeedbackMode(feedbackInput);
   const row=rows.at(-1), p=row?.probe;
   if(!row||!p) return [];
   if(p.role==="main_chat" && ["before-release","after-result"].includes(p.stage)){
@@ -553,26 +555,29 @@ export function prokV5ProbeOutcomes(rows:ProkV5EvidenceRow[], feedback = false) 
   return [];
 }
 
-export type ProkV7FeedbackSummary = {
+export type ProkFeedbackSummary = {
   admitted: number; observed: number; unobserved: number;
   calls: Array<{
     request: string; callId: string; sequence: number; role: string;
-    admission: "NATIVE_INVALID_SEND_MISSING_TYPE";
+    admission: ProkFeedbackAdmission;
     outcome: "NATIVE_VALIDATION_PENDING" | "NATIVE_VALIDATION_ERROR_OBSERVED";
     argumentsSha256: string; resultSha256: string | null;
   }>;
 };
 
 /** Derive separately from maintenance/delivery credit; callers validate the full archive first. */
-export function prokV7FeedbackSummary(rows: ProkV5EvidenceRow[]): ProkV7FeedbackSummary {
-  const calls: ProkV7FeedbackSummary["calls"] = [];
+export function prokFeedbackSummary(rows: ProkV5EvidenceRow[], mode: "v7" | "v8"): ProkFeedbackSummary {
+  requireThat(mode === "v7" || mode === "v8", "PROKBOT_FEEDBACK_MODE_INVALID");
+  const calls: ProkFeedbackSummary["calls"] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     const p = row.probe;
-    if (p?.role !== "main_chat" || p.stage !== "before-release" || p.calls.length !== 1 || !isProkMissingTypeCall(p.calls[0])) continue;
+    if (p?.role !== "main_chat" || p.stage !== "before-release" || p.calls.length !== 1) continue;
+    const admission = classifyProkFeedback(p.calls[0], mode);
+    if (!admission) continue;
     must(!seen.has(p.request), "NATIVE_VALIDATION_DUPLICATE_ADMISSION");
     seen.add(p.request);
-    checkProkGroup(p.calls, p, prokV7Condition);
+    checkProkGroup(p.calls, p, mode === "v8" ? prokV8Condition : prokV7Condition);
     const observed = rows.filter(r => r.probe?.stage === "after-result" && r.probe.request === p.request);
     must(observed.length <= 1, "NATIVE_VALIDATION_DUPLICATE_RESULT");
     const after = observed[0], result = after?.probe;
@@ -581,12 +586,20 @@ export function prokV7FeedbackSummary(rows: ProkV5EvidenceRow[]): ProkV7Feedback
         after.agent === row.agent && result?.role === p.role, "NATIVE_VALIDATION_RESULT_OWNER");
       const begin = rows.find(r => r.kind === "begin" && r.sequence === row.sequence);
       must(begin, "NATIVE_VALIDATION_BEGIN_MISSING");
-      checkGroup(rows.filter(r => r.ordinal < after.ordinal), after, begin!, true);
+      checkGroup(rows.filter(r => r.ordinal < after.ordinal), after, begin!, mode);
     }
     calls.push({ request:p.request, callId:p.calls[0].id, sequence:p.sequence, role:p.role,
-      admission:"NATIVE_INVALID_SEND_MISSING_TYPE", outcome:after?"NATIVE_VALIDATION_ERROR_OBSERVED":"NATIVE_VALIDATION_PENDING",
+      admission, outcome:after?"NATIVE_VALIDATION_ERROR_OBSERVED":"NATIVE_VALIDATION_PENDING",
       argumentsSha256:sha(p.calls[0].argumentsJson), resultSha256:result ? sha(result.messages[result.resultStart! + 1].content) : null });
   }
   const observed = calls.filter(c => c.outcome === "NATIVE_VALIDATION_ERROR_OBSERVED").length;
   return { admitted:calls.length, observed, unobserved:calls.length-observed, calls };
+}
+
+/** Historical wrapper retains its original shape and missing-type-only classification. */
+export type ProkV7FeedbackSummary = Omit<ProkFeedbackSummary, "calls"> & { calls: Array<
+  Omit<ProkFeedbackSummary["calls"][number], "admission"> & { admission: "NATIVE_INVALID_SEND_MISSING_TYPE" }
+> };
+export function prokV7FeedbackSummary(rows: ProkV5EvidenceRow[]): ProkV7FeedbackSummary {
+  return prokFeedbackSummary(rows, "v7") as ProkV7FeedbackSummary;
 }

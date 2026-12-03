@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { requireThat } from "../io.ts";
-import { parseProkV5Json, prokV7Condition } from "./prok-zero-reasoning.ts";
-import { isProkMissingTypeCall, prokDeliveryText } from "./prok-v7-feedback.ts";
+import { parseProkV5Json } from "./prok-zero-reasoning.ts";
+import { prokDeliveryText } from "./prok-v7-feedback.ts";
+
+import { classifyProkFeedback, feedbackModeForCondition, type ProkFeedbackAdmission } from "./prok-v8-feedback.ts";
 
 export type ProkV5Call = { id: string; name: string; argumentsJson: string };
 type Context = { phase: string; sequence: number; agent: string; incomingAddress?: string };
@@ -92,15 +94,16 @@ export function checkProkV5Group(calls: ProkV5Call[], ctx: Context): void {
 
 /** Full group admission; the explicit prospective selector is never inferred from arguments. */
 export function checkProkGroup(calls: ProkV5Call[], ctx: Context, condition: unknown):
-  "SCOPED_EXECUTABLE" | "NATIVE_INVALID_SEND_MISSING_TYPE" {
+  "SCOPED_EXECUTABLE" | ProkFeedbackAdmission {
   try {
     checkProkV5Group(calls, ctx);
     return "SCOPED_EXECUTABLE";
   } catch (error) {
     // Only the original delivery refusal is eligible. Ownership, JSON, group
     // conflicts and unsafe siblings retain their original failure unchanged.
-    if (condition !== prokV7Condition || !(error instanceof Error) || error.message !== "PROKBOT_V5_UNSCOPED_DELIVERY" ||
-        calls.length !== 1 || !isProkMissingTypeCall(calls[0])) throw error;
-    return "NATIVE_INVALID_SEND_MISSING_TYPE";
+    if (!(error instanceof Error) || error.message !== "PROKBOT_V5_UNSCOPED_DELIVERY" || calls.length !== 1) throw error;
+    const admission = classifyProkFeedback(calls[0], feedbackModeForCondition(condition));
+    if (!admission) throw error;
+    return admission;
   }
 }

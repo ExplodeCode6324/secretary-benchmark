@@ -130,6 +130,11 @@ const feedbackFiles = new Set([
   "prok-v7-feedback.ts", "prok-v7-feedback.json",
   "prok-v8-feedback.ts", "prok-v8-feedback.json",
 ]);
+// These files govern only v9 admission/archive semantics. Preserve the conditional
+// classification below instead of overwriting it in the general frozen-file loop.
+const shellFiles = new Set([
+  "prok-v9-shell.ts", "prok-v9-shell.json", "prok-v9-archive.ts",
+]);
 function projection(s: Slot, edition: PolicyEdition) {
   const out: Projection = {};
   const m = s.manifest,
@@ -147,7 +152,7 @@ function projection(s: Slot, edition: PolicyEdition) {
   const v8FeedbackBatch = c?.comparison?.nativeCondition === prokV8Condition || v9ShellBatch;
   if (edition === "native-batch" && v9ShellBatch) {
     out["manifest.nativeV9ShellPolicy"] = { value: m?.nativeV9ShellPolicy, action: "NEW_GROUP" };
-    for (const name of ["prok-v9-shell.ts", "prok-v9-shell.json", "prok-v9-archive.ts"]) out["implementation." + name] = { value: m?.implementation?.[name], action: "NEW_GROUP" };
+    for (const name of shellFiles) out["implementation." + name] = { value: m?.implementation?.[name], action: "NEW_GROUP" };
   }
   if (edition === "native-batch" && (nativeBatch || Object.hasOwn(m ?? {}, "nativeV5Policy"))) {
     // This object seals tool scopes, evidence attribution and role budgets.
@@ -214,7 +219,7 @@ function projection(s: Slot, edition: PolicyEdition) {
       out["implementation." + file] = { value: m?.implementation?.[file], action: "NEW_GROUP" };
   }
   for (const [file, value] of Object.entries(m?.implementation ?? {})) {
-    if (edition === "native-batch" && (nativeBatchFiles.has(file) || file === "prok-v6-memory.json" || feedbackFiles.has(file))) continue;
+    if (edition === "native-batch" && (nativeBatchFiles.has(file) || file === "prok-v6-memory.json" || feedbackFiles.has(file) || shellFiles.has(file))) continue;
     out["implementation." + file] = {
       value,
       action: judgeFiles.includes(file)

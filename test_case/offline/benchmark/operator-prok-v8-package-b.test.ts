@@ -1702,6 +1702,8 @@ test("source audit: shared feedback/receipt predicates and explicit feedbackMode
   assert.match(bundleText, /\breadProkFeedbackSummary\b/);
 
   const cliText = fs.readFileSync(path.join(opDir, "cli.ts"), "utf8");
-  assert.match(cliText, /feedback:\s*feedbackModeForCondition\(comparison\?\.nativeCondition\)/, "cli.ts must pass ProkFeedbackMode enum to prokCompanion");
+  // v9 explicitly inherits v8 at the caller; the historical mode helper stays unchanged.
+  assert.match(cliText, /prokV8Condition as inheritedV8Condition/, "cli.ts must bind the actual v8 condition for inherited feedback");
+  assert.match(cliText, /feedback:\s*feedbackModeForCondition\(comparison\?\.nativeCondition === prokV9Condition \? inheritedV8Condition : comparison\?\.nativeCondition\)/, "cli.ts must pass the shared ProkFeedbackMode enum, mapping only v9 to inherited v8");
   assert.doesNotMatch(cliText, /feedback:\s*comparison\?\.nativeCondition\s*===/);
 });

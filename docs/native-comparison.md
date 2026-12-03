@@ -159,6 +159,8 @@ Restart can initiate a native clock-only review with `newEvidence:[]`. The adapt
 
 The v6 rule allows authorized implementation retests after preserving the first failure, reproducing the defect offline, recording the correction and freezing again. Model mistakes and native silence remain results. Each formal attempt requires its own preregistered contemporaneous Secretary reference immediately after sealing the ProkBot trajectory and before inspecting answers or scores.
 
+For historical replay compatibility, archive validation also recognizes the exact `b6022a36bbd9bfde55e7ddfb7e597fee7783eb0c` v6 producer snapshot (whose sole difference from `c3a9a6a` was `prok-v6-memory.json` wording and documentation, with identical runtime, observer, classifier and archive semantics) when the archived manifest matches the exact v6 condition, producer commit, full frozen implementation-map digest, and exact historical `prok-v6-memory.json` digest with no `nativeV7FeedbackPolicy`. All member, observer, wire, evidence and report checks remain in force and archived policy/report bytes are never rewritten; `freeze`, `evaluate`, live smoke admission (`verifySmoke`), current v6 and v7 remain strictly bound to the current frozen policies.
+
 With the isolated runtime installed, these loopback controls exercise actual native execution without external model calls:
 
 ```sh

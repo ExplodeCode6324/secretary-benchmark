@@ -14,7 +14,7 @@ import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok
 import { readProkV7FeedbackSummary, verifyProkV5Archive } from "./prok-v5-archive.ts";
 import { checkProkGroup, prokV5IncomingAddress } from "./prok-v5-policy.ts";
 import { verifyProkV5Evidence, prokV5ProbeOutcomes, type ProkV7FeedbackSummary } from "./prok-v5-evidence.ts";
-import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, isProkV5Family, isProkReceiptCondition, prokV7Condition, parseProkV5Json } from "./prok-zero-reasoning.ts";
+import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, isProkV5Family, isProkReceiptCondition, prokV6Condition, prokV7Condition, parseProkV5Json } from "./prok-zero-reasoning.ts";
 import prokV6MemoryPolicy from "./prok-v6-memory.json" with { type: "json" };
 import prokV7FeedbackPolicy from "./prok-v7-feedback.json" with { type: "json" };
 import { prokObserverSource, prokReceiptSource } from "./native-runtime.ts";
@@ -66,6 +66,29 @@ function entries(root: string) {
   return files;
 }
 
+// Historical v6 producer b6022a3 differed from c3a9a6a only in prok-v6-memory.json
+// wording and docs (identical runtime, observer, classifier and archive semantics).
+export const historicalProkV6B602 = Object.freeze({
+  source: "b6022a36bbd9bfde55e7ddfb7e597fee7783eb0c",
+  implementationBound: "52006e19e2739fba29105fb4a3941d47fe599f437714c90515e8db460d852ece",
+  memoryPolicySha256: "49e4080221334ae06f21be29b056091d182b1db64c8dcb2a0638f0bdffb98faf",
+});
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Intentional historical v6-only policy compatibility for exact b6022a3 archives. */
+export function isHistoricalProkV6PolicyManifest(m: any): boolean {
+  return m?.config?.comparison?.nativeCondition === prokV6Condition &&
+    !Object.hasOwn(m ?? {}, "nativeV7FeedbackPolicy") &&
+    m.source === historicalProkV6B602.source &&
+    isPlainObject(m.implementation) &&
+    bound(m.implementation) === historicalProkV6B602.implementationBound &&
+    m.implementation["prok-v6-memory.json"] === historicalProkV6B602.memoryPolicySha256 &&
+    isPlainObject(m.nativeV6MemoryPolicy) &&
+    bound(m.nativeV6MemoryPolicy) === historicalProkV6B602.memoryPolicySha256;
+}
+
 /** Common interpretation for report generation, bundle validation and formal admission. */
 export function verifyProkMaintenanceArchive(root: string, execution: any, agent: string | undefined, members?: Record<string, string>) {
   const m = execution.manifest;
@@ -77,7 +100,10 @@ export function verifyProkMaintenanceArchive(root: string, execution: any, agent
       [pin.observerSha256, pin.overlayBaseSha256, pin.overlaySha256, pin.librarySha256, m.nativeSources?.[prokReceiptSource]].every(digest) &&
       m.nativeSources?.[prokObserverSource] === pin.observerSha256 && m.config.comparison.nativeRuntime === bound(m.nativeRuntime),
       "PROKBOT_V6_FROZEN_OBSERVER_DIFFERS");
-    requireThat(isDeepStrictEqual(m.nativeV6MemoryPolicy, prokV6MemoryPolicy), "PROKBOT_V6_FROZEN_MEMORY_POLICY_DIFFERS");
+    requireThat(
+      isDeepStrictEqual(m.nativeV6MemoryPolicy, prokV6MemoryPolicy) || isHistoricalProkV6PolicyManifest(m),
+      "PROKBOT_V6_FROZEN_MEMORY_POLICY_DIFFERS",
+    );
   }
   if (condition === prokV7Condition) {
     requireThat(isDeepStrictEqual(m.nativeV7FeedbackPolicy, prokV7FeedbackPolicy), "PROKBOT_V7_FROZEN_FEEDBACK_POLICY_DIFFERS");

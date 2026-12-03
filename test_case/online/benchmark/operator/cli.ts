@@ -701,7 +701,9 @@ export function verifySmoke(m: any) {
       bound(m.workRoute ?? null) === bound(earlier.workRoute ?? null) &&
       bound(m.nativeOutputPolicy ?? null) === bound(earlier.nativeOutputPolicy ?? null) &&
       bound(m.goRoutingPolicy ?? null) === bound(earlier.goRoutingPolicy ?? null) &&
-      (!isProkReceiptCondition(now.nativeCondition) || bound(m.nativeV6MemoryPolicy) === bound(earlier.nativeV6MemoryPolicy)) &&
+      (!isProkReceiptCondition(now.nativeCondition) ||
+        (bound(m.nativeV6MemoryPolicy) === bound(earlier.nativeV6MemoryPolicy) &&
+          bound(m.nativeV6MemoryPolicy) === bound(prokV6MemoryPolicy))) &&
       (now.nativeCondition !== prokV7Condition || bound(m.nativeV7FeedbackPolicy) === bound(earlier.nativeV7FeedbackPolicy)) &&
       bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&

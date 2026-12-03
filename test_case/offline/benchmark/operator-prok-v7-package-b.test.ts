@@ -13,12 +13,12 @@ import {
   type NativeMemoryObservation,
   type NativeMemoryReceipt,
 } from "../../online/benchmark/prokbot/maintenance-receipt.ts";
-import { pack, verifyBundle, verifyProkFeedbackArchive, verifyProkMaintenanceArchive } from "../../online/benchmark/operator/bundle.ts";
-import { meter, operatorCommand, writeReport } from "../../online/benchmark/operator/cli.ts";
+import { historicalProkV6B602, isHistoricalProkV6PolicyManifest, pack, verifyBundle, verifyProkFeedbackArchive, verifyProkMaintenanceArchive } from "../../online/benchmark/operator/bundle.ts";
+import { meter, operatorCommand, verifySmoke, writeReport } from "../../online/benchmark/operator/cli.ts";
 import { goWorkRoute, isProkGoReview, smokeMechanism, validateComparison, workLimits } from "../../online/benchmark/operator/comparison.ts";
 import { describeCompatibility } from "../../online/benchmark/operator/experiment-policy.ts";
 import type { ExperimentEvidence } from "../../online/benchmark/operator/experiment-types.ts";
-import { bound, openSeal, seal, save } from "../../online/benchmark/operator/files.ts";
+import { bound, openSeal, rootFor, seal, save } from "../../online/benchmark/operator/files.ts";
 import { gradeExecution } from "../../online/benchmark/operator/grading.ts";
 import { comparisonProfile } from "../../online/benchmark/operator/native-profile.ts";
 import { nativeSourceDigests, prokObserverSource, prokReceiptSource } from "../../online/benchmark/operator/native-runtime.ts";
@@ -1306,10 +1306,203 @@ test("v7 report renders per-call feedback provenance and rejects per-call tamper
   assert.doesNotMatch(v6Md, /Native validation feedback/);
 });
 
+test("historical b6022a3 v6 policy compatibility accepts exact archived v6 snapshots and rejects mutations, v7 misuse, and live smoke admission", async (t) => {
+  // Exact public b6022a3 prok-v6-memory.json and 41-file operator implementation map from Git.
+  const b602V6Policy = {
+    condition: "prokbot-go-native-batch-56000-receipt-v6",
+    observeMemoryCompletion: true,
+    readiness: "Before input and after same-Bot restart, verify the active Host synthesis service is observed and match the in-container wrapper, observer and pinned library to the frozen digests. Readiness is not completion; polling stays inside the existing startup budget.",
+    emptyCompletion: "Require exactly one current-event native extraction and no verifier, strictly parsed and delivered changes:[], matching Host boot, Bot and single native source ID, successful native finish and forwarded no-work report, exact evidence/input-memory/change counts and unchanged facts. Record zero autonomous effects, separate explicit persistence and YES/NO/UNKNOWN fact presence in extraction input. Wait only within the existing drain deadline; missing evidence stays UNKNOWN and overlapping attribution stays AMBIGUOUS.",
+    nativeFailure: "A bound terminal native failure is sealed as NATIVE_FAILED, with no successful drain or harness retry. A rejected non-empty verification remains UNKNOWN even when the raw native report says rejected.",
+    retest: "For v6 only, this rule supersedes the v5 no-repeat wording. Preserve the first run; an authorized implementation retest requires an offline reproducer, corrective diff, re-freeze and recorded repeat decision before answers or scores. A missing receipt requires offline proof that the observer missed an actual native report; native silence and model mistakes are results, not retry reasons. Every formal attempt has its own contemporaneous Secretary reference immediately after sealing and before reviewing answers or scores.",
+  };
+  const b602Implementation: Record<string, string> = {
+    "answer.ts": "dfa8f5f6679a8e2f90c2e8a215e9f961b91d581dad8baed53733b031df91faa9",
+    "atomic.ts": "856662c3d85b8de130cbf0ecfdab9efb942fe9c2a2a33c75f52ad4ce64f6b476",
+    "bundle.ts": "ccdd0c335e4533252d51e6c4b51810738b37d08a8c6a3ab8db96925b7db39d9f",
+    "cli.ts": "a989e809b95c1dd56a562c0634cbffcb2da05625ee72748589ff4d8f81ddf156",
+    "comparison.ts": "3b4c87bc3bbf2df2d9adc3f7adc6c40902aeab2fb51c8c9373c42523c185ecec",
+    "deepseek.ts": "ad831308d79c7b320588adae8a465b8f22cb85967d5834a6e72a31b23d3bc828",
+    "experiment-policy.ts": "1d5495d2627f6824283fcae20d790419a475ee0bbd06319a650c5d2efe7886f4",
+    "experiment-types.ts": "76b73a286c1f2eb4a7cb6681562e65b7615b7f91a07907c023dfc8848fd37640",
+    "experiment.ts": "7363bf4aa7da59cae9df662615b4e6fd6bcb66195a44486dcc795cdb41e78498",
+    "fact-controls.json": "c09e4c76a895787289963f9b63ace7fffcf05b33c588b45695610d094d088176",
+    "fact-grading-v1.txt": "0c2febe6fc12ceef18ad6dabd58920c96a015c8636e66189f906b749258a40c0",
+    "fact-grading-v2.txt": "d26f2658295d3ef75088817624fe489146e0387256cd31a417e9a3f67a38b43d",
+    "files.ts": "3953ea400a1e65bcdb6801d406c0bcc6dfdcde6c3b5403d01134e9adf3ff63b3",
+    "grading.ts": "a12162081b7a17adc272db8823e3cac91e5937dfc7428e84751e3a284baf5fd4",
+    "landlock.py": "22f7800ba03ae1555a5fea9c8d2523db1f24504fcbe140480a6d61f566c8646e",
+    "native-profile.ts": "b994cb057f455c87e8eb9687ab0ce77b2539b5ab2059ddac21c0c56188c99daf",
+    "native-runtime.ts": "09dbd5e56e31e2f894956a4e79829054fe16ce8ab37dccdb4fa1be8c04431573",
+    "prok-companion.ts": "8be5f2991cf75c0a44b83fe76d8ff56fdf711bc2008c7a2fc91633365c5f632a",
+    "prok-go-review.ts": "8a3251b2885f7f8f5d840d3940249986994660b44fed18852a7c7088e749f769",
+    "prok-go-routing.ts": "b01e06b1b6c816a5ae0e7e1c2eb37ab7ed1a2855532cb1010667c20b1d9569d6",
+    "prok-native-wire-pin.ts": "3229e7dbf1a8c0a5abe920b380fa412496ab2c2ad89ee00ca2231229100a2c73",
+    "prok-native-wire.ts": "aa60b7dc5165c08b1a5912207ec26abc8d8e862a969e0d5af830b2c8b9d6f402",
+    "prok-tunnel.ts": "3ce38c2ed358eaec7d49756369b8621e224e39d60b0debc983b038a3a11837b5",
+    "prok-v5-archive.ts": "1bc0cd46e687fb9a70018d073c240eec5bc2fe93c944b6110cfc35e5f33c6bf4",
+    "prok-v5-arguments.json": "8eb89c3631a4e14434d74eb03216eded7d067e9cc9f87f0f2df98c73ada1fe47",
+    "prok-v5-evidence.ts": "8dc15cab7388d871b9cdf003cf93f423d408b9377cb1235b676a77d35e0cf8fe",
+    "prok-v5-memory.json": "481957aa42898a2df66834d1039355c14a30d4892da2d2a233b4037ea71f0fdc",
+    "prok-v5-policy.ts": "b2b82c13d090fe1b14beb1e9a0e85579db7eae874084f2561a41c5746abbe82b",
+    "prok-v5-tools.json": "67d2a58da88c7dce3c897cc7886c42e81fab9366293a762ce3d7eb4e6f1e2a14",
+    "prok-v5-turns.ts": "d167c39e60778b50685e5ad4279d9dc7380e1d2cf3fb541b08ef4ab3a5f8ee5d",
+    "prok-v6-memory.json": "49e4080221334ae06f21be29b056091d182b1db64c8dcb2a0638f0bdffb98faf",
+    "prok-zero-reasoning.ts": "7a2d7b9fed7f7fe18ddd296560c3ff5fd3114e8906aa5d39176f462ca27a7e8b",
+    "questions.ts": "0fede27b1ce1b7a01c4e2b5f763bcac20fc537d4948dfba2f6049851ee2c9ce1",
+    "reader.py": "c7ea5c4af0ba2413a895ce0fb9096bb7e47d5ea0154104627d3bb83be82d873a",
+    "sandbox.ts": "9ba3b7f667711f6da2184fe8fa0ee938d877d98f928955e6d86f032f60f54fd6",
+    "secretary-capacity.ts": "6c1510653367af13ec1793c0e87bbdb2c465812b15eb36a922fe26760c78c88d",
+    "secretary-drain.ts": "c1c906db7446b58942a7c773bbc84badb3bfc27a3c2d74dc6986da55cd191e6a",
+    "series.ts": "ecfe576a80eb509285a1fb6d818b6030ec0c74308881eeada8356481259d4aef",
+    "supervisor.mjs": "75f9687194b21b835b0d06490aa4c835e538ce71c9f5ec4f6c989da667f708e6",
+    "target.ts": "3d6f2d0693958435b29c83bb402c06d7cc805d2c39452d94f585df6bab9c5c2a",
+    "transport.ts": "fa2e0961e11724589a8ef0ab72dafce6f6e73f79e55bbf91125a563cfe47d84c",
+  };
+  assert.equal(bound(b602V6Policy), historicalProkV6B602.memoryPolicySha256);
+  assert.equal(bound(b602Implementation), historicalProkV6B602.implementationBound);
+
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "prok-v6-b602-compat-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // Build an exact historical b602 v6 smoke run and export/replay it through archive validation + CLI report.
+  const runDir = path.join(root, "b602-v6-run");
+  const run = makeRunDir(runDir, { condition: prokV6Condition, phase: "smoke", includeFeedback: "none" });
+  const histManifest = {
+    ...run.manifest,
+    source: historicalProkV6B602.source,
+    implementation: b602Implementation,
+    nativeV6MemoryPolicy: b602V6Policy,
+  };
+  const histExec = { ...run.execution, manifest: histManifest };
+  fs.rmSync(path.join(runDir, "manifest.json"));
+  fs.rmSync(path.join(runDir, "execution.json"));
+  seal(path.join(runDir, "manifest.json"), histManifest);
+  seal(path.join(runDir, "execution.json"), histExec);
+
+  assert.equal(isHistoricalProkV6PolicyManifest(histManifest), true);
+  const derived = verifyProkMaintenanceArchive(runDir, histExec, bot);
+  assert.equal(derived[0].maintenance, "EMPTY_PROPOSAL_COMPLETED");
+
+  seal(path.join(runDir, "smoke.json"), {
+    run: run.runId,
+    execution: bound(histExec),
+    status: "INCOMPLETE",
+    coverage: { planned: 2, observed: 1, graded: 0 },
+    comparison: buildComparisonSnapshot(runDir, histManifest, histExec),
+    requests: meter(runDir),
+  });
+  const bundleDir = path.join(root, "b602-v6-bundle");
+  pack(runDir, bundleDir);
+  verifyBundle(bundleDir);
+
+  const replay1 = path.join(root, "replay-1");
+  const replay2 = path.join(root, "replay-2");
+  await withEnv({ BENCHMARK_DISABLE_TARGET: "1", BENCHMARK_DISABLE_JUDGE: "1" }, async () => {
+    await operatorCommand("report", ["--bundle", bundleDir, "--grade", "original", "--output", replay1]);
+    await operatorCommand("report", ["--bundle", bundleDir, "--grade", "original", "--output", replay2]);
+  });
+  for (const name of ["report.json", "report.md"]) {
+    assert.ok(fs.readFileSync(path.join(replay1, name)).equals(fs.readFileSync(path.join(replay2, name))), name);
+  }
+  const rep = JSON.parse(fs.readFileSync(path.join(replay1, "report.json"), "utf8"));
+  const md = fs.readFileSync(path.join(replay1, "report.md"), "utf8");
+  assert.equal(rep.comparison.nativeCondition, prokV6Condition);
+  assert.equal(Object.hasOwn(rep.comparison, "nativeValidationFeedback"), false);
+  assert.doesNotMatch(md, /Native validation feedback/);
+  // Archived historical policy stays untouched (not rewritten to current policy).
+  assert.deepEqual(openSeal(path.join(bundleDir, "manifest.json")).nativeV6MemoryPolicy, b602V6Policy);
+
+  // Negative cases: any mutation of policy, source, full implementation map, frozen entry,
+  // unexpected v7 policy, non-object fields, or old policy under v7 MUST fail closed.
+  const negatives: Array<[string, (m: any) => void]> = [
+    ["altered policy text", (m) => { m.nativeV6MemoryPolicy = { ...b602V6Policy, nativeFailure: "altered" }; }],
+    ["missing policy", (m) => { delete m.nativeV6MemoryPolicy; }],
+    ["null policy", (m) => { m.nativeV6MemoryPolicy = null; }],
+    ["wrong source commit", (m) => { m.source = "c3a9a6a8866d936743d6fa4f47bb2a1ec1b1c1d5"; }],
+    ["altered single implementation file", (m) => { m.implementation = { ...b602Implementation, "cli.ts": "0".repeat(64) }; }],
+    ["extra implementation file", (m) => { m.implementation = { ...b602Implementation, "prok-v7-feedback.ts": "0".repeat(64) }; }],
+    ["altered frozen prok-v6-memory.json entry", (m) => { m.implementation = { ...b602Implementation, "prok-v6-memory.json": sha(fs.readFileSync(path.join(repository, "test_case/online/benchmark/operator/prok-v6-memory.json"))) }; }],
+    ["missing implementation map", (m) => { delete m.implementation; }],
+    ["unexpected nativeV7FeedbackPolicy on v6", (m) => { m.nativeV7FeedbackPolicy = v7Policy; }],
+    ["old b602 policy under v7 condition", (m) => {
+      m.config = { ...m.config, comparison: { ...m.config.comparison, nativeCondition: prokV7Condition } };
+      m.nativeV7FeedbackPolicy = v7Policy;
+    }],
+  ];
+  for (const [label, mutate] of negatives) {
+    const mutatedManifest = structuredClone(histManifest);
+    mutate(mutatedManifest);
+    assert.equal(isHistoricalProkV6PolicyManifest(mutatedManifest), false, label);
+    const mutatedExec = { ...histExec, manifest: mutatedManifest };
+    assert.throws(() => verifyProkMaintenanceArchive(runDir, mutatedExec, bot), /PROKBOT_V6_FROZEN_MEMORY_POLICY_DIFFERS/, label);
+  }
+
+  // Current v7 run carrying old b602 policy is rejected by archive, bundle, report, and regrade before judge dispatch.
+  const v7Dir = path.join(root, "v7-old-policy");
+  const v7Run = makeRunDir(v7Dir, { condition: prokV7Condition, phase: "formal", includeFeedback: "none" });
+  const v7BadExec = structuredClone(v7Run.execution);
+  v7BadExec.manifest.nativeV6MemoryPolicy = b602V6Policy;
+  assert.throws(() => verifyProkFeedbackArchive(v7Dir, v7BadExec, bot), /PROKBOT_V6_FROZEN_MEMORY_POLICY_DIFFERS/);
+
+  // Live formal smoke admission (verifySmoke) remains strict: never admits a historical b602 smoke.
+  const liveSmokeId = randomUUID();
+  const liveSmokeRoot = rootFor(liveSmokeId);
+  t.after(() => fs.rmSync(liveSmokeRoot, { recursive: true, force: true }));
+  fs.mkdirSync(liveSmokeRoot, { recursive: true });
+  const liveB602SmokeManifest = {
+    ...histManifest,
+    config: { ...histManifest.config, workload: "deepseek" },
+  };
+  const liveB602SmokeExec = { ...histExec, id: liveSmokeId, partial: false, manifest: liveB602SmokeManifest };
+  seal(path.join(liveSmokeRoot, "execution.json"), liveB602SmokeExec);
+  seal(path.join(liveSmokeRoot, "stopped.json"), { id: liveSmokeId, at: timeAt(250), systemID: null });
+  seal(path.join(liveSmokeRoot, "smoke.json"), {
+    run: liveSmokeId,
+    execution: bound(liveB602SmokeExec),
+    status: "SMOKE_ONLY",
+    coverage: { planned: 2, observed: 2, graded: 0 },
+    comparison: { nativeCondition: prokV6Condition, nativeMaintenance: [] },
+    requests: [],
+  });
+  const smokeSha = sha(fs.readFileSync(path.join(liveSmokeRoot, "smoke.json")));
+  const formalConfig = comparisonProfile({
+    system: prokV6System,
+    phase: "formal",
+    cohort: "v6-live-strict",
+    endpoint: "http://127.0.0.1:49152/chat/completions",
+    runtimeDigest: histManifest.config.comparison.nativeRuntime,
+    rehearsalWorkProfile: goWorkRoute.profile,
+  });
+  const formalManifestBase = {
+    ...liveB602SmokeManifest,
+    suite: { id: formalConfig.case, timeline: formalConfig.timeline },
+    config: {
+      ...formalConfig,
+      workload: "deepseek",
+      comparison: { ...formalConfig.comparison, smoke: { run: liveSmokeId, sha256: smokeSha } },
+    },
+  };
+  // Reject both a current-policy formal freeze AND even a forged b602-policy formal manifest.
+  assert.throws(
+    () => verifySmoke({ ...formalManifestBase, source: "0".repeat(40), nativeV6MemoryPolicy: v6Policy }),
+    /Live formal admission needs a stopped, matching smoke/,
+  );
+  assert.throws(
+    () => verifySmoke(formalManifestBase),
+    /Live formal admission needs a stopped, matching smoke/,
+  );
+});
+
 test("no unintended direct prokV6Condition equality remains in receipt-aware runtime, archive, bundle, cli or policy files", () => {
   const opDir = path.join(repository, "test_case/online/benchmark/operator");
-  for (const file of ["bundle.ts", "cli.ts", "experiment-policy.ts", "native-runtime.ts", "prok-v5-archive.ts"]) {
+  for (const file of ["cli.ts", "experiment-policy.ts", "native-runtime.ts", "prok-v5-archive.ts"]) {
     const text = fs.readFileSync(path.join(opDir, file), "utf8");
     assert.doesNotMatch(text, /\bprokV6Condition\b/, `${file} must use shared isProkReceiptCondition instead of direct prokV6Condition`);
   }
+  // bundle.ts retains prokV6Condition exclusively for the intentional historical b6022a3 v6-only helper.
+  const bundleText = fs.readFileSync(path.join(opDir, "bundle.ts"), "utf8");
+  const matches = bundleText.match(/\bprokV6Condition\b/g) ?? [];
+  assert.equal(matches.length, 2, "bundle.ts may reference prokV6Condition only in its import and historical b602 helper");
+  assert.match(bundleText, /function isHistoricalProkV6PolicyManifest[\s\S]*?nativeCondition === prokV6Condition/);
 });

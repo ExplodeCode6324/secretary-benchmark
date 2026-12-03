@@ -1,4 +1,5 @@
-import { classifyProkV9ShellResult } from "./prok-v9-shell.ts";
+import { classifyProkV9ShellResult, prokV9SseDeltaMode, prokV9SseResponseIdMode } from "./prok-v9-shell.ts";
+import type { ProkSseDeltaMode, ProkSseResponseIdMode } from "./prok-v5-turns.ts";
 import { prokV9Condition, prokV8Condition as inheritedV8Condition } from "./prok-zero-reasoning.ts";
 import { feedbackModeForCondition } from "./prok-v8-feedback.ts";
 import fs from "node:fs";
@@ -243,6 +244,8 @@ export async function streamDeepSeek(options: {
   preserveResponse?: boolean;
   verifiedZero?: boolean;
   groupedMain?: boolean;
+  sseDeltaMode?: ProkSseDeltaMode;
+  sseResponseIdMode?: ProkSseResponseIdMode;
   captureAssistant?: boolean;
   classify?: (reply: any) => "ALLOW" | "BLOCK";
   forward: (frame: Buffer, signal: AbortSignal) => Promise<void>;
@@ -487,7 +490,7 @@ export async function streamDeepSeek(options: {
       if (options.groupedMain) {
         requireThat(options.preserveResponse && status === 200 && rawComplete && !pending.length &&
           usageFrames === 1 && terminalUsage && done && model === options.returnModel, "PROKBOT_V5_INCOMPLETE_ENTITY");
-        const source = archivedProkV5Turn(Buffer.concat(chunks), options.returnModel);
+        const source = archivedProkV5Turn(Buffer.concat(chunks), options.returnModel, options.sseDeltaMode, options.sseResponseIdMode);
         const ordered = Array.from({ length: calls.size }, (_, i) => calls.get(i));
         requireThat(source ? isDeepStrictEqual(source.calls, ordered) && source.content === assistantContent &&
           (source.reasoning ?? "") === reasoning && isDeepStrictEqual(source.usage, usage) : !calls.size, "PROKBOT_V5_ENTITY_DISAGREEMENT");
@@ -925,7 +928,7 @@ export async function deepSeekGateway(
         ...(meter ? { goMeter: meter } : {}),
         ...(goReview ? { preserveResponse: true } : {}),
         ...((prokTurns || groups) && role === "main_chat" ? { verifiedZero: true } : {}),
-        ...(v5 && role === "main_chat" ? { groupedMain: true } : {}),
+        ...(v5 && role === "main_chat" ? { groupedMain: true, sseDeltaMode: prokV9SseDeltaMode(m), sseResponseIdMode: prokV9SseResponseIdMode(m) } : {}),
         ...(v5 && role === "memory_extraction" ? { captureAssistant: true } : {}),
         ...(review ? { classify: (reply: any) => validateReviewResult(reply, body.tools[0].function.parameters),
           times: { ...workLimits, sendMs: prokGoReviewPin.deadlineMs } } : {}),

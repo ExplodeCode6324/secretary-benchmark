@@ -7,6 +7,23 @@ import { prokV9Condition } from "./prok-zero-reasoning.ts";
 import { checkProkV5Group, prokV5FactKey, type ProkV5Call } from "./prok-v5-policy.ts";
 // @ts-ignore Pinned standalone guard is also loaded inside the native Host.
 import {assertNativeModelArguments} from "../prokbot/native-shell-guard.mjs";
+import type { ProkSseDeltaMode, ProkSseResponseIdMode } from "./prok-v5-turns.ts";
+
+/** Missing mode retains historical strict decoding, including earlier v9 freezes. */
+export function prokV9SseDeltaMode(manifest: any): ProkSseDeltaMode {
+  if (manifest.config?.comparison?.nativeCondition !== prokV9Condition) return "strict-v1";
+  const value = manifest.nativeV9ShellPolicy?.sseDeltaMode;
+  const mode = value === undefined ? "strict-v1" : value;
+  requireThat(mode === "strict-v1" || mode === "nullable-placeholders-v1", "PROKBOT_V9_SSE_DELTA_MODE");
+  return mode;
+}
+export function prokV9SseResponseIdMode(manifest: any): ProkSseResponseIdMode {
+  if (manifest.config?.comparison?.nativeCondition !== prokV9Condition) return "single-id-v1";
+  const value = manifest.nativeV9ShellPolicy?.sseResponseIdMode;
+  const mode = value === undefined ? "single-id-v1" : value;
+  requireThat(mode === "single-id-v1" || mode === "empty-outer-stable-inner-v1", "PROKBOT_V9_SSE_RESPONSE_ID_MODE");
+  return mode;
+}
 
 export const prokV9Limits = Object.freeze({ commandBytes: 8192, tokens: 24, patternBytes: 1024, pathBytes: 4096, files: 8 });
 export type ProkV9Shell = { kind: "architecture" | "memory"; utility: string; argv: string[]; operands: string[]; operandType: "file" | "tree"; ignoreFailure: boolean };

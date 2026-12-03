@@ -11,6 +11,7 @@ import { isProkReceiptCondition, prokV7Condition } from "./prok-zero-reasoning.t
 import { prokFeedbackSummary, type ProkV7FeedbackSummary } from "./prok-v5-evidence.ts";
 import { classifyProkFeedback, feedbackModeForCondition, type ProkFeedbackMode } from "./prok-v8-feedback.ts";
 import { checkProkGroup } from "./prok-v5-policy.ts";
+import { prokV9SseDeltaMode, prokV9SseResponseIdMode } from "./prok-v9-shell.ts";
 import { checkProkObserverReady, isProkMaintenanceSuccess, prokV6MaintenanceError, prokV6RestartQuiescence, sameProkHost, sameProkObserverBoot,
   type verifyProkV5Evidence } from "./prok-v5-evidence.ts";
 
@@ -140,7 +141,8 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
       continue;
     }
     const bytes = read(stem+".sse");
-    const parsed = archivedProkV5Turn(bytes, execution.manifest.config.comparison.release.returnedModel);
+    const parsed = archivedProkV5Turn(bytes, execution.manifest.config.comparison.release.returnedModel,
+      prokV9SseDeltaMode(execution.manifest), prokV9SseResponseIdMode(execution.manifest));
     if (!parsed) {
       requireThat(!reply.v5Group && !has(stem+".release.json") && !reply.reasoningEvidence &&
         !reply.reviewProposal, "PROKBOT_V5_FALSE_GROUP");
@@ -402,7 +404,8 @@ export function readProkFeedbackSummary(root: string, execution: any, members?: 
     if (p?.stage !== "before-release" || p.role !== "main_chat" || p.calls.length !== 1 || !classifyProkFeedback(p.calls[0], mode)) return true;
     const stem = "transport/"+p.request;
     if (!has(stem+".release.json")) return false;
-    const raw = read(stem+".sse"), turn = archivedProkV5Turn(raw,comparison.release.returnedModel);
+    const raw = read(stem+".sse"), turn = archivedProkV5Turn(raw,comparison.release.returnedModel,
+      prokV9SseDeltaMode(execution.manifest),prokV9SseResponseIdMode(execution.manifest));
     const release = parseProkV5Json(read(stem+".release.json"));
     requireThat(turn && equal(turn.calls,p.calls) &&
       checkProkGroup(turn.calls,p,comparison.nativeCondition) === classifyProkFeedback(p.calls[0], mode) &&

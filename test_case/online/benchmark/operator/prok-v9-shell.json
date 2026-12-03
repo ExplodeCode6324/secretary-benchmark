@@ -1,6 +1,8 @@
 {
   "condition": "prokbot-go-native-batch-56000-memory-shell-v9",
   "inheritsCondition": "prokbot-go-native-batch-56000-text-feedback-v8",
+  "sseDeltaMode": "nullable-placeholders-v1",
+  "sseResponseIdMode": "empty-outer-stable-inner-v1",
   "inheritsV8FeedbackPolicySha256": "1b7faee29f5b84b48fac8db5a1ab4a175df9bb351ac0863de6bf66283a2ca704",
   "grammar": {
     "utilities": [

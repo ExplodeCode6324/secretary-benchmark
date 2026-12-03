@@ -94,6 +94,28 @@ export function isHistoricalProkV6PolicyManifest(m: any): boolean {
     bound(m.nativeV6MemoryPolicy) === historicalProkV6B602.memoryPolicySha256;
 }
 
+// Exact pre-SSE-compatibility v9 producer. Its missing decoder modes remain strict.
+export const historicalProkV9_342 = Object.freeze({
+  source: "342790e3568bd91d5291ecf48cdb63b521ece1e8",
+  implementationBound: "640fe961f0588aa06e1a3df2584b50b457cde6951a0f1fae5369c4f31808fa17",
+  shellPolicySha256: "79c0824d95f992b651f171673774263799c24750d260471fba02bd605a174268",
+});
+export function isHistoricalProkV9PolicyManifest(m: any): boolean {
+  return m?.config?.comparison?.nativeCondition === prokV9Condition &&
+    m.source === historicalProkV9_342.source && isPlainObject(m.implementation) &&
+    bound(m.implementation) === historicalProkV9_342.implementationBound &&
+    m.implementation["prok-v9-shell.json"] === historicalProkV9_342.shellPolicySha256 &&
+    isPlainObject(m.nativeV9ShellPolicy) && bound(m.nativeV9ShellPolicy) === historicalProkV9_342.shellPolicySha256 &&
+    m.nativeRuntime?.shellGuard?.policySha256 === historicalProkV9_342.shellPolicySha256;
+}
+export function isFrozenProkV9PolicyManifest(m: any): boolean {
+  return m?.config?.comparison?.nativeCondition === prokV9Condition && isPlainObject(m.nativeV9ShellPolicy) &&
+    bound(m.nativeV9ShellPolicy) === m.implementation?.["prok-v9-shell.json"] &&
+    m.nativeRuntime?.shellGuard?.policySha256 === m.implementation?.["prok-v9-shell.json"] &&
+    (m.source === historicalProkV9_342.source ? isHistoricalProkV9PolicyManifest(m)
+      : isDeepStrictEqual(m.nativeV9ShellPolicy, prokV9ShellPolicy));
+}
+
 /** Common interpretation for report generation, bundle validation and formal admission. */
 export function verifyProkMaintenanceArchive(root: string, execution: any, agent: string | undefined, members?: Record<string, string>) {
   const m = execution.manifest;
@@ -120,7 +142,8 @@ export function verifyProkMaintenanceArchive(root: string, execution: any, agent
   } else {
     requireThat(!Object.hasOwn(m, "nativeV8FeedbackPolicy"), "PROKBOT_V8_FROZEN_FEEDBACK_POLICY_DIFFERS");
   }
-  requireThat(condition === prokV9Condition ? isDeepStrictEqual(m.nativeV9ShellPolicy, prokV9ShellPolicy) : !Object.hasOwn(m, "nativeV9ShellPolicy"), "PROKBOT_V9_FROZEN_SHELL_POLICY_DIFFERS");
+  requireThat(condition === prokV9Condition ? isFrozenProkV9PolicyManifest(m)
+    : !Object.hasOwn(m, "nativeV9ShellPolicy"), "PROKBOT_V9_FROZEN_SHELL_POLICY_DIFFERS");
   const index = members ?? Object.fromEntries(entries(root)
     .filter(n => /^(native|epochs|transport|failures|events)\//.test(n) || n === "dispatch-closed.json")
     .map(n => [n, sha(fs.readFileSync(path.join(root, n)))]));

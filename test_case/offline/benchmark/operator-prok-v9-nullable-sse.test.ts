@@ -11,6 +11,10 @@ import { verifyProkV5Archive, readProkFeedbackSummary } from "../../online/bench
 import { checkProkGroup, prokV5IncomingAddress } from "../../online/benchmark/operator/prok-v5-policy.ts";
 import { sha } from "../../online/benchmark/io.ts";
 import { seal } from "../../online/benchmark/operator/files.ts";
+import { bound } from "../../online/benchmark/operator/files.ts";
+import { historicalProkV9_342, isHistoricalProkV9PolicyManifest, isFrozenProkV9PolicyManifest } from "../../online/benchmark/operator/bundle.ts";
+import historical342 from "./fixtures/prok-v9-342-policy-manifest.json" with { type:"json" };
+import currentPolicy from "../../online/benchmark/operator/prok-v9-shell.json" with { type:"json" };
 
 const model="fixture", request="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", agent="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const usage={prompt_tokens:20,completion_tokens:3,total_tokens:23,completion_tokens_details:{reasoning_tokens:0},opencode:{tokens:{reasoning:0},billing_source:"go",list_cost:0.01},cost:0};
@@ -28,6 +32,28 @@ function envelope(tool=call):any[] {
   return [{...original[0],id:"outer",created:123,choices:[{index:0,delta:{role:"assistant",content:"",reasoning_content:null,tool_calls:null},finish_reason:null}]},
     ...original.slice(0,-1).map(x=>({...x,id:"inner",created:123})),{...original.at(-1),id:"outer",created:123}];
 }
+
+test("historical v9 archive policy compatibility binds the exact producer, implementation, policy and runtime digest",()=>{
+  assert.equal(bound(historical342.implementation),historicalProkV9_342.implementationBound);
+  assert.equal(bound(historical342.nativeV9ShellPolicy),historicalProkV9_342.shellPolicySha256);
+  assert.equal(isHistoricalProkV9PolicyManifest(historical342),true);assert.equal(isFrozenProkV9PolicyManifest(historical342),true);
+  assert.equal(prokV9SseDeltaMode(historical342),"strict-v1");assert.equal(prokV9SseResponseIdMode(historical342),"single-id-v1");
+  assert.throws(()=>decode(sse(envelope()),historical342),/REASONING_TYPE/);
+  for(const mutate of [
+    (m:any)=>{m.source="a".repeat(40);},(m:any)=>{m.config.comparison.nativeCondition=prokV8Condition;},
+    (m:any)=>{m.implementation["bundle.ts"]="0".repeat(64);},(m:any)=>{m.implementation.extra="0".repeat(64);},
+    (m:any)=>{delete m.implementation["deepseek.ts"];},(m:any)=>{m.nativeV9ShellPolicy.grammar.paths="any path";},
+    (m:any)=>{m.nativeV9ShellPolicy.sseDeltaMode="nullable-placeholders-v1";},
+    (m:any)=>{m.nativeV9ShellPolicy.sseResponseIdMode="empty-outer-stable-inner-v1";},
+    (m:any)=>{m.nativeV9ShellPolicy=currentPolicy;},
+    (m:any)=>{m.nativeV9ShellPolicy=currentPolicy;m.implementation["prok-v9-shell.json"]=bound(currentPolicy);m.nativeRuntime.shellGuard.policySha256=bound(currentPolicy);},
+    (m:any)=>{m.nativeRuntime.shellGuard.policySha256="0".repeat(64);},
+    (m:any)=>{m.nativeV9ShellPolicy.grammar.paths="tamper";m.implementation["prok-v9-shell.json"]=bound(m.nativeV9ShellPolicy);m.nativeRuntime.shellGuard.policySha256=bound(m.nativeV9ShellPolicy);},
+  ]){const m=structuredClone(historical342);mutate(m);assert.equal(isFrozenProkV9PolicyManifest(m),false);}
+  const current={...manifest(),nativeV9ShellPolicy:currentPolicy,implementation:{"prok-v9-shell.json":bound(currentPolicy)},nativeRuntime:{shellGuard:{policySha256:bound(currentPolicy)}}};
+  assert.equal(isFrozenProkV9PolicyManifest(current),true);
+  current.implementation["prok-v9-shell.json"]="0".repeat(64);assert.equal(isFrozenProkV9PolicyManifest(current),false);
+});
 
 test("nullable SSE mode is explicit frozen v9 policy; historical v9 and every legacy condition remain strict",()=>{
   const raw=sse(frames());assert.deepEqual(decode(raw),{calls:[call],reasoning:null,content:"",usage});

@@ -26,6 +26,7 @@
     "memoryShellCountsAsRead": true,
     "memoryShellUpdateStateSiblings": false,
     "missingOperands": "trusted existing ancestor plus absent suffix; native ENOENT preserved",
+    "directoryOperands": "rg and ls may name the own-memory root; cat, head, tail and wc may name grammar-admitted directories within the trusted own-memory tree, preserving native read-only failures unchanged",
     "paths": "own absolute memory subtree; no symlinks, special files, hard links, traversal or empty segments"
   },
   "allocations": {

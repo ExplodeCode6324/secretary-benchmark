@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { gradeJSONBytes } from "../grading-transaction.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,7 +6,17 @@ import { noLinks, requireThat, inside, sha } from "../io.ts";
 import { verifyFactGrade, verifyQualificationAccounting } from "./series.ts";
 import { eventTexts, questions } from "./questions.ts";
 import { providerContent } from "./grading.ts";
-import { dir, openSeal, put, seal, load } from "./files.ts";
+import { bound, dir, openSeal, put, seal, load } from "./files.ts";
+import { isProkGoReview } from "./comparison.ts";
+import { checkCapacityWitness, secretaryCapacityPolicy, secretaryParkedWorldCondition } from "./secretary-capacity.ts";
+import { verifyParkedEvidence } from "./secretary-drain.ts";
+import { bindReviewAction, prokGoReviewWire, validateReviewResult } from "./prok-go-review.ts";
+import { verifyProkV5Archive } from "./prok-v5-archive.ts";
+import { checkProkV5Group, prokV5IncomingAddress } from "./prok-v5-policy.ts";
+import { verifyProkV5Evidence, prokV5ProbeOutcomes } from "./prok-v5-evidence.ts";
+import { archivedToolTurn, ProkTurnLedger, prokZeroSettings, prokV5Condition, parseProkV5Json } from "./prok-zero-reasoning.ts";
+import { nativeProkWire, scopedNativeProkTool } from "./prok-native-wire.ts";
+import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
 
 // The execution envelope contains every observation and the first probe wire.
 // Include the source inputs and receipts so a portable copy can also be audited.
@@ -17,6 +28,13 @@ const components = [
   "incomplete.json",
   "route.json",
   "mock-wires",
+  "native",
+  "epochs",
+  "rejected-work",
+  "dispatch-owner.json",
+  "dispatch-closed.json",
+  "smoke.json",
+  "diagnostic.json",
   "events",
   "transport",
   "calibration.json",
@@ -157,6 +175,193 @@ export function verifyBundle(root: string) {
         JSON.stringify(openSeal(path.join(root, "manifest.json"))),
     "Bundle identity mismatch",
   );
+  if (e.manifest.config.comparison) {
+    const workRoute = e.manifest.workRoute;
+    const condition = e.manifest.config.comparison.nativeCondition;
+    const capacity = secretaryCapacityPolicy(e.manifest.config.comparison.capacityCondition);
+    const goReview = isProkGoReview(condition);
+    const routed = isProkRouted(condition);
+    const zero = prokZeroSettings(condition);
+    const multitaskOff = zero || condition === prokMultitaskOffCondition;
+    const member = (name: string) => Object.hasOwn(index.members, name) ? openSeal(path.join(root, name)) : null;
+    const routing = routed ? member("native/go-routing.json") : null;
+    if (capacity) {
+      requireThat(
+        e.manifest.config.target === "secretary" &&
+          e.manifest.config.comparison.boundary === "secretary-reopen" &&
+          !e.manifest.config.comparison.nativeCondition &&
+          !e.manifest.config.comparison.adapter &&
+          e.manifest.workLimits?.contextTokens === capacity.contextTokens &&
+          e.manifest.workLimits?.outputTokens === capacity.outputTokens,
+        "Secretary wide-context manifest or workLimits differs from frozen condition",
+      );
+      const start1 = member("native/start-1.json");
+      const start2 = member("native/start-2.json");
+      const boundary = member("native/boundary.json");
+      if (start1) checkCapacityWitness(start1.capacity, capacity);
+      if (start2) checkCapacityWitness(start2.capacity, capacity);
+      if (boundary)
+        requireThat(
+          Boolean(start1 && start2),
+          "Secretary wide-context boundary requires both startup and reopen witnesses",
+        );
+      if (!e.partial)
+        requireThat(
+          Boolean(start1 && start2 && boundary),
+          "Complete Secretary wide-context bundle requires startup, boundary, and reopen witnesses",
+        );
+      if (capacity.condition === secretaryParkedWorldCondition) {
+        const report = member(e.manifest.config.comparison.phase === "smoke" ? "smoke.json" : "incomplete.json");
+        if (report) requireThat(report.comparison?.capacityCondition === capacity.condition,
+          "Parked World report condition differs from freeze");
+        verifyParkedEvidence(e, (name) => name.startsWith("events/")
+          ? Object.hasOwn(index.members, name) ? load(path.join(root, name)) : null
+          : member(name), report?.comparison);
+      }
+    }
+    if (routed) {
+      requireThat(bound(e.manifest.goRoutingPolicy ?? null) === bound(prokGoRoutingPolicy), "ProkBot Go routing policy differs from freeze");
+      const startup = member("native/start-1.json"), boundary = member("native/boundary.json");
+      if (zero) {
+        if (boundary) {
+          const after = boundary.evidence?.restart?.operatorContext;
+          requireThat(after?.sandMultitask === "0" && after.contextWindowTokens === zero.contextWindowTokens &&
+            after.summaryThresholdTokens === zero.summaryThresholdTokens, "ProkBot restarted native context readback missing");
+        }
+        requireThat(e.manifest.workLimits?.contextTokens === zero.contextWindowTokens, "ProkBot context freeze mismatch");
+        const settings = startup?.isolation?.evidence?.guest?.operatorSettings;
+        if (startup) requireThat(settings?.contextWindowTokens === zero.contextWindowTokens &&
+          settings?.summaryThresholdTokens === zero.summaryThresholdTokens, "ProkBot native context readback missing");
+      }
+      if (multitaskOff && startup) requireThat(startup.isolation?.evidence?.guest?.operatorSettings?.sandMultitask === "0",
+        "ProkBot native multitask gate missing from startup receipt");
+      if (routing) requireThat(bound(routing) === bound(prokGoRoutingBinding(e.id, e.manifest.config.cohort, routing.conversation, condition)),
+        "ProkBot Go routing binding differs from run and cohort");
+      if (startup) requireThat(routing && startup.identity?.conversation === routing.conversation,
+        "ProkBot Go routing is not bound to the startup conversation");
+      if (boundary) requireThat(routing && boundary.before.conversation === routing.conversation &&
+        boundary.after.conversation === routing.conversation && boundary.evidence?.restart?.agentId === routing.conversation &&
+        bound(boundary.evidence?.goRouting ?? null) === bound(routing), "ProkBot Go routing changed across restart");
+    }
+    for (const name of Object.keys(index.members).filter((n) =>
+      /^transport\/[a-f0-9-]+\.request\.json$/.test(n),
+    )) {
+      const r = load(path.join(root, name));
+      if (r.kind !== "workload") continue;
+      const stem = name.replace(/\.request\.json$/, "");
+      requireThat(
+        index.members[stem + ".wire"] === r.digest,
+        "Missing or modified exact work request",
+      );
+      if (workRoute) requireThat(bound(r.workRoute ?? null) === bound(workRoute) && r.body?.model === workRoute.model,
+        "Work request differs from the frozen route");
+      if (capacity)
+        requireThat(
+          r.body?.max_tokens === capacity.outputTokens &&
+            bound(JSON.parse(fs.readFileSync(path.join(root, stem + ".wire"), "utf8"))) === bound(r.body),
+          "Wide-context work wire differs from frozen 4096 output cap or exact request",
+        );
+      const json = goReview && r.role === "auto_review";
+      if (goReview) requireThat(r.nativeCondition === condition && r.responseFormat === (json ? "json" : "sse") &&
+        r.body?.stream === !json && bound(JSON.parse(fs.readFileSync(path.join(root, stem + ".wire"), "utf8"))) === bound(r.body),
+        "Work wire differs from the frozen ProkBot Go role or exact request");
+      if (multitaskOff && !json) nativeProkWire(r.role, r.body, true, true);
+      if (routed) {
+        requireThat(routing && Object.hasOwn(index.members, "native/start-1.json") && r.goRouting?.inbound,
+          "Missing paired ProkBot Go routing witness");
+        const ua = r.goRouting.inbound["user-agent"];
+        const inbound = prokGoInbound(ua === null ? {} : { "user-agent": [ua] });
+        requireThat(bound(r.goRouting) === bound({ bindingDigest: bound(routing), inbound, outbound: routing.headers }),
+          "Work request routing differs from the sealed ProkBot Go binding");
+      }
+      if (json) {
+        const id = r.reviewInput?.mainRequest, parent = `transport/${id}.response.json`;
+        requireThat(typeof id === "string" && /^[a-f0-9-]{36}$/.test(id) && Object.hasOwn(index.members, parent),
+          "Missing ProkBot Go parent response for review");
+        const main = load(path.join(root, parent));
+        requireThat(!main.hold && main.role === "main_chat" && main.sequence === r.sequence && main.id === id && main.reviewProposal,
+          "ProkBot Go review parent differs from sealed epoch");
+        prokGoReviewWire(r.body);
+        requireThat(bound(bindReviewAction(r.body, { request: id, ...main.reviewProposal })) === bound(r.reviewInput),
+          "Exported classification request does not match the permitted action");
+      }
+      if (Object.hasOwn(index.members, stem + ".response.json")) {
+        const reply = load(path.join(root, stem + ".response.json"));
+        requireThat(
+          index.members[stem + (json ? ".json-body" : ".sse")] === reply.rawDigest &&
+            reply.sequence === r.sequence &&
+            reply.role === r.role,
+          "Missing or modified exact work response",
+        );
+        if (workRoute) requireThat(bound(reply.workRoute ?? null) === bound(workRoute) && (reply.hold ||
+          (reply.models?.length === 1 && reply.models[0] === e.manifest.config.comparison.release.returnedModel)),
+          "Work response differs from the frozen route or returned identity");
+        if (goReview) requireThat(Object.hasOwn(reply, "contentType") && typeof reply.rawComplete === "boolean" &&
+          (reply.hold || (reply.rawComplete && reply.contentType?.split(";")[0].trim() === (json ? "application/json" : "text/event-stream"))),
+          "Missing original ProkBot Go response metadata");
+        if (json) {
+          const { verdict, ...input } = reply.review;
+          requireThat(bound(input) === bound(r.reviewInput) && (reply.hold ||
+            verdict === validateReviewResult(JSON.parse(fs.readFileSync(path.join(root, stem + ".json-body"), "utf8")), r.body.tools[0].function.parameters)),
+            "ProkBot Go classifier result does not bind to its action");
+        }
+      }
+    }
+    if (condition === prokV5Condition) {
+      for (const name of ["bundle.json","manifest.json","execution.json"])
+        parseProkV5Json(fs.readFileSync(path.join(root,name)));
+      verifyProkV5Archive(root,index.members,e,routing?.conversation,{
+        scope:checkProkV5Group, address:prokV5IncomingAddress, native:verifyProkV5Evidence, outcomes:prokV5ProbeOutcomes,
+      });
+    } else if (zero) {
+      const turns = new ProkTurnLedger();
+      const sends = Object.keys(index.members).filter(name => /^transport\/[a-f0-9-]+\.request\.json$/.test(name))
+        .map(name => ({ name, request: load(path.join(root, name)) }))
+        .filter(({request}) => request.kind === "workload").sort((a,b) => a.request.at.localeCompare(b.request.at));
+      for (const { name, request } of sends) {
+        const owner = { run: e.id, agent: routing?.conversation, role: request.role, sequence: request.sequence };
+        requireThat(owner.agent && isDeepStrictEqual(turns.verify(owner, request.body.messages), request.nativeTurnReceipts),
+          "ProkBot exported native replay differs from its source turn or result");
+        const stem = name.slice(0, -".request.json".length);
+        if (request.role !== "main_chat" || !Object.hasOwn(index.members, stem + ".response.json")) continue;
+        const response = load(path.join(root, stem + ".response.json"));
+        if (response.hold) continue;
+        const original = archivedToolTurn(fs.readFileSync(path.join(root, stem + ".sse")), request.body.model);
+        if (!original) continue;
+        requireThat(response.reasoningEvidence === (original.reasoning === null ? "VERIFIED_ABSENT" : "PRESENT") &&
+          isDeepStrictEqual(response.usage, original.usage), "ProkBot exported reasoning evidence mismatch");
+        scopedNativeProkTool(original.tool.name, original.tool.argumentsJson, e.manifest.config.comparison.phase, request.sequence, owner.agent);
+        requireThat(response.id === path.basename(stem), "ProkBot exported response/source request id mismatch");
+        turns.record(owner, response.id, original.tool, original.reasoning, original.content);
+      }
+      for (const n of Object.keys(index.members)) {
+        const closed = /^epochs\/(\d+)\.json$/.exec(n);
+        if (closed) turns.verifyClosed(Number(closed[1]));
+      }
+    }
+    if (e.manifest.config.comparison.phase === "smoke") {
+      requireThat(
+        Object.hasOwn(index.members, "smoke.json"),
+        "Missing smoke report evidence",
+      );
+      const smoke = openSeal(path.join(root, "smoke.json"));
+      if (workRoute) requireThat(bound(smoke.comparison?.workRoute ?? null) === bound(workRoute), "Smoke work route mismatch");
+      if (capacity)
+        requireThat(
+          smoke.comparison?.capacityCondition === capacity.condition &&
+            bound(smoke.comparison?.limits ?? null) === bound(e.manifest.workLimits),
+          "Smoke capacity condition or limits mismatch",
+        );
+      if (routed) requireThat(bound(smoke.comparison?.goRouting ?? null) === bound({ policy: prokGoRoutingPolicy, binding: routing }),
+        "Smoke routing differs from the sealed ProkBot Go binding");
+      requireThat(
+        smoke.run === e.id &&
+          smoke.execution === sha(gradeJSONBytes(e)) &&
+          smoke.coverage.observed === e.events.length,
+        "Smoke evidence mismatch",
+      );
+    }
+  }
   const texts = eventTexts(e.manifest.suite);
   if (
     e.manifest.suite.timeline &&

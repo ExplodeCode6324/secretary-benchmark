@@ -1,0 +1,183 @@
+{
+  "schema": 1,
+  "commit": "70356c0d290454b7f48305ba55484ddd3c7edf34",
+  "ci": {
+    "run": 46973842678,
+    "passedJobs": 11
+  },
+  "phase": "smoke",
+  "status": "INCOMPLETE",
+  "condition": "prokbot-go-native-batch-56000-v5",
+  "freeze": "fc8eb8212ce5f8d621996343f15f249b154ccfd566de6c1b54c449b92edbbd82",
+  "coverage": {
+    "planned": 2,
+    "observed": 0,
+    "graded": 0
+  },
+  "firstEvent": {
+    "input": true,
+    "nativeObservation": true,
+    "acknowledgment": false,
+    "orderedGroups": [
+      [
+        "NATIVE_RESULT",
+        "EXPLICIT_TOOL_WRITE"
+      ],
+      [
+        "NATIVE_RESULT"
+      ]
+    ],
+    "shellReview": "ALLOW",
+    "explicitOwnProfileAndAPI": true,
+    "factAlreadyInExtractionCurrentMemories": true,
+    "newEvidenceMatchesEvent": true,
+    "proposalChanges": 0,
+    "extractionResponseSettled": true,
+    "sourceBoundNativeCompletion": "UNKNOWN",
+    "autonomousAppliedOrDedup": "UNKNOWN",
+    "sourceStop": "PROKBOT_V5_MAINTENANCE_UNKNOWN"
+  },
+  "physicalCalls": [
+    {
+      "role": "main_chat",
+      "sequence": 1,
+      "http": 200,
+      "responseFormat": "sse",
+      "finishReason": "tool_calls",
+      "rawComplete": true,
+      "tools": [
+        "Shell",
+        "update_state"
+      ],
+      "shellReview": null,
+      "disposition": "SETTLED",
+      "accounting": "UNKNOWN",
+      "reasoningEvidence": "VERIFIED_ABSENT",
+      "input": 49651,
+      "output": 168,
+      "reasoning": 0,
+      "model": "deepseek-v4.1-flash"
+    },
+    {
+      "role": "auto_review",
+      "sequence": 1,
+      "http": 200,
+      "responseFormat": "json",
+      "finishReason": "tool_calls",
+      "rawComplete": true,
+      "tools": [],
+      "shellReview": "ALLOW",
+      "disposition": "SETTLED",
+      "accounting": "UNKNOWN",
+      "reasoningEvidence": null,
+      "input": 14139,
+      "output": 137,
+      "reasoning": 10,
+      "model": "deepseek-v4.1-flash"
+    },
+    {
+      "role": "main_chat",
+      "sequence": 1,
+      "http": 200,
+      "responseFormat": "sse",
+      "finishReason": "tool_calls",
+      "rawComplete": true,
+      "tools": [
+        "SendToUser"
+      ],
+      "shellReview": null,
+      "disposition": "SETTLED",
+      "accounting": "UNKNOWN",
+      "reasoningEvidence": "VERIFIED_ABSENT",
+      "input": 50087,
+      "output": 97,
+      "reasoning": 0,
+      "model": "deepseek-v4.1-flash"
+    },
+    {
+      "role": "main_chat",
+      "sequence": 1,
+      "http": 200,
+      "responseFormat": "sse",
+      "finishReason": "stop",
+      "rawComplete": true,
+      "tools": [],
+      "shellReview": null,
+      "disposition": "SETTLED",
+      "accounting": "UNKNOWN",
+      "reasoningEvidence": null,
+      "input": 50231,
+      "output": 19,
+      "reasoning": 0,
+      "model": "deepseek-v4.1-flash"
+    },
+    {
+      "role": "memory_extraction",
+      "sequence": 1,
+      "http": 200,
+      "responseFormat": "sse",
+      "finishReason": "stop",
+      "rawComplete": true,
+      "tools": [],
+      "shellReview": null,
+      "disposition": "SETTLED",
+      "accounting": "UNKNOWN",
+      "reasoningEvidence": null,
+      "input": 631,
+      "output": 72,
+      "reasoning": 65,
+      "model": "deepseek-v4.1-flash"
+    }
+  ],
+  "accounting": {
+    "promptTokens": 164739,
+    "cacheReadTokens": 50048,
+    "completionTokens": 493,
+    "reasoningTokens": 75,
+    "providerAllowance": "0.01058976",
+    "providerListCostUSD": "0.01764959",
+    "providerCashDebitUSD": "0",
+    "accountingStatus": {
+      "UNKNOWN": 5
+    },
+    "unknownExposureRecorded": "0",
+    "holds": 0
+  },
+  "provider": {
+    "profile": "opencode-go-deepseek-v4.1-flash-1017",
+    "canonicalCatalogueModel": "deepseek/deepseek-v4.1-flash-1017",
+    "reportedModels": [
+      "deepseek-v4.1-flash"
+    ],
+    "servedVersion": null,
+    "servedFingerprint": null,
+    "billingSource": "go"
+  },
+  "formalDispatched": false,
+  "judgeCalls": 0,
+  "pairedAnchorTriggered": false,
+  "compactRestartReached": false,
+  "event2Reached": false,
+  "bundle": {
+    "memberCountIncludingIndex": 61,
+    "treeSha256": "c5a38a61a96fda9b4a2da6ffbe02f65511ca106854fa40a5e15ce841f740f19f",
+    "treeDigestMethod": "SHA256 of sorted relative paths with lines SHA256, two spaces, path, LF",
+    "indexSha256": "58b3432ba017f6a264fccc38550d7cbb61b1db41cafd5bb0710dacf278b0fc79"
+  },
+  "replay": {
+    "targetDisabled": true,
+    "judgeDisabled": true,
+    "byteEqual": true,
+    "reportSha256": {
+      "report.json": "1e3e60b4b1dba84bec33a225093e42ed167ef022d9d88d501b37a88463775e66",
+      "report.md": "74aff97297bce1392c212b929241939d069791f688eeb4099e35e7bc5616daeb"
+    }
+  },
+  "guest": {
+    "projectContainers": 0,
+    "projectNetworks": 0,
+    "projectVolumes": 0,
+    "heldProjectLocks": 0,
+    "vm": "Stopped"
+  }
+}

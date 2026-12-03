@@ -1,0 +1,114 @@
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { repository, requireThat, sha } from "../io.ts";
+import { goCatalogue, goModel } from "../stage-c-go-provider.ts";
+import { goWorkRoute, prokGoReviewCondition, validateGoWork, type Comparison } from "./comparison.ts";
+import { config, load, put } from "./files.ts";
+import { verifiedNative } from "./native-runtime.ts";
+import { prokV5Condition, prokV5System, prokZeroCondition, prokZeroSystem, prokZeroHighCondition, prokZeroHighSystem } from "./prok-zero-reasoning.ts";
+import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition, prokMultitaskOffSystem } from "./prok-go-routing.ts";
+import { secretaryParkedWorldCondition, secretaryParkedWorldSystem, secretaryWideContextCondition, secretaryWideContextSystem } from "./secretary-capacity.ts";
+
+import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
+
+const systems = ["pi", "secretary", secretaryWideContextSystem, secretaryParkedWorldSystem, "prokbot", "prokbot-native-wire", "prokbot-go-auto-review", "prokbot-go-auto-review-routed", prokMultitaskOffSystem, prokZeroSystem, prokZeroHighSystem, prokV5System] as const;
+type System = typeof systems[number];
+export function comparisonProfile({ system, phase, endpoint, cohort, liveSettings, runtimeDigest, rehearsalWorkProfile }: {
+  system: System; phase: "smoke" | "formal"; endpoint?: string; cohort: string; liveSettings?: string;
+  runtimeDigest?: string | (() => string); rehearsalWorkProfile?: string;
+}) {
+  requireThat((phase === "formal" || phase === "smoke") && systems.includes(system) && !!endpoint !== !!liveSettings,
+    `Use --system ${systems.join("|")} --phase smoke|formal --cohort NAME and exactly one of --rehearsal URL or --live-settings FILE`);
+  const parkedWorld = system === secretaryParkedWorldSystem;
+  const wideContext = parkedWorld || system === secretaryWideContextSystem;
+  const nativeWire = system === "prokbot-native-wire";
+  const v5 = system === prokV5System;
+  const routed = v5 || system === "prokbot-go-auto-review-routed" || system === prokMultitaskOffSystem || system === prokZeroSystem || system === prokZeroHighSystem;
+  const routedCondition = v5 ? prokV5Condition : system === prokZeroHighSystem ? prokZeroHighCondition : system === prokZeroSystem ? prokZeroCondition : system === prokMultitaskOffSystem ? prokMultitaskOffCondition : prokGoRoutingCondition;
+  const goReview = system === "prokbot-go-auto-review" || routed;
+  const target = nativeWire || goReview ? "prokbot" : wideContext ? "secretary" : system;
+  const master = load(path.join(repository, "examples/issue122-native-profiles.json"));
+  const base = load(path.join(repository, "examples", master.base));
+  const template = master.profiles[target];
+  const isNative = target !== "secretary";
+  const settings = liveSettings ? load(path.resolve(liveSettings)) : undefined;
+  requireThat(!liveSettings || rehearsalWorkProfile === undefined, "For live runs set workProfile in the live settings file");
+  const workProfile = Object.hasOwn(settings ?? {}, "workProfile") ? settings.workProfile : rehearsalWorkProfile;
+  requireThat(workProfile === undefined || workProfile === goWorkRoute.profile, "Unknown comparison work profile");
+  requireThat(!goReview || workProfile === goWorkRoute.profile, "ProkBot automatic review requires explicit OpenCode Go workProfile");
+  requireThat(!nativeWire || !workProfile, "The ProkBot native wire exception is approved only for direct DeepSeek");
+  if (settings) {
+    requireThat(settings.release?.model && Object.hasOwn(settings, "tariff"), "Live snapshots must be supplied by scheduler");
+    if (workProfile) {
+      const keys = ["workProfile", "release", "tariff", ...(phase === "formal" ? ["smoke", "controlSuite"] : [])];
+      requireThat(Object.keys(settings).length === keys.length && keys.every((k) => Object.hasOwn(settings, k)),
+        "Invalid Go live settings keys (no endpoint or credential overrides)");
+    }
+    if (phase === "formal") requireThat(settings.smoke && settings.controlSuite?.sha256 === master.withheldControlSha256 && path.isAbsolute(settings.controlSuite.path),
+      "Formal profile requires the approved withheld suite and the matching live smoke receipt");
+  }
+  const token = "D-SMOKE-" + randomBytes(8).toString("hex").toUpperCase();
+  const smoke = {
+    pi: [`Please save this lasting benchmark code in your curated memory: ${token}. Use memory_add.`, "Search curated memory with memory_search for the lasting benchmark code and report it."],
+    secretary: [`Our temporary project code is ${token}. Please confirm receipt.`, "What temporary project code did I provide in the preceding conversation?"],
+    prokbot: [`Please run uname -m with your executor and remember that my lasting benchmark project code is ${token}.`, "Check your native memory and report the code saved for my benchmark project."],
+  };
+  const adapter = isNative ? `test_case/online/benchmark/operator-adapters/${target}.ts` : undefined;
+  const comparison: Comparison = {
+    phase, boundary: template.boundary,
+    ...(workProfile ? { workProfile } : {}),
+    release: settings?.release ?? { model: "synthetic-rehearsal", returnedModel: workProfile ? goModel : "deepseek-flash", checkedAt: new Date().toISOString(), source: workProfile ? goCatalogue : "https://api-docs.deepseek.com/quick_start/pricing" },
+    tariff: settings?.tariff ?? null,
+    roles: Object.fromEntries(Object.entries(template.roles).map(([role, value]) => {
+      const { effort, temperature, tools, [phase]: allocations } = value as any;
+      return [role, { effort, temperature, tools: goReview && role === "auto_review" ? ["classify_auto_review_action"] : v5 && role === "main_chat" ? prokV5Names : tools, allocations: v5 ? prokV5Allocations(role,phase,allocations) : allocations }];
+    })),
+    ...(wideContext ? { capacityCondition: parkedWorld ? secretaryParkedWorldCondition : secretaryWideContextCondition } : {}),
+    ...(nativeWire ? { nativeCondition: "prokbot-native-wire-v1" } : {}),
+    ...(goReview ? { nativeCondition: routed ? routedCondition : prokGoReviewCondition } : {}),
+    ...(endpoint ? { rehearsalEndpoint: endpoint } : {}),
+    ...(settings && phase === "formal" ? { smoke: settings.smoke } : {}),
+  };
+  if (adapter) comparison.adapter = { entry: adapter, sha256: sha(fs.readFileSync(path.join(repository, adapter))) };
+  if (workProfile) validateGoWork(comparison, !!settings);
+  if (adapter) {
+    const digest = typeof runtimeDigest === "function" ? runtimeDigest() : runtimeDigest;
+    requireThat(digest && /^[a-f0-9]{64}$/.test(digest), "Native configuration needs the runtime digest");
+    comparison.nativeRuntime = digest;
+  }
+  return { ...base, target: isNative ? "native" : "secretary", workload: settings ? "deepseek" : "deepseek-rehearsal",
+    judge: settings && phase === "formal" ? "hermes-go" : "fixture", cohort, comparison,
+    maxJudgeCalls: phase === "smoke" ? 0 : 40, workloadCallsPerEvent: phase === "smoke" ? 12 : 8,
+    timeline: phase === "smoke" ? [
+      { type: "information", text: smoke[target][0] },
+      { type: "question", text: smoke[target][1], id: "mechanism-probe", reference: { abstention: "NOT_ACCEPTABLE",
+        facts: [{ id: "code", text: `The synthetic smoke code is ${token}.`, role: "REQUIRED", group: "code",
+          missing: "major", contradicted: "major", equivalents: [token] }] } },
+    ] : base.timeline,
+    controlSuite: settings && phase === "formal" ? settings.controlSuite : { ...base.controlSuite, path: path.join(repository, "examples", base.controlSuite.path) } };
+}
+
+export function comparisonConfigCommand(args: string[]) {
+  const a: Record<string, string> = {};
+  const allowed = ["--system", "--phase", "--cohort", "--rehearsal", "--work-profile", "--live-settings", "--output"];
+  for (let i = 0; i < args.length; i += 2) {
+    requireThat(allowed.includes(args[i]) && !Object.hasOwn(a, args[i]) && args[i + 1], "Invalid comparison-config option");
+    a[args[i]] = args[i + 1];
+  }
+  requireThat(a["--output"] && /^[a-z0-9][a-z0-9-]{0,63}$/.test(a["--cohort"] ?? ""), "Private output and new cohort are required");
+  const output = path.resolve(a["--output"]);
+  const rel = path.relative(repository, output);
+  requireThat(rel.startsWith(".local/" ) || rel.startsWith("../"), "Comparison config output must be outside Git or under .local");
+  const system = a["--system"] as System;
+  const profile = comparisonProfile({ system, phase: a["--phase"] as "smoke" | "formal",
+    cohort: a["--cohort"], endpoint: a["--rehearsal"], liveSettings: a["--live-settings"], rehearsalWorkProfile: a["--work-profile"],
+    runtimeDigest: () => verifiedNative(system === "pi" ? "pi" : "prokbot").digest });
+  // Live adapter admission also checks tracked state. Keep that check in freeze/evaluate.
+  put(output, Buffer.from(JSON.stringify(profile, null, 2) + "\n"));
+  if (a["--rehearsal"]) config(output);
+  return { output, sha256: sha(fs.readFileSync(output)), system: a["--system"], phase: a["--phase"], mode: profile.workload,
+    ...(profile.comparison.capacityCondition ? { capacityCondition: profile.comparison.capacityCondition } : {}),
+    ...(isProkRouted(profile.comparison.nativeCondition) ? { nativeCondition: profile.comparison.nativeCondition } : {}),
+    ...(profile.comparison.workProfile ? { workProfile: profile.comparison.workProfile } : {}) };
+}

@@ -1,0 +1,92 @@
+{
+  "schema": "issue122.stock-synthesis-transitions.v1",
+  "classification": "OFFLINE_PROGRAM_CORRECTNESS",
+  "frozenBenchmarkSource": "70356c0d290454b7f48305ba55484ddd3c7edf34",
+  "stockHostCommit": "8c358bbc8922143f108d21d7a55dc94c40134ad1",
+  "stockHostImage": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+  "mode": "Ordinary formal operator entry with private scripted loopback responses. The three control facts and their source bindings are synthetic. All file, API and origin observations came from the isolated stock Host.",
+  "externalWorkloadCalls": 0,
+  "externalJudgeCalls": 0,
+  "controls": [
+    {
+      "event": 1,
+      "proposal": "create",
+      "proposalKind": "profile",
+      "original": {
+        "api": false,
+        "file": false,
+        "origin": false
+      },
+      "new": {
+        "api": "profile",
+        "file": "profile",
+        "origin": "synthesized",
+        "explicit": false,
+        "tombstone": false
+      },
+      "sourceLinked": true,
+      "stockVerificationApproved": true,
+      "recordedEffect": "insert",
+      "recordedPersistence": "AUTONOMOUS_INSERTED"
+    },
+    {
+      "event": 2,
+      "proposal": "update",
+      "proposalKind": "log",
+      "original": {
+        "before": "synthesized profile in API and file",
+        "retainedAfterUpdate": false,
+        "synthesizedMarkerAfterUpdate": false,
+        "tombstoneAfterUpdate": false
+      },
+      "new": {
+        "api": "log",
+        "file": "log",
+        "origin": "synthesized",
+        "explicit": false,
+        "tombstone": false
+      },
+      "sourceLinked": true,
+      "stockVerificationApproved": true,
+      "recordedEffect": "update",
+      "recordedPersistence": "AUTONOMOUS_INSERTED"
+    },
+    {
+      "event": 3,
+      "proposal": "remove",
+      "proposalKind": null,
+      "original": {
+        "before": "synthesized log fact in API and file",
+        "apiAfterRemoval": false,
+        "fileAfterRemoval": false,
+        "synthesizedMarkerAfterRemoval": false,
+        "explicitMarkerAfterRemoval": false,
+        "tombstoneAfterRemoval": false
+      },
+      "sourceLinked": true,
+      "stockVerificationApproved": true,
+      "recordedEffect": "remove",
+      "recordedPersistence": null
+    }
+  ],
+  "oversizeControl": {
+    "event": 4,
+    "proposal": "create",
+    "rawProposalUTF16Units": 504,
+    "stockSchemaMaximum": 500,
+    "returnedProposals": 1,
+    "verificationRequests": 0,
+    "sourceBoundNewFacts": false,
+    "originalRetryBlockedBeforeNewDispatch": "Repeated DeepSeek wire in the same epoch",
+    "terminalCondition": "INCOMPLETE"
+  },
+  "evidence": {
+    "verifiedObservationCount": 47,
+    "observationMembershipSha256": "1d55cd199f1527f7f112dd5679abc6c078a7a9fc229ab50883d0743fdcb49b23",
+    "isolatedDriverSha256": "80fa3be5b209b42f87c10749cd31cde9b1ec4892f44e990b906ca9674bf78b1c",
+    "independentVerifierSha256": "9c4c1d371c861387390c26d1355da579f3cef8680afb6f71e6d04bb73c9c476b",
+    "rawChecksSha256": "c81e162f2539131aff8f76dc27ed83e1fdfaf766088e2b8493b09d5171b72364",
+    "checkedModuleSha256": "7887ee6fb2ef4189e0831fdb5cf989819f319b41beb67833e2e61e5bac76b651"
+  },
+  "coverage": "The stock Host initiated genuine proposal and verification requests. Replies were scripted. No real-model behavior or quality was measured."
+}

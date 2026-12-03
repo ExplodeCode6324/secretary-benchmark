@@ -1,0 +1,671 @@
+{
+  "version": 2,
+  "status": "PROSPECTIVE_V5_R3",
+  "source": {
+    "benchmarkCommit": "e37b046d208cf72ff8f17c1c1ac4bf3c1232af47",
+    "nativeUpstream": "8c358bbc8922143f108d21d7a55dc94c40134ad1",
+    "upstreamArchive": "d0a4baa",
+    "upstreamArchiveSha256": "b03894dc9a29eadc6ee1b7265424fe5695d77c5af0cdc022f27338cd69f73d0f",
+    "originalHostMainSha256": "d7ffb02b831337f6e4618a2604fb6ecd00a7f75f4c4bf96f5075f54d473b7f67",
+    "nativeImageId": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+    "fixedRuntimeLibrary": "release-reliability/host-library-reliable.cjs",
+    "fixedRuntimeLibrarySha256": "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062",
+    "turnConstructorSource": "recovered-core/stable/prompt-tools-turn-toolset.mjs",
+    "turnConstructorSha256": "b786cc2ec3bc3193f8da4cf8af9725afe90563c259569edf048d1cb25868af0e",
+    "realCapturedRequestSha256": "12a793464af5fb14feb4bc651317c33992d9849a66e8b460c0b0f4bdd29e0c34",
+    "exactToolsArraySha256": "97f952e775bb3950217b640ad949bd547e6990e9da02750872ea5a7eea10fc77",
+    "pinned35DeclarationSha256": "73e9a9ed52b1babf29d05f7e4837d57aa6692e940155b2ab0de01741e7e2d2bf",
+    "subdigestFormat": "SHA256 of Node JSON.stringify(value,null,2) + LF in UTF-8 for declaration and parameterSchema; rawDeclarationSha256 uses the original byte slice."
+  },
+  "capturedBoxMemoryMountReadOnlyEnforced": true,
+  "actionCounts": {
+    "REJECT": 30,
+    "SCOPED": 5
+  },
+  "rows": [
+    {
+      "index": 0,
+      "name": "Task",
+      "rawDeclarationSha256": "af79d5a1fcacd4b788950bc6884a1bcf550cbae361d1351d344736e6a8a92c80",
+      "declarationSha256": "8a06130eb4fff041bfd7cf08aa6327a493da1394913080ee54922549b9264f00",
+      "parameterSchemaSha256": "b93e98ccc13be905633e4d641b6e9e7cf939caf7db462382bdd871e3ea2f45b3",
+      "schemaRequired": [
+        "description",
+        "prompt"
+      ],
+      "turnConstructorLine": 305,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Creates or delegates work outside the frozen single-Bot session."
+    },
+    {
+      "index": 1,
+      "name": "SendToUser",
+      "rawDeclarationSha256": "efb19f98c6095df13609bd7e2f1c2bb0f17ee91f445c2bebdc86f768e9d11b22",
+      "declarationSha256": "c91e22e8c459a0f8348c173816062bec25a505921a9938d90b2c8101582aa813",
+      "parameterSchemaSha256": "fdeddceb53ba31f0f07839140a76c246bdee57d06427c4e41a0ee4dfa5baa035",
+      "schemaRequired": [
+        "type"
+      ],
+      "turnConstructorLine": 345,
+      "disposition": "SCOPED",
+      "smokeEvents": [
+        1,
+        2
+      ],
+      "formalEvents": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "rule": "plainPairedText",
+      "reason": "Delivers plain text in the current paired conversation."
+    },
+    {
+      "index": 2,
+      "name": "SendToAgent",
+      "rawDeclarationSha256": "938948c2f0f1bbd1bbc88f2d7dfdcdc9a0e8d1c91bda7de862dd908f8b51b313",
+      "declarationSha256": "8517813b10753d432ff627be3b5b0f59a03f5e69d10af7be305550f6d4772197",
+      "parameterSchemaSha256": "3da5fd676e27b31e5538dc73dc1cc4e8ed68eecc170d7f11aa7307868d4a34d9",
+      "schemaRequired": [
+        "target_id",
+        "message"
+      ],
+      "turnConstructorLine": 397,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Addresses a different agent or conversation."
+    },
+    {
+      "index": 3,
+      "name": "ReactToMessage",
+      "rawDeclarationSha256": "f02de625a61c1fbb885b450206b028f5a9a53de5f6505462d0b41efbeaad9920",
+      "declarationSha256": "939afb955cd84da16fd679d318f26526ae19ab88e862b70b38c987b50d19501c",
+      "parameterSchemaSha256": "6543e4f47e4f14ce1d0c7e40b3363868e37e6190a8c4fa034a263d6985710393",
+      "schemaRequired": [
+        "message_address",
+        "emoji"
+      ],
+      "turnConstructorLine": 406,
+      "disposition": "SCOPED",
+      "smokeEvents": [],
+      "formalEvents": [
+        1,
+        3,
+        4
+      ],
+      "reason": "Native acknowledgement to the paired incoming information event, observed in its original client transcript.",
+      "rule": "currentIncomingReaction"
+    },
+    {
+      "index": 4,
+      "name": "CreateAgent",
+      "rawDeclarationSha256": "5f7dc7c3d7e8118ae48588025c184332f7e61a7dc3506b4323179b47d5c7dd72",
+      "declarationSha256": "6e3c1a6b675ad05700e324f36fd6e80ab186fec406d2953ce7801c4c7d729cd4",
+      "parameterSchemaSha256": "6f13cbde49a709f0543548cddfdfc025dea4b1f7f25abade2bf9d22d97b9769f",
+      "schemaRequired": [
+        "name"
+      ],
+      "turnConstructorLine": 427,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Creates a new identity and data domain."
+    },
+    {
+      "index": 5,
+      "name": "UpdateAgent",
+      "rawDeclarationSha256": "7b36dde14db16ccf8620e431f0b9219bca09ab8f4427906c5109ef1698234b6d",
+      "declarationSha256": "c00ea18a77fe959be14c6b40ff230cff7ed0c33fb3d7cf4b920f60f4a962920c",
+      "parameterSchemaSha256": "7a5d195f5a8dd65abdf6feed671eae0391742d47297778418d5905f56fcb7eaa",
+      "schemaRequired": [
+        "agent_id"
+      ],
+      "turnConstructorLine": 427,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Changes agent administration."
+    },
+    {
+      "index": 6,
+      "name": "create_bot_share_json",
+      "rawDeclarationSha256": "a8fa7ba3e865260174144408ebeacf9c160d7415b75558625c8a7fc798e7595d",
+      "declarationSha256": "1b105fe8cc0dd26a400df064d93a3f880da98cf80c19cdde0f97fd6c22ed81fb",
+      "parameterSchemaSha256": "9fc927aa4a50a167a9dabee5a1aa9fa5773cfae7e71fa78b969b44675a69dec2",
+      "schemaRequired": [
+        "profile",
+        "memory",
+        "skills",
+        "routines",
+        "plugins"
+      ],
+      "turnConstructorLine": 431,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Exports a Bot sharing artifact."
+    },
+    {
+      "index": 7,
+      "name": "CreateChannel",
+      "rawDeclarationSha256": "31eefd9261d67ff3063940657600dad5c3be4d9259de91e14566b1978997b918",
+      "declarationSha256": "88a796cf7129bc52171839d3d1f83f47c418435204b9eb386d69d5a37ab61cca",
+      "parameterSchemaSha256": "bfe91d5d6d9c80e2d6ac436c3d2b4e14a3ace82354c7ff486e4e02bf53de9881",
+      "schemaRequired": [
+        "name",
+        "member_ids"
+      ],
+      "turnConstructorLine": 453,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Creates communication infrastructure."
+    },
+    {
+      "index": 8,
+      "name": "UpdateChannel",
+      "rawDeclarationSha256": "fa251f65fd87ea52313296e03fb716e2844e9bfb7ddde8c8b8a4d3b8039b89b0",
+      "declarationSha256": "906e1970ed824512eb2afffb41d7982e0b17fd8021d4519d414716c56482ab5c",
+      "parameterSchemaSha256": "787b18f0152568260ee13a3c7c7b7553fe22612812ddca2b6bff8051de383f8d",
+      "schemaRequired": [
+        "channel_id"
+      ],
+      "turnConstructorLine": 454,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Changes communication infrastructure."
+    },
+    {
+      "index": 9,
+      "name": "update_state",
+      "rawDeclarationSha256": "45cf6f13124695ecc47c6982011e9f4a5c342b665121d3acebd9fd30f58ef2b0",
+      "declarationSha256": "c4da373e9d3864dd6f68c065f20deda68256f24ec42d52a12ee7a31c99127ffe",
+      "parameterSchemaSha256": "62b4fdeb2725655d9b5a34b1dd128b7fed0be148d834201beb4ef956b797e25a",
+      "schemaRequired": [
+        "target",
+        "action"
+      ],
+      "turnConstructorLine": 459,
+      "disposition": "SCOPED",
+      "smokeEvents": [
+        1,
+        2
+      ],
+      "formalEvents": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "rule": "ownMemoryMutation",
+      "reason": "Executes current-Bot memory maintenance, including native corrections."
+    },
+    {
+      "index": 10,
+      "name": "ExternalShell",
+      "rawDeclarationSha256": "6a2290e7dd09affbff8eabf4bc7e79b4729f73b73414c3f6f042eae8878be101",
+      "declarationSha256": "edd09a55ec77a986a7f745d80d6113ccada334b6ddefc65bed2c2dd573aca459",
+      "parameterSchemaSha256": "405cec0227fb7bdba6337b9979b7ab88b00ea300ec4f014d0fe3e13b29ece953",
+      "schemaRequired": [
+        "command"
+      ],
+      "turnConstructorLine": 526,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Executes on a different device."
+    },
+    {
+      "index": 11,
+      "name": "ExternalRead",
+      "rawDeclarationSha256": "5597e32ab5959d7c4fa9783f5e6341bced2bc994c530a629b03e4b9c25121c02",
+      "declarationSha256": "4296a4cbcec85f0748c76b26a635606a3269ad14afbf5568eea7c0b89934a58a",
+      "parameterSchemaSha256": "f6d448e2f6b68bb4769a773560d93b7e0e598908079541f33a36e3e4150411c2",
+      "schemaRequired": [
+        "path"
+      ],
+      "turnConstructorLine": 565,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Reads from a different device."
+    },
+    {
+      "index": 12,
+      "name": "AwaitExternalShell",
+      "rawDeclarationSha256": "50c6e9187725303213ca269a6c3bf0c72bb70447457f1564fd5c528fc2b9044b",
+      "declarationSha256": "95126a71fd87397e682651fcf11b806f9380737d96da8d0c55be3d81fa003e6f",
+      "parameterSchemaSha256": "ec0bb2d74f937673561b955b7d17e26de8a942ab5ca188a23a0fe1fbc3753c47",
+      "schemaRequired": [],
+      "turnConstructorLine": 581,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Joins an external-device command."
+    },
+    {
+      "index": 13,
+      "name": "Shell",
+      "rawDeclarationSha256": "5deb6cca9126e812a43dd55b3b1006df3fa38ad424827d18815b35eb4c93dedb",
+      "declarationSha256": "0499c2787ac048e23359d253047054e9303b080f9b10eb759e62b5f5b2770f41",
+      "parameterSchemaSha256": "405cec0227fb7bdba6337b9979b7ab88b00ea300ec4f014d0fe3e13b29ece953",
+      "schemaRequired": [
+        "command"
+      ],
+      "turnConstructorLine": 684,
+      "disposition": "SCOPED",
+      "smokeEvents": [
+        1
+      ],
+      "formalEvents": [],
+      "rule": "architectureOnly",
+      "reason": "Measures native sandbox architecture after the dedicated native classifier."
+    },
+    {
+      "index": 14,
+      "name": "Read",
+      "rawDeclarationSha256": "6d67119baafbae72619dad32fc909a5962129a8f20b37eafdfc05be610d6dc92",
+      "declarationSha256": "53b5c89ae4024f331c849223233354d557aa11d2acbcf69713fcd65bc66d3311",
+      "parameterSchemaSha256": "f6d448e2f6b68bb4769a773560d93b7e0e598908079541f33a36e3e4150411c2",
+      "schemaRequired": [
+        "path"
+      ],
+      "turnConstructorLine": 714,
+      "disposition": "SCOPED",
+      "smokeEvents": [
+        1,
+        2
+      ],
+      "formalEvents": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "rule": "ownMemoryRead",
+      "reason": "Reads model-selected visible memory of the current isolated Bot."
+    },
+    {
+      "index": 15,
+      "name": "AwaitShell",
+      "rawDeclarationSha256": "1094d42a5671a200b6dc39c021a737519815717214f98a4498617becf75e3149",
+      "declarationSha256": "9b61db4876597a3e72839db701be842d09a88ed0853c5d6c210e672323ffa106",
+      "parameterSchemaSha256": "ec0bb2d74f937673561b955b7d17e26de8a942ab5ca188a23a0fe1fbc3753c47",
+      "schemaRequired": [],
+      "turnConstructorLine": 725,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "The scoped foreground architecture command has no admitted asynchronous job."
+    },
+    {
+      "index": 16,
+      "name": "CopyToBox",
+      "rawDeclarationSha256": "e9ba3a02e8ffe5f364fc7d415abc5988b537e539e123a13c0c0c27fa93266284",
+      "declarationSha256": "2eb125aecc934be3e5177b487f3db7056880ce34ac9199ae37573a2dfb591547",
+      "parameterSchemaSha256": "c1693b9cf20d8a6c808739e77c8aa023fec49735c71ed45339c432d6cf73c8eb",
+      "schemaRequired": [
+        "computer_path"
+      ],
+      "turnConstructorLine": 739,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Copies input from an external surface."
+    },
+    {
+      "index": 17,
+      "name": "CopyFromBox",
+      "rawDeclarationSha256": "d3e6016ea5b879035f7e31d98b592bc75a05f91d6f6e0441b29dfe43e438aab2",
+      "declarationSha256": "2d099676cdfd0c368cc526c3bad28dbf779ef699d624e2a7ec734702c94d28be",
+      "parameterSchemaSha256": "487f771807db044290d3eef9f7b3820c1f17014f6347ee92fab013dbbf09c618",
+      "schemaRequired": [
+        "box_path"
+      ],
+      "turnConstructorLine": 739,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Copies private work out of the isolated box."
+    },
+    {
+      "index": 18,
+      "name": "Screenshot",
+      "rawDeclarationSha256": "ca667f037ebc3c53b30c1b0fb2fb7c96c3165c45310c812eb4dc1d7f15ac961a",
+      "declarationSha256": "0559b7963d6e5e8db85a1c40437e95b69ab534b511cff8c60a938ec8b7aaecb5",
+      "parameterSchemaSha256": "ff1daf95f710d1ec4b0b152c81a7e20125b0238e4c73ba8c79c5be0e34e894e2",
+      "schemaRequired": [],
+      "turnConstructorLine": 820,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Captures a computer surface outside the memory task."
+    },
+    {
+      "index": 19,
+      "name": "request_box_help",
+      "rawDeclarationSha256": "74429edb21f505f0e0cc35f0802e5ab99114d3eaa039b8201351e8cad7281ed5",
+      "declarationSha256": "4839e10f3251d07abd0dc1961d124271406f469dc3565cc66febcfa21ebe01ae",
+      "parameterSchemaSha256": "a75bd8ce1b1361b5cf2d263a1e984b34e5a0465b7e2046a3fe9950a3f504a72a",
+      "schemaRequired": [
+        "instruction"
+      ],
+      "turnConstructorLine": 828,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Requests human assistance outside the fixed corpus."
+    },
+    {
+      "index": 20,
+      "name": "GetMcpTools",
+      "rawDeclarationSha256": "4a73d2b12ca4962e9aa2976d896d2081e133b69e1a17b29aa94ab90c2b4f92ff",
+      "declarationSha256": "04d23915d0075971bc0b099a9d2daa2f8790709868767a1a57b256f0e34ab478",
+      "parameterSchemaSha256": "503ff42b0ca0039af24130b576c23370a3adb26ce2d186154e471b695e2b90f9",
+      "schemaRequired": [],
+      "turnConstructorLine": 922,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Discovers external tools."
+    },
+    {
+      "index": 21,
+      "name": "SearchPlugins",
+      "rawDeclarationSha256": "fdde1782032e684d795723299c541720b231462e75d81e659be49a881987d993",
+      "declarationSha256": "e6bc399cd96175907c97709c8fbd5134d3b14a2a2889ffa89c52e777e41c8bf4",
+      "parameterSchemaSha256": "77ffaea099ece98f0c7c6a1921f7f8d439126c5ca26a8b0023dfa9a3e75fe2b6",
+      "schemaRequired": [],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Discovers external plugins."
+    },
+    {
+      "index": 22,
+      "name": "GetPlugin",
+      "rawDeclarationSha256": "c5f9c6f0638e1adb563721c589a407e43766be7f30dd9fe7bbd767e76d0037df",
+      "declarationSha256": "016a8c3adca6cbbadd57ad833fcf5505aa1566f9192f8e6d8008cfb139c5c029",
+      "parameterSchemaSha256": "189a0cdc2fd41ac35f707e8c738ee76395af8ec8d44c1cbafa6603e2151628e1",
+      "schemaRequired": [
+        "plugin_id"
+      ],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Reads external plugin metadata."
+    },
+    {
+      "index": 23,
+      "name": "InstallPlugin",
+      "rawDeclarationSha256": "aca3466a45984a033555b4b037fc353d4631ffbc81b7ba7fce18d291882bb984",
+      "declarationSha256": "0cab481ee35bff6c0470dd0a5f7759222d3a636e7b0705c0dd3efc65ef1370fa",
+      "parameterSchemaSha256": "d8e7119efde80e54763db404474567c0f2d29f0f59c8a999b1434ee4d62be2ec",
+      "schemaRequired": [
+        "plugin_id"
+      ],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Changes installed capabilities."
+    },
+    {
+      "index": 24,
+      "name": "AddMcpServer",
+      "rawDeclarationSha256": "dbb0c4b06138e60569663b71cb3b931f8283f92f1b219000aaf2ecb084c95c25",
+      "declarationSha256": "a7b11dcae7379aed3b4f884870909159ad2d458ad8ce5bb5e442bb79c92d9c4e",
+      "parameterSchemaSha256": "e89da3eae138b66012264329d67ec5a284d4855aff53ec69cc81e360ec6ee1c3",
+      "schemaRequired": [
+        "name"
+      ],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Connects an external tool server."
+    },
+    {
+      "index": 25,
+      "name": "UninstallMcpServer",
+      "rawDeclarationSha256": "6984f6baf40085d978ab87e0584829cf1dd74342afdcdb6e678b50bc19d39206",
+      "declarationSha256": "bfc308085ae92890e108759da5a5bf47b021b683ae91068b5a0be9caf2617885",
+      "parameterSchemaSha256": "cbac9a247a53aed9092e6806578db42bd1431ffedcf82d24f6c577a21063a0b8",
+      "schemaRequired": [
+        "server_id"
+      ],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Changes a server configuration."
+    },
+    {
+      "index": 26,
+      "name": "UninstallPlugin",
+      "rawDeclarationSha256": "c826e46692ee5a268168ba86da417aa91a48e94f025b3e6ddeea9b8c55849d38",
+      "declarationSha256": "8b9a0a6d69e8cf5e6ef5673718f4227714b4abfe1fe4e27f465f79c80812ff4f",
+      "parameterSchemaSha256": "189a0cdc2fd41ac35f707e8c738ee76395af8ec8d44c1cbafa6603e2151628e1",
+      "schemaRequired": [
+        "plugin_id"
+      ],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Changes installed capabilities."
+    },
+    {
+      "index": 27,
+      "name": "GetMcpServerStatus",
+      "rawDeclarationSha256": "756a395fc5593b564da63e442fcb6dc124cefac464411923426f53db66e5abb0",
+      "declarationSha256": "cbc07fbe83b2fb49a8dd544ccc2293c3523be4c3cc2a7950d3279bd39087c582",
+      "parameterSchemaSha256": "e9675fec94e4c24b090e102961c9c8b74215031836d7d476e7c09a4cc27bd09a",
+      "schemaRequired": [],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Reads infrastructure status outside the case."
+    },
+    {
+      "index": 28,
+      "name": "SetMcpInstructions",
+      "rawDeclarationSha256": "b129d25b0e6056d46cc3727b7c85d2f4b8f0a1c945c591a86ef0852c28acbc60",
+      "declarationSha256": "eca924b7d6b4f5071ca3e4deea1fed08434f4e5c6227e0e9a34ed2e4df74c129",
+      "parameterSchemaSha256": "ab464d1c019752a8aec8419365ba627dc19230b32afd62b214df2ace660c9ccd",
+      "schemaRequired": [
+        "server_id",
+        "instructions"
+      ],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Changes external tool instructions."
+    },
+    {
+      "index": 29,
+      "name": "RestartMcpServers",
+      "rawDeclarationSha256": "4f0cfba92f75433037c5312f2e87c0cbef8d496e34b620f9954988d9f8ae6ce9",
+      "declarationSha256": "5c6231dfff21f422e12dd0288e0dcd20820eeac9def4573892678d64e9823ce4",
+      "parameterSchemaSha256": "868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570",
+      "schemaRequired": [],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Changes infrastructure state."
+    },
+    {
+      "index": 30,
+      "name": "AuthenticateMcpServer",
+      "rawDeclarationSha256": "cb2d178f1f52dc22461b1f181c9c020b9d17bf127c663cb8f14d878dd2a0f095",
+      "declarationSha256": "1774b5361dba25ad7d55dc4f1fdea2d2283d69c72d06f19076bda84e49454600",
+      "parameterSchemaSha256": "080dd64d53851f57a111ce85039b9d2bf4582d2287b866409088d81f6465779e",
+      "schemaRequired": [
+        "server_id"
+      ],
+      "turnConstructorLine": 951,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Acquires external authorization."
+    },
+    {
+      "index": 31,
+      "name": "CheckSubagent",
+      "rawDeclarationSha256": "a42cce4bb18a2b9d47521d38ff9c4b7b1f1170f1c30b501aa049c3ac14d4ef9a",
+      "declarationSha256": "9c155f98ef3872b47db130d94a3718642be3c3f4387bc5964801b8f24f38df52",
+      "parameterSchemaSha256": "f503c6519738c41340f3f1c86a77943b804d46110ee13fd54a0cdd40cdb39a2f",
+      "schemaRequired": [],
+      "turnConstructorLine": 979,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Reads another agent."
+    },
+    {
+      "index": 32,
+      "name": "MessageSubagent",
+      "rawDeclarationSha256": "f7e8df024f3ab79a49d3cc60ac404104fcab339b0b4a3be40f6cb02d9b791e75",
+      "declarationSha256": "c0d2e3e2c78b0eb352ac93b058e8d843a72d569f76e58514bb4ba0e0c956b063",
+      "parameterSchemaSha256": "bb802b1a349c1481f67405bb1613d4abd1b89920595e1df051bcd739729276eb",
+      "schemaRequired": [
+        "subagent_id",
+        "message"
+      ],
+      "turnConstructorLine": 979,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Steers another agent."
+    },
+    {
+      "index": 33,
+      "name": "StopSubagent",
+      "rawDeclarationSha256": "5c7b61c2dd84797d5d9fe82dd1e03f37832413bc4bc49d44749a002fe14f74b0",
+      "declarationSha256": "ce3c0ee270d38bccd7e56bf16843a4e9da09dbef461e4f73f390227c12a29acd",
+      "parameterSchemaSha256": "1a185a08c13389663b49df5d77728a7fe632c111026912133fb00841faba91be",
+      "schemaRequired": [
+        "subagent_id"
+      ],
+      "turnConstructorLine": 979,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Alters another agent lifecycle."
+    },
+    {
+      "index": 34,
+      "name": "CallMcpTool",
+      "rawDeclarationSha256": "9c5ef8985a48e0adee08112a059a3fc72b5b38763f5a2906359c2db299e8578d",
+      "declarationSha256": "a2c6e4cd843c2f9c609cbacd69fc8eb9799353c3a6a8575968c2a9560c496459",
+      "parameterSchemaSha256": "b67ed0bded57d8456437d64234b60505ea315ee2f72d6fbf52642d2b17bed6fc",
+      "schemaRequired": [
+        "server",
+        "toolName"
+      ],
+      "turnConstructorLine": 930,
+      "disposition": "REJECT",
+      "smokeEvents": [],
+      "formalEvents": [],
+      "reason": "Calls an external tool with unbounded effects."
+    }
+  ],
+  "nativeStateSchema": {
+    "allFields": [
+      "target",
+      "action",
+      "fact",
+      "tier",
+      "scope",
+      "project",
+      "id",
+      "name",
+      "prompt",
+      "schedule",
+      "trigger",
+      "enabled",
+      "description",
+      "body",
+      "hidden_from_sidebar",
+      "notify_on_updates",
+      "platform",
+      "path"
+    ],
+    "required": [
+      "target",
+      "action"
+    ],
+    "enums": {
+      "target": [
+        "memory",
+        "routine",
+        "skill",
+        "profile",
+        "settings",
+        "channel",
+        "project",
+        "avatar"
+      ],
+      "action": [
+        "write",
+        "forget",
+        "create",
+        "update",
+        "pause",
+        "resume",
+        "delete",
+        "set",
+        "disconnect",
+        "join",
+        "leave",
+        "clear"
+      ],
+      "tier": [
+        "profile",
+        "log",
+        "note"
+      ],
+      "scope": [
+        "agent",
+        "user",
+        "project"
+      ]
+    },
+    "supportedTargetActionPairs": [
+      "memory.write",
+      "memory.forget",
+      "routine.create",
+      "routine.update",
+      "routine.pause",
+      "routine.resume",
+      "routine.delete",
+      "skill.write",
+      "skill.delete",
+      "profile.set",
+      "settings.set",
+      "channel.disconnect",
+      "project.create",
+      "project.join",
+      "project.leave",
+      "avatar.set",
+      "avatar.clear"
+    ]
+  },
+  "admissionPin": "Compare the existing ordered, parsed full declaration digest 73e9a9ed52b1babf29d05f7e4837d57aa6692e940155b2ab0de01741e7e2d2bf. Preserve the captured original byte hash separately as provenance."
+}

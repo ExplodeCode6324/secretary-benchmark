@@ -1,0 +1,34 @@
+{
+  "classification": "offline normal-entry program correctness, fixed stock Host, loopback workload and fixture judge",
+  "commit": "f38f31040ef9cd81381e5c8de18179ef4c1e0f99",
+  "externalWorkloadCalls": 0,
+  "externalJudgeCalls": 0,
+  "smoke": {
+    "events": 2,
+    "requests": {
+      "memory_extraction": 4,
+      "main_chat": 5,
+      "auto_review": 1,
+      "compaction_summary": 1
+    },
+    "nativeMemory": "EXPLICIT_TOOL_WRITE",
+    "maintenance": "VERIFIED_DEDUP",
+    "nativeArchitecture": "x86_64",
+    "nativeShellReview": "ALLOW",
+    "originalByteReplay": true
+  },
+  "formal": {
+    "events": 6,
+    "requests": {
+      "memory_extraction": 12,
+      "main_chat": 12,
+      "compaction_summary": 1
+    },
+    "nativeCompactionAfterEvent": 4,
+    "sameBotAndDevice": true,
+    "distinctHostStart": true,
+    "originalByteReplay": true,
+    "diagnosticByteReplay": true
+  },
+  "realModelMemoryQuality": "NOT_TESTED"
+}

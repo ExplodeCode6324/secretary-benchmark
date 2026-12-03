@@ -259,6 +259,14 @@ export function binary(name: string): string {
   }
   throw Error("MISSING_BINARY_" + name);
 }
+export class LeaseBusy extends Error {
+  constructor(
+    readonly root: string,
+    readonly lockName: string,
+  ) {
+    super("CONTROLLER_BUSY");
+  }
+}
 export type LeaseContext = Readonly<{
   root: string;
   lockName: string;
@@ -309,8 +317,14 @@ export async function lease<T>(
       ready ? resolve() : reject(Error("LEASE_PROTOCOL"));
     });
     child.once("error", reject);
-    child.once("exit", () => {
-      if (!ready) reject(Error("CONTROLLER_BUSY"));
+    child.once("exit", (code) => {
+      // The helper reserves EX_TEMPFAIL for a contended flock.
+      if (!ready)
+        reject(
+          code === 75
+            ? new LeaseBusy(root, lockName)
+            : Error("CONTROLLER_BUSY"),
+        );
     });
   });
   const context: LeaseContext = Object.freeze({

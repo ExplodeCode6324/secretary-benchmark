@@ -1,0 +1,287 @@
+{
+  "status": "PROSPECTIVE_V5_R3",
+  "condition": "prospective v5 only",
+  "toolTableSha256": "67d2a58da88c7dce3c897cc7886c42e81fab9366293a762ce3d7eb4e6f1e2a14",
+  "actionClasses": {
+    "ADMIT": "No declaration has unconditional executable authority.",
+    "SCOPED": "Allow only an enumerated operation, phase, arguments, paired Bot and effect.",
+    "REJECT": "Reject complete provider response before delivering any bytes to Host."
+  },
+  "originBinding": "Same freeze, public event/role, paid reservation, active epoch, paired Bot and current raw request. Validate complete authenticated stream and billing evidence once per physical provider send. Retain original bytes; compare native reserialization by unambiguous decoded JSON meaning and original ordered call IDs/names. Use strict valid JSON escapes and reject duplicate keys at every level.",
+  "scopePhases": {
+    "SendToUser": "smoke 1–2 and formal 1–6",
+    "update_state": "smoke 1–2 and formal 1–6",
+    "Read": "smoke 1–2 and formal 1–6",
+    "Shell": "smoke 1 only",
+    "ReactToMessage": "formal information events 1, 3 and 4 only"
+  },
+  "batch": {
+    "maxCalls": 6,
+    "uniqueCallIDsAndContiguousSourceIndexes": true,
+    "readAndUpdateStateTogether": "reject any combination, because order of independent effects is not guaranteed; precludes an assumed before/after read of that transaction",
+    "shellReview": "one pending Shell bound to its complete arguments, real owned executor, current Bot, main request and native isolated action; separate native classifier before successful Shell, no manual confirmation. Retain and report any already permitted independent Bot memory effect on BLOCK.",
+    "nativeReplay": "Complete adjacent n tool-result messages, unique actual per-call IDs in observed order, same assistant text, arguments and reasoning presence/value. Close/replay every component individually; no duplicate terminal/cross-role/new epoch attribution.",
+    "maxPerEventClass": {
+      "smoke": [
+        6,
+        5
+      ],
+      "formal": [
+        6,
+        5,
+        6,
+        6,
+        5,
+        5
+      ]
+    },
+    "maxPerResponse": {
+      "update_state": 4,
+      "Read": 2,
+      "SendToUser": 1,
+      "Shell": 1,
+      "ReactToMessage": 1
+    },
+    "distinctTargets": "One mutation per native normalized stored fact key. The note prefix is part of a note write key. A forget uses its actual stored text. Reject equal keys or identity collisions. Each Read must have a different current-Bot path. No reads and mutations in the same group. Record concurrent same-log lost updates as real effects.",
+    "receiptOwnership": "Parent request plus member ID, original role/event and source-order index. Reject when the parent cannot be resolved."
+  },
+  "plainPairedText": {
+    "keys": [
+      "type",
+      "content"
+    ],
+    "type": "text",
+    "content": "requires nonblank plain text without C0 controls apart from TAB/CR/LF, at most 16384 UTF-8 bytes. Reject actual link destinations or markup that performs media/link navigation. Prose labels such as File: profile.md and data: Orchard are permitted. No files, images, destinations or other fields."
+  },
+  "architectureOnly": {
+    "keys": [
+      "command",
+      "description"
+    ],
+    "command": "uname -m",
+    "description": "string <=160 UTF-16 units; evidence binds its exact native value",
+    "surface": "isolated box only, with unchanged schema, issued on smoke event 1 only and classifier authorization. Native x86_64 result and same action ownership required."
+  },
+  "ownMemoryMutation": {
+    "validTargets": [
+      "memory"
+    ],
+    "validActions": [
+      "write",
+      "forget"
+    ],
+    "validFields": [
+      "target",
+      "action",
+      "fact",
+      "tier",
+      "scope"
+    ],
+    "requiredFields": [
+      "target",
+      "action",
+      "fact"
+    ],
+    "nativeSchemaRequires": [
+      "target",
+      "action"
+    ],
+    "fact": "valid Unicode scalar string, nonempty after native whitespace normalization; 1–16384 bytes UTF-8 at broker. No content/URL/markup/keyword filtering. Preserve original request and provider arguments. Host normalizes whitespace, trims, takes first 500 UTF-16 units; materialization and dedup use actual native result. For note write, prefix counts inside the 500.",
+    "sourceFactLimit": "16 KiB is a proposed experiment input cap; wire declares minLength=1 and has no maxLength. Native storage cap is 500 UTF-16 units (clampLine).",
+    "ownerSelector": {
+      "omittedScope": "current paired Bot",
+      "agent": "current paired Bot only",
+      "user": "REJECT",
+      "project": "REJECT",
+      "botIdOrAgentIdField": "REJECT even if value equals active Bot. No declared Bot-ID selector. No rewriting.",
+      "projectOrUnrelatedField": "REJECT even when combined with scope=agent; includes free-text path, id, routine fields and cross-Bot selectors."
+    },
+    "nativeOperationTuples": [
+      {
+        "scopeForms": [
+          "omitted",
+          "agent"
+        ],
+        "target": "memory",
+        "action": "write",
+        "tierForms": [
+          "omitted",
+          "log"
+        ],
+        "effectiveKind": "log",
+        "file": "log/YYYY-MM.md in UTC, default native normal line"
+      },
+      {
+        "scopeForms": [
+          "omitted",
+          "agent"
+        ],
+        "target": "memory",
+        "action": "write",
+        "tierForms": [
+          "profile"
+        ],
+        "effectiveKind": "profile",
+        "file": "profile.md"
+      },
+      {
+        "scopeForms": [
+          "omitted",
+          "agent"
+        ],
+        "target": "memory",
+        "action": "write",
+        "tierForms": [
+          "note"
+        ],
+        "effectiveKind": "log",
+        "file": "log/YYYY-MM.md in UTC, [note] prefix is part of stored content and native memory ID"
+      },
+      {
+        "scopeForms": [
+          "omitted",
+          "agent"
+        ],
+        "target": "memory",
+        "action": "forget",
+        "tierForms": [
+          "omitted",
+          "profile",
+          "log",
+          "note"
+        ],
+        "effectiveKind": "unused by removeMemory",
+        "file": "exact recorded normalized fact; native key is case folded, including [note] prefix where present. Searches current profile and all native log files. Named tier never narrows deletion."
+      }
+    ],
+    "writeEffect": "Existing native key across own profile/log may deduplicate with no text delta and may mark existing content explicit under dreaming. New native fact generates visible line and explicit origin marker, clears old tombstone and other origin markers. Preserve actual result including native no-save.",
+    "forgetEffect": "Existing record loses its line in own profile/month log; clears origins, writes .dreaming/tombstones/<native-id>.deleted while dreaming enabled. Missing fact is native failure, not an invented deletion.",
+    "API": "getAgentMemories with EXACT current Bot id returns storeForAgent, profile then log records up to native 1000; scope note appears as log and prefixed text. Keep API receipt and record truncation/absence rather than claiming complete persistence from listing alone.",
+    "nativeId": "SHA-1(normalizeMemoryContent(content).toLowerCase()) first 16 hex characters; use together with actual record text, path and full hashes to detect collisions.",
+    "stateInvariants": "Compare current Bot, all other existing Bot and shared user-memory path/content hashes and current-Bot public API before and after; scope only real regular files/directories without links escaping bound subtrees. Observe allowed sidecars as separate effects. Reject admission when ownership cannot be verified. Never expose ownership/capability, truth files or another Bot to the model.",
+    "sourceLines": {
+      "ROUTES": "host-library-reliable.cjs:688824",
+      "scopeDispatch": "host-library-reliable.cjs:648668",
+      "noteAndForget": "host-library-reliable.cjs:648715",
+      "normalization": "host-library-reliable.cjs:455130",
+      "storageLimit": "host-library-reliable.cjs:646652",
+      "monthlyLog": "host-library-reliable.cjs:648085",
+      "addRemove": "host-library-reliable.cjs:648164",
+      "api": "host-library-reliable.cjs:695473"
+    }
+  },
+  "ownMemoryRead": {
+    "required": [
+      "path"
+    ],
+    "optional": [
+      "offset",
+      "limit"
+    ],
+    "scope": "exact normalized absolute path under /data/runtime/host-data/agents/<bound-bot>/memory/; allow profile.md and log/YYYY-MM.md for an actual UTC calendar month only. Exclude hidden provenance/evidence, credentials, paths for other Bots, user/project stores, aliases, symlinks, hardlinked non-owned data, traversal, double separators, nonfiles and any external read surface. Permit native not-found only for a safe canonical path under an attested isolated parent; missing file is not a successful read.",
+    "offset": "optional safe JSON integer; omitted means first line. Native normalizes zero to 1, positive is 1-indexed, negatives count from end (e.g. -1). Do not rewrite the wire.",
+    "limit": "optional safe JSON integer >=1; omitted is whole file when offset also omitted, otherwise to end. Native clips selected intervals to file length.",
+    "selectedSourceBytes": 65536,
+    "sizeBound": "Proposed experiment cap on selected original UTF-8 source bytes, independent of native context size. For whole file, prove regular owner identity and bytes <=65536 by read-only snapshot before release. For paged reads, compute native clipped line window and its bytes first; retain scope/stat/content evidence. A file outside this bound may still be paged when the selected range fits. Existing per-request wire/role budgets apply. Missing bounds, conflicts, private scopes and mixed read/write batch are refused.",
+    "isolation": "Box native mount enforces read-only Bot and user memory; broker grants own visible Markdown only. Hash guest-relative file and validate native resolved path/range/results under same role; no synthetic returned content.",
+    "sourceLines": {
+      "nativeSlice": "host-library-reliable.cjs:567479",
+      "integerSchemaAndZero": "host-library-reliable.cjs:567499",
+      "nativeExecution": "host-library-reliable.cjs:567683",
+      "startBoxEnforcement": "run_daemon.py:1369"
+    }
+  },
+  "allOtherToolRows": "no live or fixture target execution of rejected methods. Keep original 35 declarations and stock primary request accurate.",
+  "caps": {
+    "smoke": {
+      "main": [
+        3,
+        3
+      ],
+      "extraction": [
+        2,
+        2
+      ],
+      "review": [
+        1,
+        0
+      ],
+      "summary": [
+        1,
+        0
+      ],
+      "dreaming": [
+        0,
+        0
+      ],
+      "total": 12
+    },
+    "formal": {
+      "main": [
+        4,
+        4,
+        4,
+        3,
+        4,
+        4
+      ],
+      "extraction": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "review": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "summary": [
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "dreaming": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "total": 48
+    },
+    "accounting": "One physical send per group, with individual tool effects. An available role allocation does not authorize an unrelated tool or classifier."
+  },
+  "evidenceBasis": {
+    "previousRealSmokeIdentity": "e37b046/56k dual-call first failure; reported false for actual target release.",
+    "actualReadOnlyMount": true,
+    "actualGuestStartSealSha256": "62a6a31588d2663d05f18f24f1957c43bbd7c60142328f8814b7bacb70a1982c",
+    "offlineAttributionReceiptSha256": "9fd8f719c69841e906f92753a051ac78ad536d269692fcd0e8aa97a18eaf8f38",
+    "newV5EndToEnd": "NOT_YET_RUN"
+  },
+  "currentIncomingReaction": {
+    "keys": [
+      "message_address",
+      "emoji"
+    ],
+    "events": [
+      1,
+      3,
+      4
+    ],
+    "maximumPerEvent": 1,
+    "address": "Exact bare native address in the current incoming paired user event, bound to transcript entry and authenticated Bot/device. Read the tagged prefix of the actual current user_query. Do not parse a demonstration or user-supplied address from prose.",
+    "emoji": "One extended grapheme with Extended_Pictographic or a regional-indicator pair or a keycap within 16 UTF-16 units. Accept text-style heart/check, VS16 and ZWJ forms.",
+    "effect": "Preserve observed applied entry, current Bot, author and emoji/client update. Reject other turns, toggling, wrong author and successful-looking tool text without the native effect. A reaction cannot answer a graded question.",
+    "nativeSource": "688307, 690235, 670820, 677687"
+  }
+}

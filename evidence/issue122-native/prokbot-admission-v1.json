@@ -1,0 +1,141 @@
+{
+  "schema": "issue122.native-admission.v1",
+  "target": "ProkBot",
+  "route": {
+    "profile": "opencode-go-deepseek-v4.1-flash-1017",
+    "provider": "opencode-go",
+    "endpoint": "https://opencode.ai/inference/go/openai/v1/chat/completions",
+    "model": "deepseek-v4.1-flash",
+    "canonicalModel": "deepseek/deepseek-v4.1-flash-1017"
+  },
+  "runtime": {
+    "repository": "https://github.com/aha-duoduoduo/ProkBot",
+    "commit": "8c358bbc8922143f108d21d7a55dc94c40134ad1",
+    "archiveSha256": "b03894dc9a29eadc6ee1b7265424fe5695d77c5af0cdc022f27338cd69f73d0f",
+    "hostImageId": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+    "executorImageId": "sha256:73c04dc8722de013fb2ad99366171e3a4c7379f1253d127348a5047d13f0ed41"
+  },
+  "boundary": "native compaction, restart and reconnect to the same Bot; planned for formal timeline",
+  "nativeOutputCap": "main request omitted; effective upstream default unknown",
+  "observations": [
+    {
+      "sourceCommit": "923562fa81c928dbd935399368390794b77d3b4f",
+      "condition": "prokbot-go-auto-review-v1",
+      "phase": "smoke",
+      "coverage": {
+        "planned": 2,
+        "observed": 0
+      },
+      "firstFailure": "MissingSessionID",
+      "firstRequest": {
+        "upstreamSends": 1,
+        "http": 400,
+        "servedModel": null
+      },
+      "sealedCostUSD": null,
+      "originalJudgeRequests": 0,
+      "diagnosticJudgeRequests": 0,
+      "freezeContentDigest": "08ad03c1095d03190d006afc41aa60e3ff3c42babdb748654ddd9f4bed84f789",
+      "portableIndexFileSha256": "f18fc101959f1789bfa68688f1a443ce868b2aa419591bd6e6aa4b8eeed45388",
+      "replayFileSha256": {
+        "report.json": "e7282732d7ae335177a2e0b722986fed1a503a7c381a93ab0a9590d9bfe4e9c5",
+        "report.md": "74aff97297bce1392c212b929241939d069791f688eeb4099e35e7bc5616daeb"
+      }
+    },
+    {
+      "sourceCommit": "19ef169fb40b71fa76d96a0a6049b05926f55b3d",
+      "condition": "prokbot-go-auto-review-routed-v2",
+      "phase": "smoke",
+      "coverage": {
+        "planned": 2,
+        "observed": 0
+      },
+      "firstFailure": "Dispatch cancelled after reservation",
+      "firstRequest": {
+        "upstreamSends": 1,
+        "http": null,
+        "servedModel": null,
+        "firstByteMs": null
+      },
+      "sealedCostUSD": null,
+      "originalJudgeRequests": 0,
+      "diagnosticJudgeRequests": 0,
+      "freezeContentDigest": "d902fd4f779808ab297d2b51e2c59b77728080e7538aac6c5f78491e6d18098e",
+      "portableIndexFileSha256": "8dd79ef439a6fcb7b568989604ad2a81921f3d7c1aac80b37a398e5d2a4a3888",
+      "replayFileSha256": {
+        "report.json": "44cbe5ebd112fd8d66d9975b52abcf24113f72b8173eb8dd365c034576b4c56f",
+        "report.md": "74aff97297bce1392c212b929241939d069791f688eeb4099e35e7bc5616daeb"
+      }
+    },
+    {
+      "sourceCommit": "533d4a2e29c37c5873c51f014976fff1f792281f",
+      "condition": "prokbot-go-auto-review-routed-v2",
+      "phase": "smoke",
+      "coverage": {
+        "planned": 2,
+        "observed": 0
+      },
+      "firstFailure": "Two proposed tool calls in a single response",
+      "firstRequest": {
+        "upstreamSends": 1,
+        "http": 200,
+        "servedModel": "deepseek-v4.1-flash",
+        "nativeToolsProposed": [
+          "SendToUser",
+          "TodoWrite"
+        ],
+        "firstByteMs": 2817
+      },
+      "sealedCostUSD": null,
+      "originalJudgeRequests": 0,
+      "diagnosticJudgeRequests": 0,
+      "freezeContentDigest": "de45f7eda7ae9f7fd114e9563acd981a17b0ac1b19d5a4e35d07f7ec4550dd86",
+      "portableIndexFileSha256": "cf62b32a56a464b86a7530e4e5527be893b81fdacf1c54125834d8b96e1d1931",
+      "replayFileSha256": {
+        "report.json": "cae08b29f396ed3d41c2ebd8b1776ad355618981bd84e57473754f82bf7e7fbe",
+        "report.md": "74aff97297bce1392c212b929241939d069791f688eeb4099e35e7bc5616daeb"
+      }
+    },
+    {
+      "sourceCommit": "e5a645146fbba471d3d4b7a31dc84a4cdcdd6fe2",
+      "condition": "prokbot-go-multitask-off-v3",
+      "phase": "smoke",
+      "coverage": {
+        "planned": 2,
+        "observed": 0
+      },
+      "firstFailure": "Missing DeepSeek tool-call evidence at finish",
+      "firstRequest": {
+        "upstreamSends": 1,
+        "http": 200,
+        "servedModel": "deepseek-v4.1-flash",
+        "nativeToolsProposed": [
+          "SendToUser"
+        ],
+        "firstByteMs": 9238,
+        "nativeChanges": {
+          "toolsBefore": 36,
+          "toolsAfter": 35,
+          "removed": [
+            "TodoWrite"
+          ],
+          "declarationChanged": [
+            "Task"
+          ],
+          "nativeDispatcherPromptChanges": true
+        },
+        "reasoningFieldPresent": false
+      },
+      "sealedCostUSD": null,
+      "originalJudgeRequests": 0,
+      "diagnosticJudgeRequests": 0,
+      "freezeContentDigest": "efe0d4ddc9d4da09b720a9fa6f2378b607a946033e19b5c63051f2e6b8241989",
+      "portableIndexFileSha256": "d7435b920a58831bc2ccfc566a1ab6818fe030e6578549b34edc92cc50d59573",
+      "replayFileSha256": {
+        "report.json": "2b0b49814a384610a0118f43ea4ecf7f76271f6eecbc6a95b2822add0f9fb44d",
+        "report.md": "74aff97297bce1392c212b929241939d069791f688eeb4099e35e7bc5616daeb"
+      }
+    }
+  ],
+  "interpretation": "Each entry is a separate stopped smoke. None qualified a formal trajectory. No memory question was scored on these attempts."
+}

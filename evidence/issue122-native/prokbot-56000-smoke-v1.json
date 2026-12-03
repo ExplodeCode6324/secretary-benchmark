@@ -1,0 +1,49 @@
+{
+  "schema": "issue122.native-admission-observation.v1",
+  "target": "prokbot",
+  "phase": "smoke",
+  "condition": "prokbot-go-verified-zero-summary-56000-v4",
+  "commit": "e37b046d208cf72ff8f17c1c1ac4bf3c1232af47",
+  "freeze": "1c8f6f3dfe4d74394d38618b48ba0e047353ffa619771f9b84bdc478192dc5c8",
+  "coverage": {
+    "planned": 2,
+    "observed": 0,
+    "graded": 0
+  },
+  "physicalWorkCalls": 1,
+  "physicalJudgeCalls": 0,
+  "status": 200,
+  "rawComplete": true,
+  "rawBytes": 8479,
+  "rawSha256": "9fa72b8bf9cc0998556fd117ce2e59c89f84ba78207370bb2ef8712786c610a2",
+  "firstByteMs": 5484,
+  "servedModel": [
+    "deepseek-v4.1-flash"
+  ],
+  "canonicalCatalogue": "deepseek/deepseek-v4.1-flash-1017",
+  "firstFailure": "Invalid DeepSeek tool response",
+  "returnedTools": [
+    "Shell",
+    "update_state"
+  ],
+  "executionReleased": false,
+  "nativeContext": {
+    "contextWindowTokens": 65536,
+    "summaryThresholdTokens": 56000
+  },
+  "accountingStatus": "UNKNOWN",
+  "rawProviderUsageSeparateFromSealedAccounting": {
+    "input": 49650,
+    "output": 169,
+    "total": 49819,
+    "reasoning": 0,
+    "goReasoning": 0,
+    "billingSource": "go",
+    "listCost": 0.0057802,
+    "allowance": 0.00346812,
+    "providerCost": 0
+  },
+  "formalQuestionsExecuted": 0,
+  "reportReplay": "original JSON and Markdown matched with work and judge endpoints disabled",
+  "receiptSha256": "a460115ee60758f7899ca0aa52e9ede9e7b2dbe486d9c6466bceba87b2efb1ac"
+}

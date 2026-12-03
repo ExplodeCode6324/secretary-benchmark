@@ -1,0 +1,42 @@
+{
+  "source": "70356c0d290454b7f48305ba55484ddd3c7edf34",
+  "condition": "stock Host, offline loopback workload and fixture judge",
+  "externalTargetCalls": 0,
+  "externalJudgeCalls": 0,
+  "realMemoryQuality": "NOT_TESTED",
+  "typecheck": "PASS",
+  "smoke": {
+    "events": 2,
+    "physicalLoopbackCallsByRole": {
+      "memory_extraction": 4,
+      "compaction_summary": 1,
+      "main_chat": 5,
+      "auto_review": 1
+    },
+    "normalNativeBoundaryAfterEvent": 1,
+    "sameBotAndDevice": true,
+    "freshHostProcess": true,
+    "parents": 3,
+    "members": 5,
+    "originalReportBytesReproduced": true,
+    "e1Write": "EXPLICIT_TOOL_WRITE",
+    "e1Synthesis": "VERIFIED_DEDUP",
+    "e2Synthesis": "AUTONOMOUS_INSERTED"
+  },
+  "formal": {
+    "events": 6,
+    "physicalLoopbackCallsByRole": {
+      "memory_extraction": 12,
+      "main_chat": 12,
+      "compaction_summary": 1
+    },
+    "normalNativeBoundaryAfterEvent": 4,
+    "sameBotAndDevice": true,
+    "freshHostProcess": true,
+    "parents": 6,
+    "members": 9,
+    "originalReportBytesReproduced": true,
+    "diagnosticReportBytesReproduced": true,
+    "questionsExecutedAndGraded": 3
+  }
+}

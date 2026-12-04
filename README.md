@@ -1,5 +1,7 @@
 # Secretary Benchmark
 
+For new unbudgeted native measurements, use [measurement-v1](docs/measurement.md). The older workflows below retain their historical contracts.
+
 For repeated evaluations, prospective thresholds and automatic comparison against frozen reference bundles, run `npm run benchmark -- evaluate --config examples/experiment.json`. The [experiment guide](docs/experiments.md) includes clean-checkout positive and negative controls, reference import, target-disabled regrading and offline replay.
 
 For an ordered multi-question workload with factual reference answers, run `npm run benchmark -- evaluate --config examples/secretary-questions.json`. The [operator guide](docs/operator.md) explains the per-question results, configurable packet sizes and offline replay.

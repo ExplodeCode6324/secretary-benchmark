@@ -1113,6 +1113,8 @@ class SseTracker:
 class ProkBotRunController:
     def __init__(self):
         self.started = False
+        self.measurement = False
+        self.measurement_cancelled = False
         self.owner_token = uuid4().hex
         self.project = None
         self.lock_fd = None
@@ -1784,6 +1786,9 @@ class ProkBotRunController:
         if not isinstance(project, str) or not PROJECT_RE.match(project):
             raise RuntimeError(f"PROKBOT_INVALID_PROJECT_NAME: {project}")
         broker_mode, ext_url, ext_cap, route_meta = validate_broker_config(data)
+        self.measurement = data.get("measurement") is True
+        if self.measurement and broker_mode != "external":
+            raise RuntimeError("MEASUREMENT_REQUIRES_NATIVE_EXTERNAL_ROUTE")
         observer_source = memory_observer_source(data)
         operator_owner = data.get("operatorOwner")
         if operator_owner is not None:
@@ -2179,7 +2184,7 @@ class ProkBotRunController:
         event_id = data.get("id") or f"ev-{seq}"
         if not isinstance(text, str) or seq != len(self.observations) + 1:
             raise RuntimeError("TARGET_EVENT_SEQUENCE")
-        timeout_s = float(data.get("timeoutSec", 90))
+        timeout_s = 900 if self.measurement else float(data.get("timeoutSec", 90))
         blocked = data.get("blockedSubstrings") or []
 
         if self.broker:
@@ -2196,7 +2201,8 @@ class ProkBotRunController:
         deadline = time.monotonic() + timeout_s
         saw_running = False
         idle = False
-        while time.monotonic() < deadline:
+        progress = None
+        while time.monotonic() < deadline and not self.measurement_cancelled:
             if self.shell_guard:
                 self._shell_guard_observe()
             agents = self._api_call("listAgents", {}) or []
@@ -2205,6 +2211,11 @@ class ProkBotRunController:
             if running:
                 saw_running = True
             cur_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+            if self.measurement:
+                signature = sha256_text(json.dumps(cur_tr, sort_keys=True))
+                if signature != progress:
+                    progress = signature
+                    deadline = time.monotonic() + 900
             has_new_reply = any(
                 isinstance(item, dict)
                 and item.get("id") not in pre_ids
@@ -2340,7 +2351,7 @@ class ProkBotRunController:
             self.broker.set_epoch(data["epoch"])
 
         pre_reqs = len(self.broker.records) if self.broker else 0
-        res = self._admin_req("POST", f"/admin/api/agents/{self.agent_id}/summarize", {}, timeout=timeout_s)
+        res = self._admin_req("POST", f"/admin/api/agents/{self.agent_id}/summarize", {}, timeout=None if self.measurement else timeout_s)
         post_recs = self.broker.snapshot()["records"][pre_reqs:] if self.broker else []
         comp_reqs = [r for r in post_recs if r["role"] == "compaction_summary"]
         return {
@@ -2578,6 +2589,13 @@ def main():
                 result = ctrl._shell_guard_admin(data.get("action", "read"), data.get("payload"))
             elif cmd == "operator_evidence":
                 result = ctrl._operator_evidence()
+            elif cmd == "measurement_state" and ctrl.measurement:
+                agent = next((a for a in (ctrl._api_call("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
+                transcript = ctrl._api_call("getAgentTranscript", {"id": ctrl.agent_id}) or []
+                observer = ctrl._read_memory_observer()
+                result = {"idle": bool(agent and not agent.get("isRunning")),
+                          "agent": agent, "transcriptDigest": sha256_text(json.dumps(transcript, sort_keys=True)),
+                          "observer": observer}
             elif cmd == "operator_state":
                 ctrl._assert_admissible()
                 agent = next((a for a in (ctrl._api_call("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
@@ -2616,7 +2634,9 @@ def main():
         except (ValueError, TypeError, KeyError):
             reply({"id": None, "protocol": 1, "error": "INVALID_JSON"})
             continue
-        if active is not None and not mutating_done.is_set() and cmd not in ("operator_evidence", "shell_guard") and not (cmd == "guarded_stop" and ctrl.shell_guard):
+        if ctrl.measurement and cmd == "stop":
+            ctrl.measurement_cancelled = True
+        if active is not None and not mutating_done.is_set() and not (ctrl.measurement and cmd == "stop") and cmd not in ("operator_evidence", "shell_guard", "measurement_state") and not (cmd == "guarded_stop" and ctrl.shell_guard):
             reply({"id": req_id, "protocol": 1, "error": "PROKBOT_OPERATOR_DELIVERY_IN_PROGRESS"})
             continue
         if cmd in ("deliver", "compact") and data.get("observeWhileRunning") is True:
@@ -2628,7 +2648,7 @@ def main():
         if cmd in ("stop", "guarded_stop"):
             break
     if active is not None:
-        active.join(timeout=5 if ctrl.shell_guard else None)
+        active.join(timeout=5 if ctrl.shell_guard or ctrl.measurement else None)
     # Clean up ONLY resources actually owned by this controller on unexpected stdin EOF!
     if ctrl.has_owned_resources():
         try:

@@ -23,12 +23,12 @@ export function isolatedLima(executor: ProkBotExecutorConfig) {
 // No master-socket control commands or shared forwards. Parent death closes the
 // stdin pipe; the remote read returns, ending SSH and the owned listener. The
 // guest command also has an independent absolute deadline.
-export async function reverseBroker(vm: ReturnType<typeof isolatedLima>, brokerPort: number, signal: AbortSignal) {
+export async function reverseBroker(vm: ReturnType<typeof isolatedLima>, brokerPort: number, signal: AbortSignal, progressManaged = false) {
   signal.throwIfAborted();
   const args = ["-F", vm.sshConfig, "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "ControlPath=none", "-o", "ControlMaster=no",
     "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
     "-o", "HostName=127.0.0.1", "-p", String(vm.port), "-R", `127.0.0.1:0:127.0.0.1:${brokerPort}`,
-    `lima-${vm.name}`, "timeout 5400 sh -c 'IFS= read -r line'" ];
+    `lima-${vm.name}`, progressManaged ? "sh -c 'IFS= read -r line'" : "timeout 5400 sh -c 'IFS= read -r line'" ];
   const proc = spawn("/usr/bin/ssh", args, {
     env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME, LANG: "C" }, stdio: ["pipe", "ignore", "pipe"],
   });

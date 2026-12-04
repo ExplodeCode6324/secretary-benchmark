@@ -1,0 +1,40 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import {ProgressClock,attempts,save,seal,verify} from '../../online/benchmark/measurement/store.ts';
+import {forwarder} from '../../online/benchmark/measurement/forwarder.ts';
+
+test('progress survives old delivery/run deadlines; waiting approvals pause stalls',()=>{
+  let now=0;const clock=new ProgressClock(900000,()=>now);
+  for(let i=0;i<120;i++){now+=60000;clock.observe('native-turn-'+i);clock.check();}
+  now+=900001;assert.throws(()=>clock.check(),/STALLED/);
+  clock.observe('approval',true);now+=10000000;clock.check();clock.observe('resolved');clock.check();
+});
+test('bounded fault attempts preserve failures; valid low result is never retried',async()=>{
+  const errors:number[]=[];let count=0;
+  const r=await attempts(async()=>{if(++count<3)throw Error('fetch failed');return {verdict:'FAIL'};},i=>errors.push(i));
+  assert.equal(r.verdict,'FAIL');assert.deepEqual(errors,[1,2]);assert.equal(count,3);
+  count=0;await assert.rejects(attempts(async()=>{count++;throw Error('invalid');},()=>{}));assert.equal(count,3);
+});
+test('sealed prefix is offline readable and changed evidence rejected',()=>{
+  const root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'measure-'));
+  try{save(path.join(root,'execution.json'),{status:'INCOMPLETE'});seal(root,['execution.json']);assert.equal(verify(root).status,'INCOMPLETE');fs.appendFileSync(path.join(root,'execution.json'),' ');assert.throws(()=>verify(root),/SEALED_BYTES_CHANGED/);}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('transparent forwarding preserves nullable SSE and >4096 output without accounting or call ceilings',async()=>{
+  const root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'measure-'));let received:Buffer[]=[];
+  const bytes='data: '+JSON.stringify({id:'outer',model:'test',choices:[{delta:{reasoning_content:null,content:'x'.repeat(20000)}}]})+'\n\ndata: [DONE]\n\n';
+  const upstream=http.createServer(async(req,res)=>{const chunks=[];for await(const c of req)chunks.push(c);received.push(Buffer.concat(chunks));res.writeHead(200,{'content-type':'text/event-stream'});res.end(bytes);});
+  await new Promise<void>(r=>upstream.listen(0,'127.0.0.1',r));const controller=new AbortController();
+  const gateway=await forwarder(root,{endpoint:`http://127.0.0.1:${(upstream.address() as any).port}/`,model:'test',key:'test-only'},controller.signal);
+  const body='{"model":"test","max_tokens":100000,"messages":[]}';
+  try{
+    const denied=await fetch(gateway.baseUrl+'/chat/completions',{method:'POST',body});assert.equal(denied.status,403);
+    for(let i=0;i<70;i++){
+      const response=await fetch(gateway.baseUrl+'/chat/completions',{method:'POST',headers:{authorization:'Bearer '+gateway.token},body});assert.equal(await response.text(),bytes);
+    }
+    assert.equal(received.length,70);assert.ok(received.every(b=>b.toString()===body));assert.equal(gateway.state().inFlight,0);
+  }finally{await gateway.close();await new Promise<void>(r=>upstream.close(()=>r()));fs.rmSync(root,{recursive:true,force:true});}
+});

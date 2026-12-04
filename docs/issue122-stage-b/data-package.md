@@ -155,8 +155,10 @@ cutoff.
 ## 7. Load tiers
 
 A load family keeps the same core events and checkpoint signatures and adds
-distinct history before the probes. Load is input volume, not a call/token
-budget. C3 selects the final tiers; B2 does not freeze them.
+distinct history before the probes, including repeated updates on the same
+objects. Load is input volume, not a call/token budget. The three tiers are
+required coverage for load-sensitive conditions; C3 fixes their final counts,
+positions and repeats, and only the user can drop a tier.
 
 ## 8. Validation
 

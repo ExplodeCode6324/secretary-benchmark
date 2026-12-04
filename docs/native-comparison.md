@@ -1,5 +1,7 @@
 # Issue 122: native comparisons through the benchmark operator
 
+For new unbudgeted native measurements, use [measurement-v1](measurement.md). The older workflows below retain their historical contracts.
+
 [Measured native trajectories, resources and admission failures](fix/evidence/issue122-native-results.md)
 
 The [operator](operator.md#direct-deepseek-comparison-profile-issue-122) owns delivery, the work broker, the independent judge, and the evidence bundle. The [profile manifest](../examples/issue122-native-profiles.json) defines three conditions in scheduled order: stock pi with pi-hermes-memory, the pinned Secretary anchor, then native ProkBot. Generate and run one condition at a time. The native platforms and their memory mechanisms are not interchangeable.

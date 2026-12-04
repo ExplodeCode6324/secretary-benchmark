@@ -1,5 +1,7 @@
 # Run a Secretary evaluation
 
+For new unbudgeted native measurements, use [measurement-v1](measurement.md). The older workflows below retain their historical contracts.
+
 Use a development machine with Node 22.19 or newer, npm, Git, Python 3, and PostgreSQL 18 server tools. On macOS use a host with /usr/bin/sandbox-exec. Live evaluation uses the verified macOS target boundary. For offline fixtures on Linux use x86-64 or arm64 with Landlock ABI 4 or newer enabled. Obtain a recursive checkout, select the published revision you intend to test, and install its dependencies.
 
 ```sh

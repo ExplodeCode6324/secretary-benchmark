@@ -229,3 +229,28 @@ try:
 except RuntimeError as e: assert "input blocked" in str(e)
 `);
 });
+
+test('measurement exports partial transcript while native delivery is still active',t=>{
+ python(t,`
+import threading, io
+c=m.ProkBotRunController(); c.measurement=True; c.agent_id="fixture"
+entered=threading.Event(); release=threading.Event()
+def deliver(data):
+    entered.set(); release.wait(2); return {"idle":False}
+c.handle_deliver=deliver
+c._api_call=lambda method,args: [{"id":"partial","kind":"send-message"}]
+c.handle_stop=lambda data: release.set() or {"stopped":True}
+c.has_owned_resources=lambda: False
+def inputs():
+    yield json.dumps({"id":"d","command":"deliver","data":{"observeWhileRunning":True}})
+    assert entered.wait(1)
+    yield json.dumps({"id":"e","command":"export"})
+    yield json.dumps({"id":"s","command":"stop"})
+out=io.StringIO()
+with patch.object(m,"ProkBotRunController",lambda:c), patch.object(sys,"stdin",inputs()), patch.object(sys,"stdout",out):
+    m.main()
+rows=[json.loads(s) for s in out.getvalue().splitlines()]
+exported=next(r for r in rows if r["id"]=="e")
+assert exported["result"]["partialTranscript"][0]["id"]=="partial", exported
+`);
+});

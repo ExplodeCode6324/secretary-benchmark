@@ -17,6 +17,7 @@ export function startTarget(
   options?: {
     program?: string;
     generation: number;
+    progressManaged?: boolean;
     signal: AbortSignal;
     readOnly?: string[];
     project?: string;
@@ -201,7 +202,7 @@ export function startTarget(
           reject(Error("Target trajectory deadline: " + command));
         };
         signal?.addEventListener("abort", abort, { once: true });
-        timer = setTimeout(
+        timer = options?.progressManaged ? undefined : setTimeout(
           () => {
             stopGroup();
             reject(Error("Target RPC timed out: " + command));
@@ -218,7 +219,11 @@ export function startTarget(
         proc.stdin!.write(
           JSON.stringify({ protocol: 1, id, command, data }) + "\n",
         );
-        const line = await Promise.race([replies.next(), deadline]);
+        let line = await Promise.race([replies.next(), deadline]);
+        while (!line.done && options?.progressManaged && JSON.parse(line.value).progress !== undefined) {
+          if(JSON.parse(line.value).progress.waiting)process.stderr.write("WAITING_APPROVAL: Secretary native authorization\n");
+          line = await Promise.race([replies.next(), deadline]);
+        }
         if (line.done) {
           await Promise.race([closed, deadline]);
           throw Error(

@@ -54,6 +54,7 @@ type MemoryObserverReadyReceipt = Pick<NativeMemoryObservation,
   "schema" | "bootId" | "pid" | "processStartedAt" | "readiness" | "digests">;
 
 export interface ProkBotStartOptions {
+  measurement?: boolean;
   /** Opt-in native report observation; never changes default/v5 behavior. */
   observeMemoryCompletion?: boolean;
   guardMemoryShell?: boolean;
@@ -273,6 +274,7 @@ function attachLineReader(stream: NodeJS.ReadableStream, onLine: (line: string) 
 export class ProkBotRuntimeSession {
   private readonly executor: ProkBotExecutorConfig;
   private proc: ChildProcess | undefined;
+  private measurement = false;
   private detachStdout: (() => void) | undefined;
   private stderrBuf = "";
   private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
@@ -349,7 +351,7 @@ export class ProkBotRuntimeSession {
     requireThat(Boolean(this.proc && this.proc.exitCode === null), "PROKBOT_DAEMON_NOT_RUNNING");
     const id = randomUUID();
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = timeoutMs === 0 ? undefined : setTimeout(() => {
         this.pending.delete(id);
         reject(Error(`PROKBOT_RPC_TIMEOUT (${command}, ${timeoutMs}ms)`));
       }, timeoutMs);
@@ -368,6 +370,7 @@ export class ProkBotRuntimeSession {
   }
 
   async start(options: ProkBotStartOptions = {}): Promise<ProkBotStartReceipt> {
+    this.measurement = options.measurement === true;
     requireThat(options.observeMemoryCompletion === undefined || typeof options.observeMemoryCompletion === "boolean",
       "PROKBOT_INVALID_MEMORY_OBSERVER_OPTION");
     requireThat(options.guardMemoryShell === undefined || typeof options.guardMemoryShell === "boolean", "PROKBOT_INVALID_SHELL_GUARD_OPTION");
@@ -394,10 +397,11 @@ export class ProkBotRuntimeSession {
         "start",
         {
           project,
+          measurement: this.measurement,
           ...(options.observeMemoryCompletion ? {
             observeMemoryCompletion: true,
-            memoryObserverSourceBase64: fs.readFileSync(OBSERVER_SCRIPT_LOCAL).toString("base64"),
-            memoryObserverSha256: prokBotMemoryObserverSourceDigests().observerSha256,
+            memoryObserverSourceBase64: fs.readFileSync(this.measurement ? path.join(MODULE_DIR,"../measurement/native-memory-progress.mjs") : OBSERVER_SCRIPT_LOCAL).toString("base64"),
+            memoryObserverSha256: this.measurement ? createHash("sha256").update(fs.readFileSync(path.join(MODULE_DIR,"../measurement/native-memory-progress.mjs"))).digest("hex") : prokBotMemoryObserverSourceDigests().observerSha256,
           } : {}),
           ...(options.guardMemoryShell ? { shellGuardSources: Object.fromEntries([
             ["native-shell-guard.mjs", path.join(MODULE_DIR,"native-shell-guard.mjs")],
@@ -471,10 +475,11 @@ export class ProkBotRuntimeSession {
         sequence: params.sequence,
         text: params.text,
         timeoutSec,
+        measurement: this.measurement,
         blockedSubstrings: params.blockedSubstrings ?? [],
         ...(params.observeWhileRunning ? { observeWhileRunning: true } : {}),
       },
-      (timeoutSec + 30) * 1000,
+      this.measurement ? 0 : (timeoutSec + 30) * 1000,
     );
     if (obs.terminalFailure) {
       this.terminalFailure = obs.terminalFailure;
@@ -497,8 +502,8 @@ export class ProkBotRuntimeSession {
     const timeoutSec = params.timeoutSec ?? 60;
     return this.rpc<ProkBotCompactionReceipt>(
       "compact",
-      { epoch: params.epoch, timeoutSec, ...(params.observeWhileRunning ? { observeWhileRunning: true } : {}) },
-      (timeoutSec + 20) * 1000,
+      { epoch: params.epoch, timeoutSec, measurement: this.measurement, ...(params.observeWhileRunning ? { observeWhileRunning: true } : {}) },
+      this.measurement ? 0 : (timeoutSec + 20) * 1000,
     );
   }
 
@@ -511,6 +516,8 @@ export class ProkBotRuntimeSession {
       (startupTimeoutSec + 45) * 1000,
     );
   }
+
+  async measurementState(): Promise<any> { return this.rpc("measurement_state", {}, 60_000); }
 
   async observe(): Promise<ProkBotEventObservation | null> {
     return this.rpc<ProkBotEventObservation | null>("observe", {}, 15_000);

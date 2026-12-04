@@ -24,6 +24,11 @@ import prokV8FeedbackPolicy from "./prok-v8-feedback.json" with { type: "json" }
 import { prokObserverSource, prokReceiptSource } from "./native-runtime.ts";
 import { nativeProkWire, scopedNativeProkTool } from "./prok-native-wire.ts";
 import { isProkRouted, prokGoRoutingBinding, prokMultitaskOffCondition, prokGoRoutingPolicy, prokGoInbound } from "./prok-go-routing.ts";
+import {
+  DIAGNOSTIC_ADMISSION_DIR,
+  verifyDiagnosticAdmissionEvidence,
+  verifyDiagnosticComparisonRecord,
+} from "./diagnostic-admission.ts";
 
 // The execution envelope contains every observation and the first probe wire.
 // Include the source inputs and receipts so a portable copy can also be audited.
@@ -42,6 +47,7 @@ const components = [
   "dispatch-closed.json",
   "smoke.json",
   "diagnostic.json",
+  DIAGNOSTIC_ADMISSION_DIR,
   "events",
   "transport",
   "calibration.json",
@@ -279,6 +285,7 @@ export function verifyBundle(root: string) {
         JSON.stringify(openSeal(path.join(root, "manifest.json"))),
     "Bundle identity mismatch",
   );
+  verifyDiagnosticAdmissionEvidence(root, e.manifest, verifyBundle, index.members, e.id);
   if (e.manifest.config.comparison) {
     const workRoute = e.manifest.workRoute;
     const condition = e.manifest.config.comparison.nativeCondition;
@@ -480,17 +487,20 @@ export function verifyBundle(root: string) {
         "Smoke evidence mismatch",
       );
     }
-    if (isProkReceiptCondition(condition)) for (const name of Object.keys(index.members)) {
-      if (name === "incomplete.json" || /^grades\/(?:original|[a-f0-9-]+)\/accounting\.json$/.test(name)) {
+    for (const name of Object.keys(index.members)) {
+      if (name === "smoke.json" || name === "incomplete.json" || /^grades\/(?:original|[a-f0-9-]+)\/accounting\.json$/.test(name)) {
         const comparison = member(name)?.comparison;
-        requireThat(comparison?.nativeCondition === condition &&
-          isDeepStrictEqual(comparison?.nativeMaintenance, nativeMaintenance), "PROKBOT_V6_REPORT_MAINTENANCE_DIFFERS");
-        if (isProkFeedbackCondition(condition))
-          requireThat(isDeepStrictEqual(comparison?.nativeValidationFeedback, nativeValidationFeedback),
-            "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
-        else
-          requireThat(!Object.hasOwn(comparison ?? {}, "nativeValidationFeedback"),
-            "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
+        verifyDiagnosticComparisonRecord(e.manifest, comparison);
+        if (isProkReceiptCondition(condition) && name !== "smoke.json") {
+          requireThat(comparison?.nativeCondition === condition &&
+            isDeepStrictEqual(comparison?.nativeMaintenance, nativeMaintenance), "PROKBOT_V6_REPORT_MAINTENANCE_DIFFERS");
+          if (isProkFeedbackCondition(condition))
+            requireThat(isDeepStrictEqual(comparison?.nativeValidationFeedback, nativeValidationFeedback),
+              "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
+          else
+            requireThat(!Object.hasOwn(comparison ?? {}, "nativeValidationFeedback"),
+              "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
+        }
       }
     }
   }

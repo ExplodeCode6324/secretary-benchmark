@@ -61,7 +61,7 @@ const configGroups: Partial<Record<Action, string>> = {
 };
 const comparisonGroups: Partial<Record<Action, string>> = {
   NEW_GROUP:
-    "phase workProfile boundary roles release tariff adapter nativeRuntime nativeCondition capacityCondition rehearsalEndpoint",
+    "phase workProfile boundary roles release tariff adapter nativeRuntime nativeCondition capacityCondition admissionCondition historicalProvenance rehearsalEndpoint",
   COMPATIBLE: "smoke",
 };
 function classify(
@@ -135,6 +135,9 @@ const feedbackFiles = new Set([
 const shellFiles = new Set([
   "prok-v9-shell.ts", "prok-v9-shell.json", "prok-v9-archive.ts",
 ]);
+const diagnosticAdmissionFiles = new Set([
+  "diagnostic-admission.ts",
+]);
 function projection(s: Slot, edition: PolicyEdition) {
   const out: Projection = {};
   const m = s.manifest,
@@ -150,6 +153,17 @@ function projection(s: Slot, edition: PolicyEdition) {
   const v7FeedbackBatch = c?.comparison?.nativeCondition === prokV7Condition;
   const v9ShellBatch = c?.comparison?.nativeCondition === prokV9Condition;
   const v8FeedbackBatch = c?.comparison?.nativeCondition === prokV8Condition || v9ShellBatch;
+  const diagnosticAdmission = Boolean(c?.comparison?.admissionCondition || Object.hasOwn(m ?? {}, "diagnosticAdmission"));
+  if (edition === "native-batch" && diagnosticAdmission) {
+    out["manifest.diagnosticAdmission"] = { value: m?.diagnosticAdmission, action: "NEW_GROUP" };
+    for (const name of diagnosticAdmissionFiles) out["implementation." + name] = { value: m?.implementation?.[name], action: "NEW_GROUP" };
+  }
+  if (edition === "native-batch" && !diagnosticAdmission) {
+    for (const name of diagnosticAdmissionFiles) {
+      if (Object.hasOwn(m?.implementation ?? {}, name))
+        out["implementation." + name] = { value: m.implementation[name], action: "NEW_GROUP" };
+    }
+  }
   if (edition === "native-batch" && v9ShellBatch) {
     out["manifest.nativeV9ShellPolicy"] = { value: m?.nativeV9ShellPolicy, action: "NEW_GROUP" };
     for (const name of shellFiles) out["implementation." + name] = { value: m?.implementation?.[name], action: "NEW_GROUP" };
@@ -219,7 +233,7 @@ function projection(s: Slot, edition: PolicyEdition) {
       out["implementation." + file] = { value: m?.implementation?.[file], action: "NEW_GROUP" };
   }
   for (const [file, value] of Object.entries(m?.implementation ?? {})) {
-    if (edition === "native-batch" && (nativeBatchFiles.has(file) || file === "prok-v6-memory.json" || feedbackFiles.has(file) || shellFiles.has(file))) continue;
+    if (edition === "native-batch" && (nativeBatchFiles.has(file) || file === "prok-v6-memory.json" || feedbackFiles.has(file) || shellFiles.has(file) || diagnosticAdmissionFiles.has(file))) continue;
     out["implementation." + file] = {
       value,
       action: judgeFiles.includes(file)

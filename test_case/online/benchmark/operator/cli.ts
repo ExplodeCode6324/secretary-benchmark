@@ -113,6 +113,16 @@ import prokV6MemoryPolicy from "./prok-v6-memory.json" with { type: "json" };
 import prokV7FeedbackPolicy from "./prok-v7-feedback.json" with { type: "json" };
 import prokV8FeedbackPolicy from "./prok-v8-feedback.json" with { type: "json" };
 import { isProkRouted, prokMultitaskOffCondition, prokGoRoutingPolicy } from "./prok-go-routing.ts";
+import {
+  diagnosticAdmissionLines,
+  diagnosticLimitationSuffix,
+  isDirectFormalDiagnosticCondition,
+  prepareDiagnosticAdmission,
+  sealDiagnosticAdmissionEvidence,
+  verifyDiagnosticAdmissionEvidence,
+  verifyDiagnosticAdmissionManifest,
+  verifyDiagnosticComparisonRecord,
+} from "./diagnostic-admission.ts";
 
 import { snapshotPiStore } from "../pi/store.ts";
 
@@ -291,6 +301,10 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
       capacityCondition: m.config.comparison.capacityCondition,
       contextLimit: `Secretary wide-context condition (${m.config.comparison.capacityCondition}): ${m.workLimits.contextTokens} context tokens for Main and Task, ${m.workLimits.outputTokens} max_tokens output cap. Not matched to the 32768-context condition.`,
     } : {}),
+    ...(m.config.comparison.admissionCondition ? {
+      admissionCondition: m.config.comparison.admissionCondition,
+      diagnosticAdmission: m.diagnosticAdmission,
+    } : {}),
     ...(parkedWorldContinuation ? { parkedWorldContinuation: true } : {}),
     ...(prokZeroSettings(m.config.comparison.nativeCondition) ? { prokNativeContext: prokZeroSettings(m.config.comparison.nativeCondition) } : {}),
     ...(m.config.comparison.nativeCondition ? { nativeCondition: m.config.comparison.nativeCondition,
@@ -344,13 +358,14 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         firstFrameMs: totals(rows, (q) => q.firstFrameMs),
       };
     }),
-    limitation: m.config.comparison.nativeCondition === prokV9Condition
+    limitation: (m.config.comparison.nativeCondition === prokV9Condition
       ? "One ordered trajectory. v9 admits only the frozen finite own-memory read-only Shell grammar, with native per-call approval and post-approval execution receipts. Native sandbox_enabled remains false. Inherited v8 singleton validation feedback is unchanged; v9 review allocations total 17 smoke and 65 formal. This is not full-shell parity. Unreported cost or mechanism evidence remains unknown."
       : m.config.comparison.nativeCondition === prokV8Condition
       ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v8 native validation feedback covers only singleton missing-type and bounded flat type:text refinement-invalid SendToUser calls (with dual-branch preparse raw invariance, unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets); Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
       : m.config.comparison.nativeCondition === prokV7Condition
         ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v7 native validation feedback covers only singleton missing-type SendToUser calls with unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets; Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
-        : "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown.",
+        : "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown.") +
+      (m.diagnosticAdmission ? diagnosticLimitationSuffix(m.diagnosticAdmission) : ""),
   };
 }
 export function writeReport(root: string, id: string, output?: string) {
@@ -388,6 +403,10 @@ export function writeReport(root: string, id: string, output?: string) {
   if (run.manifest.suite.timeline) {
     const r = seriesRecord(run, g, summary, path.dirname(gradePath));
     const nativeCondition = run.manifest.config.comparison?.nativeCondition;
+    if (run.manifest.config.comparison) {
+      verifyDiagnosticAdmissionEvidence(root, run.manifest, verifyBundle, undefined, run.id);
+      verifyDiagnosticComparisonRecord(run.manifest, r.comparison);
+    }
     if (isProkReceiptCondition(nativeCondition)) checkObservedMaintenance(root, r.comparison, nativeCondition, run);
     if (run.manifest.config.judgeProtocol && id !== "original") {
       const originalDir = path.join(root, "grades", "original");
@@ -399,6 +418,7 @@ export function writeReport(root: string, id: string, output?: string) {
         "Diagnostic baseline mismatch",
       );
       const original = seriesRecord(run, originalGrade, account, originalDir);
+      if (run.manifest.config.comparison) verifyDiagnosticComparisonRecord(run.manifest, original.comparison);
       if (isProkReceiptCondition(nativeCondition)) checkObservedMaintenance(root, original.comparison, nativeCondition, run);
       Object.assign(r, {
         judgeRescoreAgreement: rescoreAgreement(
@@ -584,6 +604,10 @@ function incomplete(
   }
   const record = openSeal(file),
     out = output ?? path.join(root, "reports");
+  if (m.config.comparison) {
+    verifyDiagnosticAdmissionEvidence(root, m, verifyBundle, undefined, record.run);
+    verifyDiagnosticComparisonRecord(m, record.comparison);
+  }
   if (isProkReceiptCondition(m.config.comparison?.nativeCondition)) checkObservedMaintenance(root, record.comparison, m.config.comparison.nativeCondition);
   dir(out);
   const md = [
@@ -593,6 +617,7 @@ function incomplete(
     "",
     ...(record.comparison?.workRoute ? [`Work route: ${record.comparison.workRoute.profile} · ${record.comparison.mode}`, ""] : []),
     ...(record.comparison?.capacityCondition ? [`Capacity condition: ${record.comparison.capacityCondition} · context ${record.comparison.limits?.contextTokens} · output ${record.comparison.limits?.outputTokens}`, ""] : []),
+    ...diagnosticAdmissionLines(record.comparison),
     ...parkedReportLines(record.comparison),
     ...nativeMaintenanceLines(record.comparison),
     ...nativeFeedbackLines(record.comparison),
@@ -677,6 +702,14 @@ export function verifySmoke(m: any) {
     m.config.comparison.phase !== "formal"
   )
     return;
+  if (Object.hasOwn(m.config.comparison, "admissionCondition")) {
+    requireThat(
+      isDirectFormalDiagnosticCondition(m.config.comparison.admissionCondition),
+      "UNKNOWN_DIAGNOSTIC_ADMISSION_CONDITION",
+    );
+    verifyDiagnosticAdmissionManifest(m);
+    return;
+  }
   const ref = m.config.comparison.smoke;
   const root = rootFor(ref.run),
     file = path.join(root, "smoke.json");
@@ -1420,7 +1453,9 @@ export function prepareOperatorChild(c: any, evaluating: boolean) {
   const sources = installed ? nativeSourceDigests(installed.native, condition) : undefined;
   if (isProkReceiptCondition(condition)) requireThat(installed?.native === "prokbot" && installed.pin.memoryObserver &&
     sources?.[prokObserverSource] === installed.pin.memoryObserver.observerSha256, "Frozen ProkBot observer source differs from the runtime pin");
-  const m = { ...manifest(c, installed ? { pin: installed.pin, sources: sources! } : undefined),
+  const diagnostic = prepareDiagnosticAdmission(c, verifyBundle);
+  const manifestConfig = diagnostic ? diagnostic.manifestConfig : c;
+  const m = { ...manifest(manifestConfig, installed ? { pin: installed.pin, sources: sources! } : undefined),
     ...(isProkGoReview(c.comparison?.nativeCondition) ? {
       nativeWirePolicy: { ...(prokZeroSettings(c.comparison.nativeCondition) || c.comparison.nativeCondition === prokMultitaskOffCondition ? prokGoMultitaskOffContract : prokGoSseContract),
         ...(isProkV5Family(condition) ? { main_chat: { ...prokGoMultitaskOffContract.main_chat, executable: prokV5Names } } : {}), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
@@ -1435,14 +1470,15 @@ export function prepareOperatorChild(c: any, evaluating: boolean) {
     ...(condition === prokV7Condition ? { nativeV7FeedbackPolicy: prokV7FeedbackPolicy } : {}),
     ...(condition === prokV9Condition ? { nativeV9ShellPolicy: prokV9ShellPolicy } : {}),
     ...([prokV8Condition, prokV9Condition].includes(condition) ? { nativeV8FeedbackPolicy: prokV8FeedbackPolicy } : {}),
-    ...(isProkRouted(condition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
+    ...(isProkRouted(condition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}),
+    ...(diagnostic ? { diagnosticAdmission: diagnostic.diagnosticAdmission } : {}) };
   verifySmoke(m);
-  return { m, installed };
+  return { m, installed, diagnostic };
 }
 
 export async function evaluateOperatorChild(prepared: ReturnType<typeof prepareOperatorChild>,
   configFile: string, approval: string | undefined, id: string) {
-  const {m, installed} = prepared;
+  const {m, installed, diagnostic} = prepared;
   const c = m.config;
   if (["opencode-go", "deepseek"].includes(c.workload))
     requireThat(
@@ -1456,6 +1492,10 @@ export async function evaluateOperatorChild(prepared: ReturnType<typeof prepareO
     : undefined;
   dir(root);
   seal(path.join(root, "manifest.json"), m);
+  sealDiagnosticAdmissionEvidence(root, id, m, diagnostic, { put, seal });
+  if (m.config.comparison?.admissionCondition) {
+    verifyDiagnosticAdmissionEvidence(root, m, verifyBundle, undefined, id);
+  }
   console.error("Run " + id + " → " + root);
   try {
     return await Domains.use(root, async () => {
@@ -1553,7 +1593,8 @@ export async function operatorCommand(command: string, args: string[]) {
       return experimentCommand(command, file, options["--approval"] ?? process.env.BENCHMARK_APPROVAL);
     }
     const c = config(file);
-    const { m, installed } = prepareOperatorChild(c, command === "evaluate");
+    const prepared = prepareOperatorChild(c, command === "evaluate");
+    const { m } = prepared;
     if (command === "freeze") {
       const model =
         c.workload === "opencode-go"
@@ -1568,7 +1609,7 @@ export async function operatorCommand(command: string, args: string[]) {
               manifestPreview: {
                 ...m,
                 config: {
-                  ...c,
+                  ...m.config,
                   controlSuite: {
                     identity: c.controlSuite.identity,
                     sha256: c.controlSuite.sha256,
@@ -1591,7 +1632,7 @@ export async function operatorCommand(command: string, args: string[]) {
                 goReaderPolicy.request_ceiling_usd_equivalent.candidate,
       };
     }
-    return evaluateOperatorChild({ m, installed }, options["--config"] ?? "examples/secretary-smoke.json",
+    return evaluateOperatorChild(prepared, options["--config"] ?? "examples/secretary-smoke.json",
       options["--approval"] ?? process.env.BENCHMARK_APPROVAL, randomUUID());
   }
   if (command === "regrade" && options["--experiment"]) {
@@ -1773,9 +1814,13 @@ export async function operatorCommand(command: string, args: string[]) {
       const records = [root, other].map((dir, i) => {
         const exec = [x, y][i];
         const cond = exec.manifest.config.comparison?.nativeCondition;
+        if (exec.manifest.config.comparison)
+          verifyDiagnosticAdmissionEvidence(dir, exec.manifest, verifyBundle, undefined, exec.id);
         const folder = path.join(dir, "grades", "original");
         if (!fs.existsSync(path.join(folder, "accounting.json"))) {
           const incomplete = openSeal(path.join(dir, "incomplete.json"));
+          if (exec.manifest.config.comparison)
+            verifyDiagnosticComparisonRecord(exec.manifest, incomplete.comparison);
           if (isProkReceiptCondition(cond)) checkObservedMaintenance(dir, incomplete.comparison, cond, exec);
           return {
             questions: incomplete.questions,
@@ -1791,6 +1836,8 @@ export async function operatorCommand(command: string, args: string[]) {
             g.id === "original",
           "Series reference mismatch",
         );
+        if (exec.manifest.config.comparison)
+          verifyDiagnosticComparisonRecord(exec.manifest, accounting.comparison);
         if (isProkReceiptCondition(cond)) checkObservedMaintenance(dir, accounting.comparison, cond, exec);
         return seriesRecord(exec, g, accounting, folder);
       });
@@ -1799,6 +1846,18 @@ export async function operatorCommand(command: string, args: string[]) {
       ];
       return {
         sameContract: bound(x.manifest) === bound(y.manifest),
+        ...([x, y].some((e) => e.manifest.config.comparison?.admissionCondition) ? {
+          admissionConditions: [x, y].map((e) => ({
+            admissionCondition: e.manifest.config.comparison?.admissionCondition ?? null,
+            arm: e.manifest.diagnosticAdmission?.arm ?? null,
+            qualification: e.manifest.diagnosticAdmission?.qualification ?? "ORDINARY_CONDITION_NO_DIAGNOSTIC_ADMISSION",
+            historicalProvenanceSha256: e.manifest.diagnosticAdmission?.historicalProvenance?.bundleSha256 ?? null,
+            historicalSmokeSha256: e.manifest.diagnosticAdmission?.historicalProvenance?.smokeSha256 ?? null,
+          })),
+          sameAdmissionCondition:
+            (x.manifest.config.comparison?.admissionCondition ?? null) ===
+            (y.manifest.config.comparison?.admissionCondition ?? null),
+        } : {}),
         ...([x, y].some((e) => e.manifest.workRoute) ? {
           workProfiles: [x, y].map((e) => e.manifest.config.comparison?.workProfile ?? null),
         } : {}),
@@ -1904,9 +1963,11 @@ export async function operatorCommand(command: string, args: string[]) {
         fs.existsSync(path.join(root, "grades/original/accounting.json")),
       "Comparison diagnostic requires a published original and BENCHMARK_DISABLE_TARGET=1",
     );
+    verifyDiagnosticAdmissionEvidence(root, e.manifest, verifyBundle, undefined, e.id);
+    const originalAccounting = openSeal(path.join(root, "grades/original/accounting.json"));
+    verifyDiagnosticComparisonRecord(e.manifest, originalAccounting.comparison);
     const nativeCondition = e.manifest.config.comparison.nativeCondition;
     if (isProkReceiptCondition(nativeCondition)) {
-      const originalAccounting = openSeal(path.join(root, "grades/original/accounting.json"));
       checkObservedMaintenance(root, originalAccounting.comparison, nativeCondition, e);
     }
   }

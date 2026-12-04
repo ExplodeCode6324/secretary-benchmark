@@ -14,6 +14,12 @@ import {
   type SecretaryCapacityWitness,
 } from "./secretary-capacity.ts";
 import type { ParkedWorld } from "./secretary-drain.ts";
+import {
+  validateDiagnosticAdmissionComparison,
+  type DiagnosticAdmissionCondition,
+  type HistoricalProvenanceInput,
+  type SealedHistoricalProvenanceRef,
+} from "./diagnostic-admission.ts";
 import { noLinks, repository, requireThat, sha } from "../io.ts";
 import { goAPI, goBaseRates, goCanonicalModel, goCatalogue, goModel, goVersion } from "../stage-c-go-provider.ts";
 
@@ -119,6 +125,8 @@ export type Comparison = {
   adapter?: { entry: string; sha256: string; ingressPort?: number };
   rehearsalEndpoint?: string;
   smoke?: { run: string; sha256: string };
+  admissionCondition?: DiagnosticAdmissionCondition;
+  historicalProvenance?: HistoricalProvenanceInput | SealedHistoricalProvenanceRef;
   nativeRuntime?: string;
   nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | ProkV5FamilyCondition;
   capacityCondition?: SecretaryCapacityCondition;
@@ -352,6 +360,7 @@ export function validateComparison(c: any) {
   const x = c.comparison;
   const live = c.workload === "deepseek";
   const smoke = x?.phase === "smoke";
+  const diagnosticAdmission = Object.hasOwn(x ?? {}, "admissionCondition");
   const native = nativeIntegration(x?.adapter?.entry);
   requireThat(
     exact(x, [
@@ -365,7 +374,9 @@ export function validateComparison(c: any) {
       ...(native ? ["nativeRuntime"] : []),
       ...(Object.hasOwn(x ?? {}, "nativeCondition") ? ["nativeCondition"] : []),
       ...(Object.hasOwn(x ?? {}, "capacityCondition") ? ["capacityCondition"] : []),
-      ...(!live ? ["rehearsalEndpoint"] : smoke ? [] : ["smoke"]),
+      ...(diagnosticAdmission ? ["admissionCondition"] : []),
+      ...(Object.hasOwn(x ?? {}, "historicalProvenance") ? ["historicalProvenance"] : []),
+      ...(!live ? ["rehearsalEndpoint"] : smoke || diagnosticAdmission ? [] : ["smoke"]),
     ]) &&
       (smoke || x.phase === "formal") &&
       c.suite === "question-series-v2" &&
@@ -389,13 +400,14 @@ export function validateComparison(c: any) {
           )),
     "Invalid comparison profile or limits",
   );
-  if (live && !smoke)
+  if (live && !smoke && !diagnosticAdmission)
     requireThat(
       exact(x.smoke, ["run", "sha256"]) &&
         /^[0-9a-f-]{36}$/.test(x.smoke.run) &&
         /^[0-9a-f]{64}$/.test(x.smoke.sha256),
       "Live formal profile needs the completed live smoke digest",
     );
+  validateDiagnosticAdmissionComparison(c);
   if (Object.hasOwn(x, "workProfile")) {
     requireThat(c.target === "secretary" || native, "Go work needs a built-in native comparison target");
     validateGoWork(x, live);

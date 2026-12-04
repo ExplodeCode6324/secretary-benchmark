@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {repository} from '../io.ts';
 import {atomicItem,atomicPacket,parseAtomic,probeChecks,validateControlSuite} from '../operator/atomic.ts';
 import {wireQuery} from '../operator/questions.ts';
-import {save,read,verify,digest,attempts} from './store.ts';
+import {save,read,verify,digest,attempts,executionFile} from './store.ts';
 import {forwarder,type Route} from './forwarder.ts';
 
 async function nativeReader(directory:string,query:string,gateway:Awaited<ReturnType<typeof forwarder>>) {
@@ -47,7 +47,7 @@ export async function gradePair(root:string,controls:any,route:Route) {
   const id=randomUUID(),directory=path.join(root,'grades',id);fs.mkdirSync(directory,{recursive:true,mode:0o700});
   const controller=new AbortController(),gateway=await forwarder(path.join(directory,'transport'),route,controller.signal);
   const qualificationKey=digest(JSON.stringify({day:new Date().toISOString().slice(0,10),controls:digest(JSON.stringify(controls)),model:route.model,endpoint:route.endpoint,reader:digest(fs.readFileSync(path.join(repository,'test_case/online/benchmark/measurement/reader.py'))),rules:digest(fs.readFileSync(path.join(repository,'test_case/online/benchmark/operator/atomic.ts'))),prompt:digest(fs.readFileSync(path.join(repository,'test_case/online/benchmark/operator/fact-grading-v2.txt'))),hermes:execFileSync('git',['rev-parse','HEAD'],{cwd:process.env.BENCHMARK_HERMES_ROOT!,encoding:'utf8'}).trim()}));
-  const result:any={schema:'measurement-grade-v1',id,createdAt:new Date().toISOString(),qualificationKey,execution:digest(fs.readFileSync(path.join(root,'execution.json'))),qualification:{admitted:false,checked:0},questions:[],failures:[]};
+  const result:any={schema:'measurement-grade-v1',id,createdAt:new Date().toISOString(),qualificationKey,execution:digest(fs.readFileSync(executionFile(root))),qualification:{admitted:false,checked:0},questions:[],failures:[]};
   save(path.join(directory,'controls.json'),controls);
   const request=async(item:any,label:string)=>attempts(async(attempt)=>{
     const p=path.join(directory,label,`${attempt}-${randomUUID()}`);fs.mkdirSync(p,{recursive:true,mode:0o700});
@@ -65,11 +65,12 @@ export async function gradePair(root:string,controls:any,route:Route) {
     result.qualification.admitted=true;
     for(const arm of execution.arms)for(const question of execution.timeline.filter((e:any)=>e.type==='question')){
       const event=arm.events.find((e:any)=>e.questionId===question.id);
-      if(!event||!event.answer){result.questions.push({arm:arm.name,id:question.id,status:event?'MISSING':'NOT_EXECUTED'});continue;}
+      if(event?.status==='AMBIGUOUS'){result.questions.push({arm:arm.name,id:question.id,status:'AMBIGUOUS'});continue;}
+      if(!event||!event.answer||event.status==='MISSING'){result.questions.push({arm:arm.name,id:question.id,status:event?'MISSING':'NOT_EXECUTED',reason:event?.reason??arm.failure});continue;}
       try{const row=await request(atomicItem(question.id,question.text,question.reference,event.answer),arm.name+'-'+question.id);result.questions.push({arm:arm.name,id:question.id,status:row.verdict,...row});}
       catch(error){if(String(error).includes('IDENTITY_DRIFT'))throw error;result.questions.push({arm:arm.name,id:question.id,status:'JUDGE_FAILED',error:String(error)});}
     }
-  }catch(error){result.qualification.admitted=false;result.questions=[];result.failures.push({stage:'qualification',error:String(error)});for(const arm of execution.arms)for(const q of execution.timeline.filter((e:any)=>e.type==='question'))result.questions.push({arm:arm.name,id:q.id,status:arm.events.some((e:any)=>e.questionId===q.id)?'JUDGE_FAILED':'NOT_EXECUTED'});}
+  }catch(error){result.qualification.admitted=false;result.questions=[];result.failures.push({stage:'qualification',error:String(error)});for(const arm of execution.arms)for(const q of execution.timeline.filter((e:any)=>e.type==='question'))result.questions.push({arm:arm.name,id:q.id,status:(()=>{const event=arm.events.find((e:any)=>e.questionId===q.id);return !event?'NOT_EXECUTED':event.status==='AMBIGUOUS'?'AMBIGUOUS':(!event.answer||event.status==='MISSING')?'MISSING':'JUDGE_FAILED';})()});}
   finally{await gateway.close();save(path.join(directory,'grade.json'),result);fs.writeFileSync(path.join(directory,'grade.json.sha256'),digest(fs.readFileSync(path.join(directory,'grade.json')))+'\n',{flag:'wx',mode:0o600});}
   return result;
 }

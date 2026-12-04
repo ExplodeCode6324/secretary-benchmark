@@ -21,22 +21,23 @@ export function cleanSource() {
   if(execFileSync('git',['status','--porcelain','--untracked-files=normal'],{cwd:repository,encoding:'utf8'}).trim()) throw Error('MEASUREMENT_REQUIRES_CLEAN_SOURCE');
   return source();
 }
-export function seal(root: string, names: string[]) {
+export function seal(root: string, names: string[], filename="sealed.json") {
   const hashes=Object.fromEntries(names.map(n=>[n,digest(fs.readFileSync(path.join(root,n)))]));
-  save(path.join(root,'sealed.json'),{schema:'measurement-seal-v1',hashes});
+  save(path.join(root,filename),{schema:'measurement-seal-v1',hashes});
 }
+export const executionFile=(root:string)=>path.join(root,fs.existsSync(path.join(root,"sealed.json"))?"execution.json":"partial-execution.json");
 export function verify(root: string) {
   noLinks(root);
-  const seal=read(path.join(root,'sealed.json'));
+  const seal=read(path.join(root,fs.existsSync(path.join(root,'sealed.json'))?'sealed.json':'partial-sealed.json'));
   if(seal.schema!=='measurement-seal-v1') throw Error('INVALID_SEAL');
   for(const [name,hash] of Object.entries(seal.hashes)) {
     if(path.isAbsolute(name)||name.split('/').includes('..'))throw Error('INVALID_MEMBER');
     noLinks(path.join(root,name));
     if(digest(fs.readFileSync(path.join(root,name)))!==hash) throw Error('SEALED_BYTES_CHANGED: '+name);
   }
-  return read(path.join(root,'execution.json'));
+  return read(executionFile(root));
 }
-export function createRun() {const id=randomUUID(),root=rootFor(id);fs.mkdirSync(root,{mode:0o700});return {id,root};}
+export function createRun() {const id=randomUUID(),root=rootFor(id);fs.mkdirSync(path.dirname(root),{recursive:true,mode:0o700});fs.mkdirSync(root,{mode:0o700});return {id,root};}
 export class ProgressClock {
   private last: number; private signature=''; private waiting=false;
   constructor(readonly limitMs=900_000, readonly now=()=>Date.now()) {this.last=now();}
@@ -53,7 +54,7 @@ export async function attempts<T>(perform:(attempt:number)=>Promise<T>, failed:(
 
 export function evidenceFiles(root:string, relative=''):string[] {
   return fs.readdirSync(path.join(root,relative)).flatMap(name=>{
-    if(['pg','target','grades','database-private.json','sealed.json','stop-request.json'].includes(name))return [];
+    if(['pg','target','grades','database-private.json','sealed.json','partial-sealed.json','stop-request.json'].includes(name))return [];
     const member=path.join(relative,name),file=path.join(root,member),st=fs.lstatSync(file);
     if(st.isSymbolicLink())throw Error('SYMLINK_EVIDENCE');
     return st.isDirectory()?evidenceFiles(root,member):[member];

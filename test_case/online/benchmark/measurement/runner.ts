@@ -20,6 +20,11 @@ export async function runPair(root:string,key:string) {
   if(process.env.BENCHMARK_DISABLE_TARGET==='1')throw Error('TARGET_DISABLED');
   const prepared=read(path.join(root,'prepared.json')),config=read(path.join(root,'config.json'));
   if(JSON.stringify(cleanSource())!==JSON.stringify(prepared.sources)||digest(JSON.stringify(config))!==prepared.config)throw Error('PREPARED_SOURCE_OR_CONFIG_CHANGED');
+  return executePair(root,key,{prok,secretary});
+}
+export async function executePair(root:string,key:string,factories:{prok:typeof prok;secretary:typeof secretary}) {
+  if(process.env.BENCHMARK_DISABLE_TARGET==='1')throw Error('TARGET_DISABLED');
+  const prepared=read(path.join(root,'prepared.json')),config=read(path.join(root,'config.json'));
   save(path.join(root,'started.json'),{at:new Date().toISOString(),pid:process.pid}); // exclusive: no repeat delivery after uncertain failure
   const controller=new AbortController();const route:Route={endpoint:config.endpoint,model:config.model,key};
   const stop=()=>controller.abort(Error('MASTER_STOP'));process.once('SIGTERM',stop);process.once('SIGINT',stop);
@@ -30,25 +35,34 @@ export async function runPair(root:string,key:string) {
       const arm:any={name,events:[],failure:null,boundary:null};execution.arms.push(arm);
       const directory=path.join(root,name);fs.mkdirSync(directory,{mode:0o700});let target:Target|undefined;
       try{
-        controller.signal.throwIfAborted();target=await (name==='prok'?prok:secretary)(directory,route,controller.signal);
+        controller.signal.throwIfAborted();target=await factories[name as keyof typeof factories](directory,route,controller.signal);
         for(const [index,event] of config.timeline.entries()){
           controller.signal.throwIfAborted();const id=randomUUID();
           save(path.join(directory,`delivery-${index+1}.json`),{id,sequence:index+1,text:event.text,at:new Date().toISOString()});
+          const record:any={sequence:index+1,eventId:id,questionId:event.type==='question'?event.id:null,messages:[],answer:'',status:'MISSING'};
+          arm.events.push(record); // persisted delivery remains delivered even when observation fails
           const observed=await target.deliver({id,sequence:index+1,text:event.text});
           save(path.join(directory,`observation-${index+1}.json`),observed);
-          const messages=observed.messages??[];const ids=new Set();
-          for(const m of messages){if(!m.id||ids.has(m.id))throw Error('AMBIGUOUS_ANSWER_ID');ids.add(m.id);}
-          arm.events.push({sequence:index+1,eventId:id,inputId:observed.inputId,questionId:event.type==='question'?event.id:null,messages,answer:messages.map((m:any)=>m.text).join('\n')});
+          const unique=new Map<string,any>();let ambiguous=false;
+          for(const m of observed.messages??[]){if(!m.id){ambiguous=true;continue;}const prior=unique.get(m.id);if(prior&&prior.text!==m.text)ambiguous=true;unique.set(m.id,m);}
+          if(observed.unattributed?.length){
+            ambiguous=true;record.unattributed=observed.unattributed;
+            const previous=arm.events.slice(0,-1).reverse().find((e:any)=>e.questionId);if(previous)previous.status='AMBIGUOUS';
+          }
+          record.inputId=observed.inputId;record.messages=[...unique.values()];record.answer=record.messages.map((m:any)=>m.text).join('\n');
+          record.status=ambiguous?'AMBIGUOUS':record.answer?'UNGRADED':'MISSING';
+          if(observed.failure||observed.terminalFailure||observed.idle===false){record.status='MISSING';record.reason=observed.failure??observed.terminalFailure??'STALLED';throw Error(JSON.stringify(record.reason));}
           if(index===3){arm.boundary=await target.boundary();save(path.join(directory,'boundary.json'),arm.boundary);}
         }
       }catch(error){arm.failure=String(error);save(path.join(directory,'failure.json'),{error:String(error),at:new Date().toISOString()});}
-      finally{try{await target?.close();}catch(error){arm.cleanupFailure=String(error);}save(path.join(directory,'arm.json'),arm);}
+      finally{try{await target?.close();}catch(error){arm.cleanupFailure=String(error);}save(path.join(directory,'arm.json'),arm);seal(directory,evidenceFiles(directory));}
+      if(name==='prok'){save(path.join(root,'partial-execution.json'),{...execution,status:'INCOMPLETE',arms:[arm,{name:'secretary',events:[],failure:'NOT_COMPLETED'}]});seal(root,evidenceFiles(root),'partial-sealed.json');}
       // No answers or scores are emitted before both arms have been sealed.
     }
   }finally{
     clearInterval(check);process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop);
-    execution.cost=approximateCost(root,getModel('opencode-go',config.model)?.cost);execution.finishedAt=new Date().toISOString();save(path.join(root,'execution.json'),execution);
+    execution.cost=approximateCost(root,getModel('opencode-go',config.model)?.cost);execution.status=execution.arms.every((a:any)=>!a.failure&&!a.cleanupFailure&&a.events.filter((e:any)=>e.questionId&&e.answer&&e.status!=='AMBIGUOUS').length===3)?'COMPLETE':'INCOMPLETE';execution.finishedAt=new Date().toISOString();save(path.join(root,'execution.json'),execution);
     seal(root,evidenceFiles(root));
   }
-  return {id:execution.id,arms:execution.arms.map((a:any)=>({name:a.name,events:a.events.length,failure:a.failure}))};
+  return {id:execution.id,arms:execution.arms.map((a:any)=>({name:a.name,events:a.events.length,failure:a.failure,answered:a.events.filter((e:any)=>e.questionId&&e.answer).length}))};
 }

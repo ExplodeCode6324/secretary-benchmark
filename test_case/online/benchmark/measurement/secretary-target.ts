@@ -182,7 +182,7 @@ async function handle(command: string, data: any) {
           evidence: { fileCanaries: data.denied.length },
         },
         identity: state,
-        ...(capacityWitness ? { capacity: capacityWitness } : {}),
+        capacity: capacityWitness ?? {condition:"native-defaults",roles:{main:{contextWindow:app!.host.model.contextWindow,maxTokens:app!.host.model.maxTokens},task:{contextWindow:app!.scheduler.model.contextWindow,maxTokens:app!.scheduler.model.maxTokens}}},
         ...(parkedWorldContinuation && data.resume ? { parkedWorld: captureParkedWorld(app!) } : {}),
       };
     }
@@ -338,35 +338,21 @@ async function handle(command: string, data: any) {
     app &&
     data.sequence === nextSequence - 1
   ) {
-    await app.settle();
-    if (true) {
-      const state = await identity();
-      const activity = app!.activitySnapshot();
-      const parkedWorld = captureParkedWorld(app, activity);
-      return {
-        sequence: data.sequence,
-        quiescent: true,
-        evidence: { method: "App.settle", identity: state, activity, inputId: observations.at(-1).inputId, parkedWorld },
-      };
+    // Quiescence is about active work, not successful memory maintenance.
+    let stable = 0, previous = "";
+    for (;;) {
+      await app.settle();
+      const activity = app.activitySnapshot();
+      const active = activity.truncated || activity.queue.accepted || activity.queue.claimed || activity.queue.feedback ||
+        activity.activities.some(a => a.status === "running" || a.status === "waiting");
+      const signature = JSON.stringify([activity.queue,activity.activities.map(a=>[a.id,a.status,a.version])]);
+      if (!active && signature === previous) stable++; else stable = 0;
+      if (stable >= 1) return {sequence:data.sequence,quiescent:true,evidence:{method:"native activity stable",identity:await identity(),activity}};
+      previous = signature;
+      await new Promise(resolve => setTimeout(resolve, 1000));
     }
-    const activity = app!.activitySnapshot();
-    if (
-      activity.truncated ||
-      activity.queue.accepted ||
-      activity.queue.claimed ||
-      activity.queue.feedback ||
-      activity.queue.blocked ||
-      activity.activities.some(
-        (a) => a.status === "running" || a.status === "waiting",
-      )
-    )
-      throw Error("SECRETARY_NOT_QUIESCENT");
-    return {
-      sequence: data.sequence,
-      quiescent: true,
-      evidence: { method: "App.settle", identity: await identity(), activity },
-    };
   }
+
   if (command === "export") return observations;
   if (command === "stop") {
     const state = directWork ? await identity() : undefined;
@@ -386,7 +372,7 @@ async function handle(command: string, data: any) {
   }
   throw Error("UNSUPPORTED_COMMAND");
 }
-let signature = "", lastProgress = Date.now();
+let signature = "", lastProgress = Date.now(), busy = false;
 const progressTimer = setInterval(() => {
   if (!app) return;
   const activity = app!.activitySnapshot();
@@ -395,7 +381,7 @@ const progressTimer = setInterval(() => {
   const waiting = activity.activities.some(a => a.kind === "authorization" && a.status === "waiting");
   if(next!==signature || waiting){ signature=next;lastProgress=Date.now(); }
   process.stdout.write(JSON.stringify({progress:{signature,waiting}})+"\n");
-  if(!waiting && Date.now()-lastProgress>=900000) {process.stderr.write("STALLED\n");process.exit(2);}
+  if(busy && !waiting && Date.now()-lastProgress>=900000) {process.stderr.write("STALLED\n");process.exit(2);}
 },1000);
 progressTimer.unref();
 const lines = readline.createInterface({ input: process.stdin });
@@ -404,11 +390,14 @@ for await (const line of lines) {
   try {
     if (request.protocol !== 1 || !commands.includes(request.command))
       throw Error("PROTOCOL_VERSION_OR_COMMAND");
+    busy = true; lastProgress = Date.now();
     const result = await handle(request.command, request.data);
+    busy = false;
     process.stdout.write(
       JSON.stringify({ id: request.id, protocol: 1, result }) + "\n",
     );
   } catch (error: any) {
+    busy = false;
     process.stdout.write(
       JSON.stringify({
         id: request.id,

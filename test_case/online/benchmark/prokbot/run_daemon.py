@@ -2192,6 +2192,10 @@ class ProkBotRunController:
 
         pre_transcript = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
         pre_ids = {item.get("id") for item in pre_transcript if isinstance(item, dict)}
+        unattributed = []
+        if self.measurement:
+            seen = getattr(self, "measurement_seen_ids", set())
+            unattributed = [item for item in pre_transcript if isinstance(item, dict) and item.get("kind") == "send-message" and item.get("id") not in seen]
         pre_mem = self._snapshot_memory_store()
         pre_req_count = len(self.broker.records) if self.broker else 0
         pre_sse_count = self.sse.status()["frameCount"] if self.sse else 0
@@ -2212,8 +2216,10 @@ class ProkBotRunController:
                 saw_running = True
             cur_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
             if self.measurement:
-                signature = sha256_text(json.dumps(cur_tr, sort_keys=True))
-                if signature != progress:
+                observer = self._read_memory_observer()
+                signature = sha256_text(json.dumps([cur_tr, observer.get("completedInvocations"), observer.get("activeInvocations")], sort_keys=True))
+                health = self._admin_req("GET", "/health")
+                if signature != progress or health.get("busyOnlyAwaitingApproval"):
                     progress = signature
                     deadline = time.monotonic() + 900
             has_new_reply = any(
@@ -2261,7 +2267,10 @@ class ProkBotRunController:
                 "at": now_iso(),
             }
 
+        if self.measurement:
+            self.measurement_seen_ids = {item.get("id") for item in post_transcript if isinstance(item, dict)}
         obs = {
+            **({"unattributed": unattributed} if self.measurement else {}),
             "id": event_id,
             "sequence": seq,
             "inputId": f"prokbot-{self.agent_id}-seq-{seq}",
@@ -2595,7 +2604,7 @@ def main():
                 observer = ctrl._read_memory_observer()
                 result = {"idle": bool(agent and not agent.get("isRunning")),
                           "agent": agent, "transcriptDigest": sha256_text(json.dumps(transcript, sort_keys=True)),
-                          "observer": observer}
+                          "observer": observer, "waitingApproval": bool(ctrl._admin_req("GET", "/health").get("busyOnlyAwaitingApproval"))}
             elif cmd == "operator_state":
                 ctrl._assert_admissible()
                 agent = next((a for a in (ctrl._api_call("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)

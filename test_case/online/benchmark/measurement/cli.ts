@@ -23,7 +23,7 @@ export function report(root:string,gradeId?:string) {
       const graded=questions.filter((q:any)=>['PASS','PARTIAL','FAIL'].includes(q.status));
       const delivered=a.events.filter((e:any)=>e.questionId).length,answered=a.events.filter((e:any)=>e.questionId&&e.answer).length;
       const metrics=Object.fromEntries(['requiredHit','contradiction','unsupportedExtra'].map(k=>[k,metric(graded.reduce((n:number,q:any)=>n+(q.metrics?.[k]?.numerator??0),0),graded.reduce((n:number,q:any)=>n+(q.metrics?.[k]?.denominator??0),0))]));
-      return {name:a.name,planned:3,delivered,answered,graded:graded.length,coverage:{delivered:metric(delivered,3),answered:metric(answered,3),graded:metric(graded.length,3)},quality:metric(graded.filter((q:any)=>q.status==='PASS').length,graded.length),metrics,failure:a.failure,cleanupFailure:a.cleanupFailure??null,questions};
+      return {name:a.name,planned:3,delivered,answered,graded:graded.length,coverage:{delivered:metric(delivered,3),answered:metric(answered,3),graded:metric(graded.length,3)},gradedWithTransportFailures:graded.filter((q:any)=>q.transportFailures.length>0).length,quality:metric(graded.filter((q:any)=>q.status==='PASS').length,graded.length),metrics,failure:a.failure,cleanupFailure:a.cleanupFailure??null,questions};
     }),
     agreement:histories.slice(1).map(g=>{const pairs=g.questions.map((q:any)=>[histories[0].questions.find((o:any)=>o.arm===q.arm&&o.id===q.id),q]).filter(([a,b]:any[])=>a&&['PASS','PARTIAL','FAIL'].includes(a.status)&&['PASS','PARTIAL','FAIL'].includes(b.status));return {original:histories[0].id,regrade:g.id,verdict:metric(pairs.filter(([a,b]:any[])=>a.status===b.status).length,pairs.length),facts:metric(pairs.reduce((n:number,[a,b]:any[])=>n+b.facts.filter((f:any)=>a.facts.some((x:any)=>x.id===f.id&&x.verdict===f.verdict)).length,0),pairs.reduce((n:number,[,b]:any[])=>n+b.facts.length,0))};}),
     cost:execution.cost,limitations:['Native defaults; distinct from historical capacity groups.','C16 and architecture ranking not established.']};
@@ -39,7 +39,7 @@ export async function measurementCommand(args:string[]) {
     return gradePair(root,read(path.resolve(opts.controls)),{endpoint:config.endpoint,model:config.model,key:credential('judge')});
   }
   if(command==='report')return report(root,opts.grade);
-  if(command==='stop'){save(path.join(root,'stop-request.json'),{id:randomUUID(),at:new Date().toISOString()});return {requested:true};}
+  if(command==='stop'){save(path.join(root,'stop-request.json'),{id:randomUUID(),at:new Date().toISOString(),reason:opts.reason??'OPERATOR_STOP'});return {requested:true};}
   if(command==='export'){verify(root);const out=path.resolve(opts.out);if(out===root||out.startsWith(root+path.sep))throw Error('EXPORT_INSIDE_SOURCE');if(fs.existsSync(out))throw Error('EXPORT_EXISTS');fs.cpSync(root,out,{recursive:true,filter:p=>!['pg','target','database-private.json'].includes(path.basename(p))});verify(out);return {directory:out};}
   throw Error('Use measure prepare/run/grade/report/export/stop');
 }

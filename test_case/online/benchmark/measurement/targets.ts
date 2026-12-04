@@ -83,12 +83,14 @@ export async function prok(root:string,route:Route,signal:AbortSignal):Promise<T
     if(!i.boxInternetBlocked||!i.boxBrokerBlocked||!i.hostInternetBlocked||!i.boxNoHostSecretsOrDockerSocket||!i.boxReadOnlyMemoryEnforced||start.operatorSettings?.contextWindowTokens!==0||start.operatorSettings.summaryThresholdTokens!==0)throw Error('NATIVE_ISOLATION_OR_DEFAULTS_FAILED');
     save(path.join(root,'start.json'),start);
     // Probe from both actual containers. VM host home has no Mac mounts (isolatedLima).
+    const hostAddress=execOnRuntimeHost(executor,'getent',['ahostsv4','host.lima.internal'],{timeoutMs:15000}).stdout.trim().split(/\s+/)[0];
+    if(net.isIP(hostAddress)!==4)throw Error('VM_HOST_ADDRESS_UNOBSERVABLE');
     const canaries=[];
     for(const suffix of ['host','box']){
-      const script=networkCanaryScript(['192.168.31.158','192.168.31.198','192.168.5.2','host.lima.internal']);
+      const script=networkCanaryScript(['192.168.31.158','192.168.31.198',hostAddress]);
       const r=execOnRuntimeHost(executor,'docker',['exec',project+'-'+suffix,'/exec-daemon/node','-e',script],{timeoutMs:15000});
       if(r.status!==0||!r.stdout.includes('ISOLATED'))throw Error('NATIVE_CANARY_FAILED');canaries.push({container:suffix,result:r.stdout.trim()});
-    }save(path.join(root,'canaries.json'),{vm,canaries});
+    }save(path.join(root,'canaries.json'),{vm,hostAddress,canaries});
   }catch(error){await session.stop().catch(()=>{});await tunnel.close();await gateway.close();throw error;}
   return {
     async deliver(e){const before=gateway.state().failures.length;const r=await monitor(session.deliver({...e,observeWhileRunning:true}));const failures=gateway.state().failures.slice(before);return {...r,maintenance:'OBSERVED_SEPARATELY',...(failures.length?{transportFailures:failures}:{})};},

@@ -13,8 +13,9 @@ export function prepare(config:any) {
   validateTimeline(config.timeline,true);
   if(config.timeline.length!==6||config.timeline.filter((e:any)=>e.type==='question').length!==3)throw Error('EXPECTED_SIX_EVENTS_THREE_QUESTIONS');
   if(config.model!=='deepseek-v4.1-flash'||config.endpoint!=='https://opencode.ai/inference/go/openai/v1/chat/completions')throw Error('UNREVIEWED_ROUTE');
-  const sources=cleanSource(),{id,root}=createRun();
-  save(path.join(root,'config.json'),config);save(path.join(root,'prepared.json'),{schema:'measurement-v1',id,sources,config:digest(JSON.stringify(config))});return {id,root};
+  const sources=cleanSource(),{id,root}=createRun(),native=getModel('opencode-go',config.model);
+  const capacity={contextWindow:native?.contextWindow??'UNKNOWN',maxTokens:native?.maxTokens??'UNKNOWN',source:'pinned SDK catalogue; not provider guarantee'};
+  save(path.join(root,'config.json'),config);save(path.join(root,'prepared.json'),{schema:'measurement-v1',id,sources,capacity,config:digest(JSON.stringify(config))});return {id,root};
 }
 export async function runPair(root:string,key:string) {
   if(process.env.BENCHMARK_DISABLE_TARGET==='1')throw Error('TARGET_DISABLED');
@@ -27,8 +28,8 @@ export async function executePair(root:string,key:string,factories:{prok:typeof 
   const prepared=read(path.join(root,'prepared.json')),config=read(path.join(root,'config.json'));
   save(path.join(root,'started.json'),{at:new Date().toISOString(),pid:process.pid}); // exclusive: no repeat delivery after uncertain failure
   const controller=new AbortController();const route:Route={endpoint:config.endpoint,model:config.model,key};
-  const stop=()=>controller.abort(Error('MASTER_STOP'));process.once('SIGTERM',stop);process.once('SIGINT',stop);
-  const check=setInterval(()=>{if(fs.existsSync(path.join(root,'stop-request.json')))stop();},500);check.unref();
+  const stop=()=>controller.abort(Error('OPERATOR_STOP'));process.once('SIGTERM',stop);process.once('SIGINT',stop);
+  const check=setInterval(()=>{if(fs.existsSync(path.join(root,'stop-request.json')))controller.abort(Error(read(path.join(root,'stop-request.json')).reason??'OPERATOR_STOP'));},500);check.unref();
   const execution:any={schema:'measurement-execution-v1',id:prepared.id,sources:source(),timeline:config.timeline,arms:[],startedAt:new Date().toISOString(),cost:'UNKNOWN'};
   try {
     for(const name of ['prok','secretary']){
@@ -46,12 +47,14 @@ export async function executePair(root:string,key:string,factories:{prok:typeof 
           const unique=new Map<string,any>();let ambiguous=false;
           for(const m of observed.messages??[]){if(!m.id){ambiguous=true;continue;}const prior=unique.get(m.id);if(prior&&prior.text!==m.text)ambiguous=true;unique.set(m.id,m);}
           if(observed.unattributed?.length){
-            ambiguous=true;record.unattributed=observed.unattributed;
-            const previous=arm.events.slice(0,-1).reverse().find((e:any)=>e.questionId);if(previous)previous.status='AMBIGUOUS';
+            record.unattributed=observed.unattributed;
+            const previous=arm.events.at(-2);if(previous?.questionId&&index-1!==3)previous.status='AMBIGUOUS';
           }
+          record.transportFailures=observed.transportFailures??[];
           record.inputId=observed.inputId;record.messages=[...unique.values()];record.answer=record.messages.map((m:any)=>m.text).join('\n');
           record.status=ambiguous?'AMBIGUOUS':record.answer?'UNGRADED':'MISSING';
-          if(observed.failure||observed.terminalFailure||observed.idle===false){record.status='MISSING';record.reason=observed.failure??observed.terminalFailure??'STALLED';throw Error(JSON.stringify(record.reason));}
+          if(observed.terminalFailure||observed.idle===false){record.status='MISSING';record.reason=observed.terminalFailure??'STALLED';throw Error(JSON.stringify(record.reason));}
+          if(!record.answer&&record.transportFailures.length)record.reason='TRANSPORT_FAILURE_WITHOUT_ANSWER';
           if(index===3){arm.boundary=await target.boundary();save(path.join(directory,'boundary.json'),arm.boundary);}
         }
       }catch(error){arm.failure=String(error);save(path.join(directory,'failure.json'),{error:String(error),at:new Date().toISOString()});}

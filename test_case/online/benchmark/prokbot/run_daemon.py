@@ -2612,6 +2612,7 @@ def main():
                           "memory": ctrl._snapshot_memory_store(), "pendingEvidence": None}
             elif cmd == "export":
                 result = {
+                    **({"partialTranscript": ctrl._api_call("getAgentTranscript", {"id": ctrl.agent_id}) or []} if ctrl.measurement and ctrl.agent_id else {}),
                     "project": ctrl.project,
                     "ownerToken": ctrl.owner_token,
                     "routeMetadata": dict(ctrl.route_metadata) if ctrl.route_metadata else None,
@@ -2645,7 +2646,7 @@ def main():
             continue
         if ctrl.measurement and cmd == "stop":
             ctrl.measurement_cancelled = True
-        if active is not None and not mutating_done.is_set() and not (ctrl.measurement and cmd == "stop") and cmd not in ("operator_evidence", "shell_guard", "measurement_state") and not (cmd == "guarded_stop" and ctrl.shell_guard):
+        if active is not None and not mutating_done.is_set() and not (ctrl.measurement and cmd == "stop") and cmd not in ("operator_evidence", "shell_guard", "measurement_state") and not (ctrl.measurement and cmd == "export") and not (cmd == "guarded_stop" and ctrl.shell_guard):
             reply({"id": req_id, "protocol": 1, "error": "PROKBOT_OPERATOR_DELIVERY_IN_PROGRESS"})
             continue
         if cmd in ("deliver", "compact") and data.get("observeWhileRunning") is True:

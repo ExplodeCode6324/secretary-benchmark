@@ -35,7 +35,7 @@ test('transparent forwarding preserves nullable SSE and >4096 output without acc
     for(let i=0;i<70;i++){
       const response=await fetch(gateway.baseUrl+'/chat/completions',{method:'POST',headers:{authorization:'Bearer '+gateway.token},body});assert.equal(await response.text(),bytes);
     }
-    assert.equal(received.length,70);assert.equal(new Set(sessions).size,1);assert.ok(sessions[0]);assert.ok(received.every(b=>b.toString()===body));assert.equal(gateway.state().inFlight,0);
+    assert.equal(received.length,70);assert.equal(new Set(sessions).size,1);assert.ok(sessions[0]);assert.ok(received.every(b=>b.toString()===body));await gateway.close();assert.equal(gateway.state().inFlight,0);
   }finally{await gateway.close();await new Promise<void>(r=>upstream.close(()=>r()));fs.rmSync(root,{recursive:true,force:true});}
 });
 
@@ -57,7 +57,7 @@ test('paired execution keeps delivered failures, continues Secretary, seals firs
     const r=report(root);assert.equal(r.arms[0].delivered,1);assert.equal(r.arms[0].questions[0].status,'MISSING');assert.equal(r.arms[0].questions[1].status,'NOT_EXECUTED');assert.equal(r.arms[1].answered,3);
     const exported=root+'-bundle';await measurementCommand(['export','--bundle',root,'--out',exported]);
     try{process.env.BENCHMARK_DISABLE_TARGET='1';process.env.BENCHMARK_DISABLE_JUDGE='1';assert.deepEqual(report(exported),r);await assert.rejects(measurementCommand(['run','--bundle',exported]),/READ_ONLY/);}finally{delete process.env.BENCHMARK_DISABLE_TARGET;delete process.env.BENCHMARK_DISABLE_JUDGE;fs.rmSync(exported,{recursive:true,force:true});}
-    fs.unlinkSync(path.join(root,'sealed.json'));assert.equal(verify(root).status,'INCOMPLETE');assert.equal(report(root).arms[1].delivered,0);
+    fs.unlinkSync(path.join(root,'sealed.json'));assert.throws(()=>verify(root),/RUN_IN_PROGRESS/);fs.writeFileSync(path.join(root,'started.json'),JSON.stringify({pid:2147483647}));const partial=JSON.parse(fs.readFileSync(path.join(root,'partial-sealed.json'),'utf8'));partial.hashes['started.json']=digest(fs.readFileSync(path.join(root,'started.json')));fs.writeFileSync(path.join(root,'partial-sealed.json'),JSON.stringify(partial));assert.equal(verify(root).status,'INCOMPLETE');assert.equal(report(root).arms[1].delivered,0);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('original grade stays default; regrades report atomic denominators and agreement',()=>{
@@ -67,4 +67,19 @@ test('original grade stays default; regrades report atomic denominators and agre
     for(const [id,status] of [['a','PASS'],['b','FAIL']]){const file=path.join(root,'grades',id,'grade.json');save(file,{id,createdAt:id,execution:digest(fs.readFileSync(path.join(root,'execution.json'))),questions:[{arm:'secretary',id:'q',status,facts:[{id:'f',verdict:status}],metrics:{requiredHit:{numerator:id==='a'?1:0,denominator:1}}}]});fs.writeFileSync(file+'.sha256',digest(fs.readFileSync(file)));}
     const r=report(root);assert.equal(r.grade,'a');assert.equal(r.arms[0].metrics.requiredHit.denominator,1);assert.equal(r.arms[0].quality.rate,1);assert.equal(r.agreement[0].facts.rate,0);assert.equal(report(root,'b').arms[0].quality.rate,0);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+import {nativeActive,waitingApproval,blockedNetworkErrors} from '../../online/benchmark/measurement/native-state.ts';
+test('parked work is quiescent; running work is active; task authorization pauses stall',()=>{
+  const activity={truncated:false,queue:{accepted:0,claimed:0,feedback:0},activities:[{kind:'task',status:'waiting',actions:[] as string[]}]};
+  assert.equal(nativeActive(activity),false);assert.equal(waitingApproval(activity),false);
+  activity.activities[0].actions=['decisions'];assert.equal(waitingApproval(activity),true);
+  activity.activities[0].status='running';assert.equal(nativeActive(activity),true);
+  assert.ok(!blockedNetworkErrors.includes('ECONNREFUSED'));assert.ok(blockedNetworkErrors.includes('ENETUNREACH'));
+});
+test('native recovery keeps answers; orphan entries never contaminate current turn',async()=>{
+  const root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'measure-'));
+  save(path.join(root,'prepared.json'),{id:'fixture'});save(path.join(root,'config.json'),{model:'deepseek-v4.1-flash',timeline:Array.from({length:6},(_,i)=>({type:'question',id:'q'+i,text:'text'}))});
+  const factory=async()=>({async deliver(e:any){return {idle:true,messages:[{id:'m'+e.sequence,text:'answer'}],transportFailures:[{http:429}],...(e.sequence===5?{unattributed:[{id:'orphan'}]}:{})};},async boundary(){return {}},async close(){}});
+  try{await executePair(root,'unused',{prok:factory,secretary:factory});const arm=verify(root).arms[0];assert.equal(arm.events.length,6);assert.equal(arm.failure,null);assert.equal(arm.events[4].status,'UNGRADED');assert.equal(arm.events[3].status,'UNGRADED');assert.equal(arm.events[4].transportFailures[0].http,429);}finally{fs.rmSync(root,{recursive:true,force:true});}
 });

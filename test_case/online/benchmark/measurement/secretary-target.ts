@@ -1,5 +1,6 @@
 // The controller sends only the current event. This executable has no suite or judge imports.
 import fs from "node:fs";
+import {nativeActive,waitingApproval} from "./native-state.ts";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { partitionAnswers } from "../operator/answer.ts";
@@ -343,8 +344,7 @@ async function handle(command: string, data: any) {
     for (;;) {
       await app.settle();
       const activity = app.activitySnapshot();
-      const active = activity.truncated || activity.queue.accepted || activity.queue.claimed || activity.queue.feedback ||
-        activity.activities.some(a => a.status === "running" || a.status === "waiting");
+      const active = nativeActive(activity) || waitingApproval(activity);
       const signature = JSON.stringify([activity.queue,activity.activities.map(a=>[a.id,a.status,a.version])]);
       if (!active && signature === previous) stable++; else stable = 0;
       if (stable >= 1) return {sequence:data.sequence,quiescent:true,evidence:{method:"native activity stable",identity:await identity(),activity}};
@@ -378,7 +378,7 @@ const progressTimer = setInterval(() => {
   const activity = app!.activitySnapshot();
   const states = app.store.all<any>("ModelCall").map(c => [c.id,c.state]);
   const next = JSON.stringify([activity.activities.map(a => [a.id,a.status]),states]);
-  const waiting = activity.activities.some(a => a.kind === "authorization" && a.status === "waiting");
+  const waiting = waitingApproval(activity);
   if(next!==signature || waiting){ signature=next;lastProgress=Date.now(); }
   process.stdout.write(JSON.stringify({progress:{signature,waiting}})+"\n");
   if(busy && !waiting && Date.now()-lastProgress>=900000) {process.stderr.write("STALLED\n");process.exit(2);}

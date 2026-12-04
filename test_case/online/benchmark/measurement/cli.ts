@@ -18,7 +18,7 @@ export function report(root:string,gradeId?:string) {
     arms:execution.arms.map((a:any)=>{
       const questions=execution.timeline.filter((q:any)=>q.type==='question').map((q:any)=>{
         const event=a.events.find((e:any)=>e.questionId===q.id);
-        return grade?.questions.find((r:any)=>r.arm===a.name&&r.id===q.id)??{id:q.id,status:!event?'NOT_EXECUTED':event.status==='AMBIGUOUS'?'AMBIGUOUS':event.answer&&event.status!=='MISSING'?'UNGRADED':'MISSING',reason:event?.reason??a.failure};
+        return {transportFailures:event?.transportFailures??[],...(grade?.questions.find((r:any)=>r.arm===a.name&&r.id===q.id)??{id:q.id,status:!event?'NOT_EXECUTED':event.status==='AMBIGUOUS'?'AMBIGUOUS':event.answer&&event.status!=='MISSING'?'UNGRADED':'MISSING',reason:event?.reason??a.failure})};
       });
       const graded=questions.filter((q:any)=>['PASS','PARTIAL','FAIL'].includes(q.status));
       const delivered=a.events.filter((e:any)=>e.questionId).length,answered=a.events.filter((e:any)=>e.questionId&&e.answer).length;

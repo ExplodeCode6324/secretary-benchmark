@@ -25,9 +25,19 @@ export function seal(root: string, names: string[], filename="sealed.json") {
   const hashes=Object.fromEntries(names.map(n=>[n,digest(fs.readFileSync(path.join(root,n)))]));
   save(path.join(root,filename),{schema:'measurement-seal-v1',hashes});
 }
-export const executionFile=(root:string)=>path.join(root,fs.existsSync(path.join(root,"sealed.json"))?"execution.json":"partial-execution.json");
+export function executionFile(root:string) {
+  if(fs.existsSync(path.join(root,'sealed.json')))return path.join(root,'execution.json');
+  const started=path.join(root,'started.json');
+  if(fs.existsSync(started)){
+    const pid=read(started).pid;
+    if(!Number.isSafeInteger(pid)||pid<=0)throw Error('INVALID_RUNNER_PID');
+    try{process.kill(pid,0);}catch(error:any){if(error.code==='ESRCH')return path.join(root,'partial-execution.json');throw error;}
+    throw Error('RUN_IN_PROGRESS');
+  }
+  throw Error('RUN_NOT_STARTED');
+}
 export function verify(root: string) {
-  noLinks(root);
+  noLinks(root);const execution=executionFile(root);
   const seal=read(path.join(root,fs.existsSync(path.join(root,'sealed.json'))?'sealed.json':'partial-sealed.json'));
   if(seal.schema!=='measurement-seal-v1') throw Error('INVALID_SEAL');
   for(const [name,hash] of Object.entries(seal.hashes)) {
@@ -35,7 +45,7 @@ export function verify(root: string) {
     noLinks(path.join(root,name));
     if(digest(fs.readFileSync(path.join(root,name)))!==hash) throw Error('SEALED_BYTES_CHANGED: '+name);
   }
-  return read(executionFile(root));
+  return read(execution);
 }
 export function createRun() {const id=randomUUID(),root=rootFor(id);fs.mkdirSync(path.dirname(root),{recursive:true,mode:0o700});fs.mkdirSync(root,{mode:0o700});return {id,root};}
 export class ProgressClock {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {networkCanaryScript} from './native-state.ts';
 import net from 'node:net';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -29,14 +30,14 @@ export async function secretary(root:string,route:Route,signal:AbortSignal):Prom
   const boot=async(resume?:any)=>{
     child=startTarget(work,[db.port,gateway.port],150000,{generation:++generation,signal,progressManaged:true,
       program:path.join(repository,'test_case/online/benchmark/measurement/secretary-target.ts'),
-      readOnly:[fs.realpathSync(path.join(repository,'node_modules')),path.join(repository,'test_case/online/benchmark/operator/answer.ts'),path.join(repository,'test_case/online/benchmark/operator/secretary-capacity.ts'),path.join(repository,'test_case/online/benchmark/operator/secretary-drain.ts'),
+      readOnly:[path.join(repository,'test_case/online/benchmark/measurement/native-state.ts'),fs.realpathSync(path.join(repository,'node_modules')),path.join(repository,'test_case/online/benchmark/operator/answer.ts'),path.join(repository,'test_case/online/benchmark/operator/secretary-capacity.ts'),path.join(repository,'test_case/online/benchmark/operator/secretary-drain.ts'),
         path.join(repository,'sut/secretary/src/pi_secretary/src'),path.join(repository,'sut/secretary/src/pi_resource/packages'),path.join(repository,'sut/secretary/package.json'),path.join(repository,'sut/secretary/docs/api/v1/schema.json'),path.join(repository,'sut/secretary/src/schema'),path.join(repository,'sut/secretary/src/contracts'),path.join(repository,'sut/secretary/src/state_machine')]});
     const ack=await child.call('start',{target:'secretary',workload:'deepseek',questionSeries:true,control,denied:[forbidden],deniedPort,dsn:coreDSN(db),workModel:{provider:'opencode-go',id:route.model},roles:{main:{baseUrl:gateway.baseUrl,token:gateway.token},task:{baseUrl:gateway.baseUrl,token:gateway.token}},...(resume?{resume}:{})});
     save(path.join(root,`start-${generation}.json`),ack);for(const role of Object.values((ack as any).capacity.roles) as any[]){if(role.contextWindow!==1000000||role.maxTokens!==384000)throw Error('NATIVE_CAPACITY_CHANGED');}return ack;
   };
   try {await boot();}catch(e){await child?.close();await gateway.close();deniedServer.close();await stopDatabase(db);throw e;}
   return {
-    async deliver(e){const before=gateway.state().failures.length;await child!.call('deliver',e);last=await child!.call('observe');const failures=gateway.state().failures.slice(before);return {...last,...(failures.length?{failure:{reason:'TRANSPORT_FAILED',receipts:failures}}:{})};},
+    async deliver(e){const before=gateway.state().failures.length;await child!.call('deliver',e);last=await child!.call('observe');const failures=gateway.state().failures.slice(before);return {...last,...(failures.length?{transportFailures:failures}:{})};},
     async boundary(){
       const drained=await child!.call('drain',{sequence:4});
       if(!drained.quiescent)throw Error('SECRETARY_NOT_QUIESCENT');
@@ -84,13 +85,13 @@ export async function prok(root:string,route:Route,signal:AbortSignal):Promise<T
     // Probe from both actual containers. VM host home has no Mac mounts (isolatedLima).
     const canaries=[];
     for(const suffix of ['host','box']){
-      const script="const fs=require('fs'),net=require('net');const paths=['/Users','/Volumes','/var/run/docker.sock'];if(paths.some(p=>fs.existsSync(p)))process.exit(2);Promise.all(['192.168.31.158','192.168.31.198','192.168.5.2','host.lima.internal'].map(host=>new Promise((resolve,reject)=>{const s=net.connect(22,host);s.on('connect',()=>{s.destroy();reject(Error('LAN_ALLOWED:'+host))});s.on('error',()=>resolve(true));s.setTimeout(1500,()=>{s.destroy();resolve(true)});}))).then(()=>console.log('ISOLATED')).catch(e=>{console.error(e.message);process.exit(3)});";
+      const script=networkCanaryScript(['192.168.31.158','192.168.31.198','192.168.5.2','host.lima.internal']);
       const r=execOnRuntimeHost(executor,'docker',['exec',project+'-'+suffix,'/exec-daemon/node','-e',script],{timeoutMs:15000});
       if(r.status!==0||!r.stdout.includes('ISOLATED'))throw Error('NATIVE_CANARY_FAILED');canaries.push({container:suffix,result:r.stdout.trim()});
     }save(path.join(root,'canaries.json'),{vm,canaries});
   }catch(error){await session.stop().catch(()=>{});await tunnel.close();await gateway.close();throw error;}
   return {
-    async deliver(e){const before=gateway.state().failures.length;const r=await monitor(session.deliver({...e,observeWhileRunning:true}));const failures=gateway.state().failures.slice(before);return {...r,maintenance:'OBSERVED_SEPARATELY',...(failures.length?{failure:{reason:'TRANSPORT_FAILED',receipts:failures}}:{})};},
+    async deliver(e){const before=gateway.state().failures.length;const r=await monitor(session.deliver({...e,observeWhileRunning:true}));const failures=gateway.state().failures.slice(before);return {...r,maintenance:'OBSERVED_SEPARATELY',...(failures.length?{transportFailures:failures}:{})};},
     async boundary(){const before=await quiescent();const compact=await monitor(session.compact({epoch:4,observeWhileRunning:true}));if(!compact.ok)throw Error('PROK_COMPACTION_FAILED');await quiescent();const restart=await session.restartHost({inspectOperatorContext:true});if(!restart.sameBotId||!restart.sameDeviceId||!restart.distinctHostStartTime)throw Error('PROK_RESTART_IDENTITY');const after=await quiescent();return {kind:'native-compaction-host-restart-reconnect',before,compact,restart,after};},
     async close(){try{try{save(path.join(root,'native-export.json'),await session.exportRun());}catch(error){save(path.join(root,'native-export-failure.json'),{error:String(error)});}const stopped=await session.stop();save(path.join(root,'stop.json'),stopped);if(['remainingContainers','remainingNetworks','remainingVolumes'].some(k=>(stopped as any).cleanup?.[k]?.length))throw Error('OWNED_RESOURCES_REMAIN');}finally{await tunnel.close();await gateway.close();}}
   };

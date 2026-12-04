@@ -1,8 +1,10 @@
+import { prokV9Condition } from "./prok-zero-reasoning.ts";
+import { prokV9Allocations } from "./prok-v9-shell.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { prokV5Allocations, prokV5Names } from "./prok-v5-policy.ts";
-import { prokV5Condition, prokZeroCondition, prokZeroHighCondition } from "./prok-zero-reasoning.ts";
+import { isProkV5Family, prokZeroCondition, prokZeroHighCondition, type ProkV5FamilyCondition } from "./prok-zero-reasoning.ts";
 import { isProkRouted, prokGoRoutingCondition, prokMultitaskOffCondition } from "./prok-go-routing.ts";
 import {
   checkCapacityWitness,
@@ -12,6 +14,12 @@ import {
   type SecretaryCapacityWitness,
 } from "./secretary-capacity.ts";
 import type { ParkedWorld } from "./secretary-drain.ts";
+import {
+  validateDiagnosticAdmissionComparison,
+  type DiagnosticAdmissionCondition,
+  type HistoricalProvenanceInput,
+  type SealedHistoricalProvenanceRef,
+} from "./diagnostic-admission.ts";
 import { noLinks, repository, requireThat, sha } from "../io.ts";
 import { goAPI, goBaseRates, goCanonicalModel, goCatalogue, goModel, goVersion } from "../stage-c-go-provider.ts";
 
@@ -117,8 +125,10 @@ export type Comparison = {
   adapter?: { entry: string; sha256: string; ingressPort?: number };
   rehearsalEndpoint?: string;
   smoke?: { run: string; sha256: string };
+  admissionCondition?: DiagnosticAdmissionCondition;
+  historicalProvenance?: HistoricalProvenanceInput | SealedHistoricalProvenanceRef;
   nativeRuntime?: string;
-  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | typeof prokV5Condition;
+  nativeCondition?: "prokbot-native-wire-v1" | typeof prokGoReviewCondition | typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | ProkV5FamilyCondition;
   capacityCondition?: SecretaryCapacityCondition;
 };
 
@@ -153,12 +163,12 @@ export function validateGoWork(x: Comparison, live: boolean) {
     (isProkGoReview(x.nativeCondition) && nativeIntegration(x.adapter?.entry) === "prokbot" &&
       x.boundary === "same-conversation-reconnect"), "The ProkBot native wire exception is approved only for direct DeepSeek");
   if (isProkGoReview(x.nativeCondition)) {
-    const v5 = x.nativeCondition === prokV5Condition;
+    const v5 = isProkV5Family(x.nativeCondition);
     const template = JSON.parse(fs.readFileSync(path.join(repository, "examples/issue122-native-profiles.json"), "utf8")).profiles.prokbot.roles;
     requireThat(exact(x.roles, Object.keys(template)) && Object.entries(template).every(([role, p]: [string, any]) => {
       const r = x.roles[role];
       return exact(r, ["effort", "temperature", "tools", "allocations"]) && r.effort === p.effort && r.temperature === p.temperature &&
-        JSON.stringify(r.allocations) === JSON.stringify(v5 ? prokV5Allocations(role, x.phase, p[x.phase]) : p[x.phase]) &&
+        JSON.stringify(r.allocations) === JSON.stringify(x.nativeCondition === prokV9Condition ? prokV9Allocations(role, x.phase, p[x.phase]) : v5 ? prokV5Allocations(role, x.phase, p[x.phase]) : p[x.phase]) &&
         JSON.stringify(r.tools) === JSON.stringify(role === "auto_review" ? ["classify_auto_review_action"] : v5 && role === "main_chat" ? prokV5Names : p.tools);
     }), "ProkBot Go role settings and allocations must match the pinned plan");
   }
@@ -205,7 +215,7 @@ export function smokeMechanism(
     kind === "fresh-session"
       ? ["write", "read"]
       : ["executorRoundTrip", "maintenance", "linkedStoreChange", ...(isProkGoReview(nativeCondition) ? ["autoReview"] : []),
-          ...(nativeCondition === prokV5Condition ? ["nativeMemory"] : [])];
+          ...(isProkV5Family(nativeCondition) ? ["nativeMemory"] : [])];
   requireThat(
     exact(proof, keys) && keys.every((k) => witness(proof[k])),
     "Native smoke did not attest the selected mechanism",
@@ -214,7 +224,7 @@ export function smokeMechanism(
     proof.autoReview.agent === boundary.before.conversation && proof.autoReview.callId === proof.executorRoundTrip.id &&
     proof.autoReview.request === proof.executorRoundTrip.reviewRequest && proof.executorRoundTrip.executorArchitecture === "x86_64",
     "Native Go smoke lacks an action-bound automatic review and executor result");
-  if (nativeCondition === prokV5Condition) {
+  if (isProkV5Family(nativeCondition)) {
     const maintenance = proof.nativeMemory;
     requireThat(["AUTONOMOUS_INSERTED","VERIFIED_DEDUP","EMPTY_PROPOSAL_COMPLETED"].includes(maintenance.maintenance) &&
       ["AUTONOMOUS_INSERTED","EXPLICIT_TOOL_WRITE"].includes(maintenance.persistence) &&
@@ -350,6 +360,7 @@ export function validateComparison(c: any) {
   const x = c.comparison;
   const live = c.workload === "deepseek";
   const smoke = x?.phase === "smoke";
+  const diagnosticAdmission = Object.hasOwn(x ?? {}, "admissionCondition");
   const native = nativeIntegration(x?.adapter?.entry);
   requireThat(
     exact(x, [
@@ -363,7 +374,9 @@ export function validateComparison(c: any) {
       ...(native ? ["nativeRuntime"] : []),
       ...(Object.hasOwn(x ?? {}, "nativeCondition") ? ["nativeCondition"] : []),
       ...(Object.hasOwn(x ?? {}, "capacityCondition") ? ["capacityCondition"] : []),
-      ...(!live ? ["rehearsalEndpoint"] : smoke ? [] : ["smoke"]),
+      ...(diagnosticAdmission ? ["admissionCondition"] : []),
+      ...(Object.hasOwn(x ?? {}, "historicalProvenance") ? ["historicalProvenance"] : []),
+      ...(!live ? ["rehearsalEndpoint"] : smoke || diagnosticAdmission ? [] : ["smoke"]),
     ]) &&
       (smoke || x.phase === "formal") &&
       c.suite === "question-series-v2" &&
@@ -377,7 +390,7 @@ export function validateComparison(c: any) {
           c.timeline.length <= 6 &&
           c.workloadCallsPerEvent === 12
         : c.timeline.length === 6 &&
-          c.workloadCallsPerEvent === 8 &&
+          c.workloadCallsPerEvent === (c.comparison.nativeCondition === prokV9Condition ? 11 : 8) &&
           c.timeline.filter((e: any) => e.type === "question").length === 3) &&
       (c.target === "secretary"
         ? x.boundary === "secretary-reopen"
@@ -387,13 +400,14 @@ export function validateComparison(c: any) {
           )),
     "Invalid comparison profile or limits",
   );
-  if (live && !smoke)
+  if (live && !smoke && !diagnosticAdmission)
     requireThat(
       exact(x.smoke, ["run", "sha256"]) &&
         /^[0-9a-f-]{36}$/.test(x.smoke.run) &&
         /^[0-9a-f]{64}$/.test(x.smoke.sha256),
       "Live formal profile needs the completed live smoke digest",
     );
+  validateDiagnosticAdmissionComparison(c);
   if (Object.hasOwn(x, "workProfile")) {
     requireThat(c.target === "secretary" || native, "Go work needs a built-in native comparison target");
     validateGoWork(x, live);
@@ -479,11 +493,11 @@ export function validateComparison(c: any) {
   }
   requireThat(
     totals.every((n) => n > 0 && n <= c.workloadCallsPerEvent) &&
-      (!smoke || totals.reduce((a, b) => a + b, 0) <= 12),
+      (!smoke || totals.reduce((a, b) => a + b, 0) <= (c.comparison.nativeCondition === prokV9Condition ? 17 : 12)),
     "Role allocations exceed event or smoke ceiling",
   );
 }
 
 export function comparisonCeiling(c: any) {
-  return c.comparison.phase === "smoke" ? 12 : 48;
+  return c.comparison.nativeCondition === prokV9Condition ? (c.comparison.phase === "smoke" ? 17 : 65) : c.comparison.phase === "smoke" ? 12 : 48;
 }

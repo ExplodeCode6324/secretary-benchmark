@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { requireThat, sha } from "../io.ts";
 import { provenZeroUsage } from "./prok-zero-reasoning.ts";
+import { classifyProkFeedback, isProkFeedbackResult, normalizeProkFeedbackMode, type ProkFeedbackMode } from "./prok-v8-feedback.ts";
 
 export const prokV5System = "prokbot-go-native-batch-56000";
 export const prokV5Condition = "prokbot-go-native-batch-56000-v5";
@@ -87,7 +88,13 @@ function validateCalls(calls: ProkV5Call[]) {
 }
 
 /** Reconstruct complete, unmodified main chat output before any part is released. */
-export function archivedProkV5Turn(raw: Buffer, expectedModel: string) {
+export type ProkSseDeltaMode = "strict-v1" | "nullable-placeholders-v1";
+export type ProkSseResponseIdMode = "single-id-v1" | "empty-outer-stable-inner-v1";
+export function archivedProkV5Turn(raw: Buffer, expectedModel: string, deltaMode: ProkSseDeltaMode = "strict-v1",
+  responseIdMode: ProkSseResponseIdMode = "single-id-v1") {
+  requireThat(deltaMode === "strict-v1" || deltaMode === "nullable-placeholders-v1", "PROKBOT_SSE_DELTA_MODE");
+  requireThat(responseIdMode === "single-id-v1" || responseIdMode === "empty-outer-stable-inner-v1", "PROKBOT_SSE_RESPONSE_ID_MODE");
+  const nullable = deltaMode === "nullable-placeholders-v1";
   const text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
   const blocks = text.split(/\r?\n\r?\n/);
   requireThat(blocks.pop() === "", "PROKBOT_V5_STREAM_TRUNCATED");
@@ -102,15 +109,35 @@ export function archivedProkV5Turn(raw: Buffer, expectedModel: string) {
   }
   requireThat(frames.pop() === "[DONE]" && !frames.includes("[DONE]"), "PROKBOT_V5_STREAM_TRUNCATED");
   let responseId: string | undefined, finish: string | undefined, usage: any;
+  let outerId: string | undefined, innerId: string | undefined, envelopeCreated: number | undefined;
+  let emptyOuterHeader = false, frameIndex = 0;
   let reasoning = "", content = "", reasoningField = false;
   const indexed = new Map<number, { id?: string; name?: string; type?: string; argumentsJson: string }>();
   for (const frame of frames) {
     const e = parseProkV5Json(frame);
     requireThat(keys(e, ["id","object","created","model","choices","usage","system_fingerprint","opencode"]) &&
-      !usage && typeof e.id === "string" && !!e.id && (!responseId || e.id === responseId) &&
+      !usage && typeof e.id === "string" && !!e.id &&
       e.object === "chat.completion.chunk" && e.model === expectedModel && Array.isArray(e.choices),
       "PROKBOT_V5_STREAM_IDENTITY_OR_SHAPE");
-    responseId = e.id;
+    if (!responseId) {
+      responseId = e.id;
+      const first = e.choices[0], delta = first?.delta;
+      emptyOuterHeader = responseIdMode === "empty-outer-stable-inner-v1" && e.choices.length === 1 &&
+        first.index === 0 && first.finish_reason === null && object(delta) && Object.keys(delta).length === 4 &&
+        delta.role === "assistant" && delta.content === "" && delta.reasoning_content === null && delta.tool_calls === null &&
+        e.usage == null && Number.isSafeInteger(e.created) && e.created >= 0;
+      if (emptyOuterHeader) { outerId = e.id; envelopeCreated = e.created; }
+    } else if (e.id !== responseId) {
+      // The observed provider wraps one stable inner stream with an empty
+      // outer header and outer usage. All content stays under the inner ID.
+      if (emptyOuterHeader && frameIndex === 1 && !innerId && e.choices.length === 1 && e.created === envelopeCreated) {
+        innerId = e.id; responseId = e.id;
+      } else requireThat(innerId && e.id === outerId && e.choices.length === 0 && finish && object(e.usage),
+        "PROKBOT_V5_STREAM_IDENTITY_OR_SHAPE");
+    }
+    if (innerId) requireThat(e.created === envelopeCreated &&
+      (e.usage == null || (e.id === outerId && e.choices.length === 0)), "PROKBOT_V5_STREAM_IDENTITY_OR_SHAPE");
+    frameIndex++;
     if (e.choices.length === 0) {
       requireThat(finish && object(e.usage), "PROKBOT_V5_USAGE_OUT_OF_ORDER");
     } else {
@@ -118,18 +145,18 @@ export function archivedProkV5Turn(raw: Buffer, expectedModel: string) {
       requireThat(e.choices.length === 1 && !finish && choice.index === 0 &&
         keys(choice, ["index","delta","finish_reason","logprobs"]) &&
         keys(delta, ["role","content","tool_calls","reasoning_content"]) &&
-        (!Object.hasOwn(delta, "role") || delta.role === "assistant"),
+        (!Object.hasOwn(delta, "role") || delta.role === "assistant" || (nullable && delta.role === null)),
         "PROKBOT_V5_INVALID_CHOICE");
       if (delta.content != null) {
         requireThat(typeof delta.content === "string", "PROKBOT_V5_CONTENT_TYPE");
         content += delta.content;
       }
-      if (Object.hasOwn(delta, "reasoning_content")) {
+      if (Object.hasOwn(delta, "reasoning_content") && !(nullable && delta.reasoning_content === null)) {
         requireThat(typeof delta.reasoning_content === "string", "PROKBOT_V5_REASONING_TYPE");
         reasoningField = true;
         reasoning += delta.reasoning_content;
       }
-      if (Object.hasOwn(delta, "tool_calls")) {
+      if (Object.hasOwn(delta, "tool_calls") && !(nullable && delta.tool_calls === null)) {
         requireThat(Array.isArray(delta.tool_calls) && delta.tool_calls.length, "PROKBOT_V5_INVALID_TOOL_DELTA");
         for (const part of delta.tool_calls) {
           requireThat(keys(part, ["index","type","id","function"]) && Number.isSafeInteger(part.index) &&
@@ -200,7 +227,7 @@ type Receipt = {
   tool: string; reasoning: "VERIFIED_ABSENT" | "PRESENT"; resultSha256: string;
 };
 
-function resultDigests(group: Group, results: any[]): string[] {
+function resultDigests(group: Group, results: any[], feedback: ProkFeedbackMode): string[] {
   return group.calls.map((call, index) => {
     const result = results[index];
     const wrapper = '<cursor_untrusted_data_1337 source="' + call.name + '">\n';
@@ -209,7 +236,9 @@ function resultDigests(group: Group, results: any[]): string[] {
       result.content.startsWith(wrapper) && /\n<\/cursor_untrusted_data_1337>\n?$/.test(result.content),
       "PROKBOT_V5_UNOWNED_OR_REORDERED_RESULT");
     if (call.name === "SendToUser")
-      requireThat(/^<cursor_untrusted_data_1337 source="SendToUser">\nMessage sent to user\. \(id: t\d+s\d+\)\n<\/cursor_untrusted_data_1337>\n?$/.test(result.content),
+      requireThat(group.calls.length === 1 && classifyProkFeedback(call, feedback)
+        ? isProkFeedbackResult(call, result.content, feedback)
+        : /^<cursor_untrusted_data_1337 source="SendToUser">\nMessage sent to user\. \(id: t\d+s\d+\)\n<\/cursor_untrusted_data_1337>\n?$/.test(result.content),
         "PROKBOT_UNRECOGNIZED_PAIRED_DELIVERY_RECEIPT");
     return sha(result.content);
   });
@@ -217,6 +246,10 @@ function resultDigests(group: Group, results: any[]): string[] {
 
 export class ProkV5TurnLedger {
   private groups = new Map<string, Group>();
+  private readonly feedback: ProkFeedbackMode;
+  constructor(feedback: boolean | ProkFeedbackMode = false) {
+    this.feedback = normalizeProkFeedbackMode(feedback);
+  }
 
   checkNewTurn(calls: ProkV5Call[]) {
     validateCalls(calls);
@@ -248,7 +281,7 @@ export class ProkV5TurnLedger {
         (group.owner.sequence === owner.sequence || (group.results && group.owner.sequence < owner.sequence)) &&
         matchesCallVector(message, group) ? [index] : []);
       requireThat(candidates.length, "PROKBOT_V5_GROUP_ORIGIN_MISSING");
-      const digests = resultDigests(groups[candidates[0]], messages.slice(i+1,i+1+message.tool_calls.length));
+      const digests = resultDigests(groups[candidates[0]], messages.slice(i+1,i+1+message.tool_calls.length), this.feedback);
       const matching = candidates.filter(index => !groups[index].results || isDeepStrictEqual(groups[index].results,digests));
       requireThat(matching.length, "PROKBOT_V5_RESULT_CHANGED");
       observations.push({candidates:matching,digests});

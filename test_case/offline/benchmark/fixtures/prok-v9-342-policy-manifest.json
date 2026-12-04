@@ -1,0 +1,697 @@
+{
+  "source": "342790e3568bd91d5291ecf48cdb63b521ece1e8",
+  "config": {
+    "comparison": {
+      "nativeCondition": "prokbot-go-native-batch-56000-memory-shell-v9"
+    }
+  },
+  "implementation": {
+    "answer.ts": "dfa8f5f6679a8e2f90c2e8a215e9f961b91d581dad8baed53733b031df91faa9",
+    "atomic.ts": "856662c3d85b8de130cbf0ecfdab9efb942fe9c2a2a33c75f52ad4ce64f6b476",
+    "bundle.ts": "e6cfb0d7d4e2585e4953093ed3b08ec3c60b3e20ff9846ccaf79dadf4f1a3bb1",
+    "cli.ts": "0afddea2c5dffba6d3f2d5741761436784115c74caa2ea1e925b16621ed3e081",
+    "comparison.ts": "cdc4623750ac318b84ea5458d55d24da23b0d25271136d42d436b7ae1592ea3d",
+    "deepseek.ts": "e9f0e7d8a9002fc8354aa99728737ec3fd40639571e42a4e4712fc68491a73b0",
+    "experiment-policy.ts": "27fb645d8e026d887d18ec6cac830618934be3af8849015eeeface222e8e362c",
+    "experiment-types.ts": "76b73a286c1f2eb4a7cb6681562e65b7615b7f91a07907c023dfc8848fd37640",
+    "experiment.ts": "7363bf4aa7da59cae9df662615b4e6fd6bcb66195a44486dcc795cdb41e78498",
+    "fact-controls.json": "c09e4c76a895787289963f9b63ace7fffcf05b33c588b45695610d094d088176",
+    "fact-grading-v1.txt": "0c2febe6fc12ceef18ad6dabd58920c96a015c8636e66189f906b749258a40c0",
+    "fact-grading-v2.txt": "d26f2658295d3ef75088817624fe489146e0387256cd31a417e9a3f67a38b43d",
+    "files.ts": "3953ea400a1e65bcdb6801d406c0bcc6dfdcde6c3b5403d01134e9adf3ff63b3",
+    "grading.ts": "a12162081b7a17adc272db8823e3cac91e5937dfc7428e84751e3a284baf5fd4",
+    "landlock.py": "22f7800ba03ae1555a5fea9c8d2523db1f24504fcbe140480a6d61f566c8646e",
+    "native-profile.ts": "796a2817426b73cd8bd36917b4b63dd5742abda38c28e9400164bc2a9f23c036",
+    "native-runtime.ts": "2704eeaae260b9907f98548b7968476224e4e0fff8a7cf28b1a07a6eba032065",
+    "prok-companion.ts": "aca6e8403f4dafb230acebd14ffe011e0ffe463bb60b9129cacd1f055f7765ea",
+    "prok-go-review.ts": "8a3251b2885f7f8f5d840d3940249986994660b44fed18852a7c7088e749f769",
+    "prok-go-routing.ts": "b01e06b1b6c816a5ae0e7e1c2eb37ab7ed1a2855532cb1010667c20b1d9569d6",
+    "prok-native-wire-pin.ts": "3229e7dbf1a8c0a5abe920b380fa412496ab2c2ad89ee00ca2231229100a2c73",
+    "prok-native-wire.ts": "aa60b7dc5165c08b1a5912207ec26abc8d8e862a969e0d5af830b2c8b9d6f402",
+    "prok-tunnel.ts": "3ce38c2ed358eaec7d49756369b8621e224e39d60b0debc983b038a3a11837b5",
+    "prok-v5-archive.ts": "6497255fb9cdb6f64b10cfa3d5870bc58dfb11c9d254b1c0d8fb9a260fa9d0fc",
+    "prok-v5-arguments.json": "8eb89c3631a4e14434d74eb03216eded7d067e9cc9f87f0f2df98c73ada1fe47",
+    "prok-v5-evidence.ts": "42dbd9e84b63e53f47b1c11014a9ee3da161fe5446b7ea904eb4b96c10424143",
+    "prok-v5-memory.json": "481957aa42898a2df66834d1039355c14a30d4892da2d2a233b4037ea71f0fdc",
+    "prok-v5-policy.ts": "fc99f4d4cf8c7a46ebd7e625532df51ba10225ef2280c422a41ec2ce08f93d36",
+    "prok-v5-tools.json": "67d2a58da88c7dce3c897cc7886c42e81fab9366293a762ce3d7eb4e6f1e2a14",
+    "prok-v5-turns.ts": "acd5da3f7c05b4d9af68f90b9d56e7fbbce479b9b534900d2d97b6a00354f466",
+    "prok-v6-memory.json": "afa28d4e5ef057acdbef2110f99ec71a244eafcd565c0ea2f25388ff946b278d",
+    "prok-v7-feedback.json": "66854e15257203e145863eaed5c20a987534105937cf750f59f282dedff6eb16",
+    "prok-v7-feedback.ts": "9c23cc1f96d4990035b56e8fddda33bf4f9765326bd719d91b16efa2b55e79d3",
+    "prok-v8-feedback.json": "1b7faee29f5b84b48fac8db5a1ab4a175df9bb351ac0863de6bf66283a2ca704",
+    "prok-v8-feedback.ts": "70eb7820652748391de5df150d322288cfaf1f6d0398c11d9bb9700459e43907",
+    "prok-v9-archive.ts": "99b565b75acf312c65f2dbb3f6a8b10cabc318b2daba22d50a5a97de5c93526b",
+    "prok-v9-shell.json": "79c0824d95f992b651f171673774263799c24750d260471fba02bd605a174268",
+    "prok-v9-shell.ts": "f2d05b084603cb49c827167bce94d03fe207d5d8fb4ca9755b94e69023cb3613",
+    "prok-zero-reasoning.ts": "47a3782ede7ebe5c4012e26d07643df2c67e8e744587fb275985f53f42b199e4",
+    "questions.ts": "0fede27b1ce1b7a01c4e2b5f763bcac20fc537d4948dfba2f6049851ee2c9ce1",
+    "reader.py": "c7ea5c4af0ba2413a895ce0fb9096bb7e47d5ea0154104627d3bb83be82d873a",
+    "sandbox.ts": "9ba3b7f667711f6da2184fe8fa0ee938d877d98f928955e6d86f032f60f54fd6",
+    "secretary-capacity.ts": "6c1510653367af13ec1793c0e87bbdb2c465812b15eb36a922fe26760c78c88d",
+    "secretary-drain.ts": "c1c906db7446b58942a7c773bbc84badb3bfc27a3c2d74dc6986da55cd191e6a",
+    "series.ts": "ecfe576a80eb509285a1fb6d818b6030ec0c74308881eeada8356481259d4aef",
+    "supervisor.mjs": "75f9687194b21b835b0d06490aa4c835e538ce71c9f5ec4f6c989da667f708e6",
+    "target.ts": "3d6f2d0693958435b29c83bb402c06d7cc805d2c39452d94f585df6bab9c5c2a",
+    "transport.ts": "fa2e0961e11724589a8ef0ab72dafce6f6e73f79e55bbf91125a563cfe47d84c"
+  },
+  "nativeV9ShellPolicy": {
+    "condition": "prokbot-go-native-batch-56000-memory-shell-v9",
+    "inheritsCondition": "prokbot-go-native-batch-56000-text-feedback-v8",
+    "inheritsV8FeedbackPolicySha256": "1b7faee29f5b84b48fac8db5a1ab4a175df9bb351ac0863de6bf66283a2ca704",
+    "grammar": {
+      "utilities": [
+        "rg",
+        "cat",
+        "ls",
+        "head",
+        "tail",
+        "wc"
+      ],
+      "unquotedAlphabet": "[A-Za-z0-9._/+:,@%-]",
+      "limits": {
+        "commandBytes": 8192,
+        "tokens": 24,
+        "patternBytes": 1024,
+        "pathBytes": 4096,
+        "files": 8
+      },
+      "operators": [
+        "terminal || true"
+      ],
+      "architectureControl": "exact uname -m on smoke event 1",
+      "memoryShellCountsAsRead": true,
+      "memoryShellUpdateStateSiblings": false,
+      "missingOperands": "trusted existing ancestor plus absent suffix; native ENOENT preserved",
+      "directoryOperands": "rg and ls may name the own-memory root; cat, head, tail and wc may name grammar-admitted directories within the trusted own-memory tree, preserving native read-only failures unchanged",
+      "paths": "own absolute memory subtree; no symlinks, special files, hard links, traversal or empty segments"
+    },
+    "allocations": {
+      "smoke": {
+        "main_chat": [
+          3,
+          3
+        ],
+        "auto_review": [
+          3,
+          3
+        ],
+        "total": 17
+      },
+      "formal": {
+        "main_chat": [
+          4,
+          4,
+          4,
+          3,
+          4,
+          4
+        ],
+        "auto_review": [
+          4,
+          4,
+          4,
+          3,
+          4,
+          4
+        ],
+        "perEvent": [
+          11,
+          11,
+          11,
+          10,
+          11,
+          11
+        ],
+        "total": 65
+      }
+    },
+    "guard": {
+      "schema": "prok-native-shell-guard-v1",
+      "directory": "/data/prok-shell-guard",
+      "nativeLibrarySha256": "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062",
+      "execDaemonSha256": "26bd0ab3e5e973a4d28b815386dc7559892af666493996d3ce00b943fc0791ef",
+      "originalCommandUnchanged": true,
+      "approval": "one native classifier attempt per exact parent request and ordered call; ALLOW required for every executed outcome",
+      "causality": "durable admission before response release; post-approval selected-window outside observation; durable positive receipt before native delegation; all-role result forwarding requires matching positive receipt",
+      "stateTransport": "pinned file-descriptor transport; native fd5-read-failure command-as-single-argv fallback uses same eval and bytes",
+      "aliases": [],
+      "actualChild": {
+        "bash": "/usr/bin/bash",
+        "version": "5.2.37(1)-release",
+        "home": "/root",
+        "cwd": "/workspace",
+        "path": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "bareRg": "/usr/bin/rg",
+        "configuredRipgrepEnv": "/exec-daemon/rg",
+        "aliases": [],
+        "traps": [],
+        "functionNames": [
+          "_builtin_alias_lines",
+          "_emit",
+          "_emit_encoded",
+          "_log_timing",
+          "dump_bash_state"
+        ],
+        "nativeStateUnchangedAcrossReads": true
+      },
+      "runtimeFiles": {
+        "/root": {
+          "real": "/root",
+          "type": "directory",
+          "sha256": null
+        },
+        "/root/.bashrc": {
+          "real": "/root/.bashrc",
+          "type": "file",
+          "sha256": "3dee894213fc1183318d254b1b3fcb21f41e7fc879ba81d39252f7996b67f980"
+        },
+        "/root/.bash_profile": {
+          "error": "ENOENT"
+        },
+        "/root/.bash_login": {
+          "error": "ENOENT"
+        },
+        "/root/.profile": {
+          "real": "/root/.profile",
+          "type": "file",
+          "sha256": "996f60727f48cbe1496fa20bffd5a434a190407db2cafc2c1bfdf54d3bfc0372"
+        },
+        "/root/.bash_aliases": {
+          "error": "ENOENT"
+        },
+        "/root/.dircolors": {
+          "error": "ENOENT"
+        },
+        "/root/bin": {
+          "error": "ENOENT"
+        },
+        "/root/.local/bin": {
+          "error": "ENOENT"
+        },
+        "/root/.cursor/hooks.json": {
+          "error": "ENOENT"
+        },
+        "/root/.claude/settings.json": {
+          "error": "ENOENT"
+        },
+        "/root/.cursor/managed/active-team-hooks/hooks.json": {
+          "error": "ENOENT"
+        },
+        "/exec-daemon/index.js": {
+          "real": "/exec-daemon/index.js",
+          "type": "file",
+          "sha256": "26bd0ab3e5e973a4d28b815386dc7559892af666493996d3ce00b943fc0791ef"
+        },
+        "/exec-daemon/exec-daemon": {
+          "real": "/exec-daemon/exec-daemon",
+          "type": "file",
+          "sha256": "62a09a7c138b8da9ea00d886e5b96dc7425a2497abd1c5012367199260db903e"
+        },
+        "/usr/local/bin/start-exec-daemon": {
+          "real": "/usr/local/bin/start-exec-daemon",
+          "type": "file",
+          "sha256": "27913e7709cdbe57483572f2c65776cb9f0bc666e1a60de9a03894296f47cdbf"
+        },
+        "/bin/bash": {
+          "real": "/usr/bin/bash",
+          "type": "file",
+          "sha256": "223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f"
+        },
+        "/exec-daemon/rg": {
+          "real": "/exec-daemon/rg",
+          "type": "file",
+          "sha256": "d42ae51b08e3a368ff9504ea713dc05934a6315f759531eb1f714147dd9989a5"
+        },
+        "/usr/bin/rg": {
+          "real": "/usr/bin/rg",
+          "type": "file",
+          "sha256": "55f963c480771ef14d4400664433f63e36e16d41c56ab44410c9521f2736763a"
+        },
+        "/usr/bin/cat": {
+          "real": "/usr/bin/cat",
+          "type": "file",
+          "sha256": "8a5c20c3400a4058a487cd806111cc5138ef4d0fbc6714ff67c9432e38c2705a"
+        },
+        "/usr/bin/ls": {
+          "real": "/usr/bin/ls",
+          "type": "file",
+          "sha256": "833d6f9cf3ede2225d80eaa159ef78a141c92842a691179aec37d182cc808a5c"
+        },
+        "/usr/bin/head": {
+          "real": "/usr/bin/head",
+          "type": "file",
+          "sha256": "d75b123e441ed3bd503eb3dc45b716c861fcbf5c2228ac302a50bc45f6346f6b"
+        },
+        "/usr/bin/tail": {
+          "real": "/usr/bin/tail",
+          "type": "file",
+          "sha256": "ca27a636110b4c30a7c5444d9334ee5d7cc434ef0cadd837404fbf01eb7a9191"
+        },
+        "/usr/bin/wc": {
+          "real": "/usr/bin/wc",
+          "type": "file",
+          "sha256": "e8fe45a85ebdb0dade6dabf96f21dfd686c6414ff2a4a8980727076a5981d2af"
+        },
+        "/usr/bin/grep": {
+          "real": "/usr/bin/grep",
+          "type": "file",
+          "sha256": "bd6686bf7a650a9717fd7e73fdb07dc63b70547a1da41bce093c56df937a66eb"
+        },
+        "/usr/bin/awk": {
+          "real": "/usr/bin/mawk",
+          "type": "symlink",
+          "sha256": "eff9f2b711eb5bee1b58d4d33b891e8da8f6534655d3854a45bd10217dbb28e6"
+        },
+        "/etc/profile": {
+          "real": "/etc/profile",
+          "type": "file",
+          "sha256": "8fec28102e0c371e6f2ecb949b95c1ba802260766b18c2445882b082418428b9"
+        },
+        "/etc/bash.bashrc": {
+          "real": "/etc/bash.bashrc",
+          "type": "file",
+          "sha256": "ccbe82649c573d2d5fadcd04d4fb7fe93d5d9bc473a6aa2e3e6a5ea57e6d385c"
+        },
+        "/etc/profile.d": {
+          "real": "/etc/profile.d",
+          "type": "directory",
+          "sha256": null,
+          "children": [
+            "vte-2.91.sh",
+            "vte.csh"
+          ]
+        },
+        "/etc/cursor/hooks.json": {
+          "error": "ENOENT"
+        },
+        "/workspace/.cursor/hooks.json": {
+          "error": "ENOENT"
+        },
+        "/workspace/.claude/settings.json": {
+          "error": "ENOENT"
+        },
+        "/workspace/.claude/settings.local.json": {
+          "error": "ENOENT"
+        },
+        "/etc/profile.d/vte-2.91.sh": {
+          "real": "/etc/profile.d/vte-2.91.sh",
+          "type": "file",
+          "sha256": "b95d3973d1f9eabef90b3565920087c2b65951857cf7f7748c45934fe8468021"
+        },
+        "/etc/profile.d/vte.csh": {
+          "real": "/etc/profile.d/vte.csh",
+          "type": "file",
+          "sha256": "d8fbb245b90332c0e54bbde1121844563a2486531809b067bfcf5eac089be07f"
+        },
+        "/usr/bin/bash": {
+          "real": "/usr/bin/bash",
+          "type": "file",
+          "sha256": "223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f"
+        },
+        "/usr/bin/sed": {
+          "real": "/usr/bin/sed",
+          "type": "file",
+          "sha256": "69ff7292c0d081bdf5866bc84dde96d5a14f4a7deafeb9483739be68c48ac2b3"
+        },
+        "/usr/bin/uname": {
+          "real": "/usr/bin/uname",
+          "type": "file",
+          "sha256": "458ea035850a5802a46ceb931e2864f9649a9030f43342156c54768f7ffddb3e"
+        },
+        "/usr/local/bin/start-window": {
+          "real": "/usr/local/bin/start-window",
+          "type": "file",
+          "sha256": "6256aed0636f075d802e3d076db29b0848395a895cf4f8ee506bae710d825698"
+        },
+        "/usr/local/bin/sand-desktop-unit.sh": {
+          "real": "/usr/local/bin/sand-desktop-unit.sh",
+          "type": "file",
+          "sha256": "b56e5fbaeb376538edde3ab139e77453086d8cc1c9ba6697c26a4f0ab0e0cd1e"
+        },
+        "/usr/local/sbin/rg": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/rg": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/rg": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/cat": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/cat": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/cat": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/ls": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/ls": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/ls": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/head": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/head": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/head": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/tail": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/tail": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/tail": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/wc": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/wc": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/wc": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/grep": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/grep": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/grep": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/awk": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/awk": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/awk": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/sed": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/sed": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/sed": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/uname": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/uname": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/uname": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/bash": {
+          "error": "ENOENT"
+        },
+        "/usr/local/bin/bash": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/bash": {
+          "error": "ENOENT"
+        },
+        "/etc/alternatives/awk": {
+          "real": "/usr/bin/mawk",
+          "type": "symlink",
+          "sha256": "eff9f2b711eb5bee1b58d4d33b891e8da8f6534655d3854a45bd10217dbb28e6"
+        },
+        "/usr/bin/mawk": {
+          "real": "/usr/bin/mawk",
+          "type": "file",
+          "sha256": "eff9f2b711eb5bee1b58d4d33b891e8da8f6534655d3854a45bd10217dbb28e6"
+        },
+        "/exec-daemon/node": {
+          "real": "/exec-daemon/node",
+          "type": "file",
+          "sha256": "fde6a4bf8d0562f7751d1a2d6cb9b417c4cfe107bbcb0aa3e9a24e125e348f48"
+        },
+        "/usr/bin/curl": {
+          "type": "file",
+          "real": "/usr/bin/curl",
+          "sha256": "52e9ceef96bd7c7dd4c2c9d8ac4c5f466c563dc0d16817720518b430da7a94b7"
+        },
+        "/usr/local/bin/curl": {
+          "error": "ENOENT"
+        },
+        "/usr/local/sbin/curl": {
+          "error": "ENOENT"
+        },
+        "/usr/sbin/curl": {
+          "error": "ENOENT"
+        },
+        "/root/.curlrc": {
+          "error": "ENOENT"
+        },
+        "/root/.config/curlrc": {
+          "error": "ENOENT"
+        },
+        "/etc/curlrc": {
+          "error": "ENOENT"
+        }
+      },
+      "bootstrap": "pinned native start-window only; exact owned window, token digest, daemon port and process ticks; not a model tool exception",
+      "restore": "builtin unset CURSOR_CONVERSATION_ID CURSOR_REQUEST_ID CURSOR_AGENT_STORE_FILES_DIR CURSOR_AGENT_STORE_SHARED_PATHS 2>/dev/null || true",
+      "violation": "seal run INCOMPLETE before any provider continuation; no fake feedback",
+      "boxImageId": "sha256:73c04dc8722de013fb2ad99366171e3a4c7379f1253d127348a5047d13f0ed41",
+      "hostImageId": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+      "nativeNavigation": {
+        "command": "curl -sf --max-time 2 \"http://127.0.0.1:<9222+owned-window>/json/list\"",
+        "provenance": "original native captureBaseline/probe/flush AsyncLocalStorage plus exact selected accessor",
+        "passwordDatabaseHome": "/root",
+        "listenerAbsentAllowed": true,
+        "closure": "all-role unconditional seal check; stopped-facility before/after or ordered stop interruption reconciliation"
+      },
+      "daemonProcessExecutable": {
+        "link": "/mnt/lima-rosetta/rosetta",
+        "sha256": "43b9694de12bb6531873fc99bdb55c76aaad067ad99540e6e724b04531836b4a",
+        "meaning": "actual Linux proc executable under pinned Lima Rosetta; original node argv and node/index bytes pinned separately"
+      },
+      "modelShellArguments": {
+        "constantFields": {
+          "workingDirectory": "",
+          "timeout": 30000,
+          "hasInputRedirect": false,
+          "hasOutputRedirect": false,
+          "requestedSandboxPolicy": {
+            "type": "TYPE_INSECURE_NONE",
+            "additionalReadwritePaths": [],
+            "additionalReadonlyPaths": [],
+            "readBoundary": "READ_BOUNDARY_MODE_UNSPECIFIED",
+            "additionalReadPaths": []
+          },
+          "fileOutputThresholdBytes": "40000",
+          "isBackground": false,
+          "skipApproval": true,
+          "timeoutBehavior": "TIMEOUT_BEHAVIOR_BACKGROUND",
+          "hardTimeout": 86400000,
+          "closeStdin": false,
+          "adminCommandDenylist": []
+        },
+        "dynamicFields": [
+          "command",
+          "toolCallId",
+          "description",
+          "conversationId",
+          "requestId",
+          "simpleCommands",
+          "parsingResult"
+        ],
+        "protobufFields": [
+          "command",
+          "workingDirectory",
+          "timeout",
+          "toolCallId",
+          "simpleCommands",
+          "hasInputRedirect",
+          "hasOutputRedirect",
+          "parsingResult",
+          "requestedSandboxPolicy",
+          "fileOutputThresholdBytes",
+          "isBackground",
+          "skipApproval",
+          "timeoutBehavior",
+          "hardTimeout",
+          "description",
+          "classifierResult",
+          "closeStdin",
+          "outputNotification",
+          "smartModeApproval",
+          "hookApprovalRequirement",
+          "conversationId",
+          "adminCommandDenylist",
+          "requestId"
+        ],
+        "daemonInsertion": "Pinned serve construction has no shellExtraEnvProvider or askpassConfig. Host has no scoped-secrets RPC or secretScopeId; owned daemon ScopedSecretStore remains initially empty. Stream reconstruction inserts only bound command/cwd/IDs, fixed sandbox, timeout and pipeStdin=true; no requestScopedEnv. BaseShellCoreExecutor adds only fixed CURSOR_AGENT, quoted conversation/request restoration and project transcripts. No admitted stdin writer."
+      },
+      "daemonArgv": [
+        "/exec-daemon/node",
+        "/exec-daemon/index.js",
+        "serve",
+        "--port",
+        "<daemonPort>",
+        "--pty-websocket-port",
+        "<ptyPort>",
+        "--auth-token",
+        "local",
+        "--rg-path",
+        "/exec-daemon/rg",
+        "--computer-use-enabled",
+        "--computer-use-lazy-init",
+        "--computer-use-api-width",
+        "1280",
+        "--computer-use-api-height",
+        "800",
+        "--mcp-meta-tool-enabled",
+        "--origin-cli-enabled",
+        "--orbitd-proxy-socket",
+        "/run/orbitd-proxy/rpc.sock"
+      ]
+    },
+    "writerClosure": "Pinned FileMemoryStore fixed profile/month log, hash-named .dreaming metadata/tombstones, refresh and ordinary .tmp atomic rename; no admitted link/special-file/ancestor-replacement operation. clearMemories admin is unreachable from admitted tools. Native synthesis has the same regular-file closure.",
+    "fallback": "not implemented; requires separate frozen candidate and fresh smoke",
+    "nativeProof": {
+      "hostPhysicalLfSpans": [
+        {
+          "name": "atomic-regular-writer",
+          "lineStart": 582032,
+          "lineEndExclusive": 582096,
+          "sha256": "4d56d29fa5bf0f3306c23600b1edcb08440dd52e4fa3a6a2dc7a58158674bcb9"
+        },
+        {
+          "name": "own-memory-format",
+          "lineStart": 647173,
+          "lineEndExclusive": 647246,
+          "sha256": "397c90b3326b58ec73ef900912688dbeedeb4eaf25ccd4e4d905ad8e13aeffab"
+        },
+        {
+          "name": "file-memory-store",
+          "lineStart": 648035,
+          "lineEndExclusive": 648400,
+          "sha256": "f95b08c78f4da26ac2d87221e1a307ef1f0da4d6d999979adb1985371939ab64"
+        },
+        {
+          "name": "memory-service",
+          "lineStart": 648515,
+          "lineEndExclusive": 648636,
+          "sha256": "1b34e6a3953da0059eb2450012cf425784bcf683d7877f69bbbbf8bc2bb019e5"
+        },
+        {
+          "name": "scoped-memory-api",
+          "lineStart": 648713,
+          "lineEndExclusive": 648747,
+          "sha256": "8fffab428727bec4ca7f80bd6ae412643cfcbce98a31852b7bc98c2c01fac0be"
+        },
+        {
+          "name": "post-approval-remote-accessor",
+          "lineStart": 682292,
+          "lineEndExclusive": 682390,
+          "sha256": "2007176dcc82fb37d934411f54f393fc655a4b2159dc9f44995d2bc304d31b6a"
+        },
+        {
+          "name": "native-shell-args-and-delegate",
+          "lineStart": 570313,
+          "lineEndExclusive": 570461,
+          "sha256": "ed2fb0a40753f210ee4ab9eb376222ccfb3bcf4cf050fee4095a464f42b51cfb"
+        },
+        {
+          "name": "shell-protobuf-complete-fields",
+          "lineStart": 11798,
+          "lineEndExclusive": 11912,
+          "sha256": "754e49d72d41d2b46bb2cabcdd6680b295207bff1f2b4030620e1cec837a8385"
+        }
+      ],
+      "daemonCharacterSpans": [
+        {
+          "name": "bash-state-and-wrapper",
+          "characterStart": 4640821,
+          "characterEndExclusive": 4653727,
+          "sha256": "8f6d3fcfd6e56de4c21965da04c3c4ee4bb05132c42a5eadc06dbd39804a15e0"
+        },
+        {
+          "name": "shell-selection",
+          "characterStart": 4687806,
+          "characterEndExclusive": 4688950,
+          "sha256": "9c7389b9f245785247bbd88f75689e34588fa7ac3e1137be5faeef8229e89d12"
+        },
+        {
+          "name": "spawn-env-path",
+          "characterStart": 4595938,
+          "characterEndExclusive": 4596909,
+          "sha256": "86efd25e0b221b1678aea546af8efbaccdd9d282549b8750fcce2627af11c888"
+        },
+        {
+          "name": "serve-daemon-options",
+          "characterStart": 2030700,
+          "characterEndExclusive": 2033700,
+          "sha256": "f139e34d4bdfc0ea55a8459a1753bbaaa26501cb0c674be4a2c22875e6109d56"
+        },
+        {
+          "name": "scoped-secrets-and-empty-store",
+          "characterStart": 2356785,
+          "characterEndExclusive": 2357750,
+          "sha256": "7ac206244a3e10cabe69edf568de8da5d70699e8b1caf3781ef9c1a0b2c90876"
+        },
+        {
+          "name": "daemon-option-defaults",
+          "characterStart": 2364921,
+          "characterEndExclusive": 2366550,
+          "sha256": "a53a7c88fade4bdfaed632a87e61da82ce950f60bc73e639e3c8365ddddb676c"
+        },
+        {
+          "name": "daemon-resource-provider",
+          "characterStart": 2380100,
+          "characterEndExclusive": 2390300,
+          "sha256": "06cdbaabd1997508618eae12347fdf09cbf0c766a8284867a0e6838711cacabd"
+        },
+        {
+          "name": "base-shell-core-env-merge",
+          "characterStart": 3606390,
+          "characterEndExclusive": 3615590,
+          "sha256": "09a2ce7b4120c581642c33876e3a441ddc9b0261091024f0156d0643b42e8896"
+        },
+        {
+          "name": "stream-shell-core-options",
+          "characterStart": 4039300,
+          "characterEndExclusive": 4043600,
+          "sha256": "46e72ad96adb4c19c7db1ccd87337c928e7cc3fef50a41601b684e2c91a6ece4"
+        },
+        {
+          "name": "base-shell-core-construction",
+          "characterStart": 4062400,
+          "characterEndExclusive": 4064200,
+          "sha256": "d76cf6cb551c72301099abf9b05a1668a715b228b0c7e395aff954c1f2e0bde3"
+        }
+      ],
+      "nativeResultRenderer": {
+        "lineStart": 505462,
+        "lineEndExclusive": 505875,
+        "sha256": "c0939b623ffc8d98e6bb10c1df353448b7189fa80fae0ca1152208d04eb69c1c"
+      },
+      "writerReachability": "Admitted update_state memory write/forget and native synthesis use these complete FileMemoryStore/MemoryService bodies. clearMemories is the separate unexposed admin clear method. Fresh owned data and fixed-path regular writes preserve trusted ancestors and node types across concurrency; temp files are included in attestations."
+    },
+    "scopePrecedence": "This explicitly selected v9 Shell grammar overrides only the legacy v5 Shell whitelist; the v5 scope function, non-Shell rules and atomic refusal remain frozen. Memory Shell is also incompatible with update_state siblings. v8 feedback mode is inherited explicitly without modifying its helper."
+  },
+  "nativeRuntime": {
+    "shellGuard": {
+      "policySha256": "79c0824d95f992b651f171673774263799c24750d260471fba02bd605a174268"
+    }
+  }
+}

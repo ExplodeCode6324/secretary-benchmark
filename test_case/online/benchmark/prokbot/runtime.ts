@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import type { ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -35,11 +35,28 @@ import {
   type ProkBotExecutorConfig,
 } from "./guest.ts";
 import { verifyProkBotRuntime, type ProkBotRuntimeVerification } from "./install.ts";
+import type { NativeMemoryObservation } from "./maintenance-receipt.ts";
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DAEMON_SCRIPT_LOCAL = path.join(MODULE_DIR, "run_daemon.py");
+const OBSERVER_SCRIPT_LOCAL = path.join(MODULE_DIR, "native-memory-observer.mjs");
+
+export function prokBotMemoryObserverSourceDigests(shellGuard = false) {
+  return {
+    observerSha256: createHash("sha256").update(fs.readFileSync(OBSERVER_SCRIPT_LOCAL)).digest("hex"),
+    overlayBaseSha256: "3915a8ab48e600a16a11df6f938bc8fd2e6ef92df70c2e088e3b9a5fb7b8502d" as const,
+    overlaySha256: shellGuard ? "a5be868b71e00f3c91cdb28cc3c227f41136a99d5f2c812cd420104612830df8" : "62f9498691a8db64a95727b5a38848c1298d9830c90cc2bcbb5d83b68c1db115",
+    librarySha256: "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062" as const,
+  };
+}
+
+type MemoryObserverReadyReceipt = Pick<NativeMemoryObservation,
+  "schema" | "bootId" | "pid" | "processStartedAt" | "readiness" | "digests">;
 
 export interface ProkBotStartOptions {
+  /** Opt-in native report observation; never changes default/v5 behavior. */
+  observeMemoryCompletion?: boolean;
+  guardMemoryShell?: boolean;
   project?: string;
   /** Shared operator gates inference until its event epoch is open. */
   operatorOwner?: string;
@@ -76,6 +93,8 @@ export interface ProkBotStartOptions {
 }
 
 export interface ProkBotStartReceipt {
+  memoryObserver?: MemoryObserverReadyReceipt;
+  memoryObserverReadyLatencyMs?: number;
   ready: true;
   project: string;
   ownerToken: string;
@@ -175,6 +194,8 @@ export interface ProkBotCompactionReceipt {
 }
 
 export interface ProkBotRestartReceipt {
+  memoryObserver?: MemoryObserverReadyReceipt;
+  memoryObserverReadyLatencyMs?: number;
   operatorContext?: { contextWindowTokens: number; summaryThresholdTokens: number; sandMultitask: string };
   restarted: true;
   restartCount: number;
@@ -347,6 +368,10 @@ export class ProkBotRuntimeSession {
   }
 
   async start(options: ProkBotStartOptions = {}): Promise<ProkBotStartReceipt> {
+    requireThat(options.observeMemoryCompletion === undefined || typeof options.observeMemoryCompletion === "boolean",
+      "PROKBOT_INVALID_MEMORY_OBSERVER_OPTION");
+    requireThat(options.guardMemoryShell === undefined || typeof options.guardMemoryShell === "boolean", "PROKBOT_INVALID_SHELL_GUARD_OPTION");
+    requireThat(!options.guardMemoryShell || options.observeMemoryCompletion === true, "PROKBOT_V9_GUARD_REQUIRES_OBSERVER");
     // Validate project name and explicit brokerMode ("external" default; "offline_fixture" explicit)
     // BEFORE contacting the VM, checking locks, or allocating any resources!
     const project = assertProjectNameSafe(
@@ -369,6 +394,16 @@ export class ProkBotRuntimeSession {
         "start",
         {
           project,
+          ...(options.observeMemoryCompletion ? {
+            observeMemoryCompletion: true,
+            memoryObserverSourceBase64: fs.readFileSync(OBSERVER_SCRIPT_LOCAL).toString("base64"),
+            memoryObserverSha256: prokBotMemoryObserverSourceDigests().observerSha256,
+          } : {}),
+          ...(options.guardMemoryShell ? { shellGuardSources: Object.fromEntries([
+            ["native-shell-guard.mjs", path.join(MODULE_DIR,"native-shell-guard.mjs")],
+            ["native-shell-attestation.mjs", path.join(MODULE_DIR,"native-shell-attestation.mjs")],
+            ["prok-v9-shell.json", path.join(MODULE_DIR,"../operator/prok-v9-shell.json")],
+          ].map(([name,file])=>{const raw=fs.readFileSync(file);return [name,{base64:raw.toString("base64"),sha256:createHash("sha256").update(raw).digest("hex")}];})) } : {}),
           operatorOwner: options.operatorOwner === undefined ? undefined : assertOwnerTokenSafe(options.operatorOwner),
           disableMultitask: options.disableMultitask,
           brokerMode: route.brokerMode,
@@ -381,8 +416,8 @@ export class ProkBotRuntimeSession {
           tz: options.tz ?? PROKBOT_DEFAULT_TZ,
           botName: options.botName ?? "BenchmarkBot",
           startupTimeoutSec: options.startupTimeoutSec ?? 90,
-          maxCallsPerEpoch: options.maxCallsPerEpoch ?? 8,
-          maxTotalCalls: options.maxTotalCalls ?? 48,
+          maxCallsPerEpoch: options.maxCallsPerEpoch ?? (options.guardMemoryShell ? 11 : 8),
+          maxTotalCalls: options.maxTotalCalls ?? (options.guardMemoryShell ? 65 : 48),
           smokeToken: options.smokeToken ?? `PROKBOT-SMOKE-${randomUUID().slice(0, 8).toUpperCase()}`,
           blockedSubstrings: options.blockedSubstrings ?? [],
           externalBrokerUrl: route.externalBrokerUrl,
@@ -481,6 +516,8 @@ export class ProkBotRuntimeSession {
     return this.rpc<ProkBotEventObservation | null>("observe", {}, 15_000);
   }
 
+  async shellGuard(action = "read", payload: unknown = {}): Promise<any> { return this.rpc("shell_guard", {action,payload}, 60_000); }
+
   async operatorEvidence(): Promise<import("../operator/prok-v5-evidence.ts").ProkV5Snapshot> {
     return this.rpc("operator_evidence", {}, 60000);
   }
@@ -493,7 +530,7 @@ export class ProkBotRuntimeSession {
     return this.rpc<Record<string, any>>("export", {}, 30_000);
   }
 
-  async stop(options: { removeVolumes?: boolean; removeRunDir?: boolean } = {}): Promise<ProkBotStopReceipt> {
+  async stop(options: { removeVolumes?: boolean; removeRunDir?: boolean; guarded?: boolean } = {}): Promise<ProkBotStopReceipt> {
     if (!this.proc || this.proc.exitCode !== null) {
       return {
         stopped: true,
@@ -506,12 +543,12 @@ export class ProkBotRuntimeSession {
     }
     try {
       return await this.rpc<ProkBotStopReceipt>(
-        "stop",
+        options.guarded ? "guarded_stop" : "stop",
         {
           removeVolumes: options.removeVolumes ?? true,
           removeRunDir: options.removeRunDir ?? true,
         },
-        60_000,
+        options.guarded ? 120_000 : 60_000,
       );
     } finally {
       await this.disposeProcessOnly();

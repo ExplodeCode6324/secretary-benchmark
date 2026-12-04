@@ -163,3 +163,10 @@ npx tsx --test test_case/offline/benchmark/prokbot-runtime.test.ts
 # Full repository type check & offline test suite
 npm run verify
 ```
+
+
+## Optional native memory completion observer
+
+The v6 comparison selects `observeMemoryCompletion: true` on the runtime start RPC. The default path remains unobserved. The runtime derives a source-checked, read-only wrapper overlay and mounts the observer into the Host. The pinned Host library bytes, synthesis scheduling, retries and prompts remain unchanged. Receipts are kept in Host-only storage outside the executor's approved memory subpaths and read through the existing `operator_evidence` RPC.
+
+Start and restart return observer attachment, incarnation, digest and bounded readiness-latency evidence. Full observations contain actual native report records bound to invocation, Bot and native finish source IDs. Readiness is distinct from completion. The reader performs no initialization or repair, and an interrupted invocation without a native terminal report cannot manufacture a successful receipt. See [the v6 comparison](native-comparison.md#prokbot-observed-native-maintenance-v6) for classification and normal CLI controls.

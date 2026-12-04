@@ -147,3 +147,138 @@ Two additional offline checks exercise the installed Host. Supply a fresh privat
 node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-stock-effects.ts "$NEW_PRIVATE_DIRECTORY"
 node --import tsx test_case/offline/benchmark/fixtures/d-prok-v5-rehearsal.ts smoke --empty-at-recall
 ```
+
+
+### ProkBot observed native maintenance (v6)
+
+Select `--system prokbot-go-native-batch-56000-receipt` for the prospective `prokbot-go-native-batch-56000-receipt-v6` condition. Use the same comparison-config, freeze, evaluate, export and report commands above. It preserves the v5 workload, tools, native prompts, 65,536/56,000 context settings, role allocations and grading. Its separately frozen [maintenance rules](../test_case/online/benchmark/operator/prok-v6-memory.json) and observer identity distinguish it from v5; historical v5 results keep their original meaning.
+
+An opt-in Host wrapper observes the existing native synthesis invocation, successful finish and actual terminal report. The pinned native library remains unchanged. Before input and after restart, the operator verifies attachment and actual wrapper, observer and library digests. An empty proposal completes only with a matching current Host/Bot/source receipt, strict delivered `changes:[]`, exact native counts and unchanged facts. `EMPTY_PROPOSAL_COMPLETED` records zero automatic writes; an explicit write is credited separately. A bound native failure stops as `NATIVE_FAILED`; missing completion stays `UNKNOWN`. For a nonempty proposal, rejected verification stays `UNKNOWN` only when the settled same-source verifier reply strictly parses to the boolean `approved:false`. A malformed verifier reply with a bound native `rejected` report is `NATIVE_FAILED`.
+
+Restart can initiate a native clock-only review with `newEvidence:[]`. The adapter records restart readiness before processing queued broker witnesses. If the review is due, it must deliver strict `changes:[]` and produce one bound, forwarded native `no-work` report after a successful finish on the restarted Host for the same Bot. The proof requires zero evidence IDs, matching counts, an advanced refresh time and unchanged facts. The review uses the restart event's existing `memory_extraction` allocation and must clear the existing 15-second off-window exclusion interval after settlement within the same boundary deadline. If the boundary cannot prove this in time, it stops with `PROKBOT_V6_RESTART_MEMORY_UNOBSERVED`; an earlier broker failure keeps its original reason. The review is archived separately and is never credited to a user event.
+
+The v6 rule allows authorized implementation retests after preserving the first failure, reproducing the defect offline, recording the correction and freezing again. Model mistakes and native silence remain results. Each formal attempt requires its own preregistered contemporaneous Secretary reference immediately after sealing the ProkBot trajectory and before inspecting answers or scores.
+
+For historical replay compatibility, archive validation also recognizes the exact `b6022a36bbd9bfde55e7ddfb7e597fee7783eb0c` v6 producer snapshot (whose sole difference from `c3a9a6a` was `prok-v6-memory.json` wording and documentation, with identical runtime, observer, classifier and archive semantics) when the archived manifest matches the exact v6 condition, producer commit, full frozen implementation-map digest, and exact historical `prok-v6-memory.json` digest with no `nativeV7FeedbackPolicy`. All member, observer, wire, evidence and report checks remain in force and archived policy/report bytes are never rewritten; `freeze`, `evaluate`, live smoke admission (`verifySmoke`), current v6 and v7 remain strictly bound to the current frozen policies.
+
+With the isolated runtime installed, these loopback controls exercise actual native execution without external model calls:
+
+```sh
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v6-rehearsal.ts smoke
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v6-rehearsal.ts formal
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v6-rehearsal.ts failure
+```
+
+Smoke requires empty completion at both events, real Shell execution and explicit-write recall. Formal covers six inputs, three questions, empty completion before and after restart, regrading and replay. The failure control proposes removal of the actual explicit fact and approves verification; native application rejects it, preserving the fact and stopping before the next input. These are program-correctness controls, not memory-performance results.
+
+Run v5/v6 smoke and formal freeze parity separately from `npm run verify`. It requires the pinned, installed ProkBot runtime in the already-running isolated Lima guest described above. Set `BENCHMARK_PROKBOT_CONFIG` to the private config for that guest and run from the benchmark root:
+
+```sh
+BENCHMARK_PROKBOT_CONFIG=/private/reusable/prokbot-runtime.json \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v6-freeze-parity.test.ts
+```
+
+This checks the real configuration and freeze handlers in loopback rehearsal mode. It does not evaluate a trajectory or call a model. The default `npm test` glob does not include this runtime-dependent check.
+
+### ProkBot bounded native missing-type feedback (v7)
+
+Select `--system prokbot-go-native-batch-56000-feedback` for the prospective `prokbot-go-native-batch-56000-feedback-v7` condition. Use the same `comparison-config`, `freeze`, `evaluate`, `export-run`, `regrade` and `report` commands above. It inherits the unchanged v6 [maintenance rules](../test_case/online/benchmark/operator/prok-v6-memory.json), observer identity, readiness, restart clock review, workloads, tools, native prompts, 65,536/56,000 context settings, role allocations, deadlines, grading and retest rules, and freezes the separate [v7 feedback policy](../test_case/online/benchmark/operator/prok-v7-feedback.json) (`manifest.nativeV7FeedbackPolicy`) alongside `prok-v7-feedback.ts`. Existing v5 and v6 selectors, policies and sealed runs (including the incomplete 0/2 v6 missing-type run) remain unchanged and replay byte-identically without new fields or report lines.
+
+Its sole behavioral delta is admitting a `main_chat` singleton `SendToUser` call whose lossless, duplicate-rejecting JSON arguments contain only `content` satisfying the unchanged v5 plain-text delivery restrictions (no `type` key, no extra keys and no `SendMessage` alias). On the pinned Host library, native Zod `safeParse` rejects the missing required `type` enum before handler, awaiting/block checks or send callbacks; unknown keys are stripped rather than rejected, so generic JSON-schema rejection is not used as a no-effect proof. Whenever an eligible missing-type call appears with any sibling (valid, invalid or unknown), the whole response is refused without splitting, filtering or argument repair.
+
+The broker forwards the original raw provider bytes unchanged and binds only the Host's exact native error rendering (`Failed to send the message to the user: Invalid arguments:\ntype: Required`) inside the native untrusted tool-result wrapper. Reports record validation feedback separately under `comparison.nativeValidationFeedback` (`NATIVE_VALIDATION_PENDING` at release, `NATIVE_VALIDATION_ERROR_OBSERVED` only when the bound native error appears in the next native request, including a stopped-prefix witness refused before a new provider reservation). Validation feedback never grants delivery, explicit persistence or maintenance-completion credit, and every report, bundle verification and target-disabled regrade rederives both `nativeMaintenance` and `nativeValidationFeedback` from archived raw wire and observations before any judge dispatch.
+
+Scope and limits:
+
+- **Singleton missing-type coverage only:** other malformed arguments, aliases, extra keys, `type: null`/invalid enum values and mixed groups remain terminal refusals.
+- **Remaining Secretary asymmetry:** Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error; v7 narrows this asymmetry to one proven shape and does not establish general schema-error or batch-error parity.
+- **Unchanged `[3,3]` smoke headroom and budgets:** smoke `main_chat` remains capped at `[3,3]` with no retry loop, budget extension or deadline extension. After one feedback round, smoke event one completes only if the second call issues Shell, explicit write and valid `SendToUser` together and the third finishes.
+- **Native early termination:** repeated invalid calls may end earlier in the native loop instead of continuing until allocation exhaustion; genuine native early termination is recognized while unrecognized behavior fails closed.
+- **Separate optional diagnostic:** any optional OpenCode/Grok diagnostic probe is separate, nonblocking and outside all frozen v7 evidence and allocations.
+
+With the isolated ProkBot runtime installed, run the offline native mechanism fixture (loopback provider, real stock Host, zero live model calls):
+
+```sh
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts recover
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts persistent
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts mixed-invalid-first
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts mixed-invalid-last
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts mixed-unsafe-first
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts mixed-unsafe-last
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v7-rehearsal.ts v6
+```
+
+Run v6/v7 smoke and formal freeze parity against the installed isolated runtime separately from `npm run verify`:
+
+```sh
+BENCHMARK_PROKBOT_CONFIG=/private/reusable/prokbot-runtime.json \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v7-freeze-parity.test.ts
+```
+
+Run the real exported-bundle tamper control (report and target-disabled regrade rejection before judge dispatch for altered `nativeMaintenance` and `nativeValidationFeedback`) against an actual exported v7 bundle:
+
+```sh
+BENCHMARK_PROKBOT_V7_BUNDLE=/private/path/to/exported-v7-formal-bundle \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v7-tamper.test.ts
+```
+
+### ProkBot bounded text-send refinement feedback (v8)
+
+Select `--system prokbot-go-native-batch-56000-text-feedback` for the prospective `prokbot-go-native-batch-56000-text-feedback-v8` condition. Use the same `comparison-config`, `freeze`, `evaluate`, `export-run`, `regrade` and `report` commands above. It inherits the unchanged v6 [maintenance rules](../test_case/online/benchmark/operator/prok-v6-memory.json), observer identity, readiness, restart clock review, workloads, tools, native prompts, 65,536/56,000 context settings, role allocations, deadlines, grading and retest rules, and freezes its own separate [v8 feedback policy](../test_case/online/benchmark/operator/prok-v8-feedback.json) (`manifest.nativeV8FeedbackPolicy`, without carrying `manifest.nativeV7FeedbackPolicy`) alongside `prok-v8-feedback.ts`. Existing v5, v6 and v7 selectors, versioned policy files, the v7 helper (`prok-v7-feedback.ts`), historical condition semantics and sealed runs (including the incomplete 0/2 v6 and v7 live smokes) remain unchanged and replay byte-identically without rewriting manifests or report output; shared decoder, evidence and operator files necessarily evolve for v8.
+
+V8 inherits the unchanged v7 singleton missing-type `SendToUser` rule (`NATIVE_INVALID_SEND_MISSING_TYPE`, retaining v7's link-free plain-text content restrictions) and adds one bounded `main_chat` singleton `SendToUser` text-refinement failure family: a lossless, duplicate-rejecting flat JSON object with own `type: "text"` and no keys outside `{type, content, url}`, optional `content` and `url` as scalar Unicode strings each `<= 16,384` UTF-8 bytes without prohibited C0 controls (TAB/LF/CR allowed), where native JavaScript `.trim()` proves `(content absent or trim-empty) OR (url present and trim-nonempty)`. This derives three exact source-bound native error variants without sample-specific string literals, argument repair or synthetic errors:
+
+- `NATIVE_INVALID_SEND_TEXT_CONTENT`: absent/trim-empty `content` with absent/trim-empty `url`.
+- `NATIVE_INVALID_SEND_TEXT_URL`: nonempty trimmed `url` with nonempty trimmed `content`.
+- `NATIVE_INVALID_SEND_TEXT_URL_AND_CONTENT`: nonempty trimmed `url` with absent/trim-empty `content` (native issue order: `url` line first, `content` line second).
+
+Because the pinned Host's `withSafeParsedArgs` invokes `stripDsv3TokensFromArgs` before JSON parsing and `sendMessageObjectSchema.superRefine(refineSendMessage)`, every new v8 text-refinement candidate must first pass a dual-branch preparse raw-invariance guard (`strip(raw, false) === raw && strip(raw, true) === raw`) across all 18 pinned `DSV3_TOOL_TOKENS_TO_STRIP` literals, evaluated on the production-decoded, ordered-concatenated `function.arguments` / `argumentsJson` string (never raw SSE envelope bytes). Any raw literal token causes whole-response refusal without stripping or rewriting, making safety independent of runtime model metadata. Native `superRefine` rules are omitted from the published JSON schema (`required: ["type"]`), so validity is never inferred from the published schema. Partial tool-call emission and parse-failure error telemetry may still occur; the proven invariant is zero delivery-handler, attachment-resolution, awaiting/block-check or user-effect callbacks. Non-failing combinations (such as nonempty `content` with absent/blank `url`, including link-bearing text) lack a pre-handler rejection proof and remain refused outside unchanged valid delivery; mixed groups with any sibling remain refused whole.
+
+The broker forwards exact original provider bytes unchanged and binds only the complete native untrusted-wrapper error matching the derived admission variant. Public reports and receipts record only hashes and admission/outcome labels under `comparison.nativeValidationFeedback` (never raw argument text), separate from delivery, explicit persistence and maintenance credit. Every report, bundle check and target-disabled regrade rederives both `nativeMaintenance` and `nativeValidationFeedback` from archived raw wire and observations before any judge dispatch, rejecting maintenance, feedback, and cross-version (`v8 -> v7` / `v8 -> v6`) tampering. Unchanged `[3,3]` smoke `main_chat` headroom, role/deadline budgets, genuine native early termination recognition, remaining Secretary pi agent loop asymmetry, and optional diagnostic probe independence apply as in v7.
+
+With the isolated ProkBot runtime installed, run the offline native mechanism fixture (loopback provider, real stock Host, zero live model calls):
+
+```sh
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts recover-content
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts recover-url
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts recover-both
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts recover-missing
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts persistent
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-invalid-first
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-invalid-last
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-unsafe-first
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-unsafe-last
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts mixed-invalid-invalid
+node --import tsx test_case/offline/benchmark/fixtures/d-prok-v8-rehearsal.ts v7-refusal
+```
+
+Run v6/v7/v8 smoke and formal freeze parity against the installed isolated runtime separately from `npm run verify`:
+
+```sh
+BENCHMARK_PROKBOT_CONFIG=/private/reusable/prokbot-runtime.json \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v8-freeze-parity.test.ts
+```
+
+Run the real exported-bundle tamper control (report and target-disabled regrade rejection before judge dispatch for altered `nativeMaintenance`, altered `nativeValidationFeedback`, and `v8 -> v7` / `v8 -> v6` downgrades) against an actual exported v8 bundle:
+
+```sh
+BENCHMARK_PROKBOT_V8_BUNDLE=/private/path/to/exported-v8-formal-bundle \
+  node_modules/.bin/tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/fixtures/d-prok-v8-tamper.test.ts
+```
+
+### ProkBot finite own-memory Shell reads (v9)
+
+Select `--system prokbot-go-native-batch-56000-memory-shell` for the separate `prokbot-go-native-batch-56000-memory-shell-v9` condition. The ordinary comparison-config, freeze, evaluate, export-run, regrade and report flow applies. Its [Shell policy](../test_case/online/benchmark/operator/prok-v9-shell.json) is frozen as `manifest.nativeV9ShellPolicy`, alongside the unchanged `manifest.nativeV8FeedbackPolicy` and v6 maintenance policy. Historical v5–v8 policies, feedback helpers and archived reports retain their original semantics.
+
+V9 admits a finite literal grammar for `rg`, `cat`, `ls`, `head`, `tail` and `wc` within the current Bot's own memory tree, including the terminal `|| true` form. Original command bytes, native approval and native results are preserved. Memory Shell reads cannot share a group with `update_state`; the separate smoke architecture witness keeps its existing grouping. A pinned execution guard requires the selected native connection, startup, executable and regular-tree invariants after native approval. Missing files and trusted directory operands may return genuine native errors. Symlinks, special files, hard links, overlapping mounts, unknown execution state and unbound results fail closed. The guard binds the complete native argument object and observed window identity. Every executed result requires its own bound positive execution receipt before any provider role can receive it; genuine nonexecuted rejection requires no execution receipt. Backgrounded execution is incomplete until genuine completion. Invalid stopped lifecycle closure remains INCOMPLETE evidence; failed evidence capture retains the owned data volume and private run directory.
+
+Only native approval headroom increases: smoke `auto_review` allocations become `[3,3]`, formal allocations `[4,4,4,3,4,4]`. Main-chat and all other role allocations stay unchanged. Total work-call limits are 17 for smoke and 65 for formal; formal per-event limits are `[11,11,11,10,11,11]`. Secretary and older ProkBot conditions retain their existing budgets. These remain separate comparison conditions.
+
+The frozen v9 policy's `sseDeltaMode: "nullable-placeholders-v1"` accepts JSON `null` placeholders for streamed `role`, `reasoning_content` and `tool_calls`, matching the pinned native parser's absent-increment behavior. Its separate `sseResponseIdMode: "empty-outer-stable-inner-v1"` also permits an empty assistant header with an outer response ID, one stable inner response ID for the choice stream, and terminal choice-free usage under the outer ID; the model and creation time must agree throughout. It preserves the original response bytes and still requires complete tool, identity, usage and zero-reasoning evidence. Other invalid types and ID changes remain rejected. Earlier v9 freezes without these fields and all v5–v8 conditions retain strict decoding, including their original stopped-run interpretation.
+
+Qualification requires a fresh smoke for the exact frozen candidate and verified guard evidence. Offline mechanism fixtures establish program correctness, not real-model memory performance. A genuine model/native behavior stop may motivate a separately reviewed diagnostic or legacy fallback; this selector does not automatically waive smoke or implement that fallback. Guard, infrastructure, readiness and isolation failures are never diagnostic eligibility. Real scored results and their qualification status must be reported separately.

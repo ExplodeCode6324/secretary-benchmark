@@ -1,3 +1,4 @@
+import { prokV9Condition, prokV8Condition as inheritedV8Condition } from "./prok-zero-reasoning.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -6,13 +7,20 @@ import { bound } from "./files.ts";
 import { parseSseOutcome } from "../pi/broker.ts";
 import { eventTexts } from "./questions.ts";
 import { archivedProkV5Turn, parseProkV5Json, ProkV5TurnLedger, type ProkV5Call } from "./prok-v5-turns.ts";
+import { isProkReceiptCondition, prokV7Condition } from "./prok-zero-reasoning.ts";
+import { prokFeedbackSummary, type ProkV7FeedbackSummary } from "./prok-v5-evidence.ts";
+import { classifyProkFeedback, feedbackModeForCondition, type ProkFeedbackMode } from "./prok-v8-feedback.ts";
+import { checkProkGroup } from "./prok-v5-policy.ts";
+import { prokV9SseDeltaMode, prokV9SseResponseIdMode } from "./prok-v9-shell.ts";
+import { checkProkObserverReady, isProkMaintenanceSuccess, prokV6MaintenanceError, prokV6RestartQuiescence, sameProkHost, sameProkObserverBoot,
+  type verifyProkV5Evidence } from "./prok-v5-evidence.ts";
 
 type Context = {phase: string; sequence: number; agent: string; incomingAddress?: string};
 type Hooks = {
-  scope(calls: ProkV5Call[], context: Context): void;
+  scope(calls: ProkV5Call[], context: Context, condition: unknown): void | string;
   address(messages: any[], eventText: string): string | undefined;
-  native(rows: any[]): Record<number,unknown>;
-  outcomes(rows: any[]): unknown[];
+  native: typeof verifyProkV5Evidence;
+  outcomes(rows: any[], feedback?: boolean | ProkFeedbackMode, condition?: unknown): unknown[];
 };
 
 export function verifyProkV5Archive(root: string, members: Record<string, string>, execution: any, agent: string | undefined, hooks: Hooks) {
@@ -31,12 +39,17 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
   };
   const has = (name: string) => Object.hasOwn(members, name);
   const phase = execution.manifest.config.comparison.phase;
+  const condition = execution.manifest.config.comparison.nativeCondition;
+  const observed = isProkReceiptCondition(condition);
+  const feedback = feedbackModeForCondition(condition === prokV9Condition ? inheritedV8Condition : condition);
+  const pin = observed ? execution.manifest.nativeRuntime?.memoryObserver : undefined;
+  if (observed) requireThat(pin, "PROKBOT_V6_OBSERVER_PIN_MISSING");
   const texts = eventTexts(execution.manifest.suite);
   const reservationNames = names.filter(n => /^transport\/[a-f0-9-]+\.request\.json$/.test(n));
   const sends = reservationNames.map(name => ({stem: name.slice(0,-".request.json".length), req: json(name)}))
     .filter(({req}) => req.kind === "workload").sort((a,b) => a.req.reservationOrdinal - b.req.reservationOrdinal);
   const byRequest = new Map(sends.map(send => [path.basename(send.stem), send]));
-  const turns = new ProkV5TurnLedger();
+  const turns = new ProkV5TurnLedger(feedback);
   const groups = new Map<string, {calls: ProkV5Call[]; before: any; sequence: number; incomingAddress?: string}>();
   const closed = new Set<number>();
   const openExtraction = new Set<number>();
@@ -48,19 +61,20 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
         "PROKBOT_V5_NATIVE_ROW_OWNER");
       return row;
     }).sort((a,b) => a.ordinal - b.ordinal);
-  let facts: Record<number,unknown>;
+  const failures = names.filter(n => /^failures\/\d+\.json$/.test(n)).sort();
+  let facts: ReturnType<typeof verifyProkV5Evidence>, validRows = rows;
   try {
-    facts = hooks.native(rows);
+    facts = hooks.native(rows, pin, feedback, condition);
   } catch (error) {
     // The original failing sample is sealed before the live check. A stopped
     // export must reproduce that exact last failure and the valid prefix.
     const last = rows.at(-1);
-    const failures = names.filter(n => /^failures\/\d+\.json$/.test(n)).sort();
     requireThat(execution.partial && last && !has("epochs/"+last.sequence+".json") && failures.length &&
       error instanceof Error && json(failures[0]).error === error.message, "PROKBOT_V5_NATIVE_STOP_DIFFERS");
-    facts = hooks.native(rows.slice(0,-1));
+    validRows = rows.slice(0,-1);
+    facts = hooks.native(validRows, pin, feedback, condition);
   }
-  const witness = (row: any) => ({ordinal:row.ordinal, outcomes:hooks.outcomes(rows.slice(0,row.ordinal))});
+  const witness = (row: any) => ({ordinal:row.ordinal, outcomes:hooks.outcomes(rows.slice(0,row.ordinal),feedback,condition)});
   const counts = new Map<number, Record<string,number>>();
   const reacts = new Set<number>();
   for (const [i,{req,stem}] of sends.entries()) {
@@ -127,14 +141,16 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
       continue;
     }
     const bytes = read(stem+".sse");
-    const parsed = archivedProkV5Turn(bytes, execution.manifest.config.comparison.release.returnedModel);
+    const parsed = archivedProkV5Turn(bytes, execution.manifest.config.comparison.release.returnedModel,
+      prokV9SseDeltaMode(execution.manifest), prokV9SseResponseIdMode(execution.manifest));
     if (!parsed) {
       requireThat(!reply.v5Group && !has(stem+".release.json") && !reply.reasoningEvidence &&
         !reply.reviewProposal, "PROKBOT_V5_FALSE_GROUP");
       continue;
     }
     const incomingAddress = hooks.address(body.messages,texts[sequence-1]);
-    hooks.scope(parsed.calls,{phase,sequence,agent:agent!,incomingAddress});
+    const admission = hooks.scope(parsed.calls,{phase,sequence,agent:agent!,incomingAddress},condition);
+    if (feedback !== "none") requireThat(reply.v5Group?.admission === admission, "PROKBOT_V7_ADMISSION_DIFFERS");
     requireThat(reply.disposition === "SETTLED" && reply.finishReason === "tool_calls" && reply.rawDigest === sha(bytes) &&
       equal(reply.usage,parsed.usage) && reply.reasoningEvidence === (parsed.reasoning === null ? "VERIFIED_ABSENT" : "PRESENT") &&
       reply.v5Group?.request === request && equal(reply.v5Group.calls,parsed.calls) && reply.v5Group.incomingAddress === incomingAddress &&
@@ -244,6 +260,78 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
     if (!match) continue;
     const seq = Number(match[1]), drain = sealed(name);
     requireThat(facts[seq] && equal(drain.evidence?.nativeMemory,facts[seq]), "PROKBOT_V5_DRAIN_EFFECT_DIFFERS");
+    if (observed) requireThat(drain.quiescent === true && drain.sequence === seq && isProkMaintenanceSuccess(facts[seq].maintenance),
+      "PROKBOT_V6_DRAIN_NOT_SUCCESSFUL");
+  }
+  if (observed) {
+    const start = has("native/start-1.json") ? sealed("native/start-1.json") : undefined;
+    const guest = start?.isolation?.evidence?.guest;
+    const first = validRows.find(r => r.kind === "begin");
+    const processId = (host: any) => "host-" + sha(JSON.stringify([host.containerId, host.pid, host.startedAt]));
+    const latency = (ms: unknown) => typeof ms === "number" && Number.isFinite(ms) && ms >= 0;
+    if (start || first) {
+      checkProkObserverReady(guest?.memoryObserver, guest?.hostContainer, pin);
+      requireThat(latency(guest.memoryObserverReadyLatencyMs) && start.identity?.process === processId(guest.hostContainer) &&
+        start.identity.conversation === agent && guest.bot?.agentId === agent && guest.device?.deviceId === start.identity.session &&
+        (!first || (first.device === start.identity.session && sameProkHost(first.snapshot.host, guest.hostContainer) &&
+          sameProkObserverBoot(first.snapshot.memoryObserver, guest.memoryObserver))), "PROKBOT_V6_START_OBSERVER_DIFFERS");
+    }
+    const restartRow = validRows.find(r => r.kind === "restart");
+    if (has("native/boundary.json")) {
+      const boundary = sealed("native/boundary.json"), { restart, restartMemory } = boundary.evidence;
+      checkProkObserverReady(restart?.memoryObserver, restart?.afterHost, pin);
+      requireThat(restartRow && restartRow.sequence === boundary.sequence && latency(restart.memoryObserverReadyLatencyMs) &&
+        sameProkHost(restartRow.snapshot.host, restart.afterHost) && sameProkObserverBoot(restartRow.snapshot.memoryObserver, restart.memoryObserver),
+        "PROKBOT_V6_RESTART_OBSERVER_DIFFERS");
+      const seq = boundary.sequence, ordinal = restartMemory?.ordinal ?? restartRow.ordinal;
+      const proof = Number.isSafeInteger(ordinal) && ordinal <= validRows.length &&
+        prokV6RestartQuiescence(validRows.slice(0, ordinal), seq, pin);
+      const next = validRows.find(r => r.kind === "begin" && r.sequence === seq + 1);
+      // A pre-fix export has no explicit boundary witness. Its restart snapshot
+      // can prove the no-due case only, never retroactively close a clock request.
+      const noLaterBoundaryRequest = !validRows.some(r => r.ordinal > ordinal && r.sequence === seq &&
+        r.probe?.role === "memory_extraction" && r.probe.stage === "request");
+      requireThat(proof && (restartMemory ? equal(proof, restartMemory) : proof.clockReview === null) &&
+        (!next || ordinal < next.ordinal) && noLaterBoundaryRequest &&
+        (!proof.clockReview || (byRequest.get(proof.clockReview.request)?.req.sequence === seq &&
+          has("transport/" + proof.clockReview.request + ".settled.json"))), "PROKBOT_V6_RESTART_MEMORY_DIFFERS");
+    } else requireThat(!restartRow || !rows.some(r => r.kind === "begin" && r.ordinal > restartRow.ordinal),
+      "PROKBOT_V6_INPUT_WITHOUT_RESTART_WITNESS");
+    for (const seq of new Set<number>([...closed, ...execution.events.map((event: any) => event.sequence)]))
+      requireThat(has("native/drain-" + seq + ".json"), "PROKBOT_V6_COMPLETED_WITHOUT_DRAIN");
+
+    const terminal = Object.values(facts).filter(f => "nativeReport" in f);
+    const firstError = failures.length ? json(failures[0]).error : undefined;
+    const dispatchStop = has("dispatch-closed.json") ? json("dispatch-closed.json") : undefined;
+    const stop = ["NATIVE_FAILED", "AMBIGUOUS", "UNKNOWN"].find(state =>
+      [firstError, dispatchStop?.reason].includes(prokV6MaintenanceError(state)));
+    const failed = terminal.filter(f => f.maintenance === "NATIVE_FAILED");
+    if (stop || failed.length) {
+      const seq = execution.events.length + 1, reason = prokV6MaintenanceError(stop ?? "NATIVE_FAILED");
+      const rederived = facts[seq]?.maintenance ?? "UNKNOWN";
+      requireThat(execution.partial && rederived === stop && (stop === "NATIVE_FAILED" ? failed.length === 1 : !failed.length) &&
+        firstError === reason && dispatchStop?.reason === reason && dispatchStop.sequence === seq &&
+        !has("native/drain-" + seq + ".json") && !closed.has(seq) &&
+        !rows.some(r => r.sequence > seq) && !sends.some(s => s.req.sequence > seq) &&
+        !names.some(n => {
+          const event = /^events\/(\d+)\.(input|ack)\.json$/.exec(n);
+          const opened = /^epochs\/(\d+)\.opened\.json$/.exec(n);
+          return (event && (event[2] === "ack" ? Number(event[1]) >= seq - 1 : Number(event[1]) >= seq)) ||
+            (opened && Number(opened[1]) > seq);
+        }), stop === "NATIVE_FAILED" || failed.length ? "PROKBOT_V6_NATIVE_FAILURE_STOP_DIFFERS" : "PROKBOT_V6_MAINTENANCE_STOP_DIFFERS");
+    }
+    for (const f of terminal) {
+      const report = f.nativeReport;
+      const attempts = "attemptRequests" in report && Array.isArray(report.attemptRequests) ? report.attemptRequests : [report.request];
+      for (const id of attempts) {
+        const request = byRequest.get(id);
+        const input = rows.filter(r => r.probe?.request === id && r.probe.stage === "request");
+        requireThat(request?.req.role === "memory_extraction" && request.req.sequence === f.sequence &&
+          input.length === 1 && equal(request.req.v5ExtractionInput, witness(input[0])) &&
+          (f.maintenance !== "EMPTY_PROPOSAL_COMPLETED" || has(request.stem + ".settled.json")),
+          "PROKBOT_V6_TERMINAL_SOURCE_OR_DELIVERY_DIFFERS");
+      }
+    }
   }
   if (!execution.partial) requireThat(has("native/boundary.json"), "PROKBOT_V5_COMPLETE_WITHOUT_BOUNDARY");
   if (has("native/boundary.json")) {
@@ -286,4 +374,50 @@ export function verifyProkV5Archive(root: string, members: Record<string, string
         "PROKBOT_V5_SMOKE_EXECUTOR_RESULT_DIFFERS");
     }
   }
+  return facts;
+}
+
+/** Read/derive only: callers MUST first verifyProkV5Archive (normally via
+ * verifyProkMaintenanceArchive), including raw wire, snapshots and stopped prefix.
+ * A before-release sample without delivery is not an admitted native attempt. */
+export function readProkFeedbackSummary(root: string, execution: any, members?: Record<string,string>) {
+  const comparison = execution.manifest.config.comparison;
+  const mode = feedbackModeForCondition(comparison.nativeCondition === prokV9Condition ? inheritedV8Condition : comparison.nativeCondition);
+  requireThat(mode !== "none", "PROKBOT_FEEDBACK_CONDITION_REQUIRED");
+  const has = (name: string) => members ? Object.hasOwn(members,name) : fs.existsSync(path.join(root,name));
+  const read = (name: string) => {
+    requireThat(has(name), "PROKBOT_V7_FEEDBACK_MEMBER_MISSING");
+    const raw = fs.readFileSync(path.join(root,name));
+    requireThat(!members || sha(raw) === members[name], "PROKBOT_V7_FEEDBACK_MEMBER_DIGEST");
+    return raw;
+  };
+  const names = members ? Object.keys(members) : fs.existsSync(path.join(root,"native"))
+    ? fs.readdirSync(path.join(root,"native")).map(name => "native/"+name) : [];
+  const rows = names.filter(n => /^native\/v5-observation-\d+\.json$/.test(n)).map(name => {
+    const e = parseProkV5Json(read(name)), r = e.data;
+    requireThat(e.schema === 1 && e.digest === bound(r) && r.run === execution.id &&
+      r.ordinal === Number(name.match(/(\d+)\.json$/)![1]), "PROKBOT_V7_FEEDBACK_ROW_OWNER");
+    return r;
+  }).sort((a,b) => a.ordinal-b.ordinal);
+  const admittedRows = rows.filter(r => {
+    const p = r.probe;
+    if (p?.stage !== "before-release" || p.role !== "main_chat" || p.calls.length !== 1 || !classifyProkFeedback(p.calls[0], mode)) return true;
+    const stem = "transport/"+p.request;
+    if (!has(stem+".release.json")) return false;
+    const raw = read(stem+".sse"), turn = archivedProkV5Turn(raw,comparison.release.returnedModel,
+      prokV9SseDeltaMode(execution.manifest),prokV9SseResponseIdMode(execution.manifest));
+    const release = parseProkV5Json(read(stem+".release.json"));
+    requireThat(turn && equal(turn.calls,p.calls) &&
+      checkProkGroup(turn.calls,p,comparison.nativeCondition) === classifyProkFeedback(p.calls[0], mode) &&
+      release.request === p.request && release.sequence === p.sequence && release.agent === p.agent &&
+      release.outcome === "DELIVERED" && release.rawDigest === sha(raw), "PROKBOT_V7_FEEDBACK_RELEASE_DIFFERS");
+    return true;
+  });
+  return prokFeedbackSummary(admittedRows, mode as "v7" | "v8");
+}
+
+/** Legacy reader remains restricted to the v7 sealed condition. Full verification is still required first. */
+export function readProkV7FeedbackSummary(root: string, execution: any, members?: Record<string,string>): ProkV7FeedbackSummary {
+  requireThat(execution.manifest.config.comparison.nativeCondition === prokV7Condition, "PROKBOT_V7_FEEDBACK_CONDITION_REQUIRED");
+  return readProkFeedbackSummary(root, execution, members) as ProkV7FeedbackSummary;
 }

@@ -1,3 +1,5 @@
+import prokV9ShellPolicy from "./prok-v9-shell.json" with { type: "json" };
+import { prokV9Condition, prokV8Condition as inheritedV8Condition } from "./prok-zero-reasoning.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -77,7 +79,7 @@ import {
   sealInterruptedGrade,
 } from "./series.ts";
 import { eventTexts, questions } from "./questions.ts";
-import { pack, verifyBundle } from "./bundle.ts";
+import { pack, verifyBundle, verifyProkFeedbackArchive, verifyProkMaintenanceArchive } from "./bundle.ts";
 import {
   adapterProgram,
   checkBoundary,
@@ -99,14 +101,28 @@ import {
 } from "./secretary-capacity.ts";
 import { checkParkedDrain, checkParkedReopen, parkedReport, parkedReportLines, verifyParkedEvidence, type ParkedWorld } from "./secretary-drain.ts";
 import { deepSeekGateway } from "./deepseek.ts";
-import { nativeSourceDigests, prepareNativeProject, verifiedNative } from "./native-runtime.ts";
+import { nativeSourceDigests, prepareNativeProject, prokObserverSource, verifiedNative } from "./native-runtime.ts";
 import { prokCompanion, recoverProkCompanion } from "./prok-companion.ts";
 import { prokGoMultitaskOffContract, prokGoSseContract, prokNativeContract } from "./prok-native-wire-pin.ts";
 import { prokNativeOutputPolicy } from "./prok-native-wire.ts";
 import { prokGoOutputPolicy, prokGoReviewPin } from "./prok-go-review.ts";
 import { prokV5Names } from "./prok-v5-policy.ts";
-import { prokV5Condition, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { isProkFeedbackCondition, isProkReceiptCondition, isProkV5Family, prokV7Condition, prokV8Condition, prokZeroSettings } from "./prok-zero-reasoning.ts";
+import { feedbackModeForCondition } from "./prok-v8-feedback.ts";
+import prokV6MemoryPolicy from "./prok-v6-memory.json" with { type: "json" };
+import prokV7FeedbackPolicy from "./prok-v7-feedback.json" with { type: "json" };
+import prokV8FeedbackPolicy from "./prok-v8-feedback.json" with { type: "json" };
 import { isProkRouted, prokMultitaskOffCondition, prokGoRoutingPolicy } from "./prok-go-routing.ts";
+import {
+  diagnosticAdmissionLines,
+  diagnosticLimitationSuffix,
+  isDirectFormalDiagnosticCondition,
+  prepareDiagnosticAdmission,
+  sealDiagnosticAdmissionEvidence,
+  verifyDiagnosticAdmissionEvidence,
+  verifyDiagnosticAdmissionManifest,
+  verifyDiagnosticComparisonRecord,
+} from "./diagnostic-admission.ts";
 
 import { snapshotPiStore } from "../pi/store.ts";
 
@@ -185,6 +201,55 @@ export function meter(root: string) {
       };
     });
 }
+const emptyFeedbackSummary = { admitted: 0, observed: 0, unobserved: 0, calls: [] };
+
+function observedNativeArchive(root: string, condition: unknown, execution?: any): {
+  nativeMaintenance: ReturnType<typeof verifyProkMaintenanceArchive>;
+  nativeValidationFeedback?: ReturnType<typeof verifyProkFeedbackArchive>["nativeValidationFeedback"];
+} {
+  const file = path.join(root, "execution.json");
+  if (!execution && !fs.existsSync(file)) {
+    return {
+      nativeMaintenance: [],
+      ...(isProkFeedbackCondition(condition) ? { nativeValidationFeedback: emptyFeedbackSummary } : {}),
+    };
+  }
+  const run = execution ?? openSeal(file);
+  const route = path.join(root, "native/go-routing.json");
+  const agent = fs.existsSync(route) ? openSeal(route).conversation : undefined;
+  if (isProkFeedbackCondition(condition)) return verifyProkFeedbackArchive(root, run, agent);
+  return { nativeMaintenance: verifyProkMaintenanceArchive(root, run, agent) };
+}
+
+function checkObservedMaintenance(root: string, comparison: any, expectedCondition: unknown, execution?: any) {
+  requireThat(isProkReceiptCondition(expectedCondition) && comparison?.nativeCondition === expectedCondition,
+    "PROKBOT_V6_REPORT_MAINTENANCE_DIFFERS");
+  const observed = observedNativeArchive(root, expectedCondition, execution);
+  requireThat(bound(comparison.nativeMaintenance ?? null) === bound(observed.nativeMaintenance),
+    "PROKBOT_V6_REPORT_MAINTENANCE_DIFFERS");
+  if (isProkFeedbackCondition(expectedCondition)) {
+    requireThat(observed.nativeValidationFeedback !== undefined &&
+      bound(comparison.nativeValidationFeedback ?? null) === bound(observed.nativeValidationFeedback),
+      "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
+  } else {
+    requireThat(!Object.hasOwn(comparison ?? {}, "nativeValidationFeedback"),
+      "PROKBOT_V7_REPORT_FEEDBACK_DIFFERS");
+  }
+}
+
+const nativeMaintenanceLines = (comparison: any): string[] => isProkReceiptCondition(comparison?.nativeCondition)
+  ? comparison.nativeMaintenance.map((row: { sequence: number; maintenance: string }) => `Native maintenance event ${row.sequence}: ${row.maintenance}`)
+  : [];
+
+const nativeFeedbackLines = (comparison: any): string[] => isProkFeedbackCondition(comparison?.nativeCondition) && comparison.nativeValidationFeedback
+  ? [
+      comparison.nativeCondition === prokV9Condition ? `Native validation feedback: ${comparison.nativeValidationFeedback.admitted} admitted · ${comparison.nativeValidationFeedback.observed} observed · ${comparison.nativeValidationFeedback.unobserved} unobserved (unchanged v8 singleton feedback eligibility; v9 finite memory Shell with per-call native review and guarded execution; review allocations total 17 smoke / 65 formal).` :
+      `Native validation feedback: ${comparison.nativeValidationFeedback.admitted} admitted · ${comparison.nativeValidationFeedback.observed} observed · ${comparison.nativeValidationFeedback.unobserved} unobserved (${comparison.nativeCondition === prokV8Condition ? "singleton SendToUser missing-type or bounded flat type:text refinement invalid only" : "singleton SendToUser missing-type only"}; unchanged [3,3] smoke main_chat headroom and role/deadline budgets; Secretary's pinned pi agent loop returns tool errors for any argument-validation failure)`,
+      ...comparison.nativeValidationFeedback.calls.map((c: { sequence: number; request: string; callId: string; admission: string; outcome: string; argumentsSha256: string; resultSha256: string | null }) =>
+        `Native validation feedback call event ${c.sequence}: ${c.request} · ${c.callId} · ${c.admission} · ${c.outcome} · args ${c.argumentsSha256} · result ${c.resultSha256 ?? "unobserved"}`),
+    ]
+  : [];
+
 function comparisonRecord(root: string, m: any, requests = meter(root)) {
   const read = (file: string, sealed = false) => {
     const p = path.join(root, file);
@@ -236,6 +301,10 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
       capacityCondition: m.config.comparison.capacityCondition,
       contextLimit: `Secretary wide-context condition (${m.config.comparison.capacityCondition}): ${m.workLimits.contextTokens} context tokens for Main and Task, ${m.workLimits.outputTokens} max_tokens output cap. Not matched to the 32768-context condition.`,
     } : {}),
+    ...(m.config.comparison.admissionCondition ? {
+      admissionCondition: m.config.comparison.admissionCondition,
+      diagnosticAdmission: m.diagnosticAdmission,
+    } : {}),
     ...(parkedWorldContinuation ? { parkedWorldContinuation: true } : {}),
     ...(prokZeroSettings(m.config.comparison.nativeCondition) ? { prokNativeContext: prokZeroSettings(m.config.comparison.nativeCondition) } : {}),
     ...(m.config.comparison.nativeCondition ? { nativeCondition: m.config.comparison.nativeCondition,
@@ -251,6 +320,7 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         outputLimit: "Native output cap differs by role (absent for chat and synthesis, 32000 for native compaction); broker output-usage limit controls forwarding, not upstream generation or spend",
       }) } : {}),
     ...(m.nativeRuntime ? { runtime: m.nativeRuntime } : {}),
+    ...(isProkReceiptCondition(m.config.comparison.nativeCondition) ? observedNativeArchive(root, m.config.comparison.nativeCondition) : {}),
     events: (m.suite.timeline as unknown[]).map((_, i) => {
       const sequence = i + 1;
       const work = requests.filter((r) => r.kind === "workload" && r.sequence === sequence);
@@ -288,8 +358,14 @@ function comparisonRecord(root: string, m: any, requests = meter(root)) {
         firstFrameMs: totals(rows, (q) => q.firstFrameMs),
       };
     }),
-    limitation:
-      "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown.",
+    limitation: (m.config.comparison.nativeCondition === prokV9Condition
+      ? "One ordered trajectory. v9 admits only the frozen finite own-memory read-only Shell grammar, with native per-call approval and post-approval execution receipts. Native sandbox_enabled remains false. Inherited v8 singleton validation feedback is unchanged; v9 review allocations total 17 smoke and 65 formal. This is not full-shell parity. Unreported cost or mechanism evidence remains unknown."
+      : m.config.comparison.nativeCondition === prokV8Condition
+      ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v8 native validation feedback covers only singleton missing-type and bounded flat type:text refinement-invalid SendToUser calls (with dual-branch preparse raw invariance, unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets); Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
+      : m.config.comparison.nativeCondition === prokV7Condition
+        ? "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown. v7 native validation feedback covers only singleton missing-type SendToUser calls with unchanged [3,3] smoke main_chat headroom and unchanged role/deadline budgets; Secretary's pinned pi agent loop turns any argument-validation failure into a model-visible tool error."
+        : "One ordered trajectory; retained history and native retrieval are not interchangeable. Unreported costs or mechanism observations are unknown.") +
+      (m.diagnosticAdmission ? diagnosticLimitationSuffix(m.diagnosticAdmission) : ""),
   };
 }
 export function writeReport(root: string, id: string, output?: string) {
@@ -326,6 +402,12 @@ export function writeReport(root: string, id: string, output?: string) {
   );
   if (run.manifest.suite.timeline) {
     const r = seriesRecord(run, g, summary, path.dirname(gradePath));
+    const nativeCondition = run.manifest.config.comparison?.nativeCondition;
+    if (run.manifest.config.comparison) {
+      verifyDiagnosticAdmissionEvidence(root, run.manifest, verifyBundle, undefined, run.id);
+      verifyDiagnosticComparisonRecord(run.manifest, r.comparison);
+    }
+    if (isProkReceiptCondition(nativeCondition)) checkObservedMaintenance(root, r.comparison, nativeCondition, run);
     if (run.manifest.config.judgeProtocol && id !== "original") {
       const originalDir = path.join(root, "grades", "original");
       const originalGrade = openSeal(path.join(originalDir, "grade.json"));
@@ -336,6 +418,8 @@ export function writeReport(root: string, id: string, output?: string) {
         "Diagnostic baseline mismatch",
       );
       const original = seriesRecord(run, originalGrade, account, originalDir);
+      if (run.manifest.config.comparison) verifyDiagnosticComparisonRecord(run.manifest, original.comparison);
+      if (isProkReceiptCondition(nativeCondition)) checkObservedMaintenance(root, original.comparison, nativeCondition, run);
       Object.assign(r, {
         judgeRescoreAgreement: rescoreAgreement(
           original.questions,
@@ -345,7 +429,8 @@ export function writeReport(root: string, id: string, output?: string) {
     }
     const out =
       output ?? path.join(root, "reports", ...(id === "original" ? [] : [id]));
-    emitReports(out, r, seriesMarkdown(r));
+    const nativeLines = [...nativeMaintenanceLines(r.comparison), ...nativeFeedbackLines(r.comparison)];
+    emitReports(out, r, seriesMarkdown(r) + (nativeLines.length ? "\n" + nativeLines.join("\n") + "\n" : ""));
     return {
       run: run.id,
       grade: id,
@@ -477,9 +562,9 @@ function incomplete(
   history?: Awaited<ReturnType<typeof claimHistory>>,
 ) {
   const file = path.join(root, "incomplete.json");
+  const m = openSeal(path.join(root, "manifest.json"));
   if (!fs.existsSync(file)) {
-    const m = openSeal(path.join(root, "manifest.json")),
-      hasRun = fs.existsSync(path.join(root, "execution.json"));
+    const hasRun = fs.existsSync(path.join(root, "execution.json"));
     const failures = path.join(root, "failures");
     const execution = hasRun
       ? openSeal(path.join(root, "execution.json"))
@@ -519,6 +604,11 @@ function incomplete(
   }
   const record = openSeal(file),
     out = output ?? path.join(root, "reports");
+  if (m.config.comparison) {
+    verifyDiagnosticAdmissionEvidence(root, m, verifyBundle, undefined, record.run);
+    verifyDiagnosticComparisonRecord(m, record.comparison);
+  }
+  if (isProkReceiptCondition(m.config.comparison?.nativeCondition)) checkObservedMaintenance(root, record.comparison, m.config.comparison.nativeCondition);
   dir(out);
   const md = [
     "# Secretary benchmark",
@@ -527,7 +617,10 @@ function incomplete(
     "",
     ...(record.comparison?.workRoute ? [`Work route: ${record.comparison.workRoute.profile} · ${record.comparison.mode}`, ""] : []),
     ...(record.comparison?.capacityCondition ? [`Capacity condition: ${record.comparison.capacityCondition} · context ${record.comparison.limits?.contextTokens} · output ${record.comparison.limits?.outputTokens}`, ""] : []),
+    ...diagnosticAdmissionLines(record.comparison),
     ...parkedReportLines(record.comparison),
+    ...nativeMaintenanceLines(record.comparison),
+    ...nativeFeedbackLines(record.comparison),
     ...(record.comparison?.nativeOutputPolicy ? [record.comparison.outputLimit, ""] : []),
     ...(record.recoveryFormat === 2 ? record.questions : []).map(
       (row: any) =>
@@ -583,6 +676,9 @@ function publishSmoke(root: string) {
 }
 function writeSmoke(root: string, output = path.join(root, "reports")) {
   const r = openSeal(path.join(root, "smoke.json"));
+  const m = openSeal(path.join(root, "manifest.json"));
+  if (isProkReceiptCondition(m.config.comparison?.nativeCondition)) checkObservedMaintenance(root, r.comparison, m.config.comparison.nativeCondition);
+  const nativeLines = [...nativeMaintenanceLines(r.comparison), ...nativeFeedbackLines(r.comparison)];
   emitReports(
     output,
     r,
@@ -590,7 +686,8 @@ function writeSmoke(root: string, output = path.join(root, "reports")) {
       (r.comparison?.workRoute ? `\nWork route: ${r.comparison.workRoute.profile} · ${r.comparison.mode}\n` : "") +
       (r.comparison?.capacityCondition ? `\nCapacity condition: ${r.comparison.capacityCondition} · context ${r.comparison.limits?.contextTokens} · output ${r.comparison.limits?.outputTokens}\n` : "") +
       (r.comparison?.parkedWorldContinuation ? `\n${parkedReportLines(r.comparison).join("\n")}\n` : "") +
-      (r.comparison?.nativeOutputPolicy ? `\n${r.comparison.outputLimit}\n` : ""),
+      (r.comparison?.nativeOutputPolicy ? `\n${r.comparison.outputLimit}\n` : "") +
+      (nativeLines.length ? "\n" + nativeLines.join("\n") + "\n" : ""),
   );
   return {
     run: r.run,
@@ -605,6 +702,14 @@ export function verifySmoke(m: any) {
     m.config.comparison.phase !== "formal"
   )
     return;
+  if (Object.hasOwn(m.config.comparison, "admissionCondition")) {
+    requireThat(
+      isDirectFormalDiagnosticCondition(m.config.comparison.admissionCondition),
+      "UNKNOWN_DIAGNOSTIC_ADMISSION_CONDITION",
+    );
+    verifyDiagnosticAdmissionManifest(m);
+    return;
+  }
   const ref = m.config.comparison.smoke;
   const root = rootFor(ref.run),
     file = path.join(root, "smoke.json");
@@ -641,6 +746,22 @@ export function verifySmoke(m: any) {
       bound(m.workRoute ?? null) === bound(earlier.workRoute ?? null) &&
       bound(m.nativeOutputPolicy ?? null) === bound(earlier.nativeOutputPolicy ?? null) &&
       bound(m.goRoutingPolicy ?? null) === bound(earlier.goRoutingPolicy ?? null) &&
+      (!isProkReceiptCondition(now.nativeCondition) ||
+        (bound(m.nativeV6MemoryPolicy) === bound(earlier.nativeV6MemoryPolicy) &&
+          bound(m.nativeV6MemoryPolicy) === bound(prokV6MemoryPolicy))) &&
+      (now.nativeCondition === prokV7Condition
+        ? !Object.hasOwn(m, "nativeV8FeedbackPolicy") &&
+          !Object.hasOwn(earlier, "nativeV8FeedbackPolicy") &&
+          bound(m.nativeV7FeedbackPolicy) === bound(earlier.nativeV7FeedbackPolicy) &&
+          bound(m.nativeV7FeedbackPolicy) === bound(prokV7FeedbackPolicy)
+        : !Object.hasOwn(m, "nativeV7FeedbackPolicy") && !Object.hasOwn(earlier, "nativeV7FeedbackPolicy")) &&
+      ([prokV8Condition, prokV9Condition].includes(now.nativeCondition)
+        ? !Object.hasOwn(m, "nativeV7FeedbackPolicy") &&
+          !Object.hasOwn(earlier, "nativeV7FeedbackPolicy") &&
+          bound(m.nativeV8FeedbackPolicy) === bound(earlier.nativeV8FeedbackPolicy) &&
+          bound(m.nativeV8FeedbackPolicy) === bound(prokV8FeedbackPolicy)
+        : !Object.hasOwn(m, "nativeV8FeedbackPolicy") && !Object.hasOwn(earlier, "nativeV8FeedbackPolicy")) &&
+      (now.nativeCondition === prokV9Condition ? bound(m.nativeV9ShellPolicy) === bound(prokV9ShellPolicy) && bound(m.nativeV9ShellPolicy) === bound(earlier.nativeV9ShellPolicy) : !Object.hasOwn(m,"nativeV9ShellPolicy") && !Object.hasOwn(earlier,"nativeV9ShellPolicy")) &&
       bound(m.nativeSources ?? null) === bound(earlier.nativeSources ?? null) &&
       bound(now.adapter ?? null) === bound(then.adapter ?? null) &&
       bound(now.release) === bound(then.release) &&
@@ -689,8 +810,9 @@ export function verifySmoke(m: any) {
     execution.events,
     report.comparison.boundary,
     now.nativeCondition,
-    now.nativeCondition === prokV5Condition ? /D-SMOKE-[0-9A-F]{16}/.exec(earlier.config.timeline[0].text)?.[0] : undefined,
+    isProkV5Family(now.nativeCondition) ? /D-SMOKE-[0-9A-F]{16}/.exec(earlier.config.timeline[0].text)?.[0] : undefined,
   );
+  if (isProkReceiptCondition(now.nativeCondition)) checkObservedMaintenance(root, report.comparison, now.nativeCondition, execution);
   requireThat(
     bound(proof) === bound(openSeal(path.join(root, "native/mechanism.json"))),
     "Live smoke mechanism witness changed",
@@ -971,7 +1093,10 @@ async function execute(
       );
     if (installed?.native === "pi") project = prepareNativeProject();
     if (installed?.native === "prokbot")
-      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, v5: comparison?.nativeCondition === prokV5Condition,
+      companion = await prokCompanion({ root, broker: direct!, runtime: installed.runtime, smokeToken, v5: isProkV5Family(comparison?.nativeCondition),
+        memoryObserver: installed.pin.memoryObserver,
+        shellGuard: comparison?.nativeCondition === prokV9Condition ? installed.pin.shellGuard : undefined,
+        feedback: feedbackModeForCondition(comparison?.nativeCondition === prokV9Condition ? inheritedV8Condition : comparison?.nativeCondition),
         multitaskOff: !!prokZeroSettings(comparison?.nativeCondition) || comparison?.nativeCondition === prokMultitaskOffCondition,
         verifiedContext: prokZeroSettings(comparison?.nativeCondition), signal: lifetime });
     const launch = async (resume?: TargetStart["resume"], limit?: number, parkedBefore?: ParkedWorld) => {
@@ -1322,27 +1447,38 @@ export function prepareOperatorChild(c: any, evaluating: boolean) {
   const integration = nativeIntegration(c.comparison?.adapter?.entry);
   if (integration && evaluating)
     requireThat(process.env.BENCHMARK_DISABLE_TARGET !== "1", "Target disabled by operator");
-  const installed = integration ? verifiedNative(integration) : undefined;
+  const condition = c.comparison?.nativeCondition;
+  const installed = integration ? verifiedNative(integration, condition) : undefined;
   if (installed) requireThat(installed.digest === c.comparison.nativeRuntime, "Frozen native runtime digest mismatch");
-  const m = { ...manifest(c, installed ? { pin: installed.pin, sources: nativeSourceDigests(installed.native) } : undefined),
+  const sources = installed ? nativeSourceDigests(installed.native, condition) : undefined;
+  if (isProkReceiptCondition(condition)) requireThat(installed?.native === "prokbot" && installed.pin.memoryObserver &&
+    sources?.[prokObserverSource] === installed.pin.memoryObserver.observerSha256, "Frozen ProkBot observer source differs from the runtime pin");
+  const diagnostic = prepareDiagnosticAdmission(c, verifyBundle);
+  const manifestConfig = diagnostic ? diagnostic.manifestConfig : c;
+  const m = { ...manifest(manifestConfig, installed ? { pin: installed.pin, sources: sources! } : undefined),
     ...(isProkGoReview(c.comparison?.nativeCondition) ? {
       nativeWirePolicy: { ...(prokZeroSettings(c.comparison.nativeCondition) || c.comparison.nativeCondition === prokMultitaskOffCondition ? prokGoMultitaskOffContract : prokGoSseContract),
-        ...(c.comparison.nativeCondition === prokV5Condition ? { main_chat: { ...prokGoMultitaskOffContract.main_chat, executable: prokV5Names } } : {}), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
+        ...(isProkV5Family(condition) ? { main_chat: { ...prokGoMultitaskOffContract.main_chat, executable: prokV5Names } } : {}), auto_review: prokGoReviewPin }, nativeOutputPolicy: prokGoOutputPolicy,
     } : c.comparison?.nativeCondition ? { nativeWirePolicy: prokNativeContract, nativeOutputPolicy: prokNativeOutputPolicy } : {}),
-    ...(c.comparison?.nativeCondition === prokV5Condition ? { nativeV5Policy: {
+    ...(isProkV5Family(condition) ? { nativeV5Policy: {
       executableTools: prokV5Names,
       toolTable: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-tools.json")),
       arguments: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-arguments.json")),
       memory: load(path.join(repository, "test_case/online/benchmark/operator/prok-v5-memory.json")),
     } } : {}),
-    ...(isProkRouted(c.comparison?.nativeCondition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}) };
+    ...(isProkReceiptCondition(condition) ? { nativeV6MemoryPolicy: prokV6MemoryPolicy } : {}),
+    ...(condition === prokV7Condition ? { nativeV7FeedbackPolicy: prokV7FeedbackPolicy } : {}),
+    ...(condition === prokV9Condition ? { nativeV9ShellPolicy: prokV9ShellPolicy } : {}),
+    ...([prokV8Condition, prokV9Condition].includes(condition) ? { nativeV8FeedbackPolicy: prokV8FeedbackPolicy } : {}),
+    ...(isProkRouted(condition) ? { goRoutingPolicy: prokGoRoutingPolicy } : {}),
+    ...(diagnostic ? { diagnosticAdmission: diagnostic.diagnosticAdmission } : {}) };
   verifySmoke(m);
-  return { m, installed };
+  return { m, installed, diagnostic };
 }
 
 export async function evaluateOperatorChild(prepared: ReturnType<typeof prepareOperatorChild>,
   configFile: string, approval: string | undefined, id: string) {
-  const {m, installed} = prepared;
+  const {m, installed, diagnostic} = prepared;
   const c = m.config;
   if (["opencode-go", "deepseek"].includes(c.workload))
     requireThat(
@@ -1356,6 +1492,10 @@ export async function evaluateOperatorChild(prepared: ReturnType<typeof prepareO
     : undefined;
   dir(root);
   seal(path.join(root, "manifest.json"), m);
+  sealDiagnosticAdmissionEvidence(root, id, m, diagnostic, { put, seal });
+  if (m.config.comparison?.admissionCondition) {
+    verifyDiagnosticAdmissionEvidence(root, m, verifyBundle, undefined, id);
+  }
   console.error("Run " + id + " → " + root);
   try {
     return await Domains.use(root, async () => {
@@ -1453,7 +1593,8 @@ export async function operatorCommand(command: string, args: string[]) {
       return experimentCommand(command, file, options["--approval"] ?? process.env.BENCHMARK_APPROVAL);
     }
     const c = config(file);
-    const { m, installed } = prepareOperatorChild(c, command === "evaluate");
+    const prepared = prepareOperatorChild(c, command === "evaluate");
+    const { m } = prepared;
     if (command === "freeze") {
       const model =
         c.workload === "opencode-go"
@@ -1468,7 +1609,7 @@ export async function operatorCommand(command: string, args: string[]) {
               manifestPreview: {
                 ...m,
                 config: {
-                  ...c,
+                  ...m.config,
                   controlSuite: {
                     identity: c.controlSuite.identity,
                     sha256: c.controlSuite.sha256,
@@ -1491,7 +1632,7 @@ export async function operatorCommand(command: string, args: string[]) {
                 goReaderPolicy.request_ceiling_usd_equivalent.candidate,
       };
     }
-    return evaluateOperatorChild({ m, installed }, options["--config"] ?? "examples/secretary-smoke.json",
+    return evaluateOperatorChild(prepared, options["--config"] ?? "examples/secretary-smoke.json",
       options["--approval"] ?? process.env.BENCHMARK_APPROVAL, randomUUID());
   }
   if (command === "regrade" && options["--experiment"]) {
@@ -1671,9 +1812,16 @@ export async function operatorCommand(command: string, args: string[]) {
         "Incompatible scoring policies",
       );
       const records = [root, other].map((dir, i) => {
+        const exec = [x, y][i];
+        const cond = exec.manifest.config.comparison?.nativeCondition;
+        if (exec.manifest.config.comparison)
+          verifyDiagnosticAdmissionEvidence(dir, exec.manifest, verifyBundle, undefined, exec.id);
         const folder = path.join(dir, "grades", "original");
         if (!fs.existsSync(path.join(folder, "accounting.json"))) {
           const incomplete = openSeal(path.join(dir, "incomplete.json"));
+          if (exec.manifest.config.comparison)
+            verifyDiagnosticComparisonRecord(exec.manifest, incomplete.comparison);
+          if (isProkReceiptCondition(cond)) checkObservedMaintenance(dir, incomplete.comparison, cond, exec);
           return {
             questions: incomplete.questions,
             coverage: incomplete.coverage,
@@ -1682,19 +1830,34 @@ export async function operatorCommand(command: string, args: string[]) {
         const g = openSeal(path.join(folder, "grade.json")),
           accounting = openSeal(path.join(folder, "accounting.json"));
         requireThat(
-          g.execution === bound([x, y][i]) &&
+          g.execution === bound(exec) &&
             accounting.grade === bound(g) &&
             g.canonical &&
             g.id === "original",
           "Series reference mismatch",
         );
-        return seriesRecord([x, y][i], g, accounting, folder);
+        if (exec.manifest.config.comparison)
+          verifyDiagnosticComparisonRecord(exec.manifest, accounting.comparison);
+        if (isProkReceiptCondition(cond)) checkObservedMaintenance(dir, accounting.comparison, cond, exec);
+        return seriesRecord(exec, g, accounting, folder);
       });
       const ids = [
         ...new Set(records.flatMap((r) => r.questions.map((q: any) => q.id))),
       ];
       return {
         sameContract: bound(x.manifest) === bound(y.manifest),
+        ...([x, y].some((e) => e.manifest.config.comparison?.admissionCondition) ? {
+          admissionConditions: [x, y].map((e) => ({
+            admissionCondition: e.manifest.config.comparison?.admissionCondition ?? null,
+            arm: e.manifest.diagnosticAdmission?.arm ?? null,
+            qualification: e.manifest.diagnosticAdmission?.qualification ?? "ORDINARY_CONDITION_NO_DIAGNOSTIC_ADMISSION",
+            historicalProvenanceSha256: e.manifest.diagnosticAdmission?.historicalProvenance?.bundleSha256 ?? null,
+            historicalSmokeSha256: e.manifest.diagnosticAdmission?.historicalProvenance?.smokeSha256 ?? null,
+          })),
+          sameAdmissionCondition:
+            (x.manifest.config.comparison?.admissionCondition ?? null) ===
+            (y.manifest.config.comparison?.admissionCondition ?? null),
+        } : {}),
         ...([x, y].some((e) => e.manifest.workRoute) ? {
           workProfiles: [x, y].map((e) => e.manifest.config.comparison?.workProfile ?? null),
         } : {}),
@@ -1800,6 +1963,13 @@ export async function operatorCommand(command: string, args: string[]) {
         fs.existsSync(path.join(root, "grades/original/accounting.json")),
       "Comparison diagnostic requires a published original and BENCHMARK_DISABLE_TARGET=1",
     );
+    verifyDiagnosticAdmissionEvidence(root, e.manifest, verifyBundle, undefined, e.id);
+    const originalAccounting = openSeal(path.join(root, "grades/original/accounting.json"));
+    verifyDiagnosticComparisonRecord(e.manifest, originalAccounting.comparison);
+    const nativeCondition = e.manifest.config.comparison.nativeCondition;
+    if (isProkReceiptCondition(nativeCondition)) {
+      checkObservedMaintenance(root, originalAccounting.comparison, nativeCondition, e);
+    }
   }
   verifyApproval(
     e.manifest,

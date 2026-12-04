@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import type { ExperimentEvidence } from "../../online/benchmark/operator/experiment-types.ts";
+import { prokV5Condition, prokV6Condition, prokV7Condition, prokV8Condition, prokV9Condition } from "../../online/benchmark/operator/prok-zero-reasoning.ts";
 import {
   describeCompatibility,
   evaluatePolicy,
@@ -305,6 +306,38 @@ test("every file frozen by the operator has a reviewed compatibility classificat
   for (const s of [a, b])
     s.manifest.implementation["future-unclassified.ts"] = "same";
   assert.equal(describeCompatibility(a, b).action, "REFERENCE_ONLY");
+});
+
+test("v9 shell files group v9 repeats without changing unrelated or historical conditions", () => {
+  const files = ["prok-v9-shell.ts", "prok-v9-shell.json", "prok-v9-archive.ts"];
+  for (const condition of [undefined, prokV5Condition, prokV6Condition, prokV7Condition, prokV8Condition, prokV9Condition]) {
+    const a = slot(), b = slot(2);
+    for (const s of [a, b]) {
+      for (const request of s.report.requests) request.servedIdentity = { fingerprint: "pinned" };
+      s.manifest.implementation = Object.fromEntries(readdirSync(new URL("../../online/benchmark/operator/", import.meta.url))
+        .filter((file) => /\.(?:ts|py|mjs|txt|json)$/.test(file)).map((file) => [file, "same"]));
+      if (condition) {
+        s.manifest.config.comparison.nativeCondition = condition;
+        s.manifest.nativeV5Policy = {};
+        if (!condition.endsWith("-v5")) s.manifest.nativeV6MemoryPolicy = {};
+        if (condition.endsWith("-v7")) s.manifest.nativeV7FeedbackPolicy = {};
+        if (/v[89]$/.test(condition)) s.manifest.nativeV8FeedbackPolicy = {};
+        if (condition.endsWith("-v9")) s.manifest.nativeV9ShellPolicy = {};
+      }
+    }
+    const before = describeCompatibility(a, b);
+    assert.equal(before.action, "COMPATIBLE");
+    for (const file of files) {
+      b.manifest.implementation[file] = "changed";
+      const pair = describeCompatibility(a, b);
+      const v9 = condition?.endsWith("-v9");
+      assert.equal(pair.action, v9 ? "NEW_GROUP" : "COMPATIBLE", `${condition}: ${file}`);
+      assert.equal(pair.groupDigests[0] === pair.groupDigests[1], !v9);
+      assert.equal(pair.fields.find((f) => f.field === "implementation." + file)?.action, v9 ? "NEW_GROUP" : undefined);
+      b.manifest.implementation[file] = "same";
+    }
+    assert.equal(describeCompatibility(a, b, "counterexample").action, "REFERENCE_ONLY");
+  }
 });
 
 test("sealed coverage uses classified outcomes as evidence, including measured zero", () => {

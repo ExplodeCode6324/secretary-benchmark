@@ -1,0 +1,34 @@
+{
+  "condition": "prokbot-go-native-batch-56000-feedback-v7",
+  "inheritsCondition": "prokbot-go-native-batch-56000-receipt-v6",
+  "inheritsV6MemoryPolicySha256": "afa28d4e5ef057acdbef2110f99ec71a244eafcd565c0ea2f25388ff946b278d",
+  "nativeValidationFeedback": true,
+  "admittedShape": {
+    "role": "main_chat",
+    "singletonOnly": true,
+    "tool": "SendToUser",
+    "classification": "NATIVE_INVALID_SEND_MISSING_TYPE",
+    "arguments": "Lossless duplicate-rejecting JSON object with exactly one own key, content, satisfying the unchanged v5 plain-text delivery restrictions (nonempty trimmed scalar Unicode text, <=16,384 UTF-8 bytes, no prohibited control characters, links or markup); no type key and no extra keys.",
+    "mixedGroups": "Whole-response refusal whenever an eligible missing-type call has any sibling (valid, invalid or unknown); no splitting, filtering, partial release or argument repair.",
+    "expectedNativeError": "Failed to send the message to the user: Invalid arguments:\ntype: Required"
+  },
+  "nativeProof": {
+    "originalHostMainSha256": "d7ffb02b831337f6e4618a2604fb6ecd00a7f75f4c4bf96f5075f54d473b7f67",
+    "pinnedReliableLibrarySha256": "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062",
+    "sendToUserFactorySpanSha256": "297fc5c5b2c20e9247b5c7c82dcbc219f242a18ddec4602e92262c7bf97aa867",
+    "sendToUserSchemaPublicationSpanSha256": "d374714d34e09f3be7d4a297633099790dcc8fb3ecf237233d8487e55261114e",
+    "withSafeParsedArgsSpans": {
+      "original": "[500178,500244)",
+      "reliable": "[500180,500246)"
+    },
+    "basis": "Native Zod safeParse rejects missing required SendToUser.type before handler, awaiting/block checks or send callback; unknown keys are stripped by Zod rather than rejected, so generic JSON-schema rejection is not used as a no-effect proof."
+  },
+  "resultAndAccounting": "Forward exact original raw bytes unchanged; Host must produce the exact native error rendering inside its untrusted tool-result wrapper. Record NATIVE_VALIDATION_PENDING at release and NATIVE_VALIDATION_ERROR_OBSERVED only when the bound native error appears in the next native request, including a stopped-prefix witness refused before a new provider reservation. Never credit as delivery, explicit persistence or maintenance completion. Preserve unchanged role/event budgets, deadlines and [3,3] smoke main_chat headroom: after one feedback round, event completion fits only if the second call issues Shell, explicit write and valid SendToUser together and the third finishes; no retry loop, budget extension or deadline extension. Recognize genuine native early termination after repeated errors rather than assuming endless continuation; unrecognized native behavior fails closed.",
+  "limitations": {
+    "singletonMissingTypeOnly": "Covers only the single proven missing-type SendToUser shape; all other malformed arguments, aliases (SendMessage), extra keys, type:null/wrong values and mixed groups remain terminal refusals.",
+    "secretaryAsymmetry": "Secretary's pinned pi agent loop turns any argument-validation failure into a tool error result for the model; v7 narrows this asymmetry to one proven shape and does not establish general schema-error or batch-error parity.",
+    "noRetroactiveRepair": "Existing v5 and v6 selectors, policies and sealed runs (including the INCOMPLETE 0/2 v6 missing-type run) remain unchanged and replay byte-identically.",
+    "optionalDiagnosticProbe": "Any optional OpenCode/Grok diagnostic probe is separate, nonblocking and outside all frozen v7 evidence and allocations."
+  },
+  "retest": "Inherits the unchanged v6 memory observation, readiness, restart clock review and implementation-retest rules. Further invalid/out-of-scope model calls, native early termination or allocation exhaustion are experimental results, not implementation-retest excuses. Each formal attempt pairs with its own contemporaneous Secretary reference immediately after sealing and before reviewing answers or scores."
+}

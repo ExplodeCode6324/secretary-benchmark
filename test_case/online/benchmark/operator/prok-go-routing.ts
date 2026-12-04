@@ -1,12 +1,13 @@
-import { prokV5Condition, prokZeroCondition, prokZeroHighCondition } from "./prok-zero-reasoning.ts";
+import { isProkV5Family, prokV5Condition, prokZeroCondition, prokZeroHighCondition, type ProkV5FamilyCondition } from "./prok-zero-reasoning.ts";
 import { createHash } from "node:crypto";
 import { requireThat } from "../io.ts";
 
 export const prokGoRoutingCondition = "prokbot-go-auto-review-routed-v2";
 export const prokMultitaskOffSystem = "prokbot-go-multitask-off";
 export const prokMultitaskOffCondition = "prokbot-go-multitask-off-v3";
-export function isProkRouted(condition: unknown): condition is typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | typeof prokV5Condition {
-  return condition === prokGoRoutingCondition || condition === prokMultitaskOffCondition || condition === prokZeroCondition || condition === prokZeroHighCondition || condition === prokV5Condition;
+type RoutedCondition = typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | ProkV5FamilyCondition;
+export function isProkRouted(condition: unknown): condition is RoutedCondition {
+  return condition === prokGoRoutingCondition || condition === prokMultitaskOffCondition || condition === prokZeroCondition || condition === prokZeroHighCondition || isProkV5Family(condition);
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -21,12 +22,12 @@ export const prokGoRoutingPolicy = Object.freeze({
 });
 
 export function prokGoRoutingBinding(run: string, cohort: string, conversation: string,
-  condition: typeof prokGoRoutingCondition | typeof prokMultitaskOffCondition | typeof prokZeroCondition | typeof prokZeroHighCondition | typeof prokV5Condition = prokGoRoutingCondition) {
+  condition: RoutedCondition = prokGoRoutingCondition) {
   requireThat(uuid.test(run) && uuid.test(conversation) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(cohort),
     "Invalid isolated run or paired conversation for Go routing");
   // The provider sees only a run-scoped, opaque ID, never the Bot identifier,
   // device token, routing capability, provider credential or internal path.
-  const bytes = createHash("sha256").update(JSON.stringify([condition, run, cohort, conversation])).digest();
+  const bytes = createHash("sha256").update(JSON.stringify([isProkV5Family(condition) ? prokV5Condition : condition, run, cohort, conversation])).digest();
   bytes[6] = (bytes[6] & 0x0f) | 0x80;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const id = bytes.subarray(0, 16).toString("hex");

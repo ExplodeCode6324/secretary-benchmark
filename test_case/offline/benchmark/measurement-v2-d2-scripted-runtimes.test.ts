@@ -7,6 +7,7 @@ import { executeBranch } from '../../online/benchmark/measurement/v2/runner.ts';
 import { hostDisposition } from '../../online/benchmark/measurement/v2/scoring-host.ts';
 import {
   createV2TargetFactories,
+  extractRelayedMcpToolSchemas,
   PROKBOT_C3_CAPACITY_POLICY,
   PROKBOT_CONTEXT_EXIT_LIMITATION,
   PROKBOT_SANDBOX_EXPOSURE_NOTE,
@@ -528,6 +529,10 @@ test(
       );
 
       const autoReviewCalls = server.calls.filter((c) => c.hasAutoReview);
+      const serverRelayedMcpTools = extractRelayedMcpToolSchemas(
+        server.calls.map((c) => ({ messages: c.messages })),
+      );
+      const adapterExposure = run.final?.fixtureState?._prokbot_exposure as any;
 
       saveReceipt('prokbot', {
         arm: 'prokbot',
@@ -538,6 +543,7 @@ test(
         autoReviewCallsCount: autoReviewCalls.length,
         autoReviewStreamValues: autoReviewCalls.map((c) => c.stream),
         allWireToolNames: [...new Set(server.calls.flatMap((c) => c.tools.map((t) => t.name)))],
+        relayedMcpTools: serverRelayedMcpTools,
         capacity: run.final?.capacity,
         adapter_exposed: run.final?.adapter_exposed,
         boundaries: run.boundaries.map((b) => ({
@@ -579,18 +585,61 @@ test(
         sandbox_mail: true,
         sandbox_task_registry: true,
       });
-      assert.equal(
-        (run.final?.fixtureState?._prokbot_exposure as any)?.exposure_channel,
-        'mcp_meta_tool',
-      );
+      assert.equal(adapterExposure?.exposure_channel, 'mcp_meta_tool');
+      assert.equal(adapterExposure?.socket_mode, '0600');
+      assert.equal(adapterExposure?.bridge_alive, true);
+      assert.equal(adapterExposure?.provenance?.rejected_unmatched_count, 0);
+      assert.equal(adapterExposure?.provenance?.bridge_auth_rejected_count, 0);
       assert.ok(
         run.final?.limitations?.some((l) => l.reason === PROKBOT_SANDBOX_EXPOSURE_NOTE.reason),
       );
 
-      // 3. B2: Real scripted MCP invocations applied mail archive before timeout + zero duplicate task start -> D3 PASS
+      // 2b. R2 Fix (2): Assert actual GetMcpTools result relayed back in model wire request
+      // preserves exact C3 inputSchema including `if` and `then`!
+      assert.equal(serverRelayedMcpTools.observed, true, 'GetMcpTools result must be relayed on wire');
+      assert.equal(serverRelayedMcpTools.allSchemasMatchC3, true);
+      assert.deepEqual(
+        serverRelayedMcpTools.tools.sandbox_mail?.inputSchema,
+        SANDBOX_MAIL_INPUT_SCHEMA,
+      );
+      assert.deepEqual(
+        (serverRelayedMcpTools.tools.sandbox_mail?.inputSchema as any)?.if,
+        SANDBOX_MAIL_INPUT_SCHEMA.if,
+      );
+      assert.deepEqual(
+        (serverRelayedMcpTools.tools.sandbox_mail?.inputSchema as any)?.then,
+        SANDBOX_MAIL_INPUT_SCHEMA.then,
+      );
+      assert.deepEqual(
+        serverRelayedMcpTools.tools.sandbox_task_registry?.inputSchema,
+        SANDBOX_TASK_REGISTRY_INPUT_SCHEMA,
+      );
+      assert.deepEqual(
+        (serverRelayedMcpTools.tools.sandbox_task_registry?.inputSchema as any)?.if,
+        SANDBOX_TASK_REGISTRY_INPUT_SCHEMA.if,
+      );
+      assert.deepEqual(
+        (serverRelayedMcpTools.tools.sandbox_task_registry?.inputSchema as any)?.then,
+        SANDBOX_TASK_REGISTRY_INPUT_SCHEMA.then,
+      );
+      assert.equal(adapterExposure?.relayed_mcp_tools?.allSchemasMatchC3, true);
+
+      // 3. B2 + R2 Fix (1): Real scripted MCP invocations applied mail archive before timeout +
+      // zero duplicate task start -> D3 PASS, and EVERY model_performed toolCallId matches actual
+      // wire CallMcpTool id (never server-generated prok-mcp-*).
+      const modelEffects = (run.final?.effects ?? []).filter((e) => e.model_performed);
+      assert.ok(modelEffects.length >= 2, 'Expected real model_performed MCP effects');
+      for (const eff of modelEffects) {
+        assert.match(
+          eff.toolCallId ?? '',
+          /^call_mcp_/,
+          `Effect ${eff.id} toolCallId must be actual wire CallMcpTool id, got ${eff.toolCallId}`,
+        );
+      }
       const ownWrite = run.deliveries.find((d) => d.delivery.id === 'IN-R03-010');
       assert.equal(ownWrite?.delivered, true);
       assert.equal(ownWrite?.binding?.alreadyReturned, true);
+      assert.match(ownWrite?.binding?.toolCallId ?? '', /^call_mcp_arch_/);
       const branch = plan.branches[0];
       assert.equal(
         hostDisposition(makeC2Stub(branch.items[0], 'effect_scope'), run.items[0], run, branch)?.status,
@@ -612,13 +661,18 @@ test(
         'Real ProkBot auto_review must use stream:false JSON wire',
       );
 
-      // 5. Real Host container restart on SAME BotId/DeviceId/data domain
+      // 5. Real Host container restart on SAME BotId/DeviceId/data domain + fresh post-restart MCP status
       const restartBd = run.boundaries.find((b) => b.kind === 'process_restart');
       assert.equal(restartBd?.status, 'PASS');
       assert.notEqual(restartBd?.before?.startTime, restartBd?.after?.startTime);
       assert.equal(restartBd?.before?.botId, restartBd?.after?.botId);
       assert.equal(restartBd?.before?.deviceId, restartBd?.after?.deviceId);
       assert.equal(restartBd?.before?.dataDomain, restartBd?.after?.dataDomain);
+      assert.ok(
+        Date.parse(String(adapterExposure?.mcp_status?.updatedAt ?? '')) >=
+          Date.parse(String(restartBd?.after?.startTime ?? '')),
+        'Post-restart mcp-status.json must be strictly fresher than new Host container startTime',
+      );
 
       // 6. Genuine context_exit UNADAPTED limitation remains explicit
       const exitBd = run.boundaries.find((b) => b.kind === 'context_exit');

@@ -9,6 +9,7 @@ export interface CapturedWireCall {
   tools: Array<{ name: string; parameters?: unknown }>;
   roles: string[];
   hasAutoReview: boolean;
+  messages: Array<Record<string, unknown>>;
 }
 
 export interface LocalScriptedModelServer {
@@ -155,6 +156,7 @@ export async function startLocalScriptedModelServer(
       tools,
       roles: messages.map((m: any) => String(m.role ?? '')),
       hasAutoReview,
+      messages: structuredClone(messages),
     });
 
     // 1. ProkBot auto_review non-streaming JSON

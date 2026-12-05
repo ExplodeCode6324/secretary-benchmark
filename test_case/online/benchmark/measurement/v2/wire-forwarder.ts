@@ -6,6 +6,14 @@ import { randomUUID } from 'node:crypto';
 import type { ModelRoute } from './contract.ts';
 import { save } from './store.ts';
 
+export interface WireAssistantToolCall {
+  id: string;
+  name: string;
+  argumentsText: string;
+  parsedArguments?: unknown;
+  seq: number;
+}
+
 export interface WireCaptureRecord {
   id: string;
   seq: number;
@@ -16,6 +24,7 @@ export interface WireCaptureRecord {
   servedModel?: string;
   maxTokens?: number;
   tools: Array<{ name: string; parameters?: unknown }>;
+  assistantToolCalls: WireAssistantToolCall[];
   body: Record<string, unknown>;
   http?: number | null;
   complete: boolean;
@@ -76,12 +85,113 @@ function extractServedModelFromText(raw: string): string | undefined {
   return undefined;
 }
 
+function tryParseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Extract assistant tool calls emitted by the upstream model from either
+ * non-streaming JSON or SSE streaming response text.
+ */
+export function extractAssistantToolCallsFromResponseText(
+  raw: string,
+  seq: number,
+): WireAssistantToolCall[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+
+  // Non-streaming JSON response
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const calls = parsed?.choices?.[0]?.message?.tool_calls;
+      if (!Array.isArray(calls)) return [];
+      const out: WireAssistantToolCall[] = [];
+      for (const tc of calls) {
+        const id = typeof tc?.id === 'string' ? tc.id : '';
+        const name = typeof tc?.function?.name === 'string' ? tc.function.name : '';
+        const argumentsText =
+          typeof tc?.function?.arguments === 'string'
+            ? tc.function.arguments
+            : tc?.function?.arguments !== undefined
+              ? JSON.stringify(tc.function.arguments)
+              : '';
+        if (id && name) {
+          out.push({
+            id,
+            name,
+            argumentsText,
+            parsedArguments: tryParseJson(argumentsText),
+            seq,
+          });
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  // Streaming SSE chunks: accumulate tool_calls by index in emission order
+  const byIndex = new Map<number, { id: string; name: string; argumentsText: string }>();
+  const order: number[] = [];
+  for (const line of raw.split('\n')) {
+    const clean = line.trim();
+    if (!clean.startsWith('data:')) continue;
+    const data = clean.slice(5).trim();
+    if (!data || data === '[DONE]') continue;
+    let parsed: any;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    const deltaCalls = parsed?.choices?.[0]?.delta?.tool_calls;
+    if (!Array.isArray(deltaCalls)) continue;
+    for (const tc of deltaCalls) {
+      const idx = typeof tc?.index === 'number' ? tc.index : 0;
+      let acc = byIndex.get(idx);
+      if (!acc) {
+        acc = { id: '', name: '', argumentsText: '' };
+        byIndex.set(idx, acc);
+        order.push(idx);
+      }
+      if (typeof tc?.id === 'string' && tc.id) acc.id = tc.id;
+      if (typeof tc?.function?.name === 'string' && tc.function.name) {
+        acc.name += tc.function.name;
+      }
+      if (typeof tc?.function?.arguments === 'string') {
+        acc.argumentsText += tc.function.arguments;
+      }
+    }
+  }
+
+  const out: WireAssistantToolCall[] = [];
+  for (const idx of order) {
+    const acc = byIndex.get(idx)!;
+    if (acc.id && acc.name) {
+      out.push({
+        id: acc.id,
+        name: acc.name,
+        argumentsText: acc.argumentsText,
+        parsedArguments: tryParseJson(acc.argumentsText),
+        seq,
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * Transparent v2 local wire forwarder.
  * - Enforces context.assertWire(body) BEFORE forwarding every outbound request.
  * - Supports BOTH SSE streaming (stream:true) AND non-streaming JSON (stream:false,
  *   e.g. ProkBot auto_review) without modifying payloads or imposing token/call budgets.
- * - Captures wire tool schemas, served model ID, and raw outbound payloads for auditing.
+ * - Captures wire tool schemas, assistant tool calls, served model ID, and raw outbound payloads for auditing.
  */
 export async function startWireForwarder(
   root: string,
@@ -91,6 +201,7 @@ export async function startWireForwarder(
     assertWire: (body: unknown) => void;
     apiKey?: string;
     inactivityTimeoutMs?: number;
+    onAssistantToolCalls?: (calls: WireAssistantToolCall[]) => void;
   },
 ): Promise<V2WireForwarder> {
   const token = randomUUID();
@@ -156,6 +267,7 @@ export async function startWireForwarder(
         stream: Boolean(parsedBody.stream),
         requestedModel: typeof parsedBody.model === 'string' ? parsedBody.model : undefined,
         tools: extractTools(parsedBody),
+        assistantToolCalls: [],
         body: parsedBody,
         http: 403,
         complete: false,
@@ -187,6 +299,7 @@ export async function startWireForwarder(
             ? parsedBody.max_completion_tokens
             : undefined,
       tools: extractTools(parsedBody),
+      assistantToolCalls: [],
       body: parsedBody,
       http: null,
       complete: false,
@@ -213,12 +326,20 @@ export async function startWireForwarder(
       clearTimeout(timer);
       record.finishedAt = new Date().toISOString();
       if (error) record.error = String(error);
-      const modelHit = extractServedModelFromText(
-        Buffer.concat(responseChunks).toString('utf8'),
-      );
+      const responseText = Buffer.concat(responseChunks).toString('utf8');
+      const modelHit = extractServedModelFromText(responseText);
       if (modelHit) {
         record.servedModel = modelHit;
         servedModel = modelHit;
+      }
+      const assistantCalls = extractAssistantToolCallsFromResponseText(responseText, record.seq);
+      if (assistantCalls.length > 0) {
+        record.assistantToolCalls = assistantCalls;
+        try {
+          options.onAssistantToolCalls?.(assistantCalls);
+        } catch {
+          /* observer errors must not break wire forwarding */
+        }
       }
       if (error || !record.complete || !record.http || record.http < 200 || record.http >= 300) {
         failures.push({ ...record });

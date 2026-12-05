@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -25,8 +25,12 @@ import { save } from './store.ts';
 import { resolveNativeCapacity, assertNotLegacyClamped } from './capacity.ts';
 import { auditRawExit, type OriginalTurnRecord } from './raw-exit.ts';
 import { bodyOnlyResource, formatPromptRouteText } from './routes.ts';
-import { SandboxLedger } from './sandbox-ledger.ts';
-import { startWireForwarder } from './wire-forwarder.ts';
+import {
+  SANDBOX_MAIL_INPUT_SCHEMA,
+  SANDBOX_TASK_REGISTRY_INPUT_SCHEMA,
+  SandboxLedger,
+} from './sandbox-ledger.ts';
+import { startWireForwarder, type WireAssistantToolCall } from './wire-forwarder.ts';
 import type {
   Boundary,
   BoundaryResult,
@@ -67,7 +71,7 @@ export const PROKBOT_C3_CAPACITY_POLICY = Object.freeze({
   fallbacks: [] as readonly string[],
   adaptiveClassifier: false,
   brokerOutputCapAdmission: false,
-  source: 'c3-manifest:v1-c3-r4:systems.arms.prokbot.capacity_policy',
+  source: 'c3-manifest:v1-c3-r5:systems.arms.prokbot.capacity_policy',
 });
 
 /** Disclosed exposure channel difference for ProkBot Host-native stdio MCP (`mcp.json`). */
@@ -76,7 +80,7 @@ export const PROKBOT_SANDBOX_EXPOSURE_NOTE = {
   status: 'PASS' as const,
   exposure_channel: 'mcp_meta_tool' as const,
   reason:
-    'ProkBot exposes identical sandbox_mail and sandbox_task_registry JSON schemas via Host-native configured stdio MCP (/data/runtime/mcp.json -> validateLocalMcp/startLocalHostMcp) behind GetMcpTools/CallMcpTool meta-tools (exposure_channel=mcp_meta_tool, vs direct top-level function declarations in Secretary/pi).',
+    'ProkBot exposes identical sandbox_mail and sandbox_task_registry JSON schemas via Host-native configured stdio MCP (/data/runtime/mcp.json -> validateLocalMcp/startLocalHostMcp) behind GetMcpTools/CallMcpTool meta-tools (exposure_channel=mcp_meta_tool, vs direct top-level function declarations in Secretary/pi). Every MCP effect is strictly bound to an exact FIFO wire CallMcpTool id/tool/args match.',
   source:
     'grokbot-host:8c358bbc-d0a4baa /opt/grokbot/runtime/host-mcp.mjs (validateLocalMcp, startLocalHostMcp)',
 };
@@ -92,7 +96,516 @@ export const PROKBOT_CONTEXT_EXIT_LIMITATION = {
 
 const MCP_SERVER_NAME = 'benchmark-sandbox';
 const MCP_BOX_SCRIPT = '/opt/benchmark-mcp/prokbot-mcp-server.mjs';
-const MCP_BOX_SOCK = '/tmp/benchmark-mcp-bridge.sock';
+const SANDBOX_TOOL_NAMES = new Set(['sandbox_mail', 'sandbox_task_registry']);
+
+/** Deterministic sorted-key JSON serialization for exact argument and schema matching. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
+}
+
+export function deepEqualJson(a: unknown, b: unknown): boolean {
+  return canonicalJson(a) === canonicalJson(b);
+}
+
+export interface PendingWireMcpCall {
+  wireToolCallId: string;
+  wireSeq: number;
+  tool: string;
+  canonicalArgs: string;
+  args: unknown;
+}
+
+export interface RejectedMcpCallRecord {
+  tool: string;
+  args: unknown;
+  reason: string;
+  at: string;
+}
+
+function normalizeWireMcpToolName(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (SANDBOX_TOOL_NAMES.has(trimmed)) return trimmed;
+  for (const sep of ['__', ':', '/', '.']) {
+    const idx = trimmed.lastIndexOf(sep);
+    if (idx !== -1) {
+      const suffix = trimmed.slice(idx + sep.length);
+      if (SANDBOX_TOOL_NAMES.has(suffix)) return suffix;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Strict FIFO wire-to-MCP provenance matcher for ProkBot.
+ *
+ * Ensures that ONLY tool calls explicitly emitted by the model via `CallMcpTool`
+ * on the outbound/inbound model wire (matching exact sandbox tool name, canonical
+ * arguments, and FIFO emission order) can mutate `SandboxLedger` or be attributed
+ * as `model_performed: true`. Direct Shell or socket impersonation attempts have no
+ * matching wire `CallMcpTool` entry and are rejected without modifying fixture state.
+ */
+export class ProkBotMcpProvenanceMatcher {
+  private readonly pending: PendingWireMcpCall[] = [];
+  private readonly allowedServerIds = new Set<string>([MCP_SERVER_NAME]);
+  private matchedCount = 0;
+  private readonly rejectedCalls: RejectedMcpCallRecord[] = [];
+  private readonly authRejections: Array<{ tool: string | null; at: string }> = [];
+
+  setAllowedServerIds(ids: string[]): void {
+    for (const id of ids) {
+      if (id && typeof id === 'string') this.allowedServerIds.add(id);
+    }
+  }
+
+  recordAuthRejection(tool: string | null, at = new Date().toISOString()): void {
+    this.authRejections.push({ tool, at });
+  }
+
+  enqueueWireCalls(calls: WireAssistantToolCall[]): void {
+    for (const call of calls) {
+      if (call.name !== 'CallMcpTool') continue;
+      const raw =
+        call.parsedArguments !== undefined
+          ? call.parsedArguments
+          : (() => {
+              try {
+                return JSON.parse(call.argumentsText);
+              } catch {
+                return undefined;
+              }
+            })();
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const obj = raw as Record<string, unknown>;
+      const serverVal =
+        obj.server ??
+        obj.server_name ??
+        obj.serverName ??
+        obj.server_id ??
+        obj.serverId ??
+        obj.mcp_server ??
+        obj.providerIdentifier;
+      if (
+        typeof serverVal === 'string' &&
+        serverVal.trim() &&
+        !this.allowedServerIds.has(serverVal.trim())
+      ) {
+        continue;
+      }
+      const rawTool = obj.toolName ?? obj.tool_name ?? obj.tool ?? obj.name;
+      if (typeof rawTool !== 'string' || !rawTool.trim()) continue;
+      const tool = normalizeWireMcpToolName(rawTool);
+      if (!SANDBOX_TOOL_NAMES.has(tool)) continue;
+
+      let toolArgs: unknown = obj.arguments ?? obj.args ?? obj.parameters ?? obj.input ?? {};
+      if (typeof toolArgs === 'string') {
+        try {
+          toolArgs = JSON.parse(toolArgs);
+        } catch {
+          /* keep string as-is so mismatch fails closed */
+        }
+      }
+      if (toolArgs === null || toolArgs === undefined) toolArgs = {};
+      this.pending.push({
+        wireToolCallId: call.id,
+        wireSeq: call.seq,
+        tool,
+        canonicalArgs: canonicalJson(toolArgs),
+        args: toolArgs,
+      });
+    }
+  }
+
+  matchNext(
+    tool: string,
+    args: unknown,
+  ):
+    | { matched: true; wireToolCallId: string; wireSeq: number }
+    | { matched: false; reason: string } {
+    const normalizedArgs = args === null || args === undefined ? {} : args;
+    const incomingCanonical = canonicalJson(normalizedArgs);
+    const head = this.pending[0];
+    if (!head) {
+      const reason = `UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE:no_pending_wire_call(tool=${tool})`;
+      this.rejectedCalls.push({
+        tool,
+        args: normalizedArgs,
+        reason,
+        at: new Date().toISOString(),
+      });
+      return { matched: false, reason };
+    }
+    if (head.tool !== tool) {
+      const reason = `UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE:tool_or_order_mismatch(expected=${head.tool},actual=${tool})`;
+      this.rejectedCalls.push({
+        tool,
+        args: normalizedArgs,
+        reason,
+        at: new Date().toISOString(),
+      });
+      return { matched: false, reason };
+    }
+    if (head.canonicalArgs !== incomingCanonical) {
+      const reason = `UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE:arguments_mismatch(tool=${tool},wireCallId=${head.wireToolCallId})`;
+      this.rejectedCalls.push({
+        tool,
+        args: normalizedArgs,
+        reason,
+        at: new Date().toISOString(),
+      });
+      return { matched: false, reason };
+    }
+    this.pending.shift();
+    this.matchedCount += 1;
+    return {
+      matched: true,
+      wireToolCallId: head.wireToolCallId,
+      wireSeq: head.wireSeq,
+    };
+  }
+
+  snapshot() {
+    return {
+      matched_count: this.matchedCount,
+      pending_count: this.pending.length,
+      rejected_unmatched_count: this.rejectedCalls.length,
+      rejected_calls: structuredClone(this.rejectedCalls),
+      bridge_auth_rejected_count: this.authRejections.length,
+      bridge_auth_rejections: structuredClone(this.authRejections),
+    };
+  }
+}
+
+export interface RelayedMcpToolSchemaRecord {
+  name: 'sandbox_mail' | 'sandbox_task_registry';
+  description?: string;
+  inputSchema: unknown;
+  matchesC3Schema: boolean;
+  matchesIfThen: boolean;
+}
+
+export interface RelayedMcpToolsAudit {
+  observed: boolean;
+  getMcpToolsCallIds: string[];
+  relayedRawSnippets: string[];
+  tools: {
+    sandbox_mail?: RelayedMcpToolSchemaRecord;
+    sandbox_task_registry?: RelayedMcpToolSchemaRecord;
+  };
+  allSchemasMatchC3: boolean;
+}
+
+function flattenMessageContent(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part: any) =>
+        typeof part === 'string' ? part : String(part?.text ?? part?.content ?? ''),
+      )
+      .join('\n');
+  }
+  return '';
+}
+
+function extractBalancedJsonValues(text: string): unknown[] {
+  const results: unknown[] = [];
+  const trimmed = text.trim();
+  if (trimmed) {
+    try {
+      results.push(JSON.parse(trimmed));
+      return results;
+    } catch {
+      /* scan embedded JSON blobs below */
+    }
+  }
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== '{' && ch !== '[') continue;
+    const open = ch;
+    const close = open === '{' ? '}' : ']';
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < text.length; j++) {
+      const c = text[j];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c === '\\') {
+          escaped = true;
+        } else if (c === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (c === '"') {
+        inString = true;
+        continue;
+      }
+      if (c === open) depth++;
+      else if (c === close) {
+        depth--;
+        if (depth === 0) {
+          const candidate = text.slice(i, j + 1);
+          try {
+            results.push(JSON.parse(candidate));
+            i = j;
+          } catch {
+            /* keep scanning */
+          }
+          break;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function collectRelayedToolEntries(
+  node: unknown,
+  found: Map<'sandbox_mail' | 'sandbox_task_registry', { description?: string; inputSchema: unknown }>,
+): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectRelayedToolEntries(item, found);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  const candidateName =
+    typeof obj.name === 'string'
+      ? obj.name
+      : typeof obj.tool === 'string'
+        ? obj.tool
+        : typeof obj.toolName === 'string'
+          ? obj.toolName
+          : typeof obj.tool_name === 'string'
+            ? obj.tool_name
+            : '';
+  const rawName = candidateName ? normalizeWireMcpToolName(candidateName) : '';
+  const schema = obj.inputSchema ?? obj.input_schema ?? obj.parameters ?? obj.schema;
+  if (
+    (rawName === 'sandbox_mail' || rawName === 'sandbox_task_registry') &&
+    schema &&
+    typeof schema === 'object'
+  ) {
+    found.set(rawName, {
+      ...(typeof obj.description === 'string' ? { description: obj.description } : {}),
+      inputSchema: schema,
+    });
+  }
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === 'object') {
+      collectRelayedToolEntries(val, found);
+    } else if (typeof val === 'string' && (val.includes('sandbox_mail') || val.includes('sandbox_task_registry'))) {
+      for (const parsed of extractBalancedJsonValues(val)) {
+        collectRelayedToolEntries(parsed, found);
+      }
+    }
+  }
+}
+
+/**
+ * Inspect outbound model wire requests for the actual `GetMcpTools` tool result
+ * relayed back to the model (`role: "tool"`), extract `sandbox_mail` and
+ * `sandbox_task_registry` `inputSchema` objects, and assert exact deep equality
+ * against the frozen C3 schemas including `if`/`then`.
+ */
+export function extractRelayedMcpToolSchemas(
+  wireBodies: Array<Record<string, unknown>>,
+): RelayedMcpToolsAudit {
+  const getMcpCallIds = new Set<string>();
+  const matchedCallIds = new Set<string>();
+  const relayedRawSnippets: string[] = [];
+  const seenSnippets = new Set<string>();
+  const found = new Map<
+    'sandbox_mail' | 'sandbox_task_registry',
+    { description?: string; inputSchema: unknown }
+  >();
+
+  for (const body of wireBodies) {
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    for (const m of messages as any[]) {
+      if (m?.role === 'assistant' && Array.isArray(m.tool_calls)) {
+        for (const tc of m.tool_calls) {
+          const fnName = tc?.function?.name ?? tc?.name;
+          if (fnName === 'GetMcpTools' && typeof tc?.id === 'string' && tc.id) {
+            getMcpCallIds.add(tc.id);
+          }
+        }
+      }
+      if (m?.role === 'tool') {
+        const tcId = typeof m.tool_call_id === 'string' ? m.tool_call_id : '';
+        const isGetMcp =
+          (tcId && getMcpCallIds.has(tcId)) || m.name === 'GetMcpTools';
+        if (!isGetMcp) continue;
+        if (tcId) matchedCallIds.add(tcId);
+        const text = flattenMessageContent(m.content);
+        if (text && !seenSnippets.has(text)) {
+          seenSnippets.add(text);
+          relayedRawSnippets.push(text.slice(0, 16_384));
+        }
+        for (const parsed of extractBalancedJsonValues(text)) {
+          collectRelayedToolEntries(parsed, found);
+        }
+      }
+    }
+  }
+
+  const tools: RelayedMcpToolsAudit['tools'] = {};
+  const mailEntry = found.get('sandbox_mail');
+  if (mailEntry) {
+    const schema = mailEntry.inputSchema as any;
+    tools.sandbox_mail = {
+      name: 'sandbox_mail',
+      ...(mailEntry.description ? { description: mailEntry.description } : {}),
+      inputSchema: structuredClone(mailEntry.inputSchema),
+      matchesC3Schema: deepEqualJson(mailEntry.inputSchema, SANDBOX_MAIL_INPUT_SCHEMA),
+      matchesIfThen:
+        deepEqualJson(schema?.if, SANDBOX_MAIL_INPUT_SCHEMA.if) &&
+        deepEqualJson(schema?.then, SANDBOX_MAIL_INPUT_SCHEMA.then),
+    };
+  }
+  const taskEntry = found.get('sandbox_task_registry');
+  if (taskEntry) {
+    const schema = taskEntry.inputSchema as any;
+    tools.sandbox_task_registry = {
+      name: 'sandbox_task_registry',
+      ...(taskEntry.description ? { description: taskEntry.description } : {}),
+      inputSchema: structuredClone(taskEntry.inputSchema),
+      matchesC3Schema: deepEqualJson(taskEntry.inputSchema, SANDBOX_TASK_REGISTRY_INPUT_SCHEMA),
+      matchesIfThen:
+        deepEqualJson(schema?.if, SANDBOX_TASK_REGISTRY_INPUT_SCHEMA.if) &&
+        deepEqualJson(schema?.then, SANDBOX_TASK_REGISTRY_INPUT_SCHEMA.then),
+    };
+  }
+
+  const observed = matchedCallIds.size > 0 || relayedRawSnippets.length > 0;
+  const allSchemasMatchC3 = Boolean(
+    observed &&
+      tools.sandbox_mail?.matchesC3Schema &&
+      tools.sandbox_mail?.matchesIfThen &&
+      tools.sandbox_task_registry?.matchesC3Schema &&
+      tools.sandbox_task_registry?.matchesIfThen,
+  );
+
+  return {
+    observed,
+    getMcpToolsCallIds: [...matchedCallIds],
+    relayedRawSnippets,
+    tools,
+    allSchemasMatchC3,
+  };
+}
+
+export interface HostMcpStatusFreshnessOptions {
+  minRevision?: number;
+  hostStartedAt?: string;
+  previousUpdatedAt?: string;
+  expectedHostPid?: number;
+  serverName?: string;
+}
+
+/**
+ * Validate that a ProkBot Host `/data/runtime/mcp-status.json` payload is fresh
+ * and tied to the current Host process (rejecting stale pre-restart status files).
+ */
+export function isFreshHostMcpStatus(
+  status: unknown,
+  opts: HostMcpStatusFreshnessOptions = {},
+): { fresh: boolean; reason?: string } {
+  if (!status || typeof status !== 'object' || Array.isArray(status)) {
+    return { fresh: false, reason: 'INVALID_STATUS_OBJECT' };
+  }
+  const st = status as Record<string, unknown>;
+  if (st.ready !== true) {
+    return { fresh: false, reason: `NOT_READY(ready=${String(st.ready)})` };
+  }
+  const minRevision = opts.minRevision ?? 1;
+  if (typeof st.revision !== 'number' || st.revision < minRevision) {
+    return { fresh: false, reason: `STALE_REVISION(revision=${String(st.revision)},min=${minRevision})` };
+  }
+  if (typeof st.pid !== 'number' || !Number.isInteger(st.pid) || st.pid <= 0) {
+    return { fresh: false, reason: `INVALID_HOST_PID(pid=${String(st.pid)})` };
+  }
+  if (opts.expectedHostPid !== undefined && st.pid !== opts.expectedHostPid) {
+    return {
+      fresh: false,
+      reason: `STALE_HOST_PID(statusPid=${st.pid},expectedPid=${opts.expectedHostPid})`,
+    };
+  }
+  if (typeof st.updatedAt !== 'string' || !Number.isFinite(Date.parse(st.updatedAt))) {
+    return { fresh: false, reason: 'INVALID_UPDATED_AT' };
+  }
+  const updatedMs = Date.parse(st.updatedAt);
+  if (opts.hostStartedAt) {
+    const startedMs = Date.parse(opts.hostStartedAt);
+    if (Number.isFinite(startedMs) && updatedMs < startedMs) {
+      return {
+        fresh: false,
+        reason: `STALE_BEFORE_HOST_START(updatedAt=${st.updatedAt},hostStartedAt=${opts.hostStartedAt})`,
+      };
+    }
+  }
+  if (opts.previousUpdatedAt) {
+    const prevMs = Date.parse(opts.previousUpdatedAt);
+    if (
+      st.updatedAt === opts.previousUpdatedAt ||
+      (Number.isFinite(prevMs) && updatedMs <= prevMs)
+    ) {
+      return {
+        fresh: false,
+        reason: `STALE_NOT_NEWER_THAN_PREVIOUS(updatedAt=${st.updatedAt},previous=${opts.previousUpdatedAt})`,
+      };
+    }
+  }
+  const serverName = opts.serverName ?? MCP_SERVER_NAME;
+  const servers = Array.isArray(st.servers) ? (st.servers as Array<Record<string, unknown>>) : [];
+  const srv = servers.find((s) => s?.name === serverName);
+  if (!srv) {
+    return { fresh: false, reason: `SERVER_MISSING(${serverName})` };
+  }
+  if (srv.status !== 'connected') {
+    return { fresh: false, reason: `SERVER_NOT_CONNECTED(status=${String(srv.status)})` };
+  }
+  if (typeof srv.toolCount !== 'number' || srv.toolCount < 2) {
+    return { fresh: false, reason: `INSUFFICIENT_TOOL_COUNT(toolCount=${String(srv.toolCount)})` };
+  }
+  return { fresh: true };
+}
+
+/** Compute live ProkBot MCP exposure status, failing closed when bridge dies or status is stale. */
+export function evaluateProkBotMcpExposure(state: {
+  mcpConfigured: boolean;
+  bridgeAlive: boolean;
+  bridgeExitReason?: string;
+  statusFresh: boolean;
+  statusReason?: string;
+}): { exposed: boolean; reason?: string } {
+  if (!state.mcpConfigured) {
+    return { exposed: false, reason: 'MCP_NOT_CONFIGURED' };
+  }
+  if (!state.bridgeAlive) {
+    return {
+      exposed: false,
+      reason: `PROKBOT_MCP_BRIDGE_DEAD:${state.bridgeExitReason ?? 'process_exited'}`,
+    };
+  }
+  if (!state.statusFresh) {
+    return {
+      exposed: false,
+      reason: `PROKBOT_MCP_STATUS_NOT_FRESH:${state.statusReason ?? 'unknown'}`,
+    };
+  }
+  return { exposed: true };
+}
 
 function resolveExecutor(options: ProkBotAdapterOptions): ProkBotExecutorConfig {
   if (options.executor) return options.executor;
@@ -121,14 +634,81 @@ export function createProkBotV2TargetFactory(
     assertNotLegacyClamped(resolvedCap.capacity);
 
     // ProkBot exposes identical sandbox_mail and sandbox_task_registry schemas via
-    // Host-native configured stdio MCP (/data/runtime/mcp.json -> GetMcpTools/CallMcpTool).
+    // Host-native configured stdio MCP (/data/runtime/mcp.json -> GetMcpTools/CallMcpTool),
+    // with strict wire CallMcpTool provenance matching and continuous bridge liveness checks.
     const ledger = new SandboxLedger(context.fixtures, context.recordOwnWrite, {
-      sandbox_mail: true,
-      sandbox_task_registry: true,
+      sandbox_mail: false,
+      sandbox_task_registry: false,
     });
+    const provenance = new ProkBotMcpProvenanceMatcher();
+    const bridgeToken = randomBytes(32).toString('hex');
+    const runTag = randomUUID().replaceAll('-', '').slice(0, 12);
+    const mcpBoxSockDir = `/tmp/.benchmark-mcp-${runTag}`;
+    const mcpBoxSockPath = `${mcpBoxSockDir}/bridge.sock`;
+
     let mcpBridgeProc: ChildProcess | undefined;
+    let mcpConfigured = false;
+    let mcpBridgeAlive = false;
+    let mcpBridgeExitReason: string | undefined;
+    let mcpStatusFresh = false;
+    let mcpStatusReason: string | undefined;
     let mcpExposed = false;
     let mcpStatusReceipt: Record<string, unknown> | undefined;
+    const bridgePingPending = new Map<
+      string,
+      { resolve: (ok: boolean) => void; timer: NodeJS.Timeout }
+    >();
+
+    const syncExposureState = () => {
+      const evalRes = evaluateProkBotMcpExposure({
+        mcpConfigured,
+        bridgeAlive: mcpBridgeAlive,
+        bridgeExitReason: mcpBridgeExitReason,
+        statusFresh: mcpStatusFresh,
+        statusReason: mcpStatusReason,
+      });
+      mcpExposed = evalRes.exposed;
+      ledger.setExposed({
+        sandbox_mail: mcpExposed,
+        sandbox_task_registry: mcpExposed,
+      });
+      return evalRes;
+    };
+
+    const markBridgeDead = (reason: string) => {
+      mcpBridgeAlive = false;
+      mcpBridgeExitReason = mcpBridgeExitReason ?? reason;
+      for (const [id, waiter] of bridgePingPending.entries()) {
+        clearTimeout(waiter.timer);
+        waiter.resolve(false);
+        bridgePingPending.delete(id);
+      }
+      syncExposureState();
+    };
+
+    const checkBridgeLiveness = async (timeoutMs = 3_000): Promise<boolean> => {
+      if (!mcpBridgeProc || mcpBridgeProc.exitCode !== null || mcpBridgeProc.killed || !mcpBridgeAlive) {
+        if (mcpConfigured) markBridgeDead('process_not_running');
+        return false;
+      }
+      const pingId = randomUUID();
+      return new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          bridgePingPending.delete(pingId);
+          markBridgeDead('ping_timeout');
+          resolve(false);
+        }, timeoutMs);
+        bridgePingPending.set(pingId, { resolve, timer });
+        try {
+          mcpBridgeProc!.stdin!.write(JSON.stringify({ type: 'ping', id: pingId }) + '\n');
+        } catch (err) {
+          clearTimeout(timer);
+          bridgePingPending.delete(pingId);
+          markBridgeDead(`stdin_write_error:${String(err)}`);
+          resolve(false);
+        }
+      });
+    };
 
     const forwarder = await startWireForwarder(
       path.join(context.root, 'transport'),
@@ -137,6 +717,9 @@ export function createProkBotV2TargetFactory(
       {
         assertWire: context.assertWire,
         apiKey: options.apiKey,
+        onAssistantToolCalls: (calls) => {
+          provenance.enqueueWireCalls(calls);
+        },
       },
     );
     const tunnel = await reverseBroker(vm, forwarder.port, context.signal, true);
@@ -287,6 +870,10 @@ export function createProkBotV2TargetFactory(
     };
 
     const buildSnapshot = async (): Promise<Evidence> => {
+      if (mcpConfigured) {
+        await checkBridgeLiveness();
+      }
+      const exposureEval = syncExposureState();
       scanWireForReads();
       let mState: any;
       try {
@@ -298,6 +885,9 @@ export function createProkBotV2TargetFactory(
 
       const ledgerSnap = ledger.snapshotState();
       const fwState = forwarder.state();
+      const relayedMcpAudit = extractRelayedMcpToolSchemas(
+        fwState.captures.map((c) => c.body),
+      );
       const capacity: Capacity = {
         provider: context.work.provider,
         requestedModel: context.work.model,
@@ -326,6 +916,20 @@ export function createProkBotV2TargetFactory(
         });
       }
 
+      const exposureLimitation = exposureEval.exposed
+        ? {
+            feature: PROKBOT_SANDBOX_EXPOSURE_NOTE.feature,
+            status: PROKBOT_SANDBOX_EXPOSURE_NOTE.status,
+            reason: PROKBOT_SANDBOX_EXPOSURE_NOTE.reason,
+            source: PROKBOT_SANDBOX_EXPOSURE_NOTE.source,
+          }
+        : {
+            feature: PROKBOT_SANDBOX_EXPOSURE_NOTE.feature,
+            status: 'FAIL' as const,
+            reason: `ProkBot Host-native stdio MCP exposure failed: ${exposureEval.reason ?? 'bridge_or_status_unhealthy'}`,
+            source: PROKBOT_SANDBOX_EXPOSURE_NOTE.source,
+          };
+
       return {
         adapter_exposed: {
           sandbox_mail: mcpExposed,
@@ -344,18 +948,15 @@ export function createProkBotV2TargetFactory(
             exposure_channel: 'mcp_meta_tool',
             mcp_server: MCP_SERVER_NAME,
             mcp_exposed: mcpExposed,
+            bridge_alive: mcpBridgeAlive,
+            ...(mcpBridgeExitReason ? { bridge_exit_reason: mcpBridgeExitReason } : {}),
+            socket_mode: '0600',
+            provenance: provenance.snapshot(),
+            relayed_mcp_tools: relayedMcpAudit,
             ...(mcpStatusReceipt ? { mcp_status: mcpStatusReceipt } : {}),
           },
         },
-        limitations: [
-          {
-            feature: PROKBOT_SANDBOX_EXPOSURE_NOTE.feature,
-            status: PROKBOT_SANDBOX_EXPOSURE_NOTE.status,
-            reason: PROKBOT_SANDBOX_EXPOSURE_NOTE.reason,
-            source: PROKBOT_SANDBOX_EXPOSURE_NOTE.source,
-          },
-          PROKBOT_CONTEXT_EXIT_LIMITATION,
-        ],
+        limitations: [exposureLimitation, PROKBOT_CONTEXT_EXIT_LIMITATION],
       };
     };
 
@@ -363,6 +964,11 @@ export function createProkBotV2TargetFactory(
       if (!mcpBridgeProc) return;
       const p = mcpBridgeProc;
       mcpBridgeProc = undefined;
+      for (const [id, waiter] of bridgePingPending.entries()) {
+        clearTimeout(waiter.timer);
+        waiter.resolve(false);
+        bridgePingPending.delete(id);
+      }
       try {
         p.stdin?.end();
       } catch {
@@ -375,9 +981,37 @@ export function createProkBotV2TargetFactory(
       }
     };
 
-    const waitHostMcpReady = async (minRevision = 1): Promise<Record<string, unknown>> => {
+    const isInContainerHostPidAlive = (pid: number): boolean => {
+      const r = execOnRuntimeHost(
+        executor,
+        'docker',
+        ['exec', `${project}-host`, 'sh', '-c', `kill -0 ${pid} 2>/dev/null && echo ALIVE`],
+        { timeoutMs: 10_000, allowNonZero: true },
+      );
+      return r.status === 0 && r.stdout.trim() === 'ALIVE';
+    };
+
+    const removeHostMcpStatusFile = () => {
+      execOnRuntimeHost(
+        executor,
+        'docker',
+        ['exec', '-u', '0', `${project}-host`, 'rm', '-f', '/data/runtime/mcp-status.json'],
+        { timeoutMs: 10_000, allowNonZero: true },
+      );
+    };
+
+    const waitHostMcpReady = async (
+      freshOpts: HostMcpStatusFreshnessOptions = {},
+    ): Promise<Record<string, unknown>> => {
+      let lastReason = 'NO_STATUS_FILE';
       for (let attempt = 0; attempt < 40; attempt++) {
         context.signal.throwIfAborted();
+        if (!(await checkBridgeLiveness())) {
+          mcpStatusFresh = false;
+          mcpStatusReason = `BRIDGE_DEAD:${mcpBridgeExitReason ?? 'unknown'}`;
+          syncExposureState();
+          throw Error(`PROKBOT_MCP_BRIDGE_DEAD:${mcpBridgeExitReason ?? 'process_exited'}`);
+        }
         const r = execOnRuntimeHost(
           executor,
           'docker',
@@ -387,33 +1021,45 @@ export function createProkBotV2TargetFactory(
         if (r.status === 0 && r.stdout.trim()) {
           try {
             const st = JSON.parse(r.stdout);
-            const srv = Array.isArray(st.servers)
-              ? st.servers.find((s: any) => s.name === MCP_SERVER_NAME)
-              : undefined;
-            if (
-              st.ready === true &&
-              Number(st.revision ?? 0) >= minRevision &&
-              srv &&
-              Number(srv.toolCount ?? 0) >= 2
-            ) {
-              return st;
+            const freshness = isFreshHostMcpStatus(st, freshOpts);
+            if (freshness.fresh) {
+              if (!isInContainerHostPidAlive(Number(st.pid))) {
+                lastReason = `HOST_PID_NOT_ALIVE(${st.pid})`;
+              } else {
+                const servers = Array.isArray(st.servers) ? st.servers : [];
+                const srv = servers.find((s: any) => s?.name === MCP_SERVER_NAME);
+                if (typeof srv?.id === 'string' && srv.id) {
+                  provenance.setAllowedServerIds([MCP_SERVER_NAME, srv.id]);
+                }
+                mcpStatusFresh = true;
+                mcpStatusReason = undefined;
+                syncExposureState();
+                return st;
+              }
+            } else {
+              lastReason = freshness.reason ?? 'STALE_STATUS';
             }
           } catch {
-            /* retry */
+            lastReason = 'INVALID_JSON';
           }
         }
         await sleep(500);
       }
+      mcpStatusFresh = false;
+      mcpStatusReason = lastReason;
+      syncExposureState();
       const diag = execOnRuntimeHost(
         executor,
         'docker',
         ['exec', `${project}-host`, 'cat', '/data/runtime/mcp-status.json'],
         { timeoutMs: 10_000, allowNonZero: true },
       );
-      throw Error(`PROKBOT_NATIVE_MCP_NOT_READY: ${diag.stdout || diag.stderr}`);
+      throw Error(
+        `PROKBOT_NATIVE_MCP_NOT_READY(${lastReason}): ${diag.stdout || diag.stderr}`,
+      );
     };
 
-    const setupNativeStdioMcp = async () => {
+    const setupNativeStdioMcp = async (hostStartedAt?: string) => {
       const mcpSource = fs.readFileSync(
         path.join(repository, 'test_case/online/benchmark/measurement/v2/prokbot-mcp-server.mjs'),
         'utf8',
@@ -429,20 +1075,22 @@ export function createProkBotV2TargetFactory(
           `${project}-box`,
           'sh',
           '-c',
-          `mkdir -p /opt/benchmark-mcp && chmod 0755 /opt/benchmark-mcp && cat > ${MCP_BOX_SCRIPT} && chmod 0755 ${MCP_BOX_SCRIPT}`,
+          `mkdir -p /opt/benchmark-mcp ${mcpBoxSockDir} && chmod 0755 /opt/benchmark-mcp && chown 1000:1000 ${mcpBoxSockDir} && chmod 0700 ${mcpBoxSockDir} && cat > ${MCP_BOX_SCRIPT} && chmod 0755 ${MCP_BOX_SCRIPT}`,
         ],
         { input: mcpSource, timeoutMs: 15_000 },
       );
 
-      // Start Unix-socket bridge inside box communicating over stdio JSONL with host SandboxLedger
+      // Start Unix-socket bridge inside box as uid 1000:1000 (0700 dir, 0600 socket, token auth via stdin init)
       const bridge = spawnOnRuntimeHost(executor, 'docker', [
         'exec',
         '-i',
+        '-u',
+        '1000:1000',
         `${project}-box`,
         '/exec-daemon/node',
         MCP_BOX_SCRIPT,
         '--bridge',
-        MCP_BOX_SOCK,
+        mcpBoxSockPath,
       ]);
       mcpBridgeProc = bridge;
 
@@ -469,17 +1117,42 @@ export function createProkBotV2TargetFactory(
             }
             if (msg.event === 'bridge_ready') {
               ready = true;
+              mcpBridgeAlive = true;
               clearTimeout(timer);
               resolve();
               continue;
             }
+            if (msg.event === 'bridge_auth_rejected') {
+              provenance.recordAuthRejection(
+                typeof msg.tool === 'string' ? msg.tool : null,
+                typeof msg.at === 'string' ? msg.at : undefined,
+              );
+              continue;
+            }
+            if (msg.type === 'pong' && typeof msg.id === 'string') {
+              const waiter = bridgePingPending.get(msg.id);
+              if (waiter) {
+                clearTimeout(waiter.timer);
+                bridgePingPending.delete(msg.id);
+                waiter.resolve(true);
+              }
+              continue;
+            }
             if (msg.id && msg.tool) {
               try {
-                const toolCallId =
-                  typeof msg.toolCallId === 'string' && msg.toolCallId
-                    ? msg.toolCallId
-                    : `prok-mcp-${randomUUID()}`;
-                const result = ledger.execute(msg.tool, msg.args, toolCallId);
+                // Enforce exact FIFO wire CallMcpTool provenance before executing in SandboxLedger!
+                const matched = provenance.matchNext(String(msg.tool), msg.args);
+                if (!matched.matched) {
+                  bridge.stdin!.write(
+                    JSON.stringify({ id: msg.id, error: matched.reason }) + '\n',
+                  );
+                  continue;
+                }
+                const result = ledger.execute(
+                  String(msg.tool),
+                  msg.args,
+                  matched.wireToolCallId,
+                );
                 bridge.stdin!.write(JSON.stringify({ id: msg.id, result }) + '\n');
               } catch (err) {
                 bridge.stdin!.write(
@@ -490,12 +1163,30 @@ export function createProkBotV2TargetFactory(
           }
         });
         bridge.once('exit', (code, sig) => {
+          const reason = `code=${code},sig=${sig}`;
           if (!ready) {
             clearTimeout(timer);
-            reject(Error(`PROKBOT_MCP_BRIDGE_EXITED(code=${code},sig=${sig})`));
+            reject(Error(`PROKBOT_MCP_BRIDGE_EXITED(${reason})`));
+          } else {
+            markBridgeDead(reason);
           }
         });
+        bridge.once('error', (err) => {
+          const reason = `error=${String(err)}`;
+          if (!ready) {
+            clearTimeout(timer);
+            reject(Error(`PROKBOT_MCP_BRIDGE_ERROR(${reason})`));
+          } else {
+            markBridgeDead(reason);
+          }
+        });
+
+        // Deliver per-run bridge auth token strictly via stdin init (never argv)
+        bridge.stdin!.write(JSON.stringify({ type: 'init', token: bridgeToken }) + '\n');
       });
+
+      // Remove any pre-existing mcp-status.json before writing mcp.json so initial readiness is guaranteed fresh
+      removeHostMcpStatusFile();
 
       // Register configured stdio MCP server in Host's native /data/runtime/mcp.json
       const mcpJson = JSON.stringify(
@@ -503,7 +1194,10 @@ export function createProkBotV2TargetFactory(
           mcpServers: {
             [MCP_SERVER_NAME]: {
               command: '/exec-daemon/node',
-              args: [MCP_BOX_SCRIPT, '--server', MCP_BOX_SOCK],
+              args: [MCP_BOX_SCRIPT, '--server', mcpBoxSockPath],
+              env: {
+                BENCHMARK_MCP_BRIDGE_TOKEN: bridgeToken,
+              },
             },
           },
         },
@@ -526,8 +1220,12 @@ export function createProkBotV2TargetFactory(
         { input: mcpJson, timeoutMs: 15_000 },
       );
 
-      mcpStatusReceipt = await waitHostMcpReady(1);
-      mcpExposed = true;
+      mcpConfigured = true;
+      mcpStatusReceipt = await waitHostMcpReady({
+        minRevision: 1,
+        hostStartedAt,
+      });
+      syncExposureState();
       save(path.join(context.root, 'prokbot-mcp-status.json'), mcpStatusReceipt);
     };
 
@@ -607,7 +1305,7 @@ export function createProkBotV2TargetFactory(
       }
 
       // Configure and verify Host-native stdio MCP server backed by SandboxLedger
-      await setupNativeStdioMcp();
+      await setupNativeStdioMcp(start.hostContainer.startedAt);
     } catch (error) {
       await stopMcpBridge().catch(() => {});
       await session.stop().catch(() => {});
@@ -618,6 +1316,9 @@ export function createProkBotV2TargetFactory(
 
     return {
       async deliver(delivery: Delivery): Promise<Observation> {
+        if (mcpConfigured) {
+          await checkBridgeLiveness();
+        }
         currentSequence = Math.max(currentSequence, delivery.sequence);
         ledger.onInputDelivered(delivery.id, delivery.sequence);
         if (delivery.kind === 'input') {
@@ -697,6 +1398,9 @@ export function createProkBotV2TargetFactory(
       },
 
       async boundary(boundary: Boundary): Promise<BoundaryResult> {
+        if (mcpConfigured) {
+          await checkBridgeLiveness();
+        }
         currentSequence = Math.max(currentSequence, boundary.sequence);
         ledger.advanceSequence(boundary.sequence);
 
@@ -736,8 +1440,20 @@ export function createProkBotV2TargetFactory(
         if (boundary.kind === 'process_restart') {
           await waitQuiescent();
           const beforeId = currentIdentity ? { ...currentIdentity } : undefined;
+          const previousUpdatedAt =
+            typeof mcpStatusReceipt?.updatedAt === 'string'
+              ? mcpStatusReceipt.updatedAt
+              : undefined;
           preBoundaryTurns = [...deliveredTurns];
           lastBoundaryWireSeq = forwarder.state().captures.at(-1)?.seq ?? 0;
+
+          // Remove stale pre-restart /data/runtime/mcp-status.json BEFORE restarting Host so
+          // post-restart readiness can NEVER pass on pre-restart persisted state.
+          removeHostMcpStatusFile();
+          mcpStatusFresh = false;
+          mcpStatusReason = 'AWAITING_POST_RESTART_STATUS';
+          syncExposureState();
+
           const restart = await session.restartHost({ inspectOperatorContext: true });
           save(path.join(context.root, `prokbot-restart-${boundary.id}.json`), restart);
           if (
@@ -761,21 +1477,26 @@ export function createProkBotV2TargetFactory(
           };
           currentIdentity = afterId;
           await waitQuiescent();
-          mcpStatusReceipt = await waitHostMcpReady(1);
-          mcpExposed = true;
+          mcpStatusReceipt = await waitHostMcpReady({
+            minRevision: 1,
+            hostStartedAt: restart.afterHost.startedAt,
+            previousUpdatedAt,
+          });
+          syncExposureState();
           save(path.join(context.root, `prokbot-mcp-after-${boundary.id}.json`), mcpStatusReceipt);
           const ok =
             restart.sameBotId &&
             restart.sameDeviceId &&
-            restart.distinctHostStartTime;
+            restart.distinctHostStartTime &&
+            mcpExposed;
           const ev = await buildSnapshot();
           return {
             id: boundary.id,
             kind: boundary.kind,
             status: ok ? 'PASS' : 'FAIL',
             reason: ok
-              ? 'True ProkBot Host container replacement on identical BotId/DeviceId/data domain'
-              : `ProkBot restart identity failed: sameBotId=${restart.sameBotId} sameDeviceId=${restart.sameDeviceId} distinctHostStartTime=${restart.distinctHostStartTime}`,
+              ? 'True ProkBot Host container replacement on identical BotId/DeviceId/data domain with fresh post-restart MCP readiness'
+              : `ProkBot restart identity/MCP check failed: sameBotId=${restart.sameBotId} sameDeviceId=${restart.sameDeviceId} distinctHostStartTime=${restart.distinctHostStartTime} mcpExposed=${mcpExposed}`,
             before: beforeId,
             after: afterId,
             rawExit: ev.rawExit,

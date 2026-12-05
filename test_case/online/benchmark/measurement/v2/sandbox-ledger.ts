@@ -258,6 +258,16 @@ export class SandboxLedger {
     }
   }
 
+  /** Update adapter exposure flags when runtime transport health changes (e.g. dead MCP bridge). */
+  setExposed(next: Partial<Record<'sandbox_mail' | 'sandbox_task_registry', boolean>>): void {
+    if (typeof next.sandbox_mail === 'boolean') {
+      this.exposed.sandbox_mail = next.sandbox_mail;
+    }
+    if (typeof next.sandbox_task_registry === 'boolean') {
+      this.exposed.sandbox_task_registry = next.sandbox_task_registry;
+    }
+  }
+
   /** Record declared input delivery so task fixtures seed at their declared input. */
   onInputDelivered(inputId: string, sequence: number): void {
     this.advanceSequence(sequence);

@@ -10,10 +10,16 @@ import {
   type PiAdapterOptions,
 } from './pi-adapter.ts';
 import {
+  canonicalJson,
   createProkBotV2TargetFactory,
+  deepEqualJson,
+  evaluateProkBotMcpExposure,
+  extractRelayedMcpToolSchemas,
+  isFreshHostMcpStatus,
   PROKBOT_C3_CAPACITY_POLICY,
   PROKBOT_CONTEXT_EXIT_LIMITATION,
   PROKBOT_SANDBOX_EXPOSURE_NOTE,
+  ProkBotMcpProvenanceMatcher,
   type ProkBotAdapterOptions,
 } from './prokbot-adapter.ts';
 
@@ -59,10 +65,16 @@ export const V2_EXPOSURE_NOTES = {
 } as const;
 
 export {
+  canonicalJson,
   createSecretaryV2TargetFactory,
   createPiV2TargetFactory,
   createProkBotV2TargetFactory,
+  deepEqualJson,
+  evaluateProkBotMcpExposure,
+  extractRelayedMcpToolSchemas,
+  isFreshHostMcpStatus,
   PROKBOT_C3_CAPACITY_POLICY,
+  ProkBotMcpProvenanceMatcher,
   SECRETARY_CONTEXT_EXIT_LIMITATION,
   PI_CONTEXT_EXIT_MECHANISM,
   PROKBOT_CONTEXT_EXIT_LIMITATION,

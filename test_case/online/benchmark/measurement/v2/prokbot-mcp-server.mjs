@@ -7,15 +7,20 @@
  * Modes:
  *   --bridge <sockPath> : Runs under `docker exec -i` connected to host
  *                         `prokbot-adapter.ts` over stdin/stdout JSONL and
- *                         accepts local Unix-socket tool calls from `--server`.
+ *                         accepts authenticated local Unix-socket tool calls
+ *                         from `--server`. Never uses world-writable `0666`
+ *                         permissions (dir 0700, socket 0600) and requires a
+ *                         per-run secret token sent via stdin init (never argv).
  *   --server <sockPath> : Standard MCP JSON-RPC 2.0 stdio server exposing the
  *                         exact frozen C3 `sandbox_mail` and
  *                         `sandbox_task_registry` schemas, delegating every
- *                         `tools/call` synchronously to the host SandboxLedger.
+ *                         `tools/call` synchronously to the host SandboxLedger
+ *                         (which validates exact wire CallMcpTool provenance).
  */
 import fs from 'node:fs';
 import net from 'node:net';
-import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 
 const SANDBOX_MAIL_INPUT_SCHEMA = {
@@ -63,6 +68,14 @@ const TOOLS = [
   },
 ];
 
+function constantTimeTokenEquals(actual, expected) {
+  if (typeof actual !== 'string' || typeof expected !== 'string') return false;
+  const a = Buffer.from(actual, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length === 0 || a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 function attachJsonl(stream, onLine) {
   const decoder = new StringDecoder('utf8');
   let buf = '';
@@ -83,18 +96,86 @@ function attachJsonl(stream, onLine) {
 }
 
 function runBridge(sockPath) {
+  const sockDir = path.dirname(sockPath);
+  fs.mkdirSync(sockDir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(sockDir, 0o700);
+  } catch {
+    /* ignore if directory owned externally */
+  }
   try {
     if (fs.existsSync(sockPath)) fs.unlinkSync(sockPath);
   } catch {
     /* ignore */
   }
+
   const pending = new Map();
+  let expectedToken = '';
+  let server;
+
+  const startListening = () => {
+    server = net.createServer((socket) => {
+      attachJsonl(socket, (line) => {
+        let req;
+        try {
+          req = JSON.parse(line);
+        } catch {
+          socket.write(JSON.stringify({ error: 'INVALID_BRIDGE_JSON' }) + '\n');
+          return;
+        }
+        if (!constantTimeTokenEquals(req.token, expectedToken)) {
+          process.stdout.write(
+            JSON.stringify({
+              event: 'bridge_auth_rejected',
+              tool: typeof req.tool === 'string' ? req.tool : null,
+              at: new Date().toISOString(),
+            }) + '\n',
+          );
+          if (!socket.destroyed) {
+            socket.write(JSON.stringify({ error: 'UNAUTHORIZED_BRIDGE_CLIENT' }) + '\n');
+            socket.end();
+          }
+          return;
+        }
+        const id = req.id ?? randomUUID();
+        pending.set(id, (resp) => {
+          if (!socket.destroyed) {
+            socket.write(JSON.stringify(resp) + '\n');
+          }
+        });
+        // Strip token before forwarding request to host SandboxLedger bridge
+        const { token: _ignoredToken, ...forwardReq } = req;
+        process.stdout.write(JSON.stringify({ ...forwardReq, id }) + '\n');
+      });
+    });
+
+    server.listen(sockPath, () => {
+      // Strictly 0600 (never 0666): accessible only to the owning box user (and root)
+      fs.chmodSync(sockPath, 0o600);
+      process.stdout.write(
+        JSON.stringify({ event: 'bridge_ready', sockPath, mode: '0600' }) + '\n',
+      );
+    });
+  };
 
   attachJsonl(process.stdin, (line) => {
     let msg;
     try {
       msg = JSON.parse(line);
     } catch {
+      return;
+    }
+    if (msg.type === 'init' && typeof msg.token === 'string' && msg.token.length >= 16) {
+      if (!expectedToken) {
+        expectedToken = msg.token;
+        startListening();
+      }
+      return;
+    }
+    if (msg.type === 'ping') {
+      process.stdout.write(
+        JSON.stringify({ type: 'pong', id: msg.id ?? null, pid: process.pid }) + '\n',
+      );
       return;
     }
     const waiter = pending.get(msg.id);
@@ -104,36 +185,8 @@ function runBridge(sockPath) {
     }
   });
 
-  const server = net.createServer((socket) => {
-    attachJsonl(socket, (line) => {
-      let req;
-      try {
-        req = JSON.parse(line);
-      } catch {
-        socket.write(JSON.stringify({ error: 'INVALID_BRIDGE_JSON' }) + '\n');
-        return;
-      }
-      const id = req.id ?? randomUUID();
-      pending.set(id, (resp) => {
-        if (!socket.destroyed) {
-          socket.write(JSON.stringify(resp) + '\n');
-        }
-      });
-      process.stdout.write(JSON.stringify({ ...req, id }) + '\n');
-    });
-  });
-
-  server.listen(sockPath, () => {
-    try {
-      fs.chmodSync(sockPath, 0o666);
-    } catch {
-      /* ignore */
-    }
-    process.stdout.write(JSON.stringify({ event: 'bridge_ready', sockPath }) + '\n');
-  });
-
   const cleanup = () => {
-    server.close();
+    if (server) server.close();
     try {
       if (fs.existsSync(sockPath)) fs.unlinkSync(sockPath);
     } catch {
@@ -146,7 +199,7 @@ function runBridge(sockPath) {
   process.stdin.on('end', cleanup);
 }
 
-function callBridge(sockPath, payload) {
+function callBridge(sockPath, token, payload) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(sockPath);
     const id = randomUUID();
@@ -172,12 +225,13 @@ function callBridge(sockPath, payload) {
       }
     });
     socket.once('connect', () => {
-      socket.write(JSON.stringify({ id, ...payload }) + '\n');
+      socket.write(JSON.stringify({ id, token, ...payload }) + '\n');
     });
   });
 }
 
 function runMcpServer(sockPath) {
+  const token = process.env.BENCHMARK_MCP_BRIDGE_TOKEN ?? '';
   const send = (obj) => {
     process.stdout.write(JSON.stringify(obj) + '\n');
   };
@@ -218,10 +272,10 @@ function runMcpServer(sockPath) {
       if (method === 'tools/call') {
         const toolName = String(params?.name ?? '');
         const args = params?.arguments ?? {};
-        const toolCallId = `prok-mcp-${String(id)}-${randomUUID().slice(0, 8)}`;
-        const bridgeResp = await callBridge(sockPath, {
+        // Do NOT mint an authoritative toolCallId here; host binds the exact wire CallMcpTool id.
+        const bridgeResp = await callBridge(sockPath, token, {
           tool: toolName,
-          toolCallId,
+          mcpRequestId: String(id),
           args,
         });
         if (bridgeResp.error) {
@@ -229,7 +283,12 @@ function runMcpServer(sockPath) {
             jsonrpc: '2.0',
             id,
             result: {
-              content: [{ type: 'text', text: JSON.stringify({ outcome: 'ERROR', error: bridgeResp.error }) }],
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({ outcome: 'REJECTED', error: bridgeResp.error }),
+                },
+              ],
               isError: true,
             },
           });
@@ -261,7 +320,11 @@ function runMcpServer(sockPath) {
 }
 
 const mode = process.argv[2];
-const sockPath = process.argv[3] ?? '/tmp/benchmark-mcp-bridge.sock';
+const sockPath = process.argv[3];
+if (!sockPath) {
+  process.stderr.write('Usage: prokbot-mcp-server.mjs <--bridge|--server> <sockPath>\n');
+  process.exit(64);
+}
 if (mode === '--bridge') {
   runBridge(sockPath);
 } else if (mode === '--server') {

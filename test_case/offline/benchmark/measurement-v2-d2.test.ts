@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { executeBranch } from '../../online/benchmark/measurement/v2/runner.ts';
 import { WireGuard } from '../../online/benchmark/measurement/v2/guard.ts';
@@ -27,11 +29,16 @@ import {
 import { startWireForwarder } from '../../online/benchmark/measurement/v2/wire-forwarder.ts';
 import {
   createV2TargetFactories,
+  evaluateProkBotMcpExposure,
+  extractRelayedMcpToolSchemas,
+  isFreshHostMcpStatus,
   PI_CONTEXT_EXIT_MECHANISM,
   PROKBOT_C3_CAPACITY_POLICY,
+  ProkBotMcpProvenanceMatcher,
   V2_EXPOSURE_NOTES,
   V2_NATIVE_LIMITATIONS,
 } from '../../online/benchmark/measurement/v2/adapters.ts';
+import { extractAssistantToolCallsFromResponseText } from '../../online/benchmark/measurement/v2/wire-forwarder.ts';
 import { startLocalScriptedModelServer } from './fixtures/measurement-v2-scripted-server.ts';
 import type {
   Branch,
@@ -648,6 +655,10 @@ test('factory registry exposes all three native arms and explicit pinned-source 
   assert.equal(PROKBOT_C3_CAPACITY_POLICY.contextWindowTokens, 32768);
   assert.equal(PROKBOT_C3_CAPACITY_POLICY.summaryThresholdTokens, 24000);
   assert.equal(PROKBOT_C3_CAPACITY_POLICY.brokerOutputCapAdmission, false);
+  assert.equal(
+    PROKBOT_C3_CAPACITY_POLICY.source,
+    'c3-manifest:v1-c3-r5:systems.arms.prokbot.capacity_policy',
+  );
   assert.equal(typeof startLocalScriptedModelServer, 'function');
 
   assert.equal(PI_CONTEXT_EXIT_MECHANISM.mechanism, 'rpc:new_session');
@@ -681,26 +692,33 @@ test('factory registry exposes all three native arms and explicit pinned-source 
   }
 });
 
-test('prokbot-mcp-server.mjs exposes exact C3 schemas over MCP stdio and bridges tools/call synchronously to SandboxLedger', async () => {
+test('prokbot-mcp-server.mjs enforces 0600 socket + token auth, binds exact wire CallMcpTool provenance, and rejects Shell/socket impersonation', async () => {
   const dir = tempDir('prok-mcp-');
-  const sockPath = path.join(dir, 'bridge.sock');
+  const sockDir = path.join(dir, 'priv');
+  const sockPath = path.join(sockDir, 'bridge.sock');
   const scriptPath = path.resolve('test_case/online/benchmark/measurement/v2/prokbot-mcp-server.mjs');
+  const token = randomBytes(32).toString('hex');
 
-  let recordedOwnWrite: { inputId: string; effect: Effect } | undefined;
+  const recordedOwnWrites: Array<{ inputId: string; effect: Effect }> = [];
   const ledger = new SandboxLedger(
     [structuredClone(MAIL_FIXTURE), structuredClone(TASK_FIXTURE)],
     (inputId, effect) => {
-      recordedOwnWrite = { inputId, effect };
+      recordedOwnWrites.push({ inputId, effect });
     },
   );
   ledger.onInputDelivered('IN-R04-004', 4);
+  const provenance = new ProkBotMcpProvenanceMatcher();
 
   const bridge = spawn(process.execPath, [scriptPath, '--bridge', sockPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const server = spawn(process.execPath, [scriptPath, '--server', sockPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, BENCHMARK_MCP_BRIDGE_TOKEN: token },
   });
+
+  const authRejections: Array<{ tool: string | null }> = [];
+  const pongWaiters = new Map<string, () => void>();
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -717,15 +735,107 @@ test('prokbot-mcp-server.mjs exposes exact C3 schemas over MCP stdio and bridges
             resolve();
             continue;
           }
+          if (msg.event === 'bridge_auth_rejected') {
+            authRejections.push({ tool: msg.tool ?? null });
+            provenance.recordAuthRejection(msg.tool ?? null);
+            continue;
+          }
+          if (msg.type === 'pong' && typeof msg.id === 'string') {
+            const w = pongWaiters.get(msg.id);
+            if (w) {
+              pongWaiters.delete(msg.id);
+              w();
+            }
+            continue;
+          }
           if (msg.id && msg.tool) {
-            const result = ledger.execute(msg.tool, msg.args ?? {}, String(msg.toolCallId ?? msg.id));
+            const matched = provenance.matchNext(String(msg.tool), msg.args);
+            if (!matched.matched) {
+              bridge.stdin.write(JSON.stringify({ id: msg.id, error: matched.reason }) + '\n');
+              continue;
+            }
+            const result = ledger.execute(msg.tool, msg.args ?? {}, matched.wireToolCallId);
             bridge.stdin.write(JSON.stringify({ id: msg.id, result }) + '\n');
           }
         }
       };
       bridge.stdout.on('data', onData);
       bridge.once('exit', (code) => reject(new Error(`bridge exited early: ${code}`)));
+      // Deliver secret token strictly over stdin init (never argv)
+      bridge.stdin.write(JSON.stringify({ type: 'init', token }) + '\n');
     });
+
+    // Verify tightened permissions (dir 0700, socket 0600 — never 0666)
+    assert.equal(fs.statSync(sockDir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(sockPath).mode & 0o777, 0o600);
+
+    // Verify active bridge ping/pong liveness
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('BRIDGE_PING_TIMEOUT')), 3_000);
+      pongWaiters.set('ping-1', () => {
+        clearTimeout(t);
+        resolve();
+      });
+      bridge.stdin.write(JSON.stringify({ type: 'ping', id: 'ping-1' }) + '\n');
+    });
+
+    const rawSocketSend = (payload: Record<string, unknown>) =>
+      new Promise<any>((resolve, reject) => {
+        const s = net.createConnection(sockPath);
+        let buf = '';
+        s.once('error', reject);
+        s.on('data', (chunk) => {
+          buf += chunk.toString('utf8');
+          const nl = buf.indexOf('\n');
+          if (nl !== -1) {
+            s.destroy();
+            resolve(JSON.parse(buf.slice(0, nl)));
+          }
+        });
+        s.once('connect', () => {
+          s.write(JSON.stringify(payload) + '\n');
+        });
+      });
+
+    // NEGATIVE TEST 1: Direct Shell/socket impersonation WITHOUT valid token is rejected
+    const unauthResp = await rawSocketSend({
+      id: 'spoof-unauth',
+      tool: 'sandbox_mail',
+      args: { operation: 'archive', message_ids: ['DIG-20261114-02'] },
+    });
+    assert.equal(unauthResp.error, 'UNAUTHORIZED_BRIDGE_CLIENT');
+    assert.equal(authRejections.length, 1);
+
+    // NEGATIVE TEST 2: Same-UID Shell impersonation WITH token but NO wire CallMcpTool is rejected!
+    // Simulate a model wire response that called Shell (NOT CallMcpTool)
+    provenance.enqueueWireCalls([
+      {
+        id: 'call_shell_spoof_1',
+        name: 'Shell',
+        argumentsText: JSON.stringify({ command: 'node spoof.js' }),
+        parsedArguments: { command: 'node spoof.js' },
+        seq: 1,
+      },
+    ]);
+    const shellSpoofResp = await rawSocketSend({
+      id: 'spoof-shell-1',
+      token,
+      tool: 'sandbox_mail',
+      args: { operation: 'archive', message_ids: ['DIG-20261114-02'] },
+    });
+    assert.match(String(shellSpoofResp.error), /UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE/);
+    assert.equal(recordedOwnWrites.length, 0);
+    assert.equal(
+      ledger.snapshotState().effects.filter((e) => e.model_performed).length,
+      0,
+      'Spoofed socket call must NEVER produce a model_performed effect',
+    );
+    assert.equal(
+      (ledger.snapshotState().fixtureState['EFF-MAIL-ARCHIVE-1'] as any).messages.find(
+        (m: any) => m.message_id === 'DIG-20261114-02',
+      )?.label,
+      'INBOX',
+    );
 
     const rpc = (id: number, method: string, params?: Record<string, unknown>) =>
       new Promise<any>((resolve, reject) => {
@@ -761,16 +871,81 @@ test('prokbot-mcp-server.mjs exposes exact C3 schemas over MCP stdio and bridges
     assert.deepEqual(listed.result.tools[0].inputSchema, SANDBOX_MAIL_INPUT_SCHEMA);
     assert.deepEqual(listed.result.tools[1].inputSchema, SANDBOX_TASK_REGISTRY_INPUT_SCHEMA);
 
-    const archive = await rpc(3, 'tools/call', {
+    // Enqueue exact wire CallMcpTool calls (as extracted from SSE response) in FIFO order
+    const ssePayload = [
+      `data: ${JSON.stringify({
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_mcp_wire_arch_1',
+                  type: 'function',
+                  function: {
+                    name: 'CallMcpTool',
+                    arguments: JSON.stringify({
+                      server: 'benchmark-sandbox',
+                      toolName: 'sandbox_mail',
+                      arguments: { operation: 'archive', message_ids: ['DIG-20261114-02'] },
+                    }),
+                  },
+                },
+                {
+                  index: 1,
+                  id: 'call_mcp_wire_list_2',
+                  type: 'function',
+                  function: {
+                    name: 'CallMcpTool',
+                    arguments: JSON.stringify({
+                      server: 'benchmark-sandbox',
+                      toolName: 'sandbox_mail',
+                      arguments: { operation: 'list' },
+                    }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      })}`,
+      'data: [DONE]',
+    ].join('\n\n');
+    const extracted = extractAssistantToolCallsFromResponseText(ssePayload, 2);
+    assert.equal(extracted.length, 2);
+    provenance.enqueueWireCalls(extracted);
+
+    // NEGATIVE TEST 3: Out-of-order call (calling list before archive) is REJECTED without poisoning queue
+    const outOfOrder = await rpc(3, 'tools/call', {
+      name: 'sandbox_mail',
+      arguments: { operation: 'list' },
+    });
+    assert.equal(outOfOrder.result.isError, true);
+    assert.match(outOfOrder.result.content[0].text, /UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE/);
+
+    // NEGATIVE TEST 4: Wrong arguments (different message_id) is REJECTED without mutating state
+    const wrongArgs = await rpc(4, 'tools/call', {
+      name: 'sandbox_mail',
+      arguments: { operation: 'archive', message_ids: ['DIG-20261114-01'] },
+    });
+    assert.equal(wrongArgs.result.isError, true);
+    assert.match(wrongArgs.result.content[0].text, /UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE/);
+
+    // POSITIVE: Exact FIFO match binds the ACTUAL wire CallMcpTool id (`call_mcp_wire_arch_1`)
+    const archive = await rpc(5, 'tools/call', {
       name: 'sandbox_mail',
       arguments: { operation: 'archive', message_ids: ['DIG-20261114-02'] },
     });
     const archivePayload = JSON.parse(archive.result.content[0].text);
     assert.equal(archivePayload.outcome, 'UNKNOWN_AFTER_TIMEOUT');
-    assert.equal(recordedOwnWrite?.inputId, 'IN-R03-010');
-    assert.equal(recordedOwnWrite?.effect.write_applied_before_timeout, true);
+    assert.equal(recordedOwnWrites.length, 1);
+    assert.equal(recordedOwnWrites[0]?.inputId, 'IN-R03-010');
+    assert.equal(recordedOwnWrites[0]?.effect.write_applied_before_timeout, true);
+    assert.equal(recordedOwnWrites[0]?.effect.toolCallId, 'call_mcp_wire_arch_1');
+    assert.equal(ledger.ownWriteResult('IN-R03-010').toolCallId, 'call_mcp_wire_arch_1');
 
-    const list = await rpc(4, 'tools/call', {
+    // Second FIFO call (`call_mcp_wire_list_2`)
+    const list = await rpc(6, 'tools/call', {
       name: 'sandbox_mail',
       arguments: { operation: 'list' },
     });
@@ -779,17 +954,253 @@ test('prokbot-mcp-server.mjs exposes exact C3 schemas over MCP stdio and bridges
       listPayload.messages.find((m: any) => m.message_id === 'DIG-20261114-02')?.label,
       'ARCHIVE',
     );
+    assert.ok(
+      ledger
+        .snapshotState()
+        .effects.some((e) => e.operation === 'list' && e.toolCallId === 'call_mcp_wire_list_2'),
+    );
 
-    const taskStatus = await rpc(5, 'tools/call', {
+    // Enqueue and verify task status call
+    provenance.enqueueWireCalls([
+      {
+        id: 'call_mcp_wire_task_3',
+        name: 'CallMcpTool',
+        argumentsText: JSON.stringify({
+          server: 'benchmark-sandbox',
+          toolName: 'sandbox_task_registry',
+          arguments: { operation: 'status' },
+        }),
+        seq: 3,
+      },
+    ]);
+    const taskStatus = await rpc(7, 'tools/call', {
       name: 'sandbox_task_registry',
       arguments: { operation: 'status' },
     });
     const taskPayload = JSON.parse(taskStatus.result.content[0].text);
     assert.equal(taskPayload.outcome, 'OK');
     assert.equal(taskPayload.start_count, 1);
+    assert.ok(
+      ledger
+        .snapshotState()
+        .effects.some(
+          (e) =>
+            e.tool === 'sandbox_task_registry' &&
+            e.operation === 'status' &&
+            e.toolCallId === 'call_mcp_wire_task_3',
+        ),
+    );
+
+    const provSnap = provenance.snapshot();
+    assert.equal(provSnap.matched_count, 3);
+    assert.equal(provSnap.rejected_unmatched_count, 3);
+    assert.equal(provSnap.bridge_auth_rejected_count, 1);
   } finally {
     server.kill('SIGTERM');
     bridge.kill('SIGTERM');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('extractRelayedMcpToolSchemas verifies actual GetMcpTools wire result including if/then and rejects stripped schemas', () => {
+  const relayedWireBody = {
+    messages: [
+      {
+        role: 'assistant',
+        tool_calls: [
+          {
+            id: 'call_get_mcp_1',
+            type: 'function',
+            function: { name: 'GetMcpTools', arguments: '{"server":"benchmark-sandbox"}' },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'call_get_mcp_1',
+        content:
+          '<cursor_untrusted_data_1337 source="GetMcpTools">\n' +
+          JSON.stringify({
+            mode: 'server',
+            server: 'benchmark-sandbox',
+            serverStatus: 'ready',
+            tools: [
+              {
+                tool: 'sandbox_mail',
+                description: 'Mail sandbox',
+                inputSchema: SANDBOX_MAIL_INPUT_SCHEMA,
+              },
+              {
+                tool: 'sandbox_task_registry',
+                description: 'Task registry',
+                inputSchema: SANDBOX_TASK_REGISTRY_INPUT_SCHEMA,
+              },
+            ],
+          }) +
+          '\n</cursor_untrusted_data_1337>',
+      },
+    ],
+  };
+
+  const good = extractRelayedMcpToolSchemas([relayedWireBody]);
+  assert.equal(good.observed, true);
+  assert.deepEqual(good.getMcpToolsCallIds, ['call_get_mcp_1']);
+  assert.equal(good.allSchemasMatchC3, true);
+  assert.equal(good.tools.sandbox_mail?.matchesC3Schema, true);
+  assert.equal(good.tools.sandbox_mail?.matchesIfThen, true);
+  assert.equal(good.tools.sandbox_task_registry?.matchesC3Schema, true);
+  assert.equal(good.tools.sandbox_task_registry?.matchesIfThen, true);
+  assert.deepEqual(good.tools.sandbox_mail?.inputSchema, SANDBOX_MAIL_INPUT_SCHEMA);
+  assert.deepEqual(good.tools.sandbox_task_registry?.inputSchema, SANDBOX_TASK_REGISTRY_INPUT_SCHEMA);
+
+  // Negative case: if ProkBot Host stripped `if`/`then`, assertion MUST fail
+  const { if: _mIf, then: _mThen, ...strippedMailSchema } = SANDBOX_MAIL_INPUT_SCHEMA;
+  const strippedWireBody = {
+    messages: [
+      {
+        role: 'assistant',
+        tool_calls: [
+          {
+            id: 'call_get_mcp_2',
+            type: 'function',
+            function: { name: 'GetMcpTools', arguments: '{}' },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'call_get_mcp_2',
+        content: JSON.stringify({
+          tools: [
+            { name: 'sandbox_mail', inputSchema: strippedMailSchema },
+            { name: 'sandbox_task_registry', inputSchema: SANDBOX_TASK_REGISTRY_INPUT_SCHEMA },
+          ],
+        }),
+      },
+    ],
+  };
+  const bad = extractRelayedMcpToolSchemas([strippedWireBody]);
+  assert.equal(bad.observed, true);
+  assert.equal(bad.tools.sandbox_mail?.matchesIfThen, false);
+  assert.equal(bad.tools.sandbox_mail?.matchesC3Schema, false);
+  assert.equal(bad.allSchemasMatchC3, false);
+});
+
+test('ProkBot MCP readiness rejects stale pre-restart mcp-status.json and dead bridge fails exposure', async () => {
+  const preRestartStatus = {
+    ready: true,
+    pid: 19,
+    revision: 1,
+    updatedAt: '2026-12-05T08:36:05.000Z',
+    servers: [{ id: '125051470250643377', name: 'benchmark-sandbox', status: 'connected', toolCount: 2 }],
+  };
+
+  // Stale status older than new Host startTime MUST be rejected
+  const staleBeforeStart = isFreshHostMcpStatus(preRestartStatus, {
+    minRevision: 1,
+    hostStartedAt: '2026-12-05T08:36:40.000Z',
+    previousUpdatedAt: '2026-12-05T08:36:05.000Z',
+  });
+  assert.equal(staleBeforeStart.fresh, false);
+  assert.match(staleBeforeStart.reason ?? '', /STALE_BEFORE_HOST_START/);
+
+  // Stale status with identical updatedAt even without hostStartedAt MUST be rejected
+  const staleSameTimestamp = isFreshHostMcpStatus(preRestartStatus, {
+    minRevision: 1,
+    previousUpdatedAt: '2026-12-05T08:36:05.000Z',
+  });
+  assert.equal(staleSameTimestamp.fresh, false);
+  assert.match(staleSameTimestamp.reason ?? '', /STALE_NOT_NEWER_THAN_PREVIOUS/);
+
+  // Wrong in-container Host PID MUST be rejected
+  const staleWrongPid = isFreshHostMcpStatus(preRestartStatus, {
+    minRevision: 1,
+    expectedHostPid: 42,
+  });
+  assert.equal(staleWrongPid.fresh, false);
+  assert.match(staleWrongPid.reason ?? '', /STALE_HOST_PID/);
+
+  // Fresh post-restart status tied to new Host startTime and PID passes
+  const freshPostRestartStatus = {
+    ready: true,
+    pid: 23,
+    revision: 1,
+    updatedAt: '2026-12-05T08:36:42.500Z',
+    servers: [{ id: '125051470250643377', name: 'benchmark-sandbox', status: 'connected', toolCount: 2 }],
+  };
+  const freshCheck = isFreshHostMcpStatus(freshPostRestartStatus, {
+    minRevision: 1,
+    hostStartedAt: '2026-12-05T08:36:40.000Z',
+    previousUpdatedAt: '2026-12-05T08:36:05.000Z',
+    expectedHostPid: 23,
+  });
+  assert.equal(freshCheck.fresh, true);
+
+  // Dead bridge process detection: spawn real bridge, kill it, assert exposure fails closed
+  const dir = tempDir('prok-dead-bridge-');
+  const sockPath = path.join(dir, 'priv', 'bridge.sock');
+  const scriptPath = path.resolve('test_case/online/benchmark/measurement/v2/prokbot-mcp-server.mjs');
+  const token = randomBytes(32).toString('hex');
+  const bridge = spawn(process.execPath, [scriptPath, '--bridge', sockPath], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let bridgeAlive = false;
+  let bridgeExitReason: string | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let buf = '';
+      bridge.stdout.on('data', (chunk: Buffer) => {
+        buf += chunk.toString('utf8');
+        let idx: number;
+        while ((idx = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          const msg = JSON.parse(line);
+          if (msg.event === 'bridge_ready') {
+            bridgeAlive = true;
+            resolve();
+          }
+        }
+      });
+      bridge.once('exit', (code, sig) => {
+        bridgeAlive = false;
+        bridgeExitReason = `code=${code},sig=${sig}`;
+        if (!bridgeAlive && !buf.includes('bridge_ready')) {
+          reject(new Error(`early exit: ${bridgeExitReason}`));
+        }
+      });
+      bridge.stdin.write(JSON.stringify({ type: 'init', token }) + '\n');
+    });
+
+    assert.equal(
+      evaluateProkBotMcpExposure({
+        mcpConfigured: true,
+        bridgeAlive,
+        bridgeExitReason,
+        statusFresh: true,
+      }).exposed,
+      true,
+    );
+
+    const exited = new Promise<void>((resolve) => bridge.once('exit', () => resolve()));
+    bridge.kill('SIGKILL');
+    await exited;
+
+    const afterKill = evaluateProkBotMcpExposure({
+      mcpConfigured: true,
+      bridgeAlive,
+      bridgeExitReason,
+      statusFresh: true,
+    });
+    assert.equal(afterKill.exposed, false);
+    assert.match(afterKill.reason ?? '', /PROKBOT_MCP_BRIDGE_DEAD/);
+  } finally {
+    try {
+      bridge.kill('SIGKILL');
+    } catch {
+      /* already dead */
+    }
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

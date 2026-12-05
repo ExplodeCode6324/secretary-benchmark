@@ -93,7 +93,7 @@ export async function executeV2(root:string,factories:Partial<Record<Arm,TargetF
   if(process.env.BENCHMARK_DISABLE_TARGET==='1')throw Error('TARGET_DISABLED');
   const plan=loadPlan(root);save(path.join(root,'started-v2.json'),{pid:process.pid,at:new Date().toISOString()});
   const controller=new AbortController();const abort=()=>controller.abort(options.signal?.reason??Error('OPERATOR_STOP'));
-  options.signal?.addEventListener('abort',abort,{once:true});if(options.signal?.aborted)abort();
+  options.signal?.addEventListener('abort',abort,{once:true});if(options.signal?.aborted||fs.existsSync(path.join(root,'stop-request.json')))abort();
   process.once('SIGINT',abort);process.once('SIGTERM',abort);
   const timer=setInterval(()=>{if(fs.existsSync(path.join(root,'stop-request.json')))abort();},500);timer.unref();
   const execution:Execution={schema:'measurement-execution-v2',phase:plan.phase,planHash:digest(JSON.stringify(plan)),denominators:plan.denominators,runs:plan.runs.map(r=>pendingRun(plan,r)),cross:plan.cross,status:'INCOMPLETE'};

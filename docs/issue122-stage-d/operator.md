@@ -1,0 +1,39 @@
+# Measurement v2 operator entry
+
+`npm run benchmark -- measure-v2` consumes the accepted B2/C2/C3 packages without manually assembling questions or grading packets. `measure` remains the unchanged v1 three-question regression. Stage D validates programs and local scripted endpoints; actual E1/E2 provider experiments require the corresponding stage authorization. No fixture outcome is a memory score.
+
+Copy [operator.example.json](operator.example.json) to a private location and set its paths once. Relative paths resolve against that config file, not the shell directory. Work/judge endpoints and identities must match the accepted experiment condition; use separate protected credential references for the independent judge. Credentials are read only for the requested operation, remain in parent transport closures and are never serialized into plans or target contexts. Files must be owned by the operator with mode 0600. The native reader checkout must match pinned Hermes `97a9ae8ee55d31bebce49f1fb6b5ef775323976a`. Native runtime/VM installation is reused, not deployed or provisioned by this command.
+
+The single configured entry is:
+
+```sh
+npm run benchmark -- measure-v2 all --config /absolute/private/operator.json
+```
+
+It prepares a new owned `.local/benchmark/<UUID>`, prints that identifier to stderr, runs the complete configured schedule in its frozen order, closes every target, seals all execution blocks, qualifies the judge and grades, then prints the report. All arms in every comparison block are sealed before any score is emitted. A transport/runtime failure retains every planned observation and its reason; an adapter limitation is not a product failure. Valid low scores never trigger replay.
+
+Diagnostic steps use the same stored configuration:
+
+```sh
+npm run benchmark -- measure-v2 prepare --config /absolute/private/operator.json
+npm run benchmark -- measure-v2 run --run RUN_UUID
+npm run benchmark -- measure-v2 grade --run RUN_UUID
+npm run benchmark -- measure-v2 report --run RUN_UUID --grade GRADE_UUID
+npm run benchmark -- measure-v2 stop --run RUN_UUID
+npm run benchmark -- measure-v2 export --run RUN_UUID --grade GRADE_UUID --out /absolute/private/export
+```
+
+Preparation verifies package hashes and denominator counts (accepted E1 18 runs/84 observations; E2 324/1215). `candidate-v2.json` records commits, config/package hashes, runner file hashes and judge revision. `observed-candidate-v2.json` records actual per-run capacity witnesses and native limitations after execution, including missing witnesses rather than inferring them from configuration. These private artifacts distinguish requested configuration from observed candidate evidence. Changing runner files or source commits after preparation requires a new preparation/run. Dispatch is single-use even after uncertainty; never delete a started marker to retry.
+
+Regrade sealed answers independently; the prior grade remains immutable:
+
+```sh
+BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- measure-v2 grade --run RUN_UUID --regrades PRIOR_GRADE_UUID
+BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- measure-v2 report --bundle /absolute/private/export --grade GRADE_UUID
+```
+
+Export contains sealed execution and the explicitly selected sealed grade. Raw runtime databases are excluded; original private runtime evidence remains in the owned run. Exported bundles cannot run/stop targets. The exported operator config contains only credential paths, not values, and remains private. Grading an exported bundle still needs its original protected package/reader paths; offline report reconstruction needs neither target nor judge. There is no automatic best-grade selection or unequal-denominator architecture ranking.
+
+For program-only smoke fixtures, `mode: "fixture"` requires both route provider/model pairs `fixture`/`scripted`. Its target replies are constant nonanswers and its judge labels them FAIL; it cannot qualify the real control suite. `fixtureFailureArm` can exercise partial failure. This mode is explicitly labeled in every operator result/candidate and never creates native capacity evidence. It does not replace native-runtime scripted endpoint acceptance. The normal CLI subprocess tests construct a synthetic package with four questions, three arms and two boundaries, then check all/step commands, partial failure, stop, regrade, export and offline rebuilding. The separate native runtime checks use `mode: "native", validation: "scripted-native"` and require both endpoints on loopback. Such candidates are labeled scripted validation. Normal native experiments require provider/model/endpoint equality with C3 for both routes; they cannot silently substitute a test endpoint.
+
+Recovery preserves the first failed run and creates a new run after a harness correction. Root commands never manage the agile instance. No call, token, cost or total-duration budget is added. Runtime inactivity guards and an explicit stop request retain their existing fault-handling purpose.

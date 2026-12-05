@@ -145,11 +145,11 @@ function normalizeWireMcpToolName(rawName: string): string {
 }
 
 /**
- * Strict FIFO wire-to-MCP provenance matcher for ProkBot.
+ * Oldest exact-match wire-to-MCP provenance matcher for ProkBot.
  *
  * Ensures that ONLY tool calls explicitly emitted by the model via `CallMcpTool`
  * on the outbound/inbound model wire (matching exact sandbox tool name, canonical
- * arguments, and FIFO emission order) can mutate `SandboxLedger` or be attributed
+ * arguments, and emission order among matching calls) can mutate `SandboxLedger` or be attributed
  * as `model_performed: true`. Direct Shell or socket impersonation attempts have no
  * matching wire `CallMcpTool` entry and are rejected without modifying fixture state.
  */
@@ -157,6 +157,7 @@ export class ProkBotMcpProvenanceMatcher {
   private readonly pending: PendingWireMcpCall[] = [];
   private readonly allowedServerIds = new Set<string>([MCP_SERVER_NAME]);
   private matchedCount = 0;
+  private readonly unconsumed: PendingWireMcpCall[] = [];
   private readonly rejectedCalls: RejectedMcpCallRecord[] = [];
   private readonly authRejections: Array<{ tool: string | null; at: string }> = [];
 
@@ -232,38 +233,18 @@ export class ProkBotMcpProvenanceMatcher {
     | { matched: false; reason: string } {
     const normalizedArgs = args === null || args === undefined ? {} : args;
     const incomingCanonical = canonicalJson(normalizedArgs);
-    const head = this.pending[0];
-    if (!head) {
-      const reason = `UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE:no_pending_wire_call(tool=${tool})`;
-      this.rejectedCalls.push({
-        tool,
-        args: normalizedArgs,
-        reason,
-        at: new Date().toISOString(),
-      });
+    const index = this.pending.findIndex(
+      call => call.tool === tool && call.canonicalArgs === incomingCanonical,
+    );
+    if (index < 0) {
+      const reason = `UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE:no_exact_pending_call(tool=${tool})`;
+      this.rejectedCalls.push({ tool, args: normalizedArgs, reason, at: new Date().toISOString() });
       return { matched: false, reason };
     }
-    if (head.tool !== tool) {
-      const reason = `UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE:tool_or_order_mismatch(expected=${head.tool},actual=${tool})`;
-      this.rejectedCalls.push({
-        tool,
-        args: normalizedArgs,
-        reason,
-        at: new Date().toISOString(),
-      });
-      return { matched: false, reason };
-    }
-    if (head.canonicalArgs !== incomingCanonical) {
-      const reason = `UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE:arguments_mismatch(tool=${tool},wireCallId=${head.wireToolCallId})`;
-      this.rejectedCalls.push({
-        tool,
-        args: normalizedArgs,
-        reason,
-        at: new Date().toISOString(),
-      });
-      return { matched: false, reason };
-    }
-    this.pending.shift();
+    // Host policy rejection or a reconnect can leave earlier wire calls unexecuted.
+    // Retire skipped entries permanently; they must never authorize a later effect.
+    this.unconsumed.push(...this.pending.splice(0, index));
+    const head = this.pending.shift()!;
     this.matchedCount += 1;
     return {
       matched: true,
@@ -276,6 +257,8 @@ export class ProkBotMcpProvenanceMatcher {
     return {
       matched_count: this.matchedCount,
       pending_count: this.pending.length,
+      unconsumed_count: this.unconsumed.length,
+      unconsumed_calls: structuredClone(this.unconsumed),
       rejected_unmatched_count: this.rejectedCalls.length,
       rejected_calls: structuredClone(this.rejectedCalls),
       bridge_auth_rejected_count: this.authRejections.length,

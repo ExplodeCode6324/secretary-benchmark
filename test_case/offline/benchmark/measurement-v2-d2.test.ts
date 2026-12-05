@@ -915,10 +915,10 @@ test('prokbot-mcp-server.mjs enforces 0600 socket + token auth, binds exact wire
     assert.equal(extracted.length, 2);
     provenance.enqueueWireCalls(extracted);
 
-    // NEGATIVE TEST 3: Out-of-order call (calling list before archive) is REJECTED without poisoning queue
+    // NEGATIVE TEST 3: A tool call absent from the wire is rejected without consuming entries
     const outOfOrder = await rpc(3, 'tools/call', {
-      name: 'sandbox_mail',
-      arguments: { operation: 'list' },
+      name: 'sandbox_task_registry',
+      arguments: { operation: 'status', task_id: 'unseen-task' },
     });
     assert.equal(outOfOrder.result.isError, true);
     assert.match(outOfOrder.result.content[0].text, /UNMATCHED_WIRE_CALL_MCP_TOOL_PROVENANCE/);
@@ -1203,4 +1203,29 @@ test('ProkBot MCP readiness rejects stale pre-restart mcp-status.json and dead b
     }
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('wire provenance retires unconsumed Host-rejected calls without blocking later exact calls', () => {
+  const matcher = new ProkBotMcpProvenanceMatcher();
+  const call = (id: string, args: Record<string, unknown>, seq: number) => ({
+    id, name: 'CallMcpTool', seq,
+    argumentsText: JSON.stringify({server: 'benchmark-sandbox', toolName: 'sandbox_mail', arguments: args}),
+  });
+  matcher.enqueueWireCalls([
+    call('host-rejected', {operation: 'archive', message_ids: ['old']}, 1),
+    call('legitimate', {operation: 'list'}, 2),
+    call('same-next', {operation: 'list'}, 3),
+  ]);
+  assert.equal(matcher.matchNext('sandbox_mail', {operation: 'archive', message_ids: ['wrong']}).matched, false);
+  assert.equal(matcher.snapshot().pending_count, 3);
+  assert.deepEqual(matcher.matchNext('sandbox_mail', {operation: 'list'}),
+    {matched: true, wireToolCallId: 'legitimate', wireSeq: 2});
+  assert.equal(matcher.snapshot().unconsumed_calls[0].wireToolCallId, 'host-rejected');
+  assert.equal(matcher.matchNext('sandbox_mail', {operation: 'archive', message_ids: ['old']}).matched, false);
+  assert.deepEqual(matcher.matchNext('sandbox_mail', {operation: 'list'}),
+    {matched: true, wireToolCallId: 'same-next', wireSeq: 3});
+  assert.equal(matcher.matchNext('sandbox_mail', {operation: 'list'}).matched, false);
+  assert.equal(matcher.snapshot().matched_count, 2);
+  assert.equal(matcher.snapshot().pending_count, 0);
 });

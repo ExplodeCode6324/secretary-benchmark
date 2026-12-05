@@ -16,7 +16,7 @@ export function nativeJudge(route:ModelRoute,options:{key:string;hermes:string;p
     if(process.env.BENCHMARK_DISABLE_JUDGE==='1')throw Error('JUDGE_DISABLED');
     const home=path.join(directory,'home');fs.mkdirSync(home,{recursive:true,mode:0o700});
     const log=fs.openSync(path.join(directory,'reader.stderr'),'wx',0o600);
-    const proc=spawn(options.python??path.join(options.hermes,'venv/bin/python'),['-I',fileURLToPath(new URL('./reader.py',import.meta.url))],{cwd:home,env:{HOME:home,HERMES_HOME:home,HERMES_SAFE_MODE:'1',HERMES_IGNORE_RULES:'1',HERMES_IGNORE_USER_CONFIG:'1',HERMES_DISABLE_PLUGINS:'1',HERMES_DISABLE_MCP:'1',HERMES_STREAM_RETRIES:'0',HERMES_DISABLE_LAZY_INSTALLS:'1',PATH:'/usr/bin:/bin:/opt/homebrew/bin',LANG:'en_US.UTF-8'},stdio:['pipe','pipe',log]});fs.closeSync(log);
+    const proc=spawn(options.python??path.join(options.hermes,'venv/bin/python'),['-I','-B',fileURLToPath(new URL('./reader.py',import.meta.url))],{cwd:home,env:{PYTHONDONTWRITEBYTECODE:'1',HOME:home,HERMES_HOME:home,HERMES_SAFE_MODE:'1',HERMES_IGNORE_RULES:'1',HERMES_IGNORE_USER_CONFIG:'1',HERMES_DISABLE_PLUGINS:'1',HERMES_DISABLE_MCP:'1',HERMES_STREAM_RETRIES:'0',HERMES_DISABLE_LAZY_INSTALLS:'1',PATH:'/usr/bin:/bin:/opt/homebrew/bin',LANG:'en_US.UTF-8'},stdio:['pipe','pipe',log]});fs.closeSync(log);
     const closed=new Promise<number|null>((resolve,reject)=>{proc.once('error',reject);proc.once('close',resolve);});void closed.catch(()=>{});
     const abort=()=>proc.kill('SIGTERM');options.signal?.addEventListener('abort',abort,{once:true});
     let timer:NodeJS.Timeout|undefined=setTimeout(()=>proc.kill('SIGKILL'),60000);let wire:any,result:any;const models=new Set<string>();

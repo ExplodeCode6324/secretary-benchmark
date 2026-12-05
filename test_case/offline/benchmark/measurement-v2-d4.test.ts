@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {fixture,put} from './fixtures/measurement-v2-package.ts';
 const temp=()=>fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'d4-cli-')));
 function cli(args:string[],env:Record<string,string>={},ok=true){const r=spawnSync('npm',['run','--silent','benchmark','--','measure-v2',...args],{cwd:process.cwd(),encoding:'utf8',env:{...process.env,...env},maxBuffer:16*1024*1024});if(ok)assert.equal(r.status,0,r.stderr+'\n'+r.stdout);else {assert.notEqual(r.status,0);return r;}return JSON.parse(r.stdout);}
@@ -28,4 +29,8 @@ test('normal CLI validates frozen real C3 package counts without starting target
 
 test('native preparation rejects route drift and scripted validation rejects nonloopback endpoints',{skip:!fs.existsSync('.local/issue122-stage-c/c3')},()=>{
  const folder=temp();const wrong={provider:'opencode-go',model:'wrong-model',endpoint:'https://example.invalid/chat/completions'};const config:any={schema:'measurement-operator-v2',mode:'native',reader:{hermes:'/absolute/private/pinned'},measurement:{schema:'measurement-v2',phase:'E1',b2:path.resolve('.local/issue122-stage-b/b2'),c2:path.resolve('.local/issue122-stage-c/c2'),c3:path.resolve('.local/issue122-stage-c/c3'),work:wrong,judge:wrong}};put(folder,'operator.json',config);assert.match(cli(['prepare','--config',path.join(folder,'operator.json')],{},false).stderr,/C3_MODEL_ROUTE_MISMATCH/);config.validation='scripted-native';put(folder,'operator.json',config);assert.match(cli(['prepare','--config',path.join(folder,'operator.json')],{},false).stderr,/SCRIPTED_NATIVE_REQUIRES_LOOPBACK/);
+});
+
+test('native and scripted-native preparation refuse dirty exact candidates before allocation',()=>{
+ const folder=temp(),config:any=fixture(folder);config.mode='native';config.validation='scripted-native';config.reader={hermes:'/not-invoked/pinned-reader'};put(folder,'operator.json',config);const marker=path.resolve('d4-dirty-probe-'+randomUUID()+'.txt');fs.writeFileSync(marker,'owned temporary dirty-source probe');try{const result=cli(['prepare','--config',path.join(folder,'operator.json')],{},false);assert.match(result.stderr,/MEASUREMENT_REQUIRES_CLEAN_SOURCE/);}finally{fs.unlinkSync(marker);}
 });

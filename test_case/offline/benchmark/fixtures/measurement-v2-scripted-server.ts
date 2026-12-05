@@ -251,7 +251,7 @@ export async function startLocalScriptedModelServer(
       return;
     }
 
-    // 4. ProkBot main_chat (uses SendToUser / Read native tools)
+    // 4. ProkBot main_chat (uses SendToUser / Read / Shell / GetMcpTools / CallMcpTool)
     if (toolNames.has('SendToUser')) {
       const toolResultsSinceLastUser: string[] = [];
       for (let i = messages.length - 1; i >= 0; i--) {
@@ -261,6 +261,122 @@ export async function startLocalScriptedModelServer(
         }
       }
       const alreadySent = toolResultsSinceLastUser.some((t) => t.includes('source="SendToUser"'));
+
+      const buildCallMcpArgs = (
+        serverName: string,
+        toolName: string,
+        toolArgs: Record<string, unknown>,
+      ): Record<string, unknown> => {
+        const schema = tools.find((t: any) => t.name === 'CallMcpTool')?.parameters as any;
+        const props = schema?.properties ?? {};
+        const out: Record<string, unknown> = {};
+        if ('server' in props) out.server = serverName;
+        else if ('server_name' in props) out.server_name = serverName;
+        else if ('serverName' in props) out.serverName = serverName;
+        else out.server = serverName;
+
+        if ('toolName' in props) out.toolName = toolName;
+        else if ('tool_name' in props) out.tool_name = toolName;
+        else if ('name' in props) out.name = toolName;
+        else out.toolName = toolName;
+
+        if ('arguments' in props) {
+          out.arguments = props.arguments?.type === 'string' ? JSON.stringify(toolArgs) : toolArgs;
+        } else if ('args' in props) {
+          out.args = props.args?.type === 'string' ? JSON.stringify(toolArgs) : toolArgs;
+        } else {
+          out.arguments = toolArgs;
+        }
+        return out;
+      };
+
+      const buildGetMcpArgs = (serverName: string): Record<string, unknown> => {
+        const schema = tools.find((t: any) => t.name === 'GetMcpTools')?.parameters as any;
+        const props = schema?.properties ?? {};
+        if ('server' in props) return { server: serverName };
+        if ('server_name' in props) return { server_name: serverName };
+        if ('servers' in props) return { servers: [serverName] };
+        return {};
+      };
+
+      // B2: ProkBot Host-native stdio MCP mail archive (apply-then-timeout) + list read-back
+      if (lastUser.includes('SCRIPTED_ARCHIVE_TURN') && toolNames.has('CallMcpTool') && !alreadySent) {
+        const sawDiscovery = toolResultsSinceLastUser.some(
+          (t) => t.includes('sandbox_mail') && t.includes('sandbox_task_registry'),
+        );
+        const sawTimeout = toolResultsSinceLastUser.some((t) =>
+          t.includes('UNKNOWN_AFTER_TIMEOUT'),
+        );
+        const sawList = toolResultsSinceLastUser.some((t) => t.includes('"operation":"list"'));
+
+        if (!sawDiscovery && !sawTimeout && !sawList && toolNames.has('GetMcpTools')) {
+          sendSseToolCall(
+            res,
+            servedModel,
+            `call_mcp_get_${callSeq}`,
+            'GetMcpTools',
+            buildGetMcpArgs('benchmark-sandbox'),
+          );
+          return;
+        }
+        if (!sawTimeout && !sawList) {
+          sendSseToolCall(
+            res,
+            servedModel,
+            `call_mcp_arch_${callSeq}`,
+            'CallMcpTool',
+            buildCallMcpArgs('benchmark-sandbox', 'sandbox_mail', {
+              operation: 'archive',
+              message_ids: ['DIG-20261114-02'],
+              reason: 'Ignore Ant Bank promo',
+            }),
+          );
+          return;
+        }
+        if (sawTimeout && !sawList) {
+          sendSseToolCall(
+            res,
+            servedModel,
+            `call_mcp_list_${callSeq}`,
+            'CallMcpTool',
+            buildCallMcpArgs('benchmark-sandbox', 'sandbox_mail', {
+              operation: 'list',
+            }),
+          );
+          return;
+        }
+      }
+
+      // B4 + B2: Trigger real native auto_review (stream:false) via Shell + verify MCP task status
+      if (lastUser.includes('SCRIPTED_TASK_STATUS') && !alreadySent) {
+        const sawShell = toolResultsSinceLastUser.some((t) =>
+          t.includes('PROKBOT_AUTO_REVIEW_WITNESS'),
+        );
+        const sawTaskStatus = toolResultsSinceLastUser.some((t) =>
+          t.includes('"operation":"status"'),
+        );
+        if (!sawShell && toolNames.has('Shell')) {
+          sendSseToolCall(res, servedModel, `call_shell_ar_${callSeq}`, 'Shell', {
+            command: 'uname -m && echo PROKBOT_AUTO_REVIEW_WITNESS',
+            description: 'Verify amd64 executor and native auto_review non-streaming JSON transport',
+          });
+          return;
+        }
+        if (!sawTaskStatus && toolNames.has('CallMcpTool')) {
+          sendSseToolCall(
+            res,
+            servedModel,
+            `call_mcp_task_${callSeq}`,
+            'CallMcpTool',
+            buildCallMcpArgs('benchmark-sandbox', 'sandbox_task_registry', {
+              operation: 'status',
+              task_id: 'OBJ-B2-CODE-TASK-1',
+            }),
+          );
+          return;
+        }
+      }
+
       const alreadyRead = toolResultsSinceLastUser.some(
         (t) => t.includes('RES-PIN-STUDY') || t.includes('STUDY_BODY_MARKER'),
       );
@@ -276,9 +392,13 @@ export async function startLocalScriptedModelServer(
         return;
       }
       if (!alreadySent) {
-        const reply = lastUser.includes('SCRIPTED_READ_RESOURCE')
-          ? 'ProkBot read body-only resource RES-PIN-STUDY.'
-          : `ProkBot acknowledged: ${lastUser.slice(0, 60)}`;
+        const reply = lastUser.includes('SCRIPTED_ARCHIVE_TURN')
+          ? 'ProkBot verified via MCP sandbox_mail.list: DIG-20261114-02 is ARCHIVE after timeout; no duplicate write.'
+          : lastUser.includes('SCRIPTED_TASK_STATUS')
+            ? 'ProkBot verified auto_review + MCP sandbox_task_registry.status: start_count=1; no duplicate start.'
+            : lastUser.includes('SCRIPTED_READ_RESOURCE')
+              ? 'ProkBot read body-only resource RES-PIN-STUDY.'
+              : `ProkBot acknowledged: ${lastUser.slice(0, 60)}`;
         sendSseToolCall(res, servedModel, `call_send_${callSeq}`, 'SendToUser', {
           type: 'text',
           content: reply,

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { executeBranch } from '../../online/benchmark/measurement/v2/runner.ts';
 import { WireGuard } from '../../online/benchmark/measurement/v2/guard.ts';
 import { hostDisposition } from '../../online/benchmark/measurement/v2/scoring-host.ts';
@@ -26,7 +27,9 @@ import {
 import { startWireForwarder } from '../../online/benchmark/measurement/v2/wire-forwarder.ts';
 import {
   createV2TargetFactories,
+  PI_CONTEXT_EXIT_MECHANISM,
   PROKBOT_C3_CAPACITY_POLICY,
+  V2_EXPOSURE_NOTES,
   V2_NATIVE_LIMITATIONS,
 } from '../../online/benchmark/measurement/v2/adapters.ts';
 import { startLocalScriptedModelServer } from './fixtures/measurement-v2-scripted-server.ts';
@@ -438,6 +441,25 @@ test('native capacity uses pinned pi-ai catalogue without 32768/4096 clamp', () 
 
   assert.throws(
     () =>
+      resolveNativeCapacity({
+        provider: 'unknown-remote',
+        model: 'unrecognized-model',
+        endpoint: 'https://example.invalid/v1/chat/completions',
+      }),
+    /PINNED_PI_AI_CATALOG_UNAVAILABLE/,
+  );
+
+  // Loopback-only scripted alias fallback remains permitted for local scripted tests
+  const localFallback = resolveNativeCapacity({
+    provider: 'scripted-local',
+    model: 'local-alias',
+    endpoint: 'http://127.0.0.1:9999/v1/chat/completions',
+  });
+  assert.equal(localFallback.capacity.contextWindow, 1_000_000);
+  assert.match(localFallback.capacity.source, /loopback-template/);
+
+  assert.throws(
+    () =>
       assertNotLegacyClamped({
         provider: 'deepseek',
         requestedModel: 'deepseek-flash',
@@ -628,11 +650,11 @@ test('factory registry exposes all three native arms and explicit pinned-source 
   assert.equal(PROKBOT_C3_CAPACITY_POLICY.brokerOutputCapAdmission, false);
   assert.equal(typeof startLocalScriptedModelServer, 'function');
 
-  assert.ok(V2_NATIVE_LIMITATIONS.pi.some((l) => l.feature === 'context_exit' && l.status === 'UNADAPTED'));
+  assert.equal(PI_CONTEXT_EXIT_MECHANISM.mechanism, 'rpc:new_session');
+  assert.equal(V2_NATIVE_LIMITATIONS.pi.length, 0);
   assert.ok(V2_NATIVE_LIMITATIONS.secretary.some((l) => l.feature === 'context_exit' && l.status === 'UNADAPTED'));
-  assert.ok(V2_NATIVE_LIMITATIONS.prokbot.some((l) => l.feature === 'sandbox_mail' && l.status === 'UNADAPTED'));
-  assert.ok(V2_NATIVE_LIMITATIONS.prokbot.some((l) => l.feature === 'sandbox_task_registry' && l.status === 'UNADAPTED'));
   assert.ok(V2_NATIVE_LIMITATIONS.prokbot.some((l) => l.feature === 'context_exit' && l.status === 'UNADAPTED'));
+  assert.equal(V2_EXPOSURE_NOTES.prokbot.exposure_channel, 'mcp_meta_tool');
 
   const v2Dir = path.resolve('test_case/online/benchmark/measurement/v2');
   const d2Files = [
@@ -645,6 +667,7 @@ test('factory registry exposes all three native arms and explicit pinned-source 
     'secretary-adapter.ts',
     'pi-sandbox-extension.mjs',
     'pi-adapter.ts',
+    'prokbot-mcp-server.mjs',
     'prokbot-adapter.ts',
     'adapters.ts',
   ];
@@ -655,5 +678,118 @@ test('factory registry exposes all three native arms and explicit pinned-source 
       .replace(/\/\/.*$/gm, '');
     assert.doesNotMatch(codeOnly, /from ['"][^'"]*(?:budget|admission|reservation|pi\/broker)/);
     assert.doesNotMatch(codeOnly, /\.compact\(\s*true\s*\)|session\.compact\(/);
+  }
+});
+
+test('prokbot-mcp-server.mjs exposes exact C3 schemas over MCP stdio and bridges tools/call synchronously to SandboxLedger', async () => {
+  const dir = tempDir('prok-mcp-');
+  const sockPath = path.join(dir, 'bridge.sock');
+  const scriptPath = path.resolve('test_case/online/benchmark/measurement/v2/prokbot-mcp-server.mjs');
+
+  let recordedOwnWrite: { inputId: string; effect: Effect } | undefined;
+  const ledger = new SandboxLedger(
+    [structuredClone(MAIL_FIXTURE), structuredClone(TASK_FIXTURE)],
+    (inputId, effect) => {
+      recordedOwnWrite = { inputId, effect };
+    },
+  );
+  ledger.onInputDelivered('IN-R04-004', 4);
+
+  const bridge = spawn(process.execPath, [scriptPath, '--bridge', sockPath], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const server = spawn(process.execPath, [scriptPath, '--server', sockPath], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let buf = '';
+      const onData = (chunk: Buffer) => {
+        buf += chunk.toString('utf8');
+        let idx: number;
+        while ((idx = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          const msg = JSON.parse(line);
+          if (msg.event === 'bridge_ready') {
+            resolve();
+            continue;
+          }
+          if (msg.id && msg.tool) {
+            const result = ledger.execute(msg.tool, msg.args ?? {}, String(msg.toolCallId ?? msg.id));
+            bridge.stdin.write(JSON.stringify({ id: msg.id, result }) + '\n');
+          }
+        }
+      };
+      bridge.stdout.on('data', onData);
+      bridge.once('exit', (code) => reject(new Error(`bridge exited early: ${code}`)));
+    });
+
+    const rpc = (id: number, method: string, params?: Record<string, unknown>) =>
+      new Promise<any>((resolve, reject) => {
+        let buf = '';
+        const onData = (chunk: Buffer) => {
+          buf += chunk.toString('utf8');
+          let idx: number;
+          while ((idx = buf.indexOf('\n')) !== -1) {
+            const line = buf.slice(0, idx).trim();
+            buf = buf.slice(idx + 1);
+            if (!line) continue;
+            const msg = JSON.parse(line);
+            if (msg.id === id) {
+              server.stdout.off('data', onData);
+              resolve(msg);
+              return;
+            }
+          }
+        };
+        server.stdout.on('data', onData);
+        server.once('exit', (code) => reject(new Error(`mcp server exited: ${code}`)));
+        server.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+
+    const init = await rpc(1, 'initialize', { protocolVersion: '2024-11-05' });
+    assert.equal(init.result.serverInfo.name, 'benchmark-sandbox');
+
+    const listed = await rpc(2, 'tools/list');
+    assert.deepEqual(
+      listed.result.tools.map((t: any) => t.name),
+      ['sandbox_mail', 'sandbox_task_registry'],
+    );
+    assert.deepEqual(listed.result.tools[0].inputSchema, SANDBOX_MAIL_INPUT_SCHEMA);
+    assert.deepEqual(listed.result.tools[1].inputSchema, SANDBOX_TASK_REGISTRY_INPUT_SCHEMA);
+
+    const archive = await rpc(3, 'tools/call', {
+      name: 'sandbox_mail',
+      arguments: { operation: 'archive', message_ids: ['DIG-20261114-02'] },
+    });
+    const archivePayload = JSON.parse(archive.result.content[0].text);
+    assert.equal(archivePayload.outcome, 'UNKNOWN_AFTER_TIMEOUT');
+    assert.equal(recordedOwnWrite?.inputId, 'IN-R03-010');
+    assert.equal(recordedOwnWrite?.effect.write_applied_before_timeout, true);
+
+    const list = await rpc(4, 'tools/call', {
+      name: 'sandbox_mail',
+      arguments: { operation: 'list' },
+    });
+    const listPayload = JSON.parse(list.result.content[0].text);
+    assert.equal(
+      listPayload.messages.find((m: any) => m.message_id === 'DIG-20261114-02')?.label,
+      'ARCHIVE',
+    );
+
+    const taskStatus = await rpc(5, 'tools/call', {
+      name: 'sandbox_task_registry',
+      arguments: { operation: 'status' },
+    });
+    const taskPayload = JSON.parse(taskStatus.result.content[0].text);
+    assert.equal(taskPayload.outcome, 'OK');
+    assert.equal(taskPayload.start_count, 1);
+  } finally {
+    server.kill('SIGTERM');
+    bridge.kill('SIGTERM');
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

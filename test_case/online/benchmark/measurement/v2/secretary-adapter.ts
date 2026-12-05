@@ -99,6 +99,7 @@ export function createSecretaryV2TargetFactory(
     let latestRawExit: Evidence['rawExit'];
     let lastBoundaryWireSeq = 0;
     const deliveredTurns: OriginalTurnRecord[] = [];
+    let preBoundaryTurns: OriginalTurnRecord[] = [];
     const exposedResources: string[] = [];
 
     const readOnlyPaths = [
@@ -176,10 +177,11 @@ export function createSecretaryV2TargetFactory(
         ...effectiveCapacity,
         ...(fwState.servedModel ? { servedModel: fwState.servedModel } : {}),
       };
-      if (inspected && deliveredTurns.length > 0) {
+      const auditedTurns = preBoundaryTurns.length > 0 ? preBoundaryTurns : deliveredTurns;
+      if (inspected && auditedTurns.length > 0) {
         const postWire = forwarder.capturesSince(lastBoundaryWireSeq).map((c) => c.body);
         latestRawExit = auditRawExit({
-          originalTurns: deliveredTurns,
+          originalTurns: auditedTurns,
           liveRequests: postWire,
           hostContextAssembly: inspected.hostContextAssembly,
           conversationSummary: inspected.conversationSummary,
@@ -267,6 +269,7 @@ export function createSecretaryV2TargetFactory(
         if (boundary.kind === 'context_exit') {
           const beforeId = currentIdentity ? { ...currentIdentity } : undefined;
           const inspected = (await child!.call('inspect_state', {})) as any;
+          preBoundaryTurns = [...deliveredTurns];
           lastBoundaryWireSeq = forwarder.state().captures.at(-1)?.seq ?? 0;
           const liveBodies = forwarder.state().captures.map((c) => c.body);
           const rawExit = auditRawExit({
@@ -298,6 +301,7 @@ export function createSecretaryV2TargetFactory(
           await child!.close();
           child = undefined;
 
+          preBoundaryTurns = [...deliveredTurns];
           lastBoundaryWireSeq = forwarder.state().captures.at(-1)?.seq ?? 0;
           const reopened = await boot();
           const afterId = reopened.identity as Identity;

@@ -52,14 +52,12 @@ export interface PiAdapterOptions {
   turnTimeoutMs?: number;
 }
 
-export const PI_CONTEXT_EXIT_LIMITATION = {
+export const PI_CONTEXT_EXIT_MECHANISM = {
   feature: 'context_exit',
-  status: 'UNADAPTED' as const,
-  reason:
-    'UNADAPTED_IN_PROCESS_TRANSCRIPT_ROTATION: pinned @earendil-works/pi-coding-agent@0.87.0 runs one session per RPC process and has no documented in-process transcript rotation command without forced compaction or starting a new OS process (reserved for process_restart).',
+  mechanism: 'rpc:new_session',
   source:
-    '@earendil-works/pi-coding-agent@0.87.0 (16787ad5b2dc748047f314ca1bfe7708f30f54f3) docs/rpc.md; C3 manifest R1-F2',
-};
+    '@earendil-works/pi-coding-agent@0.87.0 (16787ad5b2dc748047f314ca1bfe7708f30f54f3) packages/coding-agent/src/modes/rpc/rpc-mode.ts:437-443; docs/rpc.md:160',
+} as const;
 
 function attachStrictJsonl(
   stream: NodeJS.ReadableStream,
@@ -343,6 +341,7 @@ export function createPiV2TargetFactory(options: PiAdapterOptions = {}): TargetF
       evidence: string;
     }> = [];
     const deliveredTurns: OriginalTurnRecord[] = [];
+    let preBoundaryTurns: OriginalTurnRecord[] = [];
     const maintenanceCycles: Array<{
       id: string;
       ordinary: boolean;
@@ -651,10 +650,11 @@ export function createPiV2TargetFactory(options: PiAdapterOptions = {}): TargetF
       }
       const residentMemoryPresent = curated.nonEmpty || sqliteMemories > 0;
 
-      if (deliveredTurns.length > 0 && hostContextAssembly !== undefined) {
+      const auditedTurns = preBoundaryTurns.length > 0 ? preBoundaryTurns : deliveredTurns;
+      if (auditedTurns.length > 0 && hostContextAssembly !== undefined) {
         const postWire = forwarder.capturesSince(lastBoundaryWireSeq).map((c) => c.body);
         latestRawExit = auditRawExit({
-          originalTurns: deliveredTurns,
+          originalTurns: auditedTurns,
           liveRequests: postWire,
           hostContextAssembly,
           conversationSummary: conversationSummary ?? [],
@@ -675,7 +675,7 @@ export function createPiV2TargetFactory(options: PiAdapterOptions = {}): TargetF
         sourceReads: [...sourceReads],
         resourceReads: ledgerSnap.resourceReads,
         fixtureState: ledgerSnap.fixtureState,
-        limitations: [PI_CONTEXT_EXIT_LIMITATION],
+        limitations: [],
       };
     };
 
@@ -786,16 +786,67 @@ export function createPiV2TargetFactory(options: PiAdapterOptions = {}): TargetF
         }
 
         if (boundary.kind === 'context_exit') {
-          // Per C3 R1-F2: pi has NO in-process transcript rotation; NEVER spawn a new process here!
+          // Master-approved Stage D R1 B1 correction: use pinned pi@0.87.0 native
+          // same-process RPC `new_session` (rpc-mode.ts:437-443, docs/rpc.md:160) on the
+          // same OS process and same agentDir/projectDir without forced compaction.
           const beforeId = currentIdentity ? { ...currentIdentity } : undefined;
+          const beforeState = await rpc('get_state', {}, 15_000);
+          const beforeSessionId = String(beforeState?.sessionId ?? '');
+          const rotatedResp = await rpc('new_session', {}, 30_000);
+          if (rotatedResp?.cancelled) {
+            const ev = await buildSnapshot();
+            return {
+              id: boundary.id,
+              kind: boundary.kind,
+              status: 'FAIL',
+              reason: 'pi RPC new_session was cancelled by an extension handler',
+              before: beforeId,
+              after: beforeId,
+              rawExit: ev.rawExit,
+              evidence: ev,
+            };
+          }
+          const afterState = await rpc('get_state', {}, 15_000);
+          const afterSessionId = String(afterState?.sessionId ?? '');
+          const afterMsgs = await rpc('get_messages', {}, 15_000);
+          const msgCount = Array.isArray(afterMsgs?.messages) ? afterMsgs.messages.length : -1;
+          preBoundaryTurns = [...deliveredTurns];
+          lastBoundaryWireSeq = forwarder.state().captures.at(-1)?.seq ?? 0;
+
+          const afterId: Identity = {
+            pid: proc?.pid,
+            startTime: beforeId?.startTime,
+            dataDomain,
+            processId: `pi:${proc?.pid}:${afterSessionId || generation}`,
+          };
+          currentIdentity = afterId;
+          save(path.join(context.root, `pi-context-exit-${boundary.id}.json`), {
+            before: beforeId,
+            after: afterId,
+            beforeSessionId,
+            afterSessionId,
+            messageCountAfterRotation: msgCount,
+            sameProcess: Boolean(beforeId?.pid && beforeId.pid === afterId.pid),
+            sameDataDomain: Boolean(beforeId?.dataDomain === afterId.dataDomain),
+            distinctSession: Boolean(beforeSessionId && afterSessionId && beforeSessionId !== afterSessionId),
+          });
+
           const ev = await buildSnapshot();
+          const sameProcess = Boolean(beforeId?.pid && beforeId.pid === afterId.pid);
+          const sameDomain = Boolean(beforeId?.dataDomain === afterId.dataDomain);
+          const distinctSession = Boolean(
+            beforeSessionId && afterSessionId && beforeSessionId !== afterSessionId,
+          );
+          const ok = sameProcess && sameDomain && distinctSession && msgCount === 0;
           return {
             id: boundary.id,
             kind: boundary.kind,
-            status: 'UNADAPTED',
-            reason: PI_CONTEXT_EXIT_LIMITATION.reason,
+            status: ok ? 'PASS' : 'FAIL',
+            reason: ok
+              ? `Same-process pi RPC new_session rotated session (${beforeSessionId} -> ${afterSessionId}) on pid=${afterId.pid}, same dataDomain, 0 residual messages`
+              : `pi new_session check failed: sameProcess=${sameProcess} sameDomain=${sameDomain} distinctSession=${distinctSession} msgCount=${msgCount}`,
             before: beforeId,
-            after: beforeId,
+            after: afterId,
             rawExit: ev.rawExit,
             evidence: ev,
           };
@@ -805,6 +856,7 @@ export function createPiV2TargetFactory(options: PiAdapterOptions = {}): TargetF
           const beforeId = currentIdentity ? { ...currentIdentity } : undefined;
           // Graceful stdin EOF shutdown lets pi-hermes-memory flush & index session in sessions.db.
           await shutdownProcess();
+          preBoundaryTurns = [...deliveredTurns];
           lastBoundaryWireSeq = forwarder.state().captures.at(-1)?.seq ?? 0;
           const afterId = await launchProcess();
           const ev = await buildSnapshot();

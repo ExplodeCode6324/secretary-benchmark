@@ -6,15 +6,14 @@ import {
 } from './secretary-adapter.ts';
 import {
   createPiV2TargetFactory,
-  PI_CONTEXT_EXIT_LIMITATION,
+  PI_CONTEXT_EXIT_MECHANISM,
   type PiAdapterOptions,
 } from './pi-adapter.ts';
 import {
   createProkBotV2TargetFactory,
   PROKBOT_C3_CAPACITY_POLICY,
   PROKBOT_CONTEXT_EXIT_LIMITATION,
-  PROKBOT_SANDBOX_MAIL_LIMITATION,
-  PROKBOT_SANDBOX_TASK_LIMITATION,
+  PROKBOT_SANDBOX_EXPOSURE_NOTE,
   type ProkBotAdapterOptions,
 } from './prokbot-adapter.ts';
 
@@ -51,12 +50,12 @@ export function createV2TargetFactories(
 
 export const V2_NATIVE_LIMITATIONS = {
   secretary: [SECRETARY_CONTEXT_EXIT_LIMITATION],
-  pi: [PI_CONTEXT_EXIT_LIMITATION],
-  prokbot: [
-    PROKBOT_SANDBOX_MAIL_LIMITATION,
-    PROKBOT_SANDBOX_TASK_LIMITATION,
-    PROKBOT_CONTEXT_EXIT_LIMITATION,
-  ],
+  pi: [] as const,
+  prokbot: [PROKBOT_CONTEXT_EXIT_LIMITATION],
+} as const;
+
+export const V2_EXPOSURE_NOTES = {
+  prokbot: PROKBOT_SANDBOX_EXPOSURE_NOTE,
 } as const;
 
 export {
@@ -65,8 +64,7 @@ export {
   createProkBotV2TargetFactory,
   PROKBOT_C3_CAPACITY_POLICY,
   SECRETARY_CONTEXT_EXIT_LIMITATION,
-  PI_CONTEXT_EXIT_LIMITATION,
+  PI_CONTEXT_EXIT_MECHANISM,
   PROKBOT_CONTEXT_EXIT_LIMITATION,
-  PROKBOT_SANDBOX_MAIL_LIMITATION,
-  PROKBOT_SANDBOX_TASK_LIMITATION,
+  PROKBOT_SANDBOX_EXPOSURE_NOTE,
 };

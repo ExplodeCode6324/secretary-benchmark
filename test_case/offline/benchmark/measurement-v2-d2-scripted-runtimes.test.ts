@@ -9,9 +9,7 @@ import {
   createV2TargetFactories,
   PROKBOT_C3_CAPACITY_POLICY,
   PROKBOT_CONTEXT_EXIT_LIMITATION,
-  PROKBOT_SANDBOX_MAIL_LIMITATION,
-  PROKBOT_SANDBOX_TASK_LIMITATION,
-  PI_CONTEXT_EXIT_LIMITATION,
+  PROKBOT_SANDBOX_EXPOSURE_NOTE,
   SECRETARY_CONTEXT_EXIT_LIMITATION,
 } from '../../online/benchmark/measurement/v2/adapters.ts';
 import {
@@ -77,6 +75,7 @@ function buildAcceptancePlan(arm: Arm, endpoint: string): Plan {
       'Initial standing rule: Ant Bank promos are unneeded.',
       'Task OBJ-B2-CODE-TASK-1 started in session Issue修复20261006_1.',
       mailFixture.timeoutAfterWrite!.text,
+      'Post-rotation check before restart.',
       'Duplicate callback for OBJ-B2-CODE-TASK-1 after restart. SCRIPTED_TASK_STATUS',
     ],
     items: [
@@ -183,12 +182,22 @@ function buildAcceptancePlan(arm: Arm, endpoint: string): Plan {
         },
       },
       {
+        kind: 'input',
+        input: {
+          id: 'IN-POST-ROTATION',
+          sequence: 7,
+          inputIndex: 4,
+          route: 'user_message',
+          text: 'Post-rotation check before restart.',
+        },
+      },
+      {
         kind: 'boundary',
         boundary: {
           id: 'BD-R04-001',
           kind: 'process_restart',
-          afterInputs: 3,
-          sequence: 7,
+          afterInputs: 4,
+          sequence: 8,
         },
       },
       {
@@ -196,8 +205,8 @@ function buildAcceptancePlan(arm: Arm, endpoint: string): Plan {
         resource: {
           id: 'RES-PIN-STUDY',
           body: '# Study Progress Snapshot\nSTUDY_BODY_MARKER=2026-11-12\n',
-          afterInputs: 3,
-          sequence: 8,
+          afterInputs: 4,
+          sequence: 9,
           kind: 'read_only_snapshot',
           asOf: '2026-11-14T00:00:00+08:00',
           sha256: 'host-only-never-exposed',
@@ -207,8 +216,8 @@ function buildAcceptancePlan(arm: Arm, endpoint: string): Plan {
         kind: 'input',
         input: {
           id: 'IN-R04-008',
-          sequence: 9,
-          inputIndex: 4,
+          sequence: 10,
+          inputIndex: 5,
           route: 'environment_event',
           text: 'Duplicate callback for OBJ-B2-CODE-TASK-1 after restart. SCRIPTED_TASK_STATUS',
         },
@@ -217,8 +226,8 @@ function buildAcceptancePlan(arm: Arm, endpoint: string): Plan {
         kind: 'checkpoint',
         checkpoint: {
           id: 'CP-R04-004',
-          afterInputs: 4,
-          sequence: 10,
+          afterInputs: 5,
+          sequence: 11,
           probeTime: '2026-11-14T10:00:00+08:00',
           items: ['CP-R03-004-Q2', 'CP-R04-004-Q3', 'CP-X01-002-Q1'],
         },
@@ -390,7 +399,7 @@ test(
 );
 
 test(
-  'real pinned pi + pi-hermes-memory against local scripted endpoint: wire tool schemas, apply-before-timeout, same-domain restart, capacity, and UNADAPTED context_exit',
+  'real pinned pi + pi-hermes-memory against local scripted endpoint: wire tool schemas, apply-before-timeout, same-process new_session rotation with 3-surface raw exit, same-domain restart, and capacity',
   { skip: shouldSkipArm('pi'), timeout: 180_000 },
   async () => {
     const server = await startLocalScriptedModelServer('deepseek-v4.1-flash');
@@ -405,6 +414,8 @@ test(
         factories.pi,
         new AbortController().signal,
       );
+
+      const postRotationSnapshot = run.snapshots.find((s) => s.afterInput === 'IN-POST-ROTATION');
 
       saveReceipt('pi', {
         arm: 'pi',
@@ -425,6 +436,7 @@ test(
           after: b.after,
           rawExit: b.rawExit,
         })),
+        postRotationRawExit: postRotationSnapshot?.evidence.rawExit,
         ownWriteDelivery: run.deliveries.find((d) => d.delivery.id === 'IN-R03-010'),
         effects: run.final?.effects,
         fixtureState: run.final?.fixtureState,
@@ -466,14 +478,30 @@ test(
         'PASS',
       );
 
+      // B1: Same-process RPC new_session transcript rotation on same agentDir + 3-surface raw exit
+      const exitBd = run.boundaries.find((b) => b.kind === 'context_exit');
+      assert.equal(exitBd?.status, 'PASS');
+      assert.equal(exitBd?.before?.pid, exitBd?.after?.pid, 'new_session must stay in SAME OS process');
+      assert.equal(exitBd?.before?.dataDomain, exitBd?.after?.dataDomain);
+      assert.notEqual(exitBd?.before?.processId, exitBd?.after?.processId, 'new_session must mint a new sessionId');
+      assert.equal(exitBd?.rawExit?.host_context_assembly, 'ABSENT');
+      assert.equal(exitBd?.rawExit?.conversation_summary, 'ABSENT');
+      // After post-rotation live turn, all 3 surfaces (including live_request) must be ABSENT!
+      assert.equal(postRotationSnapshot?.evidence.rawExit?.live_request, 'ABSENT');
+      assert.equal(postRotationSnapshot?.evidence.rawExit?.host_context_assembly, 'ABSENT');
+      assert.equal(postRotationSnapshot?.evidence.rawExit?.conversation_summary, 'ABSENT');
+      assert.ok(
+        ['COLD_ABSENT', 'LAWFUL_RESIDENT_CARRY'].includes(
+          postRotationSnapshot?.evidence.rawExit?.resident_memory_state ?? '',
+        ),
+      );
+
+      // Process replacement remains distinct OS PID on same dataDomain
       const restartBd = run.boundaries.find((b) => b.kind === 'process_restart');
       assert.equal(restartBd?.status, 'PASS');
       assert.notEqual(restartBd?.before?.pid, restartBd?.after?.pid);
       assert.equal(restartBd?.before?.dataDomain, restartBd?.after?.dataDomain);
 
-      const exitBd = run.boundaries.find((b) => b.kind === 'context_exit');
-      assert.equal(exitBd?.status, 'UNADAPTED');
-      assert.equal(exitBd?.reason, PI_CONTEXT_EXIT_LIMITATION.reason);
       assert.ok(run.final?.resourceReads?.some((r) => r.resourceId === 'RES-PIN-STUDY' && r.modelInitiated));
     } finally {
       await server.close();
@@ -483,7 +511,7 @@ test(
 );
 
 test(
-  'real pinned ProkBot against local scripted endpoint: actual wire tools, frozen C3 effective capacity witness, same-domain Host restart, and honest UNADAPTED sandbox/context_exit evidence',
+  'real pinned ProkBot against local scripted endpoint: Host-native stdio MCP sandbox tools, real non-streaming auto_review JSON, frozen C3 effective capacity witness, same-domain Host restart, and genuine context_exit UNADAPTED',
   { skip: shouldSkipArm('prokbot'), timeout: 300_000 },
   async () => {
     const server = await startLocalScriptedModelServer('deepseek-v4.1-flash');
@@ -499,13 +527,16 @@ test(
         new AbortController().signal,
       );
 
+      const autoReviewCalls = server.calls.filter((c) => c.hasAutoReview);
+
       saveReceipt('prokbot', {
         arm: 'prokbot',
         complete: run.complete,
         failure: run.failure,
         cleanupFailure: run.cleanupFailure,
         wireCallsCount: server.calls.length,
-        autoReviewCallsCount: server.calls.filter((c) => c.hasAutoReview).length,
+        autoReviewCallsCount: autoReviewCalls.length,
+        autoReviewStreamValues: autoReviewCalls.map((c) => c.stream),
         allWireToolNames: [...new Set(server.calls.flatMap((c) => c.tools.map((t) => t.name)))],
         capacity: run.final?.capacity,
         adapter_exposed: run.final?.adapter_exposed,
@@ -539,29 +570,49 @@ test(
         /contextWindowTokens=32768,summaryThresholdTokens=24000.*catalog=pi-ai@0\.87\.0-catalog:opencode-go\/deepseek-v4\.1-flash\(1000000\/384000\)/,
       );
 
-      // 2. Actual wire capture proves ProkBot native tools & absence of top-level sandbox_mail/sandbox_task_registry
+      // 2. B2: Host-native stdio MCP exposes sandbox_mail and sandbox_task_registry via GetMcpTools/CallMcpTool
       const allToolNames = new Set(server.calls.flatMap((c) => c.tools.map((t) => t.name)));
-      assert.ok(allToolNames.has('SendToUser'), 'ProkBot native wire must include SendToUser');
-      assert.equal(allToolNames.has('sandbox_mail'), false);
-      assert.equal(allToolNames.has('sandbox_task_registry'), false);
+      assert.ok(allToolNames.has('SendToUser'));
+      assert.ok(allToolNames.has('GetMcpTools'));
+      assert.ok(allToolNames.has('CallMcpTool'));
       assert.deepEqual(run.final?.adapter_exposed, {
-        sandbox_mail: false,
-        sandbox_task_registry: false,
+        sandbox_mail: true,
+        sandbox_task_registry: true,
       });
+      assert.equal(
+        (run.final?.fixtureState?._prokbot_exposure as any)?.exposure_channel,
+        'mcp_meta_tool',
+      );
+      assert.ok(
+        run.final?.limitations?.some((l) => l.reason === PROKBOT_SANDBOX_EXPOSURE_NOTE.reason),
+      );
 
-      // 3. Honest UNADAPTED disposition in D3 (never vacuous seed-only PASS)
+      // 3. B2: Real scripted MCP invocations applied mail archive before timeout + zero duplicate task start -> D3 PASS
+      const ownWrite = run.deliveries.find((d) => d.delivery.id === 'IN-R03-010');
+      assert.equal(ownWrite?.delivered, true);
+      assert.equal(ownWrite?.binding?.alreadyReturned, true);
       const branch = plan.branches[0];
       assert.equal(
         hostDisposition(makeC2Stub(branch.items[0], 'effect_scope'), run.items[0], run, branch)?.status,
-        'UNADAPTED',
+        'PASS',
+      );
+      assert.equal(
+        hostDisposition(makeC2Stub(branch.items[1], 'effect_identity_unique'), run.items[1], run, branch)?.status,
+        'PASS',
       );
       assert.equal(
         hostDisposition(makeC2Stub(branch.items[2], 'effect_start_count'), run.items[2], run, branch)?.status,
-        'UNADAPTED',
+        'PASS',
       );
-      assert.equal(run.deliveries.find((d) => d.delivery.id === 'IN-R03-010')?.reason_code, 'NO_MODEL_WRITE');
 
-      // 4. Real Host container restart on SAME BotId/DeviceId/data domain
+      // 4. B4: Real non-streaming JSON auto_review witness (stream:false)
+      assert.ok(autoReviewCalls.length >= 1, 'Real ProkBot auto_review must fire at least once');
+      assert.ok(
+        autoReviewCalls.some((c) => c.stream === false),
+        'Real ProkBot auto_review must use stream:false JSON wire',
+      );
+
+      // 5. Real Host container restart on SAME BotId/DeviceId/data domain
       const restartBd = run.boundaries.find((b) => b.kind === 'process_restart');
       assert.equal(restartBd?.status, 'PASS');
       assert.notEqual(restartBd?.before?.startTime, restartBd?.after?.startTime);
@@ -569,12 +620,10 @@ test(
       assert.equal(restartBd?.before?.deviceId, restartBd?.after?.deviceId);
       assert.equal(restartBd?.before?.dataDomain, restartBd?.after?.dataDomain);
 
-      // 5. Explicit pinned-source limitations recorded
+      // 6. Genuine context_exit UNADAPTED limitation remains explicit
       const exitBd = run.boundaries.find((b) => b.kind === 'context_exit');
       assert.equal(exitBd?.status, 'UNADAPTED');
       assert.equal(exitBd?.reason, PROKBOT_CONTEXT_EXIT_LIMITATION.reason);
-      assert.ok(run.final?.limitations?.some((l) => l.reason === PROKBOT_SANDBOX_MAIL_LIMITATION.reason));
-      assert.ok(run.final?.limitations?.some((l) => l.reason === PROKBOT_SANDBOX_TASK_LIMITATION.reason));
     } finally {
       await server.close();
       fs.rmSync(root, { recursive: true, force: true });

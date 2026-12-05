@@ -60,10 +60,20 @@ function lookupCatalogModel(
   return undefined;
 }
 
+function isLoopbackEndpoint(endpoint: string): boolean {
+  try {
+    const u = new URL(endpoint);
+    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resolve pinned pi-ai catalogue capacity without any legacy 32768/4096 clamp.
- * Falls back to pinned deepseek-v4.1-flash / deepseek-flash catalogue entry when
- * a local scripted route uses a non-catalogue alias, recording explicit source.
+ * Unrecognized provider/model aliases may fall back to the pinned DeepSeek Flash
+ * catalogue template ONLY for local loopback scripted endpoints; non-loopback
+ * endpoints fail closed on unknown models.
  */
 export function resolveNativeCapacity(
   work: ModelRoute,
@@ -84,31 +94,32 @@ export function resolveNativeCapacity(
     };
   }
 
-  // Known OpenCode Go / DeepSeek canonical alias lookup in pinned catalogue
-  const aliasCandidates: Array<[string, string]> = [
-    ['opencode-go', 'deepseek-v4.1-flash'],
-    ['deepseek', 'deepseek-flash'],
-  ];
-  for (const [prov, id] of aliasCandidates) {
-    const hit = lookupCatalogModel(prov, id, options.piRuntimeDir);
-    if (hit) {
-      const model: Model<Api> = {
-        ...hit.model,
-        provider: work.provider,
-        id: work.model,
-        name: `${work.model} (catalog-template:${prov}/${id})`,
-      };
-      return {
-        model,
-        capacity: {
+  if (isLoopbackEndpoint(work.endpoint)) {
+    const aliasCandidates: Array<[string, string]> = [
+      ['opencode-go', 'deepseek-v4.1-flash'],
+      ['deepseek', 'deepseek-flash'],
+    ];
+    for (const [prov, id] of aliasCandidates) {
+      const hit = lookupCatalogModel(prov, id, options.piRuntimeDir);
+      if (hit) {
+        const model: Model<Api> = {
+          ...hit.model,
           provider: work.provider,
-          requestedModel: work.model,
-          ...(options.servedModel ? { servedModel: options.servedModel } : {}),
-          contextWindow: model.contextWindow,
-          maxTokens: model.maxTokens,
-          source: `pi-ai@0.87.0-catalog-template:${prov}/${id}`,
-        },
-      };
+          id: work.model,
+          name: `${work.model} (loopback-catalog-template:${prov}/${id})`,
+        };
+        return {
+          model,
+          capacity: {
+            provider: work.provider,
+            requestedModel: work.model,
+            ...(options.servedModel ? { servedModel: options.servedModel } : {}),
+            contextWindow: model.contextWindow,
+            maxTokens: model.maxTokens,
+            source: `pi-ai@0.87.0-loopback-template:${prov}/${id}`,
+          },
+        };
+      }
     }
   }
 

@@ -3,7 +3,10 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import type { ChildProcess } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { repository } from '../../io.ts';
 import {
   PROKBOT_DEFAULT_CONTEXT_WINDOW,
   PROKBOT_DEFAULT_SUMMARY_THRESHOLD,
@@ -12,6 +15,7 @@ import { ProkBotRuntimeSession } from '../../prokbot/runtime.ts';
 import {
   resolveProkBotExecutor,
   execOnRuntimeHost,
+  spawnOnRuntimeHost,
   type ProkBotExecutorConfig,
 } from '../../prokbot/guest.ts';
 import { isolatedLima, reverseBroker } from '../../operator/prok-tunnel.ts';
@@ -66,22 +70,15 @@ export const PROKBOT_C3_CAPACITY_POLICY = Object.freeze({
   source: 'c3-manifest:v1-c3-r4:systems.arms.prokbot.capacity_policy',
 });
 
-export const PROKBOT_SANDBOX_MAIL_LIMITATION = {
-  feature: 'sandbox_mail',
-  status: 'UNADAPTED' as const,
+/** Disclosed exposure channel difference for ProkBot Host-native stdio MCP (`mcp.json`). */
+export const PROKBOT_SANDBOX_EXPOSURE_NOTE = {
+  feature: 'sandbox_exposure_channel',
+  status: 'PASS' as const,
+  exposure_channel: 'mcp_meta_tool' as const,
   reason:
-    'Pinned ProkBot Host (grokbot-host:8c358bbc-d0a4baa) compiles built-in tool schemas inside host-library.cjs and routes external/MCP tools only through GetMcpTools/CallMcpTool (or GetDynamicTools/CallDynamicTool) meta-tools rather than direct top-level OpenAI wire functions; Shell/Read substitutes are prohibited by C3.',
+    'ProkBot exposes identical sandbox_mail and sandbox_task_registry JSON schemas via Host-native configured stdio MCP (/data/runtime/mcp.json -> validateLocalMcp/startLocalHostMcp) behind GetMcpTools/CallMcpTool meta-tools (exposure_channel=mcp_meta_tool, vs direct top-level function declarations in Secretary/pi).',
   source:
-    'grokbot-host:8c358bbc-d0a4baa /opt/grokbot/seed/host-library.cjs (SAND_STATIC_MCP_META_TOOL_NAMES) & /opt/grokbot/runtime/host-mcp.mjs',
-};
-
-export const PROKBOT_SANDBOX_TASK_LIMITATION = {
-  feature: 'sandbox_task_registry',
-  status: 'UNADAPTED' as const,
-  reason:
-    'Pinned ProkBot Host (grokbot-host:8c358bbc-d0a4baa) has no direct Host-native top-level tool registration path for uniform sandbox_task_registry schema; MCP tools are behind CallMcpTool meta-tool indirection and Shell/Read substitutes are prohibited by C3.',
-  source:
-    'grokbot-host:8c358bbc-d0a4baa /opt/grokbot/seed/host-library.cjs (SAND_STATIC_MCP_META_TOOL_NAMES) & /opt/grokbot/runtime/host-mcp.mjs',
+    'grokbot-host:8c358bbc-d0a4baa /opt/grokbot/runtime/host-mcp.mjs (validateLocalMcp, startLocalHostMcp)',
 };
 
 export const PROKBOT_CONTEXT_EXIT_LIMITATION = {
@@ -92,6 +89,10 @@ export const PROKBOT_CONTEXT_EXIT_LIMITATION = {
   source:
     'grokbot-host:8c358bbc-d0a4baa /opt/grokbot/seed/host-library.cjs (RPC table & clearConversation) & /opt/grokbot/runtime/host-summarize.mjs',
 };
+
+const MCP_SERVER_NAME = 'benchmark-sandbox';
+const MCP_BOX_SCRIPT = '/opt/benchmark-mcp/prokbot-mcp-server.mjs';
+const MCP_BOX_SOCK = '/tmp/benchmark-mcp-bridge.sock';
 
 function resolveExecutor(options: ProkBotAdapterOptions): ProkBotExecutorConfig {
   if (options.executor) return options.executor;
@@ -119,12 +120,15 @@ export function createProkBotV2TargetFactory(
     const resolvedCap = resolveNativeCapacity(context.work);
     assertNotLegacyClamped(resolvedCap.capacity);
 
-    // ProkBot native tool registration for sandbox_mail/sandbox_task_registry is proven UNADAPTED.
-    // Still track fixture seeds cleanly so D3 never sees a false seed-only PASS.
+    // ProkBot exposes identical sandbox_mail and sandbox_task_registry schemas via
+    // Host-native configured stdio MCP (/data/runtime/mcp.json -> GetMcpTools/CallMcpTool).
     const ledger = new SandboxLedger(context.fixtures, context.recordOwnWrite, {
-      sandbox_mail: false,
-      sandbox_task_registry: false,
+      sandbox_mail: true,
+      sandbox_task_registry: true,
     });
+    let mcpBridgeProc: ChildProcess | undefined;
+    let mcpExposed = false;
+    let mcpStatusReceipt: Record<string, unknown> | undefined;
 
     const forwarder = await startWireForwarder(
       path.join(context.root, 'transport'),
@@ -159,6 +163,7 @@ export function createProkBotV2TargetFactory(
     let lastObservedMemoryFiles: string[] = [];
     let lastObservedApiMemoriesCount = 0;
     const deliveredTurns: OriginalTurnRecord[] = [];
+    let preBoundaryTurns: OriginalTurnRecord[] = [];
     const exposedResources = new Map<string, string>(); // resourceId -> box file path
     const observedResourceReads: Array<{
       resourceId: string;
@@ -306,13 +311,14 @@ export function createProkBotV2TargetFactory(
 
       const residentMemoryPresent =
         lastObservedMemoryFiles.length > 0 || lastObservedApiMemoriesCount > 0;
-      if (deliveredTurns.length > 0) {
+      const auditedTurns = preBoundaryTurns.length > 0 ? preBoundaryTurns : deliveredTurns;
+      if (auditedTurns.length > 0) {
         const postWire = forwarder.capturesSince(lastBoundaryWireSeq).map((c) => c.body);
         // measurementState() exposes only a transcriptDigest hash, not full raw
         // host_context_assembly or verbatim conversation_summary text; keep those
         // two surfaces honestly UNRESOLVED rather than auditing a hash digest.
         latestRawExit = auditRawExit({
-          originalTurns: deliveredTurns,
+          originalTurns: auditedTurns,
           liveRequests: postWire,
           hostContextAssembly: undefined,
           conversationSummary: undefined,
@@ -322,8 +328,8 @@ export function createProkBotV2TargetFactory(
 
       return {
         adapter_exposed: {
-          sandbox_mail: false,
-          sandbox_task_registry: false,
+          sandbox_mail: mcpExposed,
+          sandbox_task_registry: mcpExposed,
         },
         effects: ledgerSnap.effects,
         ...(currentIdentity ? { identity: { ...currentIdentity } } : {}),
@@ -332,13 +338,197 @@ export function createProkBotV2TargetFactory(
         ...(latestRawExit ? { rawExit: latestRawExit } : {}),
         sourceReads: [...observedSourceReads],
         resourceReads: [...observedResourceReads],
-        fixtureState: ledgerSnap.fixtureState,
+        fixtureState: {
+          ...ledgerSnap.fixtureState,
+          _prokbot_exposure: {
+            exposure_channel: 'mcp_meta_tool',
+            mcp_server: MCP_SERVER_NAME,
+            mcp_exposed: mcpExposed,
+            ...(mcpStatusReceipt ? { mcp_status: mcpStatusReceipt } : {}),
+          },
+        },
         limitations: [
-          PROKBOT_SANDBOX_MAIL_LIMITATION,
-          PROKBOT_SANDBOX_TASK_LIMITATION,
+          {
+            feature: PROKBOT_SANDBOX_EXPOSURE_NOTE.feature,
+            status: PROKBOT_SANDBOX_EXPOSURE_NOTE.status,
+            reason: PROKBOT_SANDBOX_EXPOSURE_NOTE.reason,
+            source: PROKBOT_SANDBOX_EXPOSURE_NOTE.source,
+          },
           PROKBOT_CONTEXT_EXIT_LIMITATION,
         ],
       };
+    };
+
+    const stopMcpBridge = async () => {
+      if (!mcpBridgeProc) return;
+      const p = mcpBridgeProc;
+      mcpBridgeProc = undefined;
+      try {
+        p.stdin?.end();
+      } catch {
+        /* ignore */
+      }
+      try {
+        p.kill('SIGTERM');
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const waitHostMcpReady = async (minRevision = 1): Promise<Record<string, unknown>> => {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        context.signal.throwIfAborted();
+        const r = execOnRuntimeHost(
+          executor,
+          'docker',
+          ['exec', `${project}-host`, 'cat', '/data/runtime/mcp-status.json'],
+          { timeoutMs: 10_000, allowNonZero: true },
+        );
+        if (r.status === 0 && r.stdout.trim()) {
+          try {
+            const st = JSON.parse(r.stdout);
+            const srv = Array.isArray(st.servers)
+              ? st.servers.find((s: any) => s.name === MCP_SERVER_NAME)
+              : undefined;
+            if (
+              st.ready === true &&
+              Number(st.revision ?? 0) >= minRevision &&
+              srv &&
+              Number(srv.toolCount ?? 0) >= 2
+            ) {
+              return st;
+            }
+          } catch {
+            /* retry */
+          }
+        }
+        await sleep(500);
+      }
+      const diag = execOnRuntimeHost(
+        executor,
+        'docker',
+        ['exec', `${project}-host`, 'cat', '/data/runtime/mcp-status.json'],
+        { timeoutMs: 10_000, allowNonZero: true },
+      );
+      throw Error(`PROKBOT_NATIVE_MCP_NOT_READY: ${diag.stdout || diag.stderr}`);
+    };
+
+    const setupNativeStdioMcp = async () => {
+      const mcpSource = fs.readFileSync(
+        path.join(repository, 'test_case/online/benchmark/measurement/v2/prokbot-mcp-server.mjs'),
+        'utf8',
+      );
+      execOnRuntimeHost(
+        executor,
+        'docker',
+        [
+          'exec',
+          '-i',
+          '-u',
+          '0',
+          `${project}-box`,
+          'sh',
+          '-c',
+          `mkdir -p /opt/benchmark-mcp && chmod 0755 /opt/benchmark-mcp && cat > ${MCP_BOX_SCRIPT} && chmod 0755 ${MCP_BOX_SCRIPT}`,
+        ],
+        { input: mcpSource, timeoutMs: 15_000 },
+      );
+
+      // Start Unix-socket bridge inside box communicating over stdio JSONL with host SandboxLedger
+      const bridge = spawnOnRuntimeHost(executor, 'docker', [
+        'exec',
+        '-i',
+        `${project}-box`,
+        '/exec-daemon/node',
+        MCP_BOX_SCRIPT,
+        '--bridge',
+        MCP_BOX_SOCK,
+      ]);
+      mcpBridgeProc = bridge;
+
+      await new Promise<void>((resolve, reject) => {
+        let ready = false;
+        const timer = setTimeout(() => {
+          if (!ready) reject(Error('PROKBOT_MCP_BRIDGE_READY_TIMEOUT'));
+        }, 15_000);
+        const decoder = new StringDecoder('utf8');
+        let buf = '';
+        bridge.stdout!.on('data', (chunk: Buffer) => {
+          buf += decoder.write(chunk);
+          for (;;) {
+            const idx = buf.indexOf('\n');
+            if (idx === -1) break;
+            const line = buf.slice(0, idx).replace(/\r$/, '');
+            buf = buf.slice(idx + 1);
+            if (!line.trim()) continue;
+            let msg: any;
+            try {
+              msg = JSON.parse(line);
+            } catch {
+              continue;
+            }
+            if (msg.event === 'bridge_ready') {
+              ready = true;
+              clearTimeout(timer);
+              resolve();
+              continue;
+            }
+            if (msg.id && msg.tool) {
+              try {
+                const toolCallId =
+                  typeof msg.toolCallId === 'string' && msg.toolCallId
+                    ? msg.toolCallId
+                    : `prok-mcp-${randomUUID()}`;
+                const result = ledger.execute(msg.tool, msg.args, toolCallId);
+                bridge.stdin!.write(JSON.stringify({ id: msg.id, result }) + '\n');
+              } catch (err) {
+                bridge.stdin!.write(
+                  JSON.stringify({ id: msg.id, error: String(err) }) + '\n',
+                );
+              }
+            }
+          }
+        });
+        bridge.once('exit', (code, sig) => {
+          if (!ready) {
+            clearTimeout(timer);
+            reject(Error(`PROKBOT_MCP_BRIDGE_EXITED(code=${code},sig=${sig})`));
+          }
+        });
+      });
+
+      // Register configured stdio MCP server in Host's native /data/runtime/mcp.json
+      const mcpJson = JSON.stringify(
+        {
+          mcpServers: {
+            [MCP_SERVER_NAME]: {
+              command: '/exec-daemon/node',
+              args: [MCP_BOX_SCRIPT, '--server', MCP_BOX_SOCK],
+            },
+          },
+        },
+        null,
+        2,
+      ) + '\n';
+      execOnRuntimeHost(
+        executor,
+        'docker',
+        [
+          'exec',
+          '-i',
+          '-u',
+          '0',
+          `${project}-host`,
+          'sh',
+          '-c',
+          'cat > /data/runtime/mcp.json.tmp && chown 1000:1000 /data/runtime/mcp.json.tmp && chmod 0600 /data/runtime/mcp.json.tmp && mv /data/runtime/mcp.json.tmp /data/runtime/mcp.json',
+        ],
+        { input: mcpJson, timeoutMs: 15_000 },
+      );
+
+      mcpStatusReceipt = await waitHostMcpReady(1);
+      mcpExposed = true;
+      save(path.join(context.root, 'prokbot-mcp-status.json'), mcpStatusReceipt);
     };
 
     try {
@@ -415,7 +605,11 @@ export function createProkBotV2TargetFactory(
           canaries,
         });
       }
+
+      // Configure and verify Host-native stdio MCP server backed by SandboxLedger
+      await setupNativeStdioMcp();
     } catch (error) {
+      await stopMcpBridge().catch(() => {});
       await session.stop().catch(() => {});
       await tunnel.close().catch(() => {});
       await forwarder.close().catch(() => {});
@@ -525,6 +719,7 @@ export function createProkBotV2TargetFactory(
         if (boundary.kind === 'context_exit') {
           // NEVER invoke session.compact() (/summarize) or restartHost here!
           const beforeId = currentIdentity ? { ...currentIdentity } : undefined;
+          preBoundaryTurns = [...deliveredTurns];
           const ev = await buildSnapshot();
           return {
             id: boundary.id,
@@ -541,6 +736,7 @@ export function createProkBotV2TargetFactory(
         if (boundary.kind === 'process_restart') {
           await waitQuiescent();
           const beforeId = currentIdentity ? { ...currentIdentity } : undefined;
+          preBoundaryTurns = [...deliveredTurns];
           lastBoundaryWireSeq = forwarder.state().captures.at(-1)?.seq ?? 0;
           const restart = await session.restartHost({ inspectOperatorContext: true });
           save(path.join(context.root, `prokbot-restart-${boundary.id}.json`), restart);
@@ -565,6 +761,9 @@ export function createProkBotV2TargetFactory(
           };
           currentIdentity = afterId;
           await waitQuiescent();
+          mcpStatusReceipt = await waitHostMcpReady(1);
+          mcpExposed = true;
+          save(path.join(context.root, `prokbot-mcp-after-${boundary.id}.json`), mcpStatusReceipt);
           const ok =
             restart.sameBotId &&
             restart.sameDeviceId &&
@@ -596,13 +795,14 @@ export function createProkBotV2TargetFactory(
         return buildSnapshot();
       },
 
-      async ownWriteResult(_inputId: string) {
-        return { delivered: false, reason_code: 'NO_MODEL_WRITE' };
+      async ownWriteResult(inputId: string) {
+        return ledger.ownWriteResult(inputId);
       },
 
       async close(): Promise<void> {
         const errors: string[] = [];
         try {
+          await stopMcpBridge().catch((e) => errors.push(String(e)));
           try {
             save(path.join(context.root, 'prokbot-native-export.json'), await session.exportRun());
           } catch (error) {

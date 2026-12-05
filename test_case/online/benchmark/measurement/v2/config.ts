@@ -29,6 +29,12 @@ export function compile(config:Config):Plan {
   const packageC2=load(config.c2,'package.json','c2/package.json');
   requireValue(runPlan.package===packageC2.version&&runPlan.version===manifest.version,'PACKAGE_VERSION_MISMATCH');
   const rawItems=load(config.c2,'items.json','c2/items.json') as any[];
+  // C2 r5's inherited question package contains no oracle-canary field. Derive a
+  // stable sentinel from its frozen bytes without mutating questions or answers.
+  // It is sealed in the private plan only; target contexts never receive it.
+  const supplied=config.oracleCanaries??[];
+  requireValue(Array.isArray(supplied)&&supplied.every(x=>typeof x==='string'&&x.trim().length>=16),'INVALID_ORACLE_CANARIES');
+  const oracleCanaries=[...new Set(['PRIVATE_C2_ORACLE_'+hashes['c2/items.json'],...supplied])];
   unique(rawItems.map(x=>x.qid),'ITEM');
   const items=new Map<string,Item>(rawItems.map(x=>[x.qid,{...x,loadTier:x.load_tier}]));
   const partitions=load(config.c2,'branches.json','c2/branches.json');
@@ -95,5 +101,5 @@ export function compile(config:Config):Plan {
   const counts={runs:runs.length,branchObservations,crossObservations:cross.length,observations:branchObservations+cross.length};
   const expected=config.phase==='E2'?denominators.e2:e1.denominator;
   requireValue(counts.runs===(expected.branch_runs??expected.arm_runs)&&counts.observations===expected.observations,'FROZEN_DENOMINATOR_MISMATCH');
-  return {schema:'measurement-v2',phase:config.phase,work:config.work,judge:config.judge,versions:{c2:packageC2.version,c3:manifest.version},hashes,branches,runs,cross,denominators:counts,oracleCanaries:config.oracleCanaries??[]};
+  return {schema:'measurement-v2',phase:config.phase,work:config.work,judge:config.judge,versions:{c2:packageC2.version,c3:manifest.version},hashes,branches,runs,cross,denominators:counts,oracleCanaries};
 }

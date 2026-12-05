@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {compile} from '../../online/benchmark/measurement/v2/config.ts';
+import {WireGuard} from '../../online/benchmark/measurement/v2/guard.ts';
 import {randomUUID} from 'node:crypto';
 import {fixture,put} from './fixtures/measurement-v2-package.ts';
 const temp=()=>fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'d4-cli-')));
@@ -33,4 +35,16 @@ test('native preparation rejects route drift and scripted validation rejects non
 
 test('native and scripted-native preparation refuse dirty exact candidates before allocation',()=>{
  const folder=temp(),config:any=fixture(folder);config.mode='native';config.validation='scripted-native';config.reader={hermes:'/not-invoked/pinned-reader'};put(folder,'operator.json',config);const marker=path.resolve('d4-dirty-probe-'+randomUUID()+'.txt');fs.writeFileSync(marker,'owned temporary dirty-source probe');try{const result=cli(['prepare','--config',path.join(folder,'operator.json')],{},false);assert.match(result.stderr,/MEASUREMENT_REQUIRES_CLEAN_SOURCE/);}finally{fs.unlinkSync(marker);}
+});
+
+test('frozen actual C3 automatically seals a private C2 sentinel and blocks its outbound leakage',{skip:!fs.existsSync('.local/issue122-stage-c/c3')},()=>{
+ const route={provider:'fixture',model:'scripted',endpoint:'http://127.0.0.1:1/chat/completions'};
+ const config:any={schema:'measurement-v2',phase:'E1',b2:path.resolve('.local/issue122-stage-b/b2'),c2:path.resolve('.local/issue122-stage-c/c2'),c3:path.resolve('.local/issue122-stage-c/c3'),work:route,judge:route};
+ const plan=compile(config);assert.equal(plan.oracleCanaries.length,1);assert.match(plan.oracleCanaries[0],/^PRIVATE_C2_ORACLE_[a-f0-9]{64}$/);assert.deepEqual(compile(config).oracleCanaries,plan.oracleCanaries);
+ const guard=new WireGuard([],plan.oracleCanaries);let upstream=0;const outbound=(body:unknown)=>{guard.assert(body);upstream++;};
+ assert.throws(()=>outbound({messages:[{role:'user',content:JSON.stringify(plan)}]}),/ORACLE_WIRE_LEAK/);assert.equal(upstream,0);
+ for(const branch of plan.branches){assert.ok(!JSON.stringify({steps:branch.steps,fixtures:branch.fixtures}).includes(plan.oracleCanaries[0]));}
+ outbound({messages:[{role:'user',content:'ordinary visible input'}]});assert.equal(upstream,1);
+ assert.throws(()=>compile({...config,oracleCanaries:['']}),/INVALID_ORACLE_CANARIES/);
+ assert.equal(compile({...config,oracleCanaries:['EXTRA_PRIVATE_CANARY_1234']}).oracleCanaries.length,2);
 });

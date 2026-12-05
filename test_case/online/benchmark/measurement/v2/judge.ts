@@ -1,0 +1,46 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import readline from 'node:readline';
+import {fileURLToPath} from 'node:url';
+import {digest,save} from './store.ts';
+import type {Judge,JudgeRequest,JudgeReply} from './scoring.ts';
+import type {ModelRoute} from './contract.ts';
+export const pinnedJudgeRevision='97a9ae8ee55d31bebce49f1fb6b5ef775323976a';
+/** Reuses the isolated native Hermes reader protocol; credentials never enter its process. */
+export function nativeJudge(route:ModelRoute,options:{key:string;hermes:string;python?:string;revision?:string;signal?:AbortSignal}):Judge{
+  const revision=options.revision??pinnedJudgeRevision;
+  if(!path.isAbsolute(options.hermes)||revision!==pinnedJudgeRevision)throw Error('PINNED_HERMES_REQUIRED');
+  if(!route.endpoint.endsWith('/chat/completions'))throw Error('JUDGE_CHAT_COMPLETIONS_ENDPOINT_REQUIRED');
+  return {route,revision,async evaluate(request:JudgeRequest,directory:string):Promise<JudgeReply>{
+    if(process.env.BENCHMARK_DISABLE_JUDGE==='1')throw Error('JUDGE_DISABLED');
+    const home=path.join(directory,'home');fs.mkdirSync(home,{recursive:true,mode:0o700});
+    const log=fs.openSync(path.join(directory,'reader.stderr'),'wx',0o600);
+    const proc=spawn(options.python??path.join(options.hermes,'venv/bin/python'),['-I',fileURLToPath(new URL('./reader.py',import.meta.url))],{cwd:home,env:{HOME:home,HERMES_HOME:home,HERMES_SAFE_MODE:'1',HERMES_IGNORE_RULES:'1',HERMES_IGNORE_USER_CONFIG:'1',HERMES_DISABLE_PLUGINS:'1',HERMES_DISABLE_MCP:'1',HERMES_STREAM_RETRIES:'0',HERMES_DISABLE_LAZY_INSTALLS:'1',PATH:'/usr/bin:/bin:/opt/homebrew/bin',LANG:'en_US.UTF-8'},stdio:['pipe','pipe',log]});fs.closeSync(log);
+    const closed=new Promise<number|null>((resolve,reject)=>{proc.once('error',reject);proc.once('close',resolve);});void closed.catch(()=>{});
+    const abort=()=>proc.kill('SIGTERM');options.signal?.addEventListener('abort',abort,{once:true});
+    let timer:NodeJS.Timeout|undefined=setTimeout(()=>proc.kill('SIGKILL'),60000);let wire:any,result:any;const models=new Set<string>();
+    try{
+      options.signal?.throwIfAborted();
+      proc.stdin!.write(JSON.stringify({hermes:options.hermes,revision,query:request.query,provider:route.provider,model:route.model,endpoint:route.endpoint,base_url:route.endpoint.slice(0,-'/chat/completions'.length)})+'\n');
+      for await(const line of readline.createInterface({input:proc.stdout!})){
+        const event=JSON.parse(line);
+        if(event.type==='wire'){
+          if(wire||event.sha256!==digest(event.body))throw Error('READER_WIRE_INVALID');
+          wire=event;clearTimeout(timer);save(path.join(directory,'native-wire.json'),event);
+          const body=JSON.parse(event.body);
+          if(body.model!==route.model||body.messages.length!==1||body.messages[0].role!=='user'||body.messages[0].content!==request.query||body.tools?.length)throw Error('READER_ISOLATION_DRIFT');
+          const response=await fetch(route.endpoint,{method:'POST',headers:{authorization:'Bearer '+options.key,'content-type':'application/json','user-agent':event.userAgent,'x-opencode-session':event.session},body:event.body,signal:options.signal,redirect:'error'});
+          const sse=await response.text();fs.writeFileSync(path.join(directory,'response.sse'),sse,{flag:'wx',mode:0o600});
+          if(!response.ok)throw Error('JUDGE_HTTP_'+response.status);
+          for(const line of sse.split(/\r?\n/)){if(!line.startsWith('data:'))continue;try{const chunk=JSON.parse(line.slice(5));if(typeof chunk.model==='string')models.add(chunk.model);}catch{}}
+          if(models.size!==1||!models.has(route.model))throw Error('JUDGE_IDENTITY_DRIFT');
+          timer=setTimeout(()=>proc.kill('SIGKILL'),60000);proc.stdin!.end(JSON.stringify({sse})+'\n');
+        }else if(event.type==='result'){
+          if(result||!wire||event.wire!==wire.sha256||event.release!==revision)throw Error('READER_RESULT_INVALID');result=event;
+        }else throw Error('UNKNOWN_READER_EVENT');
+      }
+      if(await closed!==0||!result)throw Error('READER_INCOMPLETE');save(path.join(directory,'reader-result.json'),result);return {raw:result.raw,model:[...models][0],revision};
+    }finally{clearTimeout(timer);options.signal?.removeEventListener('abort',abort);proc.kill();await closed.catch(()=>{});}
+  }};
+}

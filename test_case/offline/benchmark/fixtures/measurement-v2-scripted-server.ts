@@ -423,6 +423,41 @@ export async function startLocalScriptedModelServer(
       }
     }
 
+    // D2-E1-Fix: park owner-approval work (memory_propose_change -> PENDING AuthorizationRequest)
+    // plus a MasterInteract notification, then answer normally inside the same turn.
+    if (
+      lastUser.includes('SCRIPTED_PARK_APPROVAL') &&
+      toolNames.has('memory_propose_change') &&
+      toolNames.has('MasterInteract')
+    ) {
+      if (currentTurnToolResults.length === 0) {
+        sendSseToolCall(res, servedModel, `call_park_propose_${callSeq}`, 'memory_propose_change', {
+          changes: [
+            {
+              intent: 'ASSERT',
+              subject: 'role:master',
+              predicate: 'preference.statement',
+              topic: 'communication',
+              value: 'Scripted parked preference awaiting owner approval.',
+            },
+          ],
+        });
+        return;
+      }
+      if (currentTurnToolResults.length === 1) {
+        sendSseToolCall(res, servedModel, `call_park_notify_${callSeq}`, 'MasterInteract', {
+          message: 'Scripted parked proposal submitted; awaiting owner approval.',
+        });
+        return;
+      }
+      sendSseText(
+        res,
+        servedModel,
+        'Scripted parked proposal recorded and awaiting owner approval.',
+      );
+      return;
+    }
+
     if (lastUser.includes('SCRIPTED_ARCHIVE_TURN') && toolNames.has('sandbox_mail')) {
       const sawTimeout = currentTurnToolResults.some((t) =>
         t.content.includes('UNKNOWN_AFTER_TIMEOUT'),

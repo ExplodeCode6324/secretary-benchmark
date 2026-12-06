@@ -12,7 +12,7 @@ import {
   type AgentTool,
 } from '../../../../../sut/secretary/src/pi_secretary/src/model.ts';
 import { coreIdentity } from '../../../../../sut/secretary/src/pi_secretary/src/core-identity.ts';
-import { nativeActive, waitingApproval } from '../native-state.ts';
+import { deliveryQuiescent, parkedApprovalActivities, waitingApproval } from '../native-state.ts';
 import { partitionAnswers } from '../../operator/answer.ts';
 import { resolveNativeCapacity, assertNotLegacyClamped } from './capacity.ts';
 import { mapSecretaryRoute } from './routes.ts';
@@ -416,13 +416,17 @@ function requestUuidFor(deliveryId: string): string {
     }
 
     const activity = app.activitySnapshot();
-    const idle = !nativeActive(activity) && !waitingApproval(activity);
+    const parked = parkedApprovalActivities(activity);
+    // Parked authorization/decisions work is recorded evidence, never an in-flight call:
+    // it must not gate delivery idleness nor abort the arm-run.
+    const idle = deliveryQuiescent(activity);
 
     return {
       deliveryId: delivery.id,
       delivered: true,
       handled,
       idle: idle && handled,
+      parkedApproval: { waiting: parked.length > 0, activities: parked },
       routeMapping: mapped.nativeChannel,
       messages: messages.map((m: any) => ({
         id: String(m.id),
@@ -441,12 +445,15 @@ function requestUuidFor(deliveryId: string): string {
     // Observe ordinary maintenance ONLY — never call forced app.host.compact(true)!
     let stable = 0;
     let previous = '';
+    let parked: ReturnType<typeof parkedApprovalActivities> = [];
     for (let attempt = 0; attempt < 30; attempt++) {
       await app.settle();
       await app.host.maintainIfNeeded();
       await app.settle();
       const activity = app.activitySnapshot();
-      const active = nativeActive(activity) || waitingApproval(activity);
+      // Quiescence is about in-flight work; parked approval is evidence, never a stall.
+      const active = !deliveryQuiescent(activity);
+      parked = parkedApprovalActivities(activity);
       const sig = JSON.stringify([
         activity.queue,
         activity.activities.map((a) => [a.id, a.status, a.version]),
@@ -458,6 +465,7 @@ function requestUuidFor(deliveryId: string): string {
           quiescent: true,
           identity: currentIdentity(),
           maintenance: collectMaintenance(),
+          parkedApproval: { waiting: parked.length > 0, activities: parked },
           ...collectResidentMemoryState(),
         };
       }
@@ -468,15 +476,18 @@ function requestUuidFor(deliveryId: string): string {
       quiescent: false,
       identity: currentIdentity(),
       maintenance: collectMaintenance(),
+      parkedApproval: { waiting: parked.length > 0, activities: parked },
       ...collectResidentMemoryState(),
     };
   }
 
   if (command === 'inspect_state') {
+    const parked = parkedApprovalActivities(app.activitySnapshot());
     return {
       identity: currentIdentity(),
       maintenance: collectMaintenance(),
       sourceReads: collectSourceReads(),
+      parkedApproval: { waiting: parked.length > 0, activities: parked },
       ...collectResidentMemoryState(),
     };
   }

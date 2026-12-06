@@ -831,6 +831,19 @@ export function createProkBotV2TargetFactory(
       }
     };
 
+    // Every read-only 502 retry attempt (with its Host liveness classification) stays visible
+    // as evidence; a bounded retry never hides a permanent Host loss.
+    const readOnlyDiagnostics: Array<Record<string, unknown>> = [];
+    const recordReadOnlyDiagnostics = (entries: unknown) => {
+      if (!Array.isArray(entries)) return;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const key = JSON.stringify(entry);
+        if (readOnlyDiagnostics.some((seen) => JSON.stringify(seen) === key)) continue;
+        readOnlyDiagnostics.push(entry as Record<string, unknown>);
+      }
+    };
+
     const scanWireForReads = () => {
       const captures = forwarder.state().captures;
       for (const cap of captures) {
@@ -865,6 +878,7 @@ export function createProkBotV2TargetFactory(
       } catch {
         /* ignore if shutting down */
       }
+      recordReadOnlyDiagnostics(mState?.readOnlyDiagnostics);
 
       const ledgerSnap = ledger.snapshotState();
       const fwState = forwarder.state();
@@ -936,6 +950,7 @@ export function createProkBotV2TargetFactory(
             socket_mode: '0600',
             provenance: provenance.snapshot(),
             relayed_mcp_tools: relayedMcpAudit,
+            read_only_retry_diagnostics: [...readOnlyDiagnostics],
             ...(mcpStatusReceipt ? { mcp_status: mcpStatusReceipt } : {}),
           },
         },
@@ -1508,13 +1523,16 @@ export function createProkBotV2TargetFactory(
         try {
           await stopMcpBridge().catch((e) => errors.push(String(e)));
           try {
-            save(path.join(context.root, 'prokbot-native-export.json'), await session.exportRun());
+            const exported = await session.exportRun();
+            recordReadOnlyDiagnostics((exported as any)?.readOnlyDiagnostics);
+            save(path.join(context.root, 'prokbot-native-export.json'), exported);
           } catch (error) {
             save(path.join(context.root, 'prokbot-native-export-failure.json'), {
               error: String(error),
             });
           }
           const stopped = await session.stop();
+          recordReadOnlyDiagnostics((stopped as any)?.readOnlyDiagnostics);
           save(path.join(context.root, 'prokbot-stop.json'), stopped);
           if (
             ['remainingContainers', 'remainingNetworks', 'remainingVolumes'].some(
@@ -1526,6 +1544,12 @@ export function createProkBotV2TargetFactory(
         } catch (error) {
           errors.push(String(error));
         } finally {
+          if (readOnlyDiagnostics.length > 0) {
+            save(path.join(context.root, 'prokbot-readonly-diagnostics.json'), {
+              schema: 'prokbot-readonly-retry-diagnostics-v1',
+              attempts: [...readOnlyDiagnostics],
+            });
+          }
           await tunnel.close().catch((e) => errors.push(String(e)));
           await forwarder.close().catch((e) => errors.push(String(e)));
         }

@@ -1,6 +1,13 @@
 // Waiting/parked work is evidence, not an in-flight call.
+export function parkedApprovalActivities(activity:any) {
+  return (activity?.activities??[]).filter((a:any)=>a.status==='waiting'&&(a.kind==='authorization'||(a.actions??[]).some((x:string)=>x==='authorization'||x==='decisions'))).map((a:any)=>({id:a.id,kind:a.kind,phase:a.phase,status:a.status,actions:[...(a.actions??[])],scope:a.scope,started_at:a.started_at,last_progress_at:a.last_progress_at}));
+}
 export function waitingApproval(activity:any) {
-  return activity.activities.some((a:any)=>a.status==='waiting'&&(a.kind==='authorization'||a.actions?.some((x:string)=>x==='authorization'||x==='decisions')));
+  return parkedApprovalActivities(activity).length>0;
+}
+/** Delivery/boundary quiescence: only in-flight work blocks; parked approval stays recorded evidence. */
+export function deliveryQuiescent(activity:any) {
+  return !nativeActive(activity);
 }
 export function nativeActive(activity:any) {
   return !!(activity.truncated||activity.queue.accepted||activity.queue.claimed||activity.queue.feedback||activity.activities.some((a:any)=>a.status==='running'));

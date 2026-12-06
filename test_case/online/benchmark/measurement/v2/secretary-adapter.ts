@@ -201,6 +201,8 @@ export function createSecretaryV2TargetFactory(
         sourceReads: inspected?.sourceReads ?? [],
         resourceReads: ledgerSnap.resourceReads,
         fixtureState: ledgerSnap.fixtureState,
+        // Parked authorization/decisions work stays visible as product evidence; it never gates idleness.
+        ...(inspected?.parkedApproval ? { parkedApproval: inspected.parkedApproval } : {}),
         limitations: [SECRETARY_CONTEXT_EXIT_LIMITATION],
       };
     };

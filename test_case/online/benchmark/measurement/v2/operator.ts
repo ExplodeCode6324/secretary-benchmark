@@ -6,11 +6,11 @@ import {noLinks} from '../../io.ts';
 import {rootFor,save,read,digest,source,cleanSource} from '../store.ts';
 import {compile} from './config.ts';
 import {prepareV2,loadPlan,verifyV2,exportV2} from './store.ts';
-import {executeV2} from './runner.ts';
+import {executeV2,resumeV2} from './runner.ts';
 import {gradeV2,readGradeV2,type Judge} from './scoring.ts';
 import {reportV2} from './report.ts';
 import {nativeJudge,pinnedJudgeRevision} from './judge.ts';
-import type {Config,Plan,ModelRoute} from './contract.ts';
+import type {Config,Plan,ModelRoute,Execution} from './contract.ts';
 export type OperatorConfig={schema:'measurement-operator-v2';mode:'native'|'fixture';validation?:'scripted-native';measurement:Config;credentials?:{work?:{file:string;variable:string};judge?:{file:string;variable:string}};reader?:{hermes:string;python?:string};runtime?:{piRuntime?:string;prokConfig?:string};fixtureFailureArm?:string};
 function requireValue(ok:unknown,reason:string):asserts ok{if(!ok)throw Error(reason);}
 function resolveConfig(file:string):OperatorConfig{
@@ -47,7 +47,10 @@ export function prepareOperator(file:string){
 }
 async function judgeFor(c:OperatorConfig,plan:Plan):Promise<Judge>{if(c.mode==='fixture')return (await import('./operator-fixture.ts')).fixtureJudge(plan.judge);return nativeJudge(plan.judge,{key:credential(c.credentials?.judge,plan.judge),hermes:c.reader!.hermes,python:c.reader?.python});}
 function verifyCandidate(root:string){const {c,f}=prepared(root);requireValue(JSON.stringify(implementation())===JSON.stringify(f.runnerHashes),'RUNNER_CHANGED_SINCE_PREPARE');requireValue(JSON.stringify(c.mode==='native'?cleanSource():source())===JSON.stringify(f.sources),'SOURCE_CHANGED_SINCE_PREPARE');return c;}
-async function run(root:string){const c=verifyCandidate(root);const plan=loadPlan(root);const factories=c.mode==='fixture'?(await import('./operator-fixture.ts')).fixtureFactories(c.fixtureFailureArm):(await import('./adapters.ts')).createV2TargetFactories({apiKey:credential(c.credentials?.work,plan.work),pi:{runtimeDir:c.runtime?.piRuntime},prokbot:{configPath:c.runtime?.prokConfig}});const execution=await executeV2(root,factories);save(path.join(root,'observed-candidate-v2.json'),{schema:'measurement-observed-candidate-v2',mode:c.mode,validation:c.validation??null,executionHash:digest(JSON.stringify(execution)),capacityWitnesses:execution.runs.map(r=>({run:r.run.id,arm:r.run.arm,capacity:r.final?.capacity??r.initial?.capacity??null,limitations:r.final?.limitations??r.initial?.limitations??[],failure:r.failure??null})),judgeRevision:prepared(root).f.judgeRevision});save(path.join(root,'operator-artifacts-v2.json'),{hashes:Object.fromEntries(['operator-v2.json','candidate-v2.json','observed-candidate-v2.json'].map(n=>[n,digest(fs.readFileSync(path.join(root,n)))]))});return {mode:c.mode,status:execution.status,denominators:execution.denominators};}
+async function factoriesFor(c:OperatorConfig,plan:Plan){return c.mode==='fixture'?(await import('./operator-fixture.ts')).fixtureFactories(c.fixtureFailureArm):(await import('./adapters.ts')).createV2TargetFactories({apiKey:credential(c.credentials?.work,plan.work),pi:{runtimeDir:c.runtime?.piRuntime},prokbot:{configPath:c.runtime?.prokConfig}});}
+function recordObserved(root:string,c:OperatorConfig,execution:Execution){save(path.join(root,'observed-candidate-v2.json'),{schema:'measurement-observed-candidate-v2',mode:c.mode,validation:c.validation??null,executionHash:digest(JSON.stringify(execution)),capacityWitnesses:execution.runs.map(r=>({run:r.run.id,arm:r.run.arm,capacity:r.final?.capacity??r.initial?.capacity??null,limitations:r.final?.limitations??r.initial?.limitations??[],failure:r.failure??null})),judgeRevision:prepared(root).f.judgeRevision});save(path.join(root,'operator-artifacts-v2.json'),{hashes:Object.fromEntries(['operator-v2.json','candidate-v2.json','observed-candidate-v2.json'].map(n=>[n,digest(fs.readFileSync(path.join(root,n)))]))});}
+async function run(root:string){const c=verifyCandidate(root);const plan=loadPlan(root);const factories=await factoriesFor(c,plan);const execution=await executeV2(root,factories);recordObserved(root,c,execution);return {mode:c.mode,status:execution.status,denominators:execution.denominators};}
+async function resume(root:string){const c=verifyCandidate(root);const plan=loadPlan(root);const factories=await factoriesFor(c,plan);const execution=await resumeV2(root,factories);recordObserved(root,c,execution);return {mode:c.mode,status:execution.status,denominators:execution.denominators,resumed:true};}
 function verifyOperatorArtifacts(root:string){const receipt=read(path.join(root,'operator-artifacts-v2.json'));for(const n of ['operator-v2.json','candidate-v2.json','observed-candidate-v2.json'])requireValue(receipt.hashes[n]===digest(fs.readFileSync(path.join(root,n))),'OPERATOR_ARTIFACT_CHANGED:'+n);const observed=read(path.join(root,'observed-candidate-v2.json'));requireValue(observed.executionHash===digest(JSON.stringify(verifyV2(root))),'OBSERVED_CANDIDATE_EXECUTION_MISMATCH');}
 async function grade(root:string,regrades?:string){verifyOperatorArtifacts(root);const {c}=prepared(root),plan=loadPlan(root);const g=await gradeV2(root,c.measurement.c2,await judgeFor(c,plan),{regrades});return {id:g.id,kind:g.kind,mode:c.mode,qualification:g.qualification,planned:g.rows.length};}
 function exportBundle(root:string,out:string,gradeId:string){
@@ -59,13 +62,14 @@ function exportBundle(root:string,out:string,gradeId:string){
 }
 export async function operatorCommand(args:string[]){
  const [command,...rest]=args,opts:Record<string,string>={};for(let i=0;i<rest.length;i+=2){requireValue(rest[i]?.startsWith('--')&&rest[i+1]&&!Object.hasOwn(opts,rest[i].slice(2)),'OPTION_PAIR_REQUIRED');opts[rest[i].slice(2)]=rest[i+1];}
- const allowed:Record<string,string[]>={prepare:['config'],all:['config'],run:['run'],grade:['run','bundle','regrades'],report:['run','bundle','grade'],export:['run','bundle','grade','out'],stop:['run','reason']};requireValue(command in allowed,'Use measure-v2 prepare/all/run/grade/report/export/stop');requireValue(Object.keys(opts).every(k=>allowed[command].includes(k)),'UNKNOWN_OPTION');
+ const allowed:Record<string,string[]>={prepare:['config'],all:['config'],run:['run'],resume:['run'],grade:['run','bundle','regrades'],report:['run','bundle','grade'],export:['run','bundle','grade','out'],stop:['run','reason']};requireValue(command in allowed,'Use measure-v2 prepare/all/run/resume/grade/report/export/stop');requireValue(Object.keys(opts).every(k=>allowed[command].includes(k)),'UNKNOWN_OPTION');
  if(command==='prepare'||command==='all'){
   requireValue(opts.config,'CONFIG_REQUIRED');const p=prepareOperator(opts.config);if(command==='prepare')return p;
   process.stderr.write(JSON.stringify({prepared:p})+'\n');const execution=await run(p.root);const g=await grade(p.root);return {...p,execution,grade:g.id,report:reportV2(p.root,g.id)};
  }
  requireValue(Boolean(opts.run)!==Boolean(opts.bundle),'RUN_OR_BUNDLE_REQUIRED');const root=opts.bundle?path.resolve(opts.bundle):rootFor(opts.run);
  if(command==='run')return run(root);
+ if(command==='resume')return resume(root);
  if(command==='grade')return grade(root,opts.regrades);
  if(command==='report'){verifyOperatorArtifacts(root);requireValue(opts.grade,'GRADE_REQUIRED');return {mode:prepared(root).c.mode,validation:prepared(root).c.validation??null,report:reportV2(root,opts.grade)};}
  if(command==='export'){requireValue(opts.grade&&opts.out,'GRADE_AND_OUT_REQUIRED');return exportBundle(root,path.resolve(opts.out),opts.grade);}

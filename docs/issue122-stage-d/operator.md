@@ -17,11 +17,20 @@ Diagnostic steps use the same stored configuration:
 ```sh
 npm run benchmark -- measure-v2 prepare --config /absolute/private/operator.json
 npm run benchmark -- measure-v2 run --run RUN_UUID
+npm run benchmark -- measure-v2 resume --run RUN_UUID
 npm run benchmark -- measure-v2 grade --run RUN_UUID
 npm run benchmark -- measure-v2 report --run RUN_UUID --grade GRADE_UUID
 npm run benchmark -- measure-v2 stop --run RUN_UUID
 npm run benchmark -- measure-v2 export --run RUN_UUID --grade GRADE_UUID --out /absolute/private/export
 ```
+
+`run` is unchanged and still single-use: it creates `started-v2.json` exclusively and never overwrites it. `resume` is the only entry that continues an interrupted run, and it is refused unless the run can be continued safely:
+
+- `RUN_NOT_STARTED` when no `started-v2.json` exists, `RUN_ALREADY_SEALED` once the root `execution-v2.json` or `sealed-v2.json` exists, `RUN_STILL_ACTIVE` while the pid recorded in `started-v2.json` or in the latest `resumed-v2-<n>.json` is still alive, and `INVALID_RUNNER_PID` for an unusable recorded pid.
+- The candidate must still be the prepared one: `RUNNER_CHANGED_SINCE_PREPARE` / `SOURCE_CHANGED_SINCE_PREPARE` refuse a resume with changed runner files or commits.
+- A sealed arm-run is reused only after every sealed member is re-hashed and no unsealed evidence has appeared; otherwise the run stops with `RESUMED_RUN_SEAL_CORRUPTED` instead of silently re-running it.
+
+**An arm-run that was interrupted mid-flight is never re-dispatched.** If `runs/<N>/` exists without `runs/<N>/sealed-v2.json`, the process may have died between persisting a dispatch intent and recording its outcome, so unknown external side effects may exist. The directory and all of its `dispatch-*.json`, `observation-*.json` and `boundary-*.json` evidence are preserved untouched; a `result.json` is written from that evidence alone with `failure: "RUN_INTERRUPTED_UNKNOWN_DISPATCH"` and `complete: false`, the directory is sealed, and execution continues with the next arm-run. Nothing in that directory is deleted, overwritten or replayed, and a later arm-run always starts in a fresh isolation domain. Only arm-runs that never started are executed. Each resume writes an immutable `resumed-v2-<n>.json` (`pid`, `at`, `reusedRuns`, `interruptedRuns`, `remainingRuns`) that is included in the root seal together with every historical `progress-*.json` and `block-*.json`; the root is sealed only once the whole schedule is accounted for, so an interrupted resume stays resumable. A pending `stop-request.json` keeps its existing meaning: no further arm-run is dispatched and the remaining slots are recorded as `OPERATOR_STOP`.
 
 Preparation verifies package hashes and denominator counts (accepted E1 18 runs/84 observations; E2 324/1215). `candidate-v2.json` records commits, config/package hashes, runner file hashes and judge revision. `observed-candidate-v2.json` records actual per-run capacity witnesses and native limitations after execution, including missing witnesses rather than inferring them from configuration. These private artifacts distinguish requested configuration from observed candidate evidence. Native and scripted-native preparation and execution require a clean tracked and untracked checkout through the existing cleanSource guard. Commit the candidate before preparing; an uncommitted implementation cannot be labeled with HEAD. Changing runner files or source commits after preparation requires a new preparation/run. Dispatch is single-use even after uncertainty; never delete a started marker to retry.
 

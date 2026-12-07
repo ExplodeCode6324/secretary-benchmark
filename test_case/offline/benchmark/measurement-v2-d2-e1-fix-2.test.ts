@@ -191,8 +191,10 @@ assert calls==["listAgents"], calls
 assert c2.read_only_diagnostics==[], c2.read_only_diagnostics
 
 # The non-idempotent write red line (sendPrompt / createAgent / admin POST/PUT are never retried)
-# is covered by measurement-v2-d2-e1-fix.test.ts against the REAL _api_call; it is deliberately
-# not re-asserted here, because calling a self-replaced fake _api_call would prove nothing.
+# is not re-asserted here: measurement-v2-d2-e1-fix.test.ts covers it, but its sendPrompt part
+# also replaces _api_call with a self-authored fake, so the only assertion there that does not
+# depend on the fake is that the read-only entries refuse write methods before any API call.
+# The red line itself holds because the real _api_call contains no retry at all.
 `,
   );
 });

@@ -18,8 +18,13 @@ import {
   isFreshHostMcpStatus,
   PROKBOT_C3_CAPACITY_POLICY,
   PROKBOT_CONTEXT_EXIT_LIMITATION,
+  PROKBOT_MCP_BRIDGE_REBUILD_ATTEMPTS,
   PROKBOT_SANDBOX_EXPOSURE_NOTE,
   ProkBotMcpProvenanceMatcher,
+  readOnlyDiagnosticKey,
+  rebuildBridgeWithBoundedAttempts,
+  type BridgeRebuildAttemptRecord,
+  type BridgeRebuildSteps,
   type ProkBotAdapterOptions,
 } from './prokbot-adapter.ts';
 
@@ -74,9 +79,13 @@ export {
   extractRelayedMcpToolSchemas,
   isFreshHostMcpStatus,
   PROKBOT_C3_CAPACITY_POLICY,
+  PROKBOT_MCP_BRIDGE_REBUILD_ATTEMPTS,
   ProkBotMcpProvenanceMatcher,
+  readOnlyDiagnosticKey,
+  rebuildBridgeWithBoundedAttempts,
   SECRETARY_CONTEXT_EXIT_LIMITATION,
   PI_CONTEXT_EXIT_MECHANISM,
   PROKBOT_CONTEXT_EXIT_LIMITATION,
   PROKBOT_SANDBOX_EXPOSURE_NOTE,
 };
+export type { BridgeRebuildAttemptRecord, BridgeRebuildSteps };

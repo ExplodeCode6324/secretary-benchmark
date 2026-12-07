@@ -162,8 +162,12 @@ with patch.object(m,"sh",lambda *a,**k: HOST_RUNNING), patch.object(m.time,"slee
 assert "PROKBOT_API_HTTP_502 (/api/listAgents)" in msg, msg
 assert "PROKBOT_READ_ONLY_RETRY_EXHAUSTED" in msg, msg
 assert len(attempts)==m.READ_ONLY_RETRY_ATTEMPTS, attempts
-assert len(c.read_only_diagnostics)==m.READ_ONLY_RETRY_ATTEMPTS, c.read_only_diagnostics
-assert all(d["outcome"]=="TRANSIENT_HTTP_502" for d in c.read_only_diagnostics), c.read_only_diagnostics
+diag=c.read_only_diagnostics
+assert len(diag)==m.READ_ONLY_RETRY_ATTEMPTS+1, diag
+assert [d["outcome"] for d in diag]==["TRANSIENT_HTTP_502"]*m.READ_ONLY_RETRY_ATTEMPTS+["RETRY_EXHAUSTED"], diag
+assert [d["attempt"] for d in diag]==list(range(1,m.READ_ONLY_RETRY_ATTEMPTS+1))+[m.READ_ONLY_RETRY_ATTEMPTS], diag
+assert len({d["seq"] for d in diag})==len(diag), diag
+assert len({d["callId"] for d in diag})==1, diag
 `,
   );
 });
@@ -254,7 +258,8 @@ assert exported["partialTranscriptUnavailable"] is True, exported
 assert "PROKBOT_API_HTTP_502" in exported["partialTranscriptError"], exported
 assert exported["project"]=="prokb-fix" and exported["agentId"]=="fixture", exported
 assert exported["observations"]==[{"id":"ev-1","sequence":1}], exported
-assert len(exported["readOnlyDiagnostics"])==m.READ_ONLY_RETRY_ATTEMPTS, exported
+assert len(exported["readOnlyDiagnostics"])==m.READ_ONLY_RETRY_ATTEMPTS+1, exported
+assert exported["readOnlyDiagnostics"][-1]["outcome"]=="RETRY_EXHAUSTED", exported
 `,
   );
 });

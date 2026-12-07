@@ -44,8 +44,11 @@ UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 # dispatch must never be replayed into a duplicate effect.
 READ_ONLY_API_METHODS = frozenset({"listAgents", "getAgentTranscript", "getAgentMemories"})
 READ_ONLY_ADMIN_GET_PATHS = frozenset({"/health"})
-READ_ONLY_RETRY_ATTEMPTS = 4
-READ_ONLY_RETRY_BACKOFF_S = (0.5, 1.0, 2.0)
+# Bounded window (6 attempts / 0.5+1+2+4+8 = 15.5s) is wide enough to ride out a short
+# Host 502 blip, and is only ever entered for a whitelisted idempotent read on HTTP 502
+# while the Host container is running (or its exit is unconfirmed).
+READ_ONLY_RETRY_ATTEMPTS = 6
+READ_ONLY_RETRY_BACKOFF_S = (0.5, 1.0, 2.0, 4.0, 8.0)
 TRANSIENT_READ_ONLY_HTTP_STATUS = 502
 READ_ONLY_DIAGNOSTIC_LIMIT = 200
 
@@ -1164,6 +1167,12 @@ class ProkBotRunController:
         self.memory_observer_ready = False
         self.memory_observer_boot = None
         self.read_only_diagnostics = []
+        # Concurrent read-only retries (monitor thread + delivery thread) must never interleave
+        # attempt numbers or collapse into JSON-equal entries, so every diagnostic record carries
+        # a millisecond timestamp plus monotonic per-call and global sequence ids.
+        self.read_only_diagnostics_lock = threading.Lock()
+        self.read_only_diagnostic_seq = 0
+        self.read_only_call_seq = 0
 
     def has_owned_resources(self) -> bool:
         return bool(
@@ -1374,7 +1383,10 @@ class ProkBotRunController:
         """Read-only Host container liveness probe. Never mutates Docker or the Host."""
         if not self.project:
             return {"observable": False, "reason": "NO_PROJECT"}
-        fmt = "{{.State.Status}}|{{.State.Running}}|{{.State.RestartCount}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.State.FinishedAt}}"
+        # Docker container inspect exposes RestartCount at the TOP level (.RestartCount);
+        # .State.RestartCount does not exist and makes the whole template fail to render,
+        # which used to force observable=False forever.
+        fmt = "{{.State.Status}}|{{.State.Running}}|{{.RestartCount}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.State.FinishedAt}}"
         try:
             r = sh(["docker", "inspect", "--format", fmt, f"{self.project}-host"], check=False, timeout=15)
         except Exception as exc:
@@ -1400,18 +1412,35 @@ class ProkBotRunController:
             "finishedAt": parts[6] or None,
         }
 
-    def _record_read_only_attempt(self, endpoint, attempt, outcome, error=None, liveness=None):
-        entry = {"at": now_iso(), "endpoint": endpoint, "attempt": attempt, "outcome": outcome}
-        if error is not None:
-            entry["error"] = str(error)[:300]
-        if liveness is not None:
-            entry["hostLiveness"] = liveness
-        self.read_only_diagnostics.append(entry)
-        if len(self.read_only_diagnostics) > READ_ONLY_DIAGNOSTIC_LIMIT:
-            del self.read_only_diagnostics[:-READ_ONLY_DIAGNOSTIC_LIMIT]
+    def _next_read_only_call_id(self):
+        with self.read_only_diagnostics_lock:
+            self.read_only_call_seq += 1
+            return self.read_only_call_seq
+
+    def _record_read_only_attempt(self, endpoint, attempt, outcome, error=None, liveness=None, call_id=None):
+        with self.read_only_diagnostics_lock:
+            self.read_only_diagnostic_seq += 1
+            entry = {
+                "at": now_iso(),
+                "atMs": int(time.time() * 1000),
+                "seq": self.read_only_diagnostic_seq,
+                "endpoint": endpoint,
+                "attempt": attempt,
+                "outcome": outcome,
+            }
+            if call_id is not None:
+                entry["callId"] = call_id
+            if error is not None:
+                entry["error"] = str(error)[:300]
+            if liveness is not None:
+                entry["hostLiveness"] = liveness
+            self.read_only_diagnostics.append(entry)
+            if len(self.read_only_diagnostics) > READ_ONLY_DIAGNOSTIC_LIMIT:
+                del self.read_only_diagnostics[:-READ_ONLY_DIAGNOSTIC_LIMIT]
 
     def _read_only_retry(self, endpoint, call):
         """Bounded retry + short backoff + liveness check for ONE idempotent read-only call."""
+        call_id = self._next_read_only_call_id()
         last_error = None
         last_liveness = None
         for attempt in range(1, READ_ONLY_RETRY_ATTEMPTS + 1):
@@ -1423,19 +1452,29 @@ class ProkBotRunController:
                     raise
                 liveness = self._host_liveness()
                 last_liveness = liveness
-                self._record_read_only_attempt(endpoint, attempt, "TRANSIENT_HTTP_502", err, liveness)
                 if liveness.get("observable") and not liveness.get("running"):
                     # Permanent Host container loss: never fabricate recovery.
+                    self._record_read_only_attempt(
+                        endpoint, attempt, "CONTAINER_NOT_RUNNING", err, liveness, call_id
+                    )
                     raise RuntimeError(
                         f"{err} | PROKBOT_HOST_CONTAINER_NOT_RUNNING({endpoint}): {json.dumps(liveness)}"
                     ) from None
+                self._record_read_only_attempt(
+                    endpoint, attempt, "TRANSIENT_HTTP_502", err, liveness, call_id
+                )
                 last_error = err
                 if attempt < READ_ONLY_RETRY_ATTEMPTS:
                     time.sleep(READ_ONLY_RETRY_BACKOFF_S[min(attempt - 1, len(READ_ONLY_RETRY_BACKOFF_S) - 1)])
                 continue
             if attempt > 1:
-                self._record_read_only_attempt(endpoint, attempt, "RECOVERED", None, last_liveness)
+                self._record_read_only_attempt(
+                    endpoint, attempt, "RECOVERED", None, last_liveness, call_id
+                )
             return value
+        self._record_read_only_attempt(
+            endpoint, READ_ONLY_RETRY_ATTEMPTS, "RETRY_EXHAUSTED", last_error, last_liveness, call_id
+        )
         raise RuntimeError(
             f"{last_error} | PROKBOT_READ_ONLY_RETRY_EXHAUSTED({endpoint}, attempts={READ_ONLY_RETRY_ATTEMPTS})"
         ) from None

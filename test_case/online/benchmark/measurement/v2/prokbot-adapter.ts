@@ -97,6 +97,8 @@ export const PROKBOT_CONTEXT_EXIT_LIMITATION = {
 const MCP_SERVER_NAME = 'benchmark-sandbox';
 const MCP_BOX_SCRIPT = '/opt/benchmark-mcp/prokbot-mcp-server.mjs';
 const SANDBOX_TOOL_NAMES = new Set(['sandbox_mail', 'sandbox_task_registry']);
+/** Bounded post-restart bridge rebuild attempts (each attempt re-authenticates a fresh bridge). */
+export const PROKBOT_MCP_BRIDGE_REBUILD_ATTEMPTS = 3;
 
 /** Deterministic sorted-key JSON serialization for exact argument and schema matching. */
 export function canonicalJson(value: unknown): string {
@@ -590,6 +592,105 @@ export function evaluateProkBotMcpExposure(state: {
   return { exposed: true };
 }
 
+/**
+ * Stable identity for one read-only diagnostic entry. Concurrent same-second retries on the same
+ * endpoint must never be folded together, so the daemon's monotonic `seq` wins; per-call identity
+ * (`callId` + `attempt` + `outcome` + `atMs`) is the fallback for older payloads.
+ */
+export function readOnlyDiagnosticKey(entry: Record<string, unknown>): string {
+  if (typeof entry.seq === 'number' && Number.isFinite(entry.seq)) return `seq:${entry.seq}`;
+  if (entry.callId !== undefined) {
+    return `call:${String(entry.callId)}:${String(entry.attempt)}:${String(entry.outcome)}:${String(entry.endpoint)}:${String(entry.atMs ?? '')}`;
+  }
+  return `json:${JSON.stringify(entry)}`;
+}
+
+export interface BridgeRebuildAttemptRecord {
+  boundaryId: string;
+  attempt: number;
+  at: string;
+  status: 'REBUILT' | 'REBUILD_FAILED';
+  previousBridgeExitReason: string | null;
+  freshBridgeToken?: true;
+  socketMode?: '0600';
+  statusRevision?: unknown;
+  statusPid?: unknown;
+  error?: string;
+}
+
+export interface BridgeRebuildSteps {
+  /** Explicitly tear down the pre-restart `docker exec` bridge session. */
+  stop: () => Promise<void>;
+  /** Mint a fresh bridge token and a fresh 0700 dir / 0600 socket path. */
+  mintCredentials: () => void;
+  /** Mark post-restart status as not-yet-fresh before the new bridge starts. */
+  markAwaiting: () => void;
+  /** Start a brand-new authenticated bridge session. */
+  start: () => Promise<void>;
+  /** Drop stale Host mcp-status.json and register the new mcp.json. */
+  reconfigureHost: () => void;
+  /** Wait for fresh post-restart Host MCP readiness. */
+  waitReady: () => Promise<Record<string, unknown>>;
+  /** Current bridge exit reason observed before this attempt (may be undefined). */
+  previousExitReason: () => string | undefined;
+  /** Sleep between bounded attempts. */
+  pause?: (ms: number) => Promise<void>;
+  /** Append one attempt record as evidence. */
+  record: (entry: BridgeRebuildAttemptRecord) => void;
+}
+
+/**
+ * Bounded post-restart MCP bridge rebuild. The pre-restart bridge is a `docker exec` session into
+ * the box container and is killed by the container restart, so it must be explicitly replaced by a
+ * freshly authenticated bridge before post-restart readiness is awaited. Every attempt is recorded
+ * as evidence; exhaustion throws so the caller can degrade through evaluateProkBotMcpExposure
+ * instead of misclassifying the whole arm-run as failed.
+ */
+export async function rebuildBridgeWithBoundedAttempts(
+  boundaryId: string,
+  steps: BridgeRebuildSteps,
+  attempts = PROKBOT_MCP_BRIDGE_REBUILD_ATTEMPTS,
+): Promise<Record<string, unknown>> {
+  const pause = steps.pause ?? ((ms: number) => sleep(ms));
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const previousBridgeExitReason = steps.previousExitReason() ?? null;
+    try {
+      await steps.stop();
+      steps.mintCredentials();
+      steps.markAwaiting();
+      await steps.start();
+      steps.reconfigureHost();
+      const receipt = await steps.waitReady();
+      steps.record({
+        boundaryId,
+        attempt,
+        at: new Date().toISOString(),
+        status: 'REBUILT',
+        previousBridgeExitReason,
+        freshBridgeToken: true,
+        socketMode: '0600',
+        statusRevision: receipt.revision ?? null,
+        statusPid: receipt.pid ?? null,
+      });
+      return receipt;
+    } catch (error) {
+      lastError = error;
+      steps.record({
+        boundaryId,
+        attempt,
+        at: new Date().toISOString(),
+        status: 'REBUILD_FAILED',
+        previousBridgeExitReason,
+        error: String(error).slice(0, 300),
+      });
+      await steps.stop().catch(() => {});
+      if (attempt < attempts) await pause(1000);
+    }
+  }
+  throw Error(`PROKBOT_MCP_BRIDGE_REBUILD_FAILED:${String(lastError)}`);
+}
+
 function resolveExecutor(options: ProkBotAdapterOptions): ProkBotExecutorConfig {
   if (options.executor) return options.executor;
   const defaultRuntimeJson = path.join(
@@ -624,12 +725,15 @@ export function createProkBotV2TargetFactory(
       sandbox_task_registry: false,
     });
     const provenance = new ProkBotMcpProvenanceMatcher();
-    const bridgeToken = randomBytes(32).toString('hex');
-    const runTag = randomUUID().replaceAll('-', '').slice(0, 12);
-    const mcpBoxSockDir = `/tmp/.benchmark-mcp-${runTag}`;
-    const mcpBoxSockPath = `${mcpBoxSockDir}/bridge.sock`;
+    // Mutable: a post-restart bridge rebuild MUST use a freshly minted token and socket so a
+    // pre-restart `docker exec` session can never authorize a post-restart effect.
+    let bridgeToken = randomBytes(32).toString('hex');
+    let mcpBoxSockDir = `/tmp/.benchmark-mcp-${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+    let mcpBoxSockPath = `${mcpBoxSockDir}/bridge.sock`;
+    const bridgeRebuilds: BridgeRebuildAttemptRecord[] = [];
 
     let mcpBridgeProc: ChildProcess | undefined;
+    let bridgeGeneration = 0;
     let mcpConfigured = false;
     let mcpBridgeAlive = false;
     let mcpBridgeExitReason: string | undefined;
@@ -832,15 +936,20 @@ export function createProkBotV2TargetFactory(
     };
 
     // Every read-only 502 retry attempt (with its Host liveness classification) stays visible
-    // as evidence; a bounded retry never hides a permanent Host loss.
+    // as evidence; a bounded retry never hides a permanent Host loss. Deduplication keys on the
+    // daemon's monotonic `seq` (falling back to per-call identity) so concurrent same-second
+    // attempts on the same endpoint are never folded into one entry.
     const readOnlyDiagnostics: Array<Record<string, unknown>> = [];
+    const readOnlyDiagnosticKeys = new Set<string>();
     const recordReadOnlyDiagnostics = (entries: unknown) => {
       if (!Array.isArray(entries)) return;
       for (const entry of entries) {
         if (!entry || typeof entry !== 'object') continue;
-        const key = JSON.stringify(entry);
-        if (readOnlyDiagnostics.some((seen) => JSON.stringify(seen) === key)) continue;
-        readOnlyDiagnostics.push(entry as Record<string, unknown>);
+        const record = entry as Record<string, unknown>;
+        const key = readOnlyDiagnosticKey(record);
+        if (readOnlyDiagnosticKeys.has(key)) continue;
+        readOnlyDiagnosticKeys.add(key);
+        readOnlyDiagnostics.push(record);
       }
     };
 
@@ -951,6 +1060,7 @@ export function createProkBotV2TargetFactory(
             provenance: provenance.snapshot(),
             relayed_mcp_tools: relayedMcpAudit,
             read_only_retry_diagnostics: [...readOnlyDiagnostics],
+            ...(bridgeRebuilds.length ? { bridge_rebuilds: [...bridgeRebuilds] } : {}),
             ...(mcpStatusReceipt ? { mcp_status: mcpStatusReceipt } : {}),
           },
         },
@@ -1057,7 +1167,7 @@ export function createProkBotV2TargetFactory(
       );
     };
 
-    const setupNativeStdioMcp = async (hostStartedAt?: string) => {
+    const startMcpBridge = async (): Promise<void> => {
       const mcpSource = fs.readFileSync(
         path.join(repository, 'test_case/online/benchmark/measurement/v2/prokbot-mcp-server.mjs'),
         'utf8',
@@ -1077,6 +1187,12 @@ export function createProkBotV2TargetFactory(
         ],
         { input: mcpSource, timeoutMs: 15_000 },
       );
+
+      // A new bridge generation must never be affected by late events from a previous
+      // (already SIGKILLed) `docker exec` session.
+      const generation = ++bridgeGeneration;
+      mcpBridgeAlive = false;
+      mcpBridgeExitReason = undefined;
 
       // Start Unix-socket bridge inside box as uid 1000:1000 (0700 dir, 0600 socket, token auth via stdin init)
       const bridge = spawnOnRuntimeHost(executor, 'docker', [
@@ -1100,6 +1216,7 @@ export function createProkBotV2TargetFactory(
         const decoder = new StringDecoder('utf8');
         let buf = '';
         bridge.stdout!.on('data', (chunk: Buffer) => {
+          if (generation !== bridgeGeneration) return;
           buf += decoder.write(chunk);
           for (;;) {
             const idx = buf.indexOf('\n');
@@ -1161,6 +1278,7 @@ export function createProkBotV2TargetFactory(
           }
         });
         bridge.once('exit', (code, sig) => {
+          if (generation !== bridgeGeneration) return;
           const reason = `code=${code},sig=${sig}`;
           if (!ready) {
             clearTimeout(timer);
@@ -1170,6 +1288,7 @@ export function createProkBotV2TargetFactory(
           }
         });
         bridge.once('error', (err) => {
+          if (generation !== bridgeGeneration) return;
           const reason = `error=${String(err)}`;
           if (!ready) {
             clearTimeout(timer);
@@ -1182,11 +1301,10 @@ export function createProkBotV2TargetFactory(
         // Deliver per-run bridge auth token strictly via stdin init (never argv)
         bridge.stdin!.write(JSON.stringify({ type: 'init', token: bridgeToken }) + '\n');
       });
+    };
 
-      // Remove any pre-existing mcp-status.json before writing mcp.json so initial readiness is guaranteed fresh
-      removeHostMcpStatusFile();
-
-      // Register configured stdio MCP server in Host's native /data/runtime/mcp.json
+    // Register configured stdio MCP server in Host's native /data/runtime/mcp.json
+    const writeHostMcpJson = () => {
       const mcpJson = JSON.stringify(
         {
           mcpServers: {
@@ -1217,6 +1335,14 @@ export function createProkBotV2TargetFactory(
         ],
         { input: mcpJson, timeoutMs: 15_000 },
       );
+    };
+
+    const setupNativeStdioMcp = async (hostStartedAt?: string) => {
+      await startMcpBridge();
+
+      // Remove any pre-existing mcp-status.json before writing mcp.json so initial readiness is guaranteed fresh
+      removeHostMcpStatusFile();
+      writeHostMcpJson();
 
       mcpConfigured = true;
       mcpStatusReceipt = await waitHostMcpReady({
@@ -1225,6 +1351,55 @@ export function createProkBotV2TargetFactory(
       });
       syncExposureState();
       save(path.join(context.root, 'prokbot-mcp-status.json'), mcpStatusReceipt);
+    };
+
+    /**
+     * Rebuild the MCP bridge after a `process_restart` boundary. The pre-restart bridge is a
+     * `docker exec` session into the box container and is killed by the container restart, so it
+     * is explicitly torn down here and replaced by a freshly authenticated bridge (new token, new
+     * 0700 dir / 0600 socket, fresh post-restart readiness). Provenance matching, schema validation
+     * and same-UID socket permissions are never relaxed. Every attempt is recorded as evidence.
+     */
+    const rebuildMcpBridgeAfterRestart = async (opts: {
+      boundaryId: string;
+      hostStartedAt: string;
+      previousUpdatedAt?: string;
+    }): Promise<Record<string, unknown>> => {
+      try {
+        return await rebuildBridgeWithBoundedAttempts(opts.boundaryId, {
+          stop: () => stopMcpBridge(),
+          mintCredentials: () => {
+            bridgeToken = randomBytes(32).toString('hex');
+            mcpBoxSockDir = `/tmp/.benchmark-mcp-${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+            mcpBoxSockPath = `${mcpBoxSockDir}/bridge.sock`;
+          },
+          markAwaiting: () => {
+            mcpStatusFresh = false;
+            mcpStatusReason = 'AWAITING_POST_RESTART_BRIDGE_REBUILD';
+            syncExposureState();
+          },
+          start: () => startMcpBridge(),
+          reconfigureHost: () => {
+            removeHostMcpStatusFile();
+            writeHostMcpJson();
+          },
+          waitReady: () =>
+            waitHostMcpReady({
+              minRevision: 1,
+              hostStartedAt: opts.hostStartedAt,
+              previousUpdatedAt: opts.previousUpdatedAt,
+            }),
+          previousExitReason: () => mcpBridgeExitReason,
+          record: (entry) => bridgeRebuilds.push(entry),
+        });
+      } catch (error) {
+        mcpStatusFresh = false;
+        mcpStatusReason = `BRIDGE_REBUILD_FAILED:${String(error).slice(0, 200)}`;
+        mcpBridgeAlive = false;
+        mcpBridgeExitReason = `rebuild_failed:${String(error).slice(0, 120)}`;
+        syncExposureState();
+        throw error;
+      }
     };
 
     try {
@@ -1475,13 +1650,28 @@ export function createProkBotV2TargetFactory(
           };
           currentIdentity = afterId;
           await waitQuiescent();
-          mcpStatusReceipt = await waitHostMcpReady({
-            minRevision: 1,
-            hostStartedAt: restart.afterHost.startedAt,
-            previousUpdatedAt,
-          });
-          syncExposureState();
-          save(path.join(context.root, `prokbot-mcp-after-${boundary.id}.json`), mcpStatusReceipt);
+          // The pre-restart MCP bridge is a `docker exec` session into the box container and is
+          // killed by the container restart, so it MUST be explicitly replaced by a freshly
+          // authenticated bridge before post-restart readiness is awaited. A rebuild failure is
+          // recorded as evidence and degrades through evaluateProkBotMcpExposure instead of
+          // aborting the whole arm-run.
+          let bridgeRebuildError: string | undefined;
+          try {
+            mcpStatusReceipt = await rebuildMcpBridgeAfterRestart({
+              boundaryId: boundary.id,
+              hostStartedAt: restart.afterHost.startedAt,
+              previousUpdatedAt,
+            });
+            syncExposureState();
+            save(path.join(context.root, `prokbot-mcp-after-${boundary.id}.json`), mcpStatusReceipt);
+          } catch (error) {
+            bridgeRebuildError = String(error);
+            syncExposureState();
+            save(path.join(context.root, `prokbot-mcp-after-${boundary.id}-failure.json`), {
+              error: bridgeRebuildError,
+              attempts: [...bridgeRebuilds],
+            });
+          }
           const ok =
             restart.sameBotId &&
             restart.sameDeviceId &&
@@ -1494,7 +1684,8 @@ export function createProkBotV2TargetFactory(
             status: ok ? 'PASS' : 'FAIL',
             reason: ok
               ? 'True ProkBot Host container replacement on identical BotId/DeviceId/data domain with fresh post-restart MCP readiness'
-              : `ProkBot restart identity/MCP check failed: sameBotId=${restart.sameBotId} sameDeviceId=${restart.sameDeviceId} distinctHostStartTime=${restart.distinctHostStartTime} mcpExposed=${mcpExposed}`,
+              : `ProkBot restart identity/MCP check failed: sameBotId=${restart.sameBotId} sameDeviceId=${restart.sameDeviceId} distinctHostStartTime=${restart.distinctHostStartTime} mcpExposed=${mcpExposed}` +
+                (bridgeRebuildError ? ` bridgeRebuildError=${bridgeRebuildError}` : ''),
             before: beforeId,
             after: afterId,
             rawExit: ev.rawExit,

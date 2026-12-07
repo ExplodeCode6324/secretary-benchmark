@@ -1,11 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {digest,read} from '../store.ts';
-import type {Config,Plan,Branch,Item,Step,Route,Fixture,Arm} from './contract.ts';
+import type {Config,Plan,Branch,Item,Step,Route,Fixture,Arm,ScheduledRun,CrossObservation,Denominators} from './contract.ts';
 const routes = new Set(['user_message','task','quote','imported_note','resource_present','answer','semantic_retraction','environment_event','tool_result']);
+const allArms:Arm[]=['secretary','prokbot','pi'];
 function requireValue(ok:unknown,reason:string):asserts ok {if(!ok)throw Error(reason);}
 function member(root:string,name:string) {const p=path.resolve(root,name);requireValue(p.startsWith(path.resolve(root)+path.sep),'PACKAGE_PATH_ESCAPE');return p;}
 function unique(values:string[],label:string){requireValue(new Set(values).size===values.length,`DUPLICATE_${label}`);}
+/**
+ * An explicit arm subset is opt-in and closed: a malformed list, an unknown arm or an arm the
+ * frozen schedule never contains is refused instead of being silently dropped. The result is
+ * ordered by the frozen schedule so `selectedArms` never depends on config ordering.
+ */
+function selectedArms(requested:Arm[]|undefined,frozen:Arm[]):Arm[]|undefined{
+  if(requested===undefined)return undefined;
+  requireValue(Array.isArray(requested)&&requested.length>0,'INVALID_SELECTED_ARMS: non-empty array required');
+  requireValue(new Set(requested).size===requested.length,'INVALID_SELECTED_ARMS: duplicate arm');
+  requireValue(requested.every(x=>allArms.includes(x)),'INVALID_SELECTED_ARMS: unknown arm');
+  const missing=requested.filter(x=>!frozen.includes(x));
+  requireValue(!missing.length,'MISSING_SELECTED_ARM:'+missing.join(','));
+  return frozen.filter(x=>requested.includes(x));
+}
 /** Compiles the frozen C3 schedule and C2 item partitions, not a replacement question package. */
 export function compile(config:Config):Plan {
   requireValue(config.schema==='measurement-v2'&&['E1','E2'].includes(config.phase),'INVALID_V2_CONFIG');
@@ -92,14 +107,23 @@ export function compile(config:Config):Plan {
   });
   unique(branches.map(x=>x.id),'BRANCH');
   const rawRuns=config.phase==='E2'?schedule.blocks.flatMap((b:any)=>b.runs):e1.runs;
-  const runs=rawRuns.map((r:any)=>({id:r.run_id,block:r.block??branches.find(b=>b.id===r.branch)?.episode,branch:r.branch,arm:r.arm as Arm,repeat:r.repeat??r.repeats}));
-  unique(runs.map((r:any)=>r.id),'RUN');
-  for(const r of runs)requireValue(branches.some(b=>b.id===r.branch)&&['secretary','prokbot','pi'].includes(r.arm)&&Number.isInteger(r.repeat)&&r.repeat>0,'INVALID_SCHEDULE');
-  const pairs=[...new Set<string>(runs.map((r:any)=>`${r.arm}:${r.repeat}`))];
-  const cross=config.phase==='E1'?[]:pairs.flatMap(pair=>{const [arm,repeat]=pair.split(':');return runPlan.cross_observations.map((x:any)=>({qid:x.qid,instrument:'mechanism' as const,capabilities:x.capabilities,family:x.family,episode:x.episode,track:x.track,loadTier:items.get(x.qid)?.loadTier??'cross-tier',computedOver:x.computed_over,arm:arm as Arm,repeat:Number(repeat)}));});
-  const branchObservations=runs.reduce((n:number,r:any)=>n+branches.find(b=>b.id===r.branch)!.items.length,0);
-  const counts={runs:runs.length,branchObservations,crossObservations:cross.length,observations:branchObservations+cross.length};
+  const scheduled:ScheduledRun[]=rawRuns.map((r:any)=>({id:r.run_id,block:r.block??branches.find(b=>b.id===r.branch)?.episode,branch:r.branch,arm:r.arm as Arm,repeat:r.repeat??r.repeats}));
+  unique(scheduled.map((r:any)=>r.id),'RUN');
+  for(const r of scheduled)requireValue(branches.some(b=>b.id===r.branch)&&allArms.includes(r.arm)&&Number.isInteger(r.repeat)&&r.repeat>0,'INVALID_SCHEDULE');
+  const crossFor=(pairs:string[])=>config.phase==='E1'?[]:pairs.flatMap(pair=>{const [arm,repeat]=pair.split(':');return runPlan.cross_observations.map((x:any)=>({qid:x.qid,instrument:'mechanism' as const,capabilities:x.capabilities,family:x.family,episode:x.episode,track:x.track,loadTier:items.get(x.qid)?.loadTier??'cross-tier',computedOver:x.computed_over,arm:arm as Arm,repeat:Number(repeat)}));});
+  const countFor=(list:ScheduledRun[],crossList:CrossObservation[]):Denominators=>{const branchObservations=list.reduce((n:number,r:any)=>n+branches.find(b=>b.id===r.branch)!.items.length,0);return {runs:list.length,branchObservations,crossObservations:crossList.length,observations:branchObservations+crossList.length};};
+  const allCross=crossFor([...new Set<string>(scheduled.map((r:any)=>`${r.arm}:${r.repeat}`))]);
+  const fullCounts=countFor(scheduled,allCross);
+  // The frozen denominator is always proven against the complete schedule before any arm is
+  // deferred, so an arm subset can never hide a tampered or resized C3 package.
   const expected=config.phase==='E2'?denominators.e2:e1.denominator;
-  requireValue(counts.runs===(expected.branch_runs??expected.arm_runs)&&counts.observations===expected.observations,'FROZEN_DENOMINATOR_MISMATCH');
-  return {schema:'measurement-v2',phase:config.phase,work:config.work,judge:config.judge,versions:{c2:packageC2.version,c3:manifest.version},hashes,branches,runs,cross,denominators:counts,oracleCanaries};
+  requireValue(fullCounts.runs===(expected.branch_runs??expected.arm_runs)&&fullCounts.observations===expected.observations,'FROZEN_DENOMINATOR_MISMATCH');
+  const frozenArms=[...new Set<Arm>(scheduled.map(r=>r.arm))];
+  const selected=selectedArms(config.arms,frozenArms);
+  // Filtering preserves the frozen schedule order and rotation: it is a subsequence of the full plan.
+  const runs=selected?scheduled.filter(r=>selected.includes(r.arm)):scheduled;
+  const cross=selected?allCross.filter(c=>selected.includes(c.arm)):allCross;
+  const counts=selected?countFor(runs,cross):fullCounts;
+  const subset=!!selected&&selected.length<frozenArms.length;
+  return {schema:'measurement-v2',phase:config.phase,work:config.work,judge:config.judge,versions:{c2:packageC2.version,c3:manifest.version},hashes,branches,runs,cross,denominators:counts,...(subset?{selectedArms:selected,deferredArms:frozenArms.filter(a=>!selected.includes(a)),fullDenominators:fullCounts}:{}),oracleCanaries};
 }

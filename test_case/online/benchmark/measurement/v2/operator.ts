@@ -17,7 +17,7 @@ function resolveConfig(file:string):OperatorConfig{
  const filename=path.resolve(file),c=read(filename) as OperatorConfig;
  requireValue(c.schema==='measurement-operator-v2'&&['native','fixture'].includes(c.mode),'INVALID_OPERATOR_CONFIG');
  requireValue(Object.keys(c).every(k=>['schema','mode','validation','measurement','credentials','reader','runtime','fixtureFailureArm'].includes(k)),'UNKNOWN_OPERATOR_CONFIG_FIELD');
- requireValue(Object.keys(c.measurement??{}).every(k=>['schema','phase','b2','c2','c3','work','judge','oracleCanaries'].includes(k)),'UNKNOWN_MEASUREMENT_FIELD');
+ requireValue(Object.keys(c.measurement??{}).every(k=>['schema','phase','b2','c2','c3','work','judge','oracleCanaries','arms'].includes(k)),'UNKNOWN_MEASUREMENT_FIELD');
  for(const route of [c.measurement?.work,c.measurement?.judge])requireValue(route&&Object.keys(route).every(k=>['provider','model','endpoint'].includes(k)),'MODEL_ROUTE_MUST_NOT_CONTAIN_CREDENTIAL');
  for(const ref of Object.values(c.credentials??{}))requireValue(Object.keys(ref).every(k=>['file','variable'].includes(k)),'CREDENTIAL_REFERENCE_ONLY');
  const resolve=(p:string)=>path.resolve(path.dirname(filename),p);
@@ -52,7 +52,7 @@ function recordObserved(root:string,c:OperatorConfig,execution:Execution){save(p
 async function run(root:string){const c=verifyCandidate(root);const plan=loadPlan(root);const factories=await factoriesFor(c,plan);const execution=await executeV2(root,factories);recordObserved(root,c,execution);return {mode:c.mode,status:execution.status,denominators:execution.denominators};}
 async function resume(root:string){const c=verifyCandidate(root);const plan=loadPlan(root);const factories=await factoriesFor(c,plan);const execution=await resumeV2(root,factories);recordObserved(root,c,execution);return {mode:c.mode,status:execution.status,denominators:execution.denominators,resumed:true};}
 function verifyOperatorArtifacts(root:string){const receipt=read(path.join(root,'operator-artifacts-v2.json'));for(const n of ['operator-v2.json','candidate-v2.json','observed-candidate-v2.json'])requireValue(receipt.hashes[n]===digest(fs.readFileSync(path.join(root,n))),'OPERATOR_ARTIFACT_CHANGED:'+n);const observed=read(path.join(root,'observed-candidate-v2.json'));requireValue(observed.executionHash===digest(JSON.stringify(verifyV2(root))),'OBSERVED_CANDIDATE_EXECUTION_MISMATCH');}
-async function grade(root:string,regrades?:string){verifyOperatorArtifacts(root);const {c}=prepared(root),plan=loadPlan(root);const g=await gradeV2(root,c.measurement.c2,await judgeFor(c,plan),{regrades});return {id:g.id,kind:g.kind,mode:c.mode,qualification:g.qualification,planned:g.rows.length};}
+async function grade(root:string,regrades?:string,options:{concurrency?:number;resumeGrade?:string}={}){verifyOperatorArtifacts(root);const {c}=prepared(root),plan=loadPlan(root);const g=await gradeV2(root,c.measurement.c2,await judgeFor(c,plan),{regrades,concurrency:options.concurrency,resumeGrade:options.resumeGrade});return {id:g.id,kind:g.kind,mode:c.mode,qualification:g.qualification,planned:g.rows.length};}
 function exportBundle(root:string,out:string,gradeId:string){
  verifyOperatorArtifacts(root);requireValue(out!==root&&!out.startsWith(root+path.sep),'EXPORT_INSIDE_SOURCE');requireValue(!fs.existsSync(out),'EXPORT_EXISTS');readGradeV2(root,gradeId);reportV2(root,gradeId);exportV2(root,out);
  for(const n of ['operator-v2.json','candidate-v2.json','observed-candidate-v2.json','operator-artifacts-v2.json'])fs.copyFileSync(path.join(root,n),path.join(out,n),fs.constants.COPYFILE_EXCL);
@@ -62,7 +62,7 @@ function exportBundle(root:string,out:string,gradeId:string){
 }
 export async function operatorCommand(args:string[]){
  const [command,...rest]=args,opts:Record<string,string>={};for(let i=0;i<rest.length;i+=2){requireValue(rest[i]?.startsWith('--')&&rest[i+1]&&!Object.hasOwn(opts,rest[i].slice(2)),'OPTION_PAIR_REQUIRED');opts[rest[i].slice(2)]=rest[i+1];}
- const allowed:Record<string,string[]>={prepare:['config'],all:['config'],run:['run'],resume:['run'],grade:['run','bundle','regrades'],report:['run','bundle','grade'],export:['run','bundle','grade','out'],stop:['run','reason']};requireValue(command in allowed,'Use measure-v2 prepare/all/run/resume/grade/report/export/stop');requireValue(Object.keys(opts).every(k=>allowed[command].includes(k)),'UNKNOWN_OPTION');
+ const allowed:Record<string,string[]>={prepare:['config'],all:['config'],run:['run'],resume:['run'],grade:['run','bundle','regrades','resume-grade','concurrency'],report:['run','bundle','grade'],export:['run','bundle','grade','out'],stop:['run','reason']};requireValue(command in allowed,'Use measure-v2 prepare/all/run/resume/grade/report/export/stop');requireValue(Object.keys(opts).every(k=>allowed[command].includes(k)),'UNKNOWN_OPTION');
  if(command==='prepare'||command==='all'){
   requireValue(opts.config,'CONFIG_REQUIRED');const p=prepareOperator(opts.config);if(command==='prepare')return p;
   process.stderr.write(JSON.stringify({prepared:p})+'\n');const execution=await run(p.root);const g=await grade(p.root);return {...p,execution,grade:g.id,report:reportV2(p.root,g.id)};
@@ -70,7 +70,7 @@ export async function operatorCommand(args:string[]){
  requireValue(Boolean(opts.run)!==Boolean(opts.bundle),'RUN_OR_BUNDLE_REQUIRED');const root=opts.bundle?path.resolve(opts.bundle):rootFor(opts.run);
  if(command==='run')return run(root);
  if(command==='resume')return resume(root);
- if(command==='grade')return grade(root,opts.regrades);
+ if(command==='grade'){requireValue(!(opts['resume-grade']&&opts.bundle),'BUNDLE_IS_READ_ONLY');requireValue(!(opts['resume-grade']&&opts.regrades),'GRADE_RESUME_WITH_REGRADES');return grade(root,opts.regrades,{concurrency:opts.concurrency===undefined?undefined:Number(opts.concurrency),resumeGrade:opts['resume-grade']});}
  if(command==='report'){verifyOperatorArtifacts(root);requireValue(opts.grade,'GRADE_REQUIRED');return {mode:prepared(root).c.mode,validation:prepared(root).c.validation??null,report:reportV2(root,opts.grade)};}
  if(command==='export'){requireValue(opts.grade&&opts.out,'GRADE_AND_OUT_REQUIRED');return exportBundle(root,path.resolve(opts.out),opts.grade);}
  if(command==='stop'){requireValue(!opts.bundle,'BUNDLE_IS_READ_ONLY');if(fs.existsSync(path.join(root,'stop-request.json')))return {requested:true};save(path.join(root,'stop-request.json'),{id:randomUUID(),at:new Date().toISOString(),reason:opts.reason??'OPERATOR_STOP'});return {requested:true};}

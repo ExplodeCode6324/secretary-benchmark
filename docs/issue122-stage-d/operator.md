@@ -19,10 +19,81 @@ npm run benchmark -- measure-v2 prepare --config /absolute/private/operator.json
 npm run benchmark -- measure-v2 run --run RUN_UUID
 npm run benchmark -- measure-v2 resume --run RUN_UUID
 npm run benchmark -- measure-v2 grade --run RUN_UUID
+npm run benchmark -- measure-v2 grade --run RUN_UUID --concurrency 8
+npm run benchmark -- measure-v2 grade --run RUN_UUID --resume-grade GRADE_UUID --concurrency 8
 npm run benchmark -- measure-v2 report --run RUN_UUID --grade GRADE_UUID
 npm run benchmark -- measure-v2 stop --run RUN_UUID
 npm run benchmark -- measure-v2 export --run RUN_UUID --grade GRADE_UUID --out /absolute/private/export
 ```
+
+### Deferring an arm to a later run of the same commit
+
+`measurement.arms` is an optional explicit subset, for finishing Secretary + pi first and adding the
+remaining arm later on the identical commit:
+
+```json
+"measurement": { "schema": "measurement-v2", "phase": "E2", "arms": ["secretary", "pi"], "...": "..." }
+```
+
+- Omitted (the normal case) means the complete frozen schedule; the compiled plan, its `planHash`, its
+  denominators and every report stay byte-identical to a build without this field. Naming every arm is
+  the same as omitting it.
+- When an arm is deferred, the plan additionally records `selectedArms`, `deferredArms` and
+  `fullDenominators` (the untouched C3 comparison denominators), and every grade and report for that
+  run carries the same three fields. Grades written before this field existed keep their exact shape.
+- The list is closed: it must be a non-empty array of distinct `secretary`/`prokbot`/`pi` values
+  (`INVALID_SELECTED_ARMS`), and every named arm must exist in the frozen schedule
+  (`MISSING_SELECTED_ARM`). `selectedArms` is always reported in frozen schedule order.
+- Filtering never skips validation. C3 `final-hashes.json`, B2/C2 `input-hashes.json`, the C3 hash of
+  every private member and the complete frozen denominator (E1 18 runs/84 observations, E2 324/1215)
+  are all proven against the whole package first; only then are `runs` and `cross` reduced. Both stay
+  subsequences of the frozen `block-schedule.json` / `e1-plan.json`, so block rotation and ordering are
+  untouched, and each selected `(arm, repeat)` keeps every one of its branch runs.
+- The deferred arm needs nothing at run time: no runtime is started, and a leftover `runtime.prokConfig`
+  or `runtime.piRuntime` path in the config is neither resolved nor validated for arms that are not
+  scheduled. Run the deferred arm later as a second prepared run of the same commit with `arms` set to
+  that arm alone; the two reports are comparable because both record `fullDenominators` and the same
+  frozen question-set hashes.
+
+### Answer grading concurrency and interruption
+
+`grade` accepts `--concurrency <N>` (1..16, default 1; `INVALID_GRADE_CONCURRENCY` otherwise). Only the
+read-only answer grading is pooled: the judge control suite is always strictly serial, every prompt,
+parse rule, `atomic` check, bounded three-attempt format retry and drift red line is unchanged, and
+`grade.rows` keeps the planned order (execution runs and their items, then cross observations)
+regardless of `N`. An identity or revision drift stops dispatch immediately, in-flight judge calls
+finish naturally, and the remaining rows are recorded as `INFRASTRUCTURE_FAILURE`
+(`JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT`).
+
+Every grade now writes `grade-started-v2.json` (id, pid, kind, regrades, execution hash, plan hash,
+scoring version, judge route/revision, package hashes) before any qualification or answer evidence, so an
+interrupted grade can be resumed instead of re-asked:
+
+```sh
+# the process was killed while grading a large E2 batch: no grade.json, no sealed-grade-v2.json
+npm run benchmark -- measure-v2 grade --run RUN_UUID --resume-grade GRADE_UUID --concurrency 8
+```
+
+- Refusals write nothing: `INVALID_GRADE_ID`, `GRADE_NOT_STARTED` (no directory or no started record),
+  `GRADE_ALREADY_SEALED` (a sealed grade is immutable), `GRADE_STILL_ACTIVE` / `INVALID_GRADE_PID` (the
+  pid in the started record or in the latest `resumed-grade-v2-<n>.json` is alive or unusable),
+  `GRADE_SYMLINK`, and `GRADE_RESUME_MISMATCH` when the execution hash, plan hash, scoring version,
+  judge route/revision or package hashes no longer match this run.
+- After the gates pass, an immutable `resumed-grade-v2-<n>.json` (`pid`, `at`) is written and the grade
+  continues from what is on disk. A complete saved `request.json`/`reply.json` pair is replayed, never
+  re-asked: a PASS/FAIL/UNRESOLVED verdict and any non-format failure (label mismatch, atomic
+  disagreement, drift) are kept exactly as found. Only a format-contract violation moves on to the next
+  of the three attempt slots, and only a slot with no `request.json` may dispatch a new judge call.
+- A dispatched-but-unanswered slot (killed while waiting or writing) is left byte-for-byte intact and
+  consumed; the retry goes to the next free slot, so `attempt-2`/`attempt-3` appear where the earlier
+  attempt died. Every file, including the partial one, is sealed into `sealed-grade-v2.json`. If all
+  three slots are consumed without a usable verdict the grade stops with
+  `GRADE_RESUME_ATTEMPTS_EXHAUSTED`; a broken audit trail (`GRADE_RESUME_REQUEST_MISMATCH`, request
+  bytes that do not hash to this packet) aborts the grade instead of being absorbed into one row.
+  Starting a fresh grade is always allowed while no original grade is sealed.
+- `--resume-grade` is mutually exclusive with `--regrades` (`GRADE_RESUME_WITH_REGRADES`) and is refused
+  on an exported bundle (`BUNDLE_IS_READ_ONLY`). Reading and reporting sealed grades that predate
+  `grade-started-v2.json` is unchanged.
 
 `run` is unchanged and still single-use: it creates `started-v2.json` exclusively and never overwrites it. `resume` is the only entry that continues an interrupted run, and it is refused unless the run can be continued safely:
 
@@ -30,6 +101,8 @@ npm run benchmark -- measure-v2 export --run RUN_UUID --grade GRADE_UUID --out /
 - The candidate must still be the prepared one: `RUNNER_CHANGED_SINCE_PREPARE` / `SOURCE_CHANGED_SINCE_PREPARE` refuse a resume with changed runner files or commits.
 - A sealed arm-run is reused only after every sealed member is re-hashed and no unsealed evidence has appeared; otherwise the run stops with `RESUMED_RUN_SEAL_CORRUPTED` instead of silently re-running it.
 - **Stop the orphaned target before resuming.** A hard-killed runner can leave a detached target process that keeps writing into `runs/<N>/`, and sealing that directory while it still writes would break the seal later. Resume therefore reads `runs/<N>/pg/postmaster.pid` and the pid in the latest `runs/<N>/pi-start-*.json` for every interrupted arm-run and refuses with `INTERRUPTED_TARGET_STILL_ACTIVE` while either is alive, or `INTERRUPTED_TARGET_PID_UNREADABLE` when a recorded pid cannot be read. Stop the database first, for example `pg_ctl -D /absolute/private/run/runs/<N>/pg -m fast -w stop`, and let any pi child exit; there is no automatic cleanup.
+- **Confirm the pid belongs to that database before stopping it.** After a reboot or power loss the pid recorded in `postmaster.pid` may already belong to an unrelated process, and `pg_ctl stop` does not verify process identity. Check it first with `ps -p <pid> -o command=` and only stop the process when it is this directory's `postgres -D /absolute/private/run/runs/<N>/pg ...`.
+- **If the recorded pid was reused**, do not signal it. For PostgreSQL, confirm through the PG side that the old instance is really down and then move the stale `pg/postmaster.pid` aside; `pg/` is not part of any sealed evidence, so removing a stale marker does not change what a resume reuses. For pi the `pi-start-<n>.json` record is sealed evidence: it must never be edited or deleted, so the only option is to wait for the process that now owns that pid to exit (or to abandon the run and prepare a fresh one). Never hand-edit or remove sealed evidence to get past a refusal.
 - Every interrupted arm-run is read and validated before the resume record is written, so a refusal leaves the run byte-for-byte unchanged: `INTERRUPTED_EVIDENCE_UNREADABLE` for truncated or unparseable evidence, `SYMLINK_EVIDENCE` for symlinked evidence, and `INTERRUPTED_RESULT_MISMATCH` when an already persisted `result.json` has the wrong schema or does not belong to the scheduled run.
 
 **An arm-run that was interrupted mid-flight is never re-dispatched.** If `runs/<N>/` exists without `runs/<N>/sealed-v2.json`, the process may have died between persisting a dispatch intent and recording its outcome, so unknown external side effects may exist. The directory and all of its `dispatch-*.json`, `observation-*.json` and `boundary-*.json` evidence are preserved untouched, and execution continues with the next arm-run. Nothing in that directory is deleted, overwritten or replayed, and a later arm-run always starts in a fresh isolation domain. Only arm-runs that never started are executed. What `result.json` becomes depends on what was already on disk:

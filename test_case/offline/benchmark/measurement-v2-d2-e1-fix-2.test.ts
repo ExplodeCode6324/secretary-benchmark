@@ -190,22 +190,9 @@ with patch.object(m,"sh",lambda *a,**k: HOST_RUNNING), patch.object(m.time,"slee
 assert calls==["listAgents"], calls
 assert c2.read_only_diagnostics==[], c2.read_only_diagnostics
 
-# Non-idempotent writes / delivery / admin mutations are never retried.
-c3=m.ProkBotRunController(); c3.project="prokb-fix"
-sent=[]
-def write_502(method,args=None,timeout=60):
-    sent.append(method)
-    raise RuntimeError('PROKBOT_API_HTTP_502 (/api/%s): {"error":"Host 暂不可用，请稍后重试"}' % method)
-c3._api_call=write_502
-with patch.object(m,"sh",lambda *a,**k: HOST_RUNNING), patch.object(m.time,"sleep",lambda s: None):
-    for method in ("sendPrompt","createAgent"):
-        try:
-            c3._api_call(method,{})
-            raise AssertionError("write must fail immediately")
-        except RuntimeError as e:
-            assert "PROKBOT_API_HTTP_502" in str(e), str(e)
-assert sent==["sendPrompt","createAgent"], sent
-assert c3.read_only_diagnostics==[], c3.read_only_diagnostics
+# The non-idempotent write red line (sendPrompt / createAgent / admin POST/PUT are never retried)
+# is covered by measurement-v2-d2-e1-fix.test.ts against the REAL _api_call; it is deliberately
+# not re-asserted here, because calling a self-replaced fake _api_call would prove nothing.
 `,
   );
 });
@@ -241,9 +228,7 @@ interface BridgeHandle {
   stop: () => Promise<void>;
 }
 
-async function startRealBridge(dir: string, tag: string): Promise<BridgeHandle> {
-  const sockPath = path.join(dir, tag, 'bridge.sock');
-  const token = randomBytes(32).toString('hex');
+async function startRealBridgeAt(sockPath: string, token: string): Promise<BridgeHandle> {
   const proc = spawn(process.execPath, [mcpScript, '--bridge', sockPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -292,6 +277,13 @@ async function startRealBridge(dir: string, tag: string): Promise<BridgeHandle> 
   };
 }
 
+async function startRealBridge(dir: string, tag: string): Promise<BridgeHandle> {
+  return startRealBridgeAt(
+    path.join(dir, tag, 'bridge.sock'),
+    randomBytes(32).toString('hex'),
+  );
+}
+
 async function pingBridge(handle: BridgeHandle): Promise<boolean> {
   const id = randomBytes(8).toString('hex');
   return new Promise<boolean>((resolve) => {
@@ -327,14 +319,17 @@ async function pingBridge(handle: BridgeHandle): Promise<boolean> {
   });
 }
 
-test('F3: a SIGKILLed pre-restart bridge is rebuilt with a fresh token and 0600 socket, and readiness continues', async () => {
+test('F3: a SIGKILLed bridge is rebuilt with genuinely re-minted credentials and readiness bound to the new config', async () => {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'd2-fix2-bridge-'));
   const records: BridgeRebuildAttemptRecord[] = [];
   let current: BridgeHandle | undefined = await startRealBridge(dir, 'gen1');
   const originalToken = current.token;
   const originalSock = current.sockPath;
+  // Credentials are minted by the STEP under test (not by test scaffolding), mirroring the adapter.
+  let pendingToken = '';
+  let pendingSockPath = '';
+  let baseline = 1;
   try {
-    // The container restart SIGKILLs the pre-restart `docker exec` bridge session.
     const killed = new Promise<void>((resolve) => current!.proc.once('exit', () => resolve()));
     current.proc.kill('SIGKILL');
     await killed;
@@ -346,27 +341,31 @@ test('F3: a SIGKILLed pre-restart bridge is rebuilt with a fresh token and 0600 
         current = undefined;
       },
       mintCredentials: () => {
-        /* fresh token/socket minted inside start() below */
+        pendingToken = randomBytes(32).toString('hex');
+        pendingSockPath = path.join(dir, `gen-${randomBytes(4).toString('hex')}`, 'bridge.sock');
       },
       markAwaiting: () => {},
       start: async () => {
-        current = await startRealBridge(dir, 'gen2');
+        current = await startRealBridgeAt(pendingSockPath, pendingToken);
       },
+      readBaselineRevision: async () => baseline,
       reconfigureHost: () => {},
-      waitReady: async () => {
+      waitReady: async (minRevision: number) => {
         const alive = current !== undefined && (await pingBridge(current));
         if (!alive) throw Error('PROKBOT_MCP_BRIDGE_DEAD:process_exited');
+        // Readiness must be bound to the NEW config: revision must exceed the baseline.
+        assert.equal(minRevision, baseline + 1, 'readiness must require baseline + 1');
         const status = {
           ready: true,
           pid: 4242,
-          revision: 2,
+          revision: minRevision,
           updatedAt: '2026-12-06T08:36:42.500Z',
           servers: [
             { id: 'srv-1', name: 'benchmark-sandbox', status: 'connected', toolCount: 2 },
           ],
         };
         const freshness = isFreshHostMcpStatus(status, {
-          minRevision: 1,
+          minRevision,
           hostStartedAt: '2026-12-06T08:36:40.000Z',
           previousUpdatedAt: '2026-12-05T08:36:05.000Z',
         });
@@ -382,14 +381,17 @@ test('F3: a SIGKILLed pre-restart bridge is rebuilt with a fresh token and 0600 
     assert.equal(records.length, 1, JSON.stringify(records));
     assert.equal(records[0].status, 'REBUILT');
     assert.equal(records[0].previousBridgeExitReason, 'code=null,sig=SIGKILL');
-    assert.equal(records[0].freshBridgeToken, true);
-    assert.equal(records[0].socketMode, '0600');
+    assert.equal(records[0].baselineRevision, 1);
+    assert.equal(records[0].requiredMinRevision, 2);
     assert.equal(records[0].statusPid, 4242);
 
-    // The rebuilt bridge must be a genuinely new, live, freshly authenticated session.
+    // The rebuilt bridge must be a genuinely new, live, freshly authenticated session whose
+    // credentials came from mintCredentials(), not from test scaffolding.
     assert.ok(current, 'a new bridge must exist after the rebuild');
-    assert.notEqual(current!.token, originalToken, 'rebuild must mint a fresh bridge token');
-    assert.notEqual(current!.sockPath, originalSock, 'rebuild must use a fresh socket path');
+    assert.equal(current!.token, pendingToken, 'bridge must use the token minted by mintCredentials');
+    assert.equal(current!.sockPath, pendingSockPath, 'bridge must use the socket minted by mintCredentials');
+    assert.notEqual(current!.token, originalToken, 'rebuild must not reuse the pre-restart token');
+    assert.notEqual(current!.sockPath, originalSock, 'rebuild must not reuse the pre-restart socket');
     assert.equal(await pingBridge(current!), true, 'rebuilt bridge must answer pings');
     assert.equal(fs.statSync(path.dirname(current!.sockPath)).mode & 0o777, 0o700);
     assert.equal(fs.statSync(current!.sockPath).mode & 0o777, 0o600);
@@ -420,6 +422,120 @@ test('F3: a SIGKILLed pre-restart bridge is rebuilt with a fresh token and 0600 
   }
 });
 
+test('F3 B1 counter-example: readiness bound to the OLD configuration revision must be rejected', async () => {
+  // The pinned Host applies the existing mcp.json at startup (writing revision 1) and only then
+  // starts watching for changes. A status still at that OLD-config revision passes every
+  // pre-existing check (fresher timestamp, live pid, unchanged server id) yet points at a dead
+  // socket, so it must be rejected until revision >= baseline + 1.
+  const baselineRevision = 1;
+  const oldConfigStatus = {
+    ready: true,
+    pid: 4242,
+    revision: baselineRevision,
+    updatedAt: '2026-12-06T08:36:42.500Z',
+    servers: [{ id: 'srv-1', name: 'benchmark-sandbox', status: 'connected', toolCount: 2 }],
+  };
+  const freshnessOpts = {
+    hostStartedAt: '2026-12-06T08:36:40.000Z',
+    previousUpdatedAt: '2026-12-05T08:36:05.000Z',
+  };
+
+  // The OLD, unsafe gate (fixed minRevision: 1) would have accepted this stale status.
+  const unsafe = isFreshHostMcpStatus(oldConfigStatus, { minRevision: 1, ...freshnessOpts });
+  assert.equal(unsafe.fresh, true, 'pre-fix gate accepted the old-config status — this is the B1 defect');
+
+  // The required gate (baseline + 1) rejects it.
+  const safe = isFreshHostMcpStatus(oldConfigStatus, {
+    minRevision: baselineRevision + 1,
+    ...freshnessOpts,
+  });
+  assert.equal(safe.fresh, false, 'old-config revision must never satisfy readiness');
+  assert.match(safe.reason ?? '', /STALE_REVISION/);
+
+  // And the rebuild loop must actually pass baseline + 1 down to the readiness gate.
+  const records: BridgeRebuildAttemptRecord[] = [];
+  const observedMinRevisions: number[] = [];
+  await assert.rejects(
+    () =>
+      rebuildBridgeWithBoundedAttempts(
+        'BD-F3-B1',
+        {
+          stop: async () => {},
+          mintCredentials: () => {},
+          markAwaiting: () => {},
+          start: async () => {},
+          readBaselineRevision: async () => baselineRevision,
+          reconfigureHost: () => {},
+          waitReady: async (minRevision: number) => {
+            observedMinRevisions.push(minRevision);
+            // Simulate a Host that never reloaded the new token/socket.
+            const gate = isFreshHostMcpStatus(oldConfigStatus, {
+              minRevision,
+              ...freshnessOpts,
+            });
+            if (!gate.fresh) throw Error(`PROKBOT_NATIVE_MCP_NOT_READY(${gate.reason})`);
+            return oldConfigStatus;
+          },
+          previousExitReason: () => 'code=null,sig=SIGKILL',
+          pause: async () => {},
+          record: (entry) => records.push(entry),
+        },
+        2,
+      ),
+    /PROKBOT_MCP_BRIDGE_REBUILD_FAILED/,
+  );
+  assert.deepEqual(observedMinRevisions, [2, 2], 'every attempt must require baseline + 1');
+  assert.equal(records.length, 2);
+  for (const record of records) {
+    assert.equal(record.status, 'REBUILD_FAILED');
+    assert.equal(record.baselineRevision, 1);
+    assert.equal(record.requiredMinRevision, 2);
+    assert.match(record.error ?? '', /STALE_REVISION/);
+  }
+
+  // Once the Host does reload, revision baseline + 1 is accepted.
+  const reloaded = isFreshHostMcpStatus(
+    { ...oldConfigStatus, revision: baselineRevision + 1 },
+    { minRevision: baselineRevision + 1, ...freshnessOpts },
+  );
+  assert.equal(reloaded.fresh, true, reloaded.reason);
+});
+
+test('F3: an abort during rebuild propagates immediately instead of starting further bridges', async () => {
+  const records: BridgeRebuildAttemptRecord[] = [];
+  const controller = new AbortController();
+  let starts = 0;
+  await assert.rejects(
+    () =>
+      rebuildBridgeWithBoundedAttempts('BD-F3-ABORT', {
+        stop: async () => {},
+        mintCredentials: () => {},
+        markAwaiting: () => {},
+        start: async () => {
+          starts += 1;
+          // Abort arrives while the first bridge is starting.
+          controller.abort(Error('OPERATOR_STOP'));
+        },
+        readBaselineRevision: async () => {
+          throw new Error('must not read a baseline after abort');
+        },
+        reconfigureHost: () => {
+          throw new Error('must not reconfigure after abort');
+        },
+        waitReady: async () => {
+          throw new Error('must not await readiness after abort');
+        },
+        previousExitReason: () => undefined,
+        pause: async () => {},
+        record: (entry) => records.push(entry),
+        throwIfAborted: () => controller.signal.throwIfAborted(),
+      }),
+    /OPERATOR_STOP/,
+  );
+  assert.equal(starts, 1, 'abort must not start a second bridge');
+  assert.equal(records.length, 0, 'an abort must not be recorded as a misleading rebuild failure');
+});
+
 test('F3: bridge rebuild failure is fully recorded and never silently reported as success', async () => {
   const records: BridgeRebuildAttemptRecord[] = [];
   let stops = 0;
@@ -436,6 +552,9 @@ test('F3: bridge rebuild failure is fully recorded and never silently reported a
         markAwaiting: () => {},
         start: async () => {
           throw Error('PROKBOT_MCP_BRIDGE_EXITED(code=137,sig=SIGKILL)');
+        },
+        readBaselineRevision: async () => {
+          throw new Error('must not read a baseline for a bridge that never started');
         },
         reconfigureHost: () => {
           throw new Error('must not reconfigure a bridge that never started');
@@ -472,16 +591,19 @@ test('F3: rebuild retries a transient bridge failure and succeeds on a later att
       starts += 1;
       if (starts < 2) throw Error('PROKBOT_MCP_BRIDGE_READY_TIMEOUT');
     },
+    readBaselineRevision: async () => 4,
     reconfigureHost: () => {},
-    waitReady: async () => ({ ready: true, pid: 77, revision: 3 }),
+    waitReady: async (minRevision: number) => ({ ready: true, pid: 77, revision: minRevision }),
     previousExitReason: () => undefined,
     pause: async () => {},
     record: (entry) => records.push(entry),
   });
-  assert.equal(receipt.revision, 3);
+  assert.equal(receipt.revision, 5);
   assert.deepEqual(
     records.map((r) => r.status),
     ['REBUILD_FAILED', 'REBUILT'],
   );
   assert.equal(records[1].attempt, 2);
+  assert.equal(records[1].baselineRevision, 4);
+  assert.equal(records[1].requiredMinRevision, 5);
 });

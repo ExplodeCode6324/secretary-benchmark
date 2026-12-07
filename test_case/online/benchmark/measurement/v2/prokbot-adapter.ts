@@ -611,6 +611,10 @@ export interface BridgeRebuildAttemptRecord {
   at: string;
   status: 'REBUILT' | 'REBUILD_FAILED';
   previousBridgeExitReason: string | null;
+  /** Post-restart Host status revision observed BEFORE the new mcp.json was written. */
+  baselineRevision?: number | null;
+  /** Revision the readiness wait required, i.e. `baselineRevision + 1`. */
+  requiredMinRevision?: number | null;
   freshBridgeToken?: true;
   socketMode?: '0600';
   statusRevision?: unknown;
@@ -627,24 +631,54 @@ export interface BridgeRebuildSteps {
   markAwaiting: () => void;
   /** Start a brand-new authenticated bridge session. */
   start: () => Promise<void>;
-  /** Drop stale Host mcp-status.json and register the new mcp.json. */
+  /**
+   * Wait for the post-restart Host's own baseline status and return its current `revision = r`.
+   * This must be read BEFORE the new `mcp.json` is written: the pinned Host applies the existing
+   * `mcp.json` at startup and only afterwards starts watching for changes, so a rewrite issued
+   * before the baseline is observable would leave the watcher baselined on the new file and the
+   * Host would never reload it.
+   */
+  readBaselineRevision: () => Promise<number>;
+  /**
+   * Register the newly written `mcp.json` (new token / new socket). Must NOT delete
+   * `mcp-status.json`: the baseline revision read above is the proof that the Host reloaded.
+   */
   reconfigureHost: () => void;
-  /** Wait for fresh post-restart Host MCP readiness. */
-  waitReady: () => Promise<Record<string, unknown>>;
+  /**
+   * Wait for readiness bound to the NEW configuration: `revision >= minRevision`, where the
+   * caller passes `baselineRevision + 1`. A status still at the old configuration's revision must
+   * be rejected.
+   */
+  waitReady: (minRevision: number) => Promise<Record<string, unknown>>;
   /** Current bridge exit reason observed before this attempt (may be undefined). */
   previousExitReason: () => string | undefined;
   /** Sleep between bounded attempts. */
   pause?: (ms: number) => Promise<void>;
   /** Append one attempt record as evidence. */
   record: (entry: BridgeRebuildAttemptRecord) => void;
+  /**
+   * Abort probe. An abort must propagate immediately instead of being swallowed as a rebuild
+   * failure and retried, which would start further bridges and leave misleading evidence.
+   */
+  throwIfAborted?: () => void;
 }
 
 /**
- * Bounded post-restart MCP bridge rebuild. The pre-restart bridge is a `docker exec` session into
- * the box container and is killed by the container restart, so it must be explicitly replaced by a
- * freshly authenticated bridge before post-restart readiness is awaited. Every attempt is recorded
- * as evidence; exhaustion throws so the caller can degrade through evaluateProkBotMcpExposure
- * instead of misclassifying the whole arm-run as failed.
+ * Bounded post-restart MCP bridge rebuild.
+ *
+ * The `process_restart` boundary is a RECOVERY POINT, not the cause of bridge death: the true
+ * cause of the E1-r3 bridge loss is still unknown (see `rebuildMcpBridgeAfterRestart`). The
+ * pre-restart bridge is torn down here and replaced by a freshly authenticated bridge (new token,
+ * new 0700 dir / 0600 socket) before post-restart readiness is awaited.
+ *
+ * Readiness is bound to the newly written configuration: the Host's post-restart baseline
+ * `revision = r` is read first, and readiness then requires `revision >= r + 1`. A status that
+ * still reports the OLD configuration's revision is rejected, so a Host that never reloaded the
+ * new token/socket can never be reported as ready.
+ *
+ * Every attempt is recorded as evidence; exhaustion throws so the caller can degrade through
+ * evaluateProkBotMcpExposure instead of misclassifying the whole arm-run as failed. An abort is
+ * never converted into a rebuild failure.
  */
 export async function rebuildBridgeWithBoundedAttempts(
   boundaryId: string,
@@ -654,20 +688,28 @@ export async function rebuildBridgeWithBoundedAttempts(
   const pause = steps.pause ?? ((ms: number) => sleep(ms));
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    steps.throwIfAborted?.();
     const previousBridgeExitReason = steps.previousExitReason() ?? null;
+    let baselineRevision: number | null = null;
+    let requiredMinRevision: number | null = null;
     try {
       await steps.stop();
       steps.mintCredentials();
       steps.markAwaiting();
       await steps.start();
+      // Read the Host's post-restart baseline BEFORE rewriting mcp.json.
+      baselineRevision = await steps.readBaselineRevision();
+      requiredMinRevision = baselineRevision + 1;
       steps.reconfigureHost();
-      const receipt = await steps.waitReady();
+      const receipt = await steps.waitReady(requiredMinRevision);
       steps.record({
         boundaryId,
         attempt,
         at: new Date().toISOString(),
         status: 'REBUILT',
         previousBridgeExitReason,
+        baselineRevision,
+        requiredMinRevision,
         freshBridgeToken: true,
         socketMode: '0600',
         statusRevision: receipt.revision ?? null,
@@ -675,6 +717,8 @@ export async function rebuildBridgeWithBoundedAttempts(
       });
       return receipt;
     } catch (error) {
+      // An abort must never be swallowed into another rebuild attempt.
+      steps.throwIfAborted?.();
       lastError = error;
       steps.record({
         boundaryId,
@@ -682,6 +726,8 @@ export async function rebuildBridgeWithBoundedAttempts(
         at: new Date().toISOString(),
         status: 'REBUILD_FAILED',
         previousBridgeExitReason,
+        baselineRevision,
+        requiredMinRevision,
         error: String(error).slice(0, 300),
       });
       await steps.stop().catch(() => {});
@@ -1167,6 +1213,42 @@ export function createProkBotV2TargetFactory(
       );
     };
 
+    /**
+     * Read the post-restart Host's own baseline `revision = r` WITHOUT deleting `mcp-status.json`.
+     * This must run before the new `mcp.json` is written: the pinned Host applies the existing
+     * `mcp.json` at startup and only afterwards begins watching for changes, so a rewrite issued
+     * before this baseline is observable would leave the watcher baselined on the new file and the
+     * Host would never reload it. Readiness afterwards therefore requires `revision >= r + 1`.
+     */
+    const readHostMcpBaselineRevision = async (
+      freshOpts: HostMcpStatusFreshnessOptions = {},
+    ): Promise<number> => {
+      let lastReason = 'NO_STATUS_FILE';
+      for (let attempt = 0; attempt < 40; attempt++) {
+        context.signal.throwIfAborted();
+        const r = execOnRuntimeHost(
+          executor,
+          'docker',
+          ['exec', `${project}-host`, 'cat', '/data/runtime/mcp-status.json'],
+          { timeoutMs: 10_000, allowNonZero: true },
+        );
+        if (r.status === 0 && r.stdout.trim()) {
+          try {
+            const st = JSON.parse(r.stdout);
+            const freshness = isFreshHostMcpStatus(st, { minRevision: 1, ...freshOpts });
+            if (freshness.fresh && typeof st.revision === 'number') {
+              return st.revision;
+            }
+            lastReason = freshness.reason ?? `INVALID_BASELINE_REVISION(revision=${String(st.revision)})`;
+          } catch {
+            lastReason = 'INVALID_JSON';
+          }
+        }
+        await sleep(500);
+      }
+      throw Error(`PROKBOT_POST_RESTART_MCP_BASELINE_UNOBSERVABLE(${lastReason})`);
+    };
+
     const startMcpBridge = async (): Promise<void> => {
       const mcpSource = fs.readFileSync(
         path.join(repository, 'test_case/online/benchmark/measurement/v2/prokbot-mcp-server.mjs'),
@@ -1354,11 +1436,21 @@ export function createProkBotV2TargetFactory(
     };
 
     /**
-     * Rebuild the MCP bridge after a `process_restart` boundary. The pre-restart bridge is a
-     * `docker exec` session into the box container and is killed by the container restart, so it
-     * is explicitly torn down here and replaced by a freshly authenticated bridge (new token, new
-     * 0700 dir / 0600 socket, fresh post-restart readiness). Provenance matching, schema validation
-     * and same-UID socket permissions are never relaxed. Every attempt is recorded as evidence.
+     * Rebuild the MCP bridge at a `process_restart` boundary.
+     *
+     * ROOT CAUSE IS UNKNOWN. The `process_restart` boundary is a RECOVERY POINT, not the cause of
+     * bridge death: `handle_restart_host` only stops/starts the `-host` container and never touches
+     * `-box` (where the bridge lives), and in E1-r3 run 11 the bridge was already recorded as
+     * SIGKILLed after delivery 24 (01:50–01:51 HKT) — about 1 h 44 min BEFORE the restart at 03:35.
+     * `code=null,sig=SIGKILL` indicates the local `limactl` child process was killed (an
+     * in-container kill would normally surface as exit code 137). No mid-delivery auto-rebuild is
+     * added here: the real cause must be found first.
+     *
+     * What this does: explicitly tears the old bridge down and replaces it with a freshly
+     * authenticated bridge (new token, new 0700 dir / 0600 socket), then waits for readiness that
+     * is bound to the NEW configuration (`revision >= baselineRevision + 1`), so a Host that never
+     * reloaded the new token/socket can never be reported as ready. Provenance matching, schema
+     * validation and same-UID socket permissions are never relaxed. Every attempt is recorded.
      */
     const rebuildMcpBridgeAfterRestart = async (opts: {
       boundaryId: string;
@@ -1379,20 +1471,29 @@ export function createProkBotV2TargetFactory(
             syncExposureState();
           },
           start: () => startMcpBridge(),
+          readBaselineRevision: () =>
+            readHostMcpBaselineRevision({
+              hostStartedAt: opts.hostStartedAt,
+              previousUpdatedAt: opts.previousUpdatedAt,
+            }),
           reconfigureHost: () => {
-            removeHostMcpStatusFile();
+            // Deliberately does NOT delete mcp-status.json: the baseline revision already read is
+            // the proof that the Host reloaded, and deleting it would destroy that proof.
             writeHostMcpJson();
           },
-          waitReady: () =>
+          waitReady: (minRevision: number) =>
             waitHostMcpReady({
-              minRevision: 1,
+              minRevision,
               hostStartedAt: opts.hostStartedAt,
               previousUpdatedAt: opts.previousUpdatedAt,
             }),
           previousExitReason: () => mcpBridgeExitReason,
           record: (entry) => bridgeRebuilds.push(entry),
+          throwIfAborted: () => context.signal.throwIfAborted(),
         });
       } catch (error) {
+        // An abort must propagate untouched; only a genuine rebuild failure degrades exposure.
+        context.signal.throwIfAborted();
         mcpStatusFresh = false;
         mcpStatusReason = `BRIDGE_REBUILD_FAILED:${String(error).slice(0, 200)}`;
         mcpBridgeAlive = false;
@@ -1650,11 +1751,12 @@ export function createProkBotV2TargetFactory(
           };
           currentIdentity = afterId;
           await waitQuiescent();
-          // The pre-restart MCP bridge is a `docker exec` session into the box container and is
-          // killed by the container restart, so it MUST be explicitly replaced by a freshly
-          // authenticated bridge before post-restart readiness is awaited. A rebuild failure is
-          // recorded as evidence and degrades through evaluateProkBotMcpExposure instead of
-          // aborting the whole arm-run.
+          // `process_restart` is a RECOVERY POINT for the MCP bridge, not the cause of its death
+          // (see rebuildMcpBridgeAfterRestart): the bridge must be explicitly replaced by a freshly
+          // authenticated one before post-restart readiness is awaited, and readiness is bound to
+          // the newly written configuration. A rebuild failure is recorded as evidence and degrades
+          // through evaluateProkBotMcpExposure instead of aborting the whole arm-run; an abort is
+          // never swallowed.
           let bridgeRebuildError: string | undefined;
           try {
             mcpStatusReceipt = await rebuildMcpBridgeAfterRestart({
@@ -1665,6 +1767,8 @@ export function createProkBotV2TargetFactory(
             syncExposureState();
             save(path.join(context.root, `prokbot-mcp-after-${boundary.id}.json`), mcpStatusReceipt);
           } catch (error) {
+            // An abort must never be recorded as a rebuild failure nor continue the boundary.
+            context.signal.throwIfAborted();
             bridgeRebuildError = String(error);
             syncExposureState();
             save(path.join(context.root, `prokbot-mcp-after-${boundary.id}-failure.json`), {

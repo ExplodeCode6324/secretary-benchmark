@@ -325,8 +325,8 @@ function sealedRun(options: {questions?: number; control?: boolean} = {}) {
   sealV2(root, ['plan-v2.json', 'prepared-v2.json', 'execution-v2.json']);
   return {root, c2, plan, execution, pkg: loadScoringPackage(plan, c2)};
 }
-function killGrade(root: string, c2: string, args: string[]) {
-  return spawnSync(process.execPath, ['--import', 'tsx', path.resolve('test_case/offline/benchmark/fixtures/measurement-v2-grade-kill.ts'), root, c2, ...args], {cwd: process.cwd(), encoding: 'utf8'});
+function killGrade(root: string, c2: string, spec: Record<string, unknown>) {
+  return spawnSync(process.execPath, ['--import', 'tsx', path.resolve('test_case/offline/benchmark/fixtures/measurement-v2-grade-kill.ts'), root, c2, JSON.stringify(spec)], {cwd: process.cwd(), encoding: 'utf8'});
 }
 const gradeDirectory = (root: string) => path.join(root, 'grades-v2', fs.readdirSync(path.join(root, 'grades-v2'))[0]);
 
@@ -391,7 +391,7 @@ test('a drift verdict stops dispatch of answers that have not started yet', asyn
 test('an interrupted grade resumes from its own evidence and never re-asks an answered packet', async () => {
   const {root, c2, plan, execution, pkg} = sealedRun({questions: 4, control: true});
   // call 1 = control, call 2 = Q1, call 3 = Q2 (killed while writing the reply); Q3/Q4 never start.
-  const killed = killGrade(root, c2, ['3', '1']);
+  const killed = killGrade(root, c2, {killAtCall: 3, truncate: true});
   assert.equal(killed.signal, 'SIGKILL', killed.stderr);
   const directory = gradeDirectory(root);
   const id = path.basename(directory);
@@ -446,7 +446,7 @@ test('resume refuses every unsafe grade precondition with zero writes', async ()
   await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge, {resumeGrade: '11111111-2222-3333-4444-555555555555'}), /GRADE_NOT_STARTED/);
   await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge, {resumeGrade: 'not-a-uuid'}), /INVALID_GRADE_ID/);
   await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge, {resumeGrade: '11111111-2222-3333-4444-555555555555', regrades: 'x'}), /GRADE_RESUME_WITH_REGRADES/);
-  const killed = killGrade(root, c2, ['2', '0']);
+  const killed = killGrade(root, c2, {killAtCall: 2});
   assert.equal(killed.signal, 'SIGKILL', killed.stderr);
   const pristine = gradeDirectory(root);
   const id = path.basename(pristine);
@@ -464,11 +464,13 @@ test('resume refuses every unsafe grade precondition with zero writes', async ()
     {name: 'changed execution', expected: /GRADE_RESUME_MISMATCH: executionHash/, zeroWrite: true, damage: (d) => rewriteStarted(d, (s) => {s.executionHash = '0'.repeat(64);})},
     {name: 'changed plan', expected: /GRADE_RESUME_MISMATCH: planHash/, zeroWrite: true, damage: (d) => rewriteStarted(d, (s) => {s.planHash = '0'.repeat(64);})},
     {name: 'changed scoring version', expected: /GRADE_RESUME_MISMATCH: scoringVersion/, zeroWrite: true, damage: (d) => rewriteStarted(d, (s) => {s.scoringVersion = 'other';})},
+    {name: 'changed scoring implementation', expected: /GRADE_RESUME_MISMATCH: implementationHashes/, zeroWrite: true, damage: (d) => rewriteStarted(d, (s) => {s.implementationHashes = {...s.implementationHashes, 'scoring.ts': '0'.repeat(64)};})},
     {name: 'changed judge', expected: /GRADE_RESUME_MISMATCH: judge/, zeroWrite: true, damage: (d) => rewriteStarted(d, (s) => {s.judge = {...s.judge, revision: 'other'};})},
     {name: 'changed package', expected: /GRADE_RESUME_MISMATCH: packageHashes/, zeroWrite: true, damage: (d) => rewriteStarted(d, (s) => {s.packageHashes = {...s.packageHashes, 'c2/items.json': '0'.repeat(64)};})},
     {name: 'illegal owner pid', expected: /INVALID_GRADE_PID/, zeroWrite: true, damage: (d) => rewriteStarted(d, (s) => {s.pid = 0;})},
     {name: 'symlinked evidence', expected: /GRADE_SYMLINK/, zeroWrite: true, damage: (d) => fs.symlinkSync(path.join(d, 'answers', 'run', 'Q1'), path.join(d, 'answers', 'run', 'Q9'))},
-    {name: 'mismatched saved request', expected: /GRADE_RESUME_REQUEST_MISMATCH/, zeroWrite: false, damage: (d) => {const file = path.join(d, 'answers', 'run', 'Q1', 'request.json'), value = read(file);value.packetHash = '0'.repeat(64);fs.writeFileSync(file, JSON.stringify(value));}},
+    {name: 'mismatched saved request', expected: /GRADE_RESUME_REQUEST_MISMATCH: packet/, zeroWrite: false, damage: (d) => {const file = path.join(d, 'answers', 'run', 'Q1', 'request.json'), value = read(file);value.packetHash = '0'.repeat(64);fs.writeFileSync(file, JSON.stringify(value));}},
+    {name: 'changed saved request bodies', expected: /GRADE_RESUME_REQUEST_MISMATCH: request/, zeroWrite: false, damage: (d) => {const file = path.join(d, 'answers', 'run', 'Q1', 'request.json'), value = read(file);value.query += ' ';fs.writeFileSync(file, JSON.stringify(value));}},
   ];
   for (const item of cases) {
     const copy = temp();
@@ -511,7 +513,7 @@ test('normal CLI grade entry resumes an interrupted grade, accepts concurrency a
   const prepared = cli(['prepare', '--config', path.join(folder, 'operator.json')]);
   cli(['run', '--run', prepared.id]);
   // The grade dies on its second answer while writing that reply.
-  const killed = killGrade(prepared.root, path.join(folder, 'c2'), ['2', '1', 'scripted-fixture-v1']);
+  const killed = killGrade(prepared.root, path.join(folder, 'c2'), {killAtCall: 2, truncate: true, revision: 'scripted-fixture-v1'});
   assert.equal(killed.signal, 'SIGKILL', killed.stderr);
   const gradeId = fs.readdirSync(path.join(prepared.root, 'grades-v2'))[0];
   assert.equal(fs.existsSync(path.join(prepared.root, 'grades-v2', gradeId, 'grade.json')), false);
@@ -536,4 +538,170 @@ test('normal CLI grade entry resumes an interrupted grade, accepts concurrency a
   assert.match(cli(['grade', '--bundle', out, '--resume-grade', gradeId], {}, false).stderr, /BUNDLE_IS_READ_ONLY/);
   assert.match(cli(['grade', '--run', prepared.id, '--concurrency', '99'], {}, false).stderr, /INVALID_GRADE_CONCURRENCY/);
   assert.match(cli(['grade', '--run', prepared.id, '--resume-grade', 'not-a-uuid'], {}, false).stderr, /INVALID_GRADE_ID/);
+});
+
+// ---------------------------------------------------------------- Task C R6: breaker, failure records, resume gates
+
+test('a tripped breaker never starts another format attempt', async () => {
+  const {plan, execution, pkg} = sealedRun({questions: 3});
+  // Q1 drifts immediately; Q2 is already in flight and returns a format violation afterwards.
+  const judge = makeJudge(pkg, {delayMs: (call) => (call === 2 ? 60 : 0), onCall: (call) => (call === 1 ? Error('JUDGE_IDENTITY_DRIFT') : call === 2 ? {model: route.model, revision, raw: '{}'} : undefined)});
+  const directory = temp();
+  const grade = await scoreExecution(plan, execution, pkg, judge.judge, directory, {concurrency: 2});
+  assert.equal(judge.stats.calls, 2, 'the format retry must not be dispatched after the breaker tripped');
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q2', 'attempt-2')), false);
+  assert.match(grade.rows[0].reason, /JUDGE_IDENTITY_DRIFT/);
+  assert.equal(grade.rows[1].status, 'INFRASTRUCTURE_FAILURE');
+  assert.equal(grade.rows[1].reason, 'JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT');
+  assert.deepEqual(grade.rows[1].attempts?.map((a) => [a.attempt, a.code]), [[1, 'INVALID_C2_JUDGE_STATUS']]);
+  assert.equal(grade.rows[2].reason, 'JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT');
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q3')), false);
+  assert.deepEqual(grade.failures.map((f) => f.stage), ['run:Q1', 'run:Q2']);
+});
+
+test('a judge call that throws leaves a replayed failure record instead of a retryable slot', async () => {
+  const {plan, execution, pkg} = sealedRun({questions: 4});
+  const judge = makeJudge(pkg, {onCall: (call) => (call === 1 ? Error('JUDGE_HTTP_502') : call === 2 ? Error('JUDGE_IDENTITY_DRIFT') : undefined)});
+  const directory = temp();
+  const grade = await scoreExecution(plan, execution, pkg, judge.judge, directory);
+  assert.equal(judge.stats.calls, 2);
+  const records = [read(path.join(directory, 'answers', 'run', 'Q1', 'failure.json')), read(path.join(directory, 'answers', 'run', 'Q2', 'failure.json'))];
+  for (const [index, expected] of ['Error: JUDGE_HTTP_502', 'Error: JUDGE_IDENTITY_DRIFT'].entries()) {
+    const record = records[index];
+    assert.equal(record.schema, 'measurement-grade-failure-v2');
+    assert.equal(record.error, expected);
+    assert.equal(record.code, null);
+    assert.ok(Number.isFinite(Date.parse(record.at)), 'failure.json must record when it was written');
+  }
+  assert.deepEqual(grade.rows.map((r) => r.status), Array.from({length: 4}, () => 'INFRASTRUCTURE_FAILURE'));
+  assert.match(grade.rows[0].reason, /JUDGE_HTTP_502/);
+  assert.match(grade.rows[1].reason, /JUDGE_IDENTITY_DRIFT/);
+  assert.equal(grade.rows[1].attempts?.[0].code, null);
+  assert.equal(grade.rows[2].reason, 'JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT');
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q3')), false, 'a tripped breaker must not create a slot');
+});
+
+test('a resumed grade replays recorded judge failures and dispatches nothing', async () => {
+  const {root, c2, pkg} = sealedRun({questions: 4});
+  // Q1 drifts, Q2 fails with HTTP right after, Q3 hangs; the process dies while Q3 waits.
+  // The drift lands within microseconds, so the breaker is set long before Q2's call returns.
+  const killed = killGrade(root, c2, {concurrency: 3, killAfterMs: 300, calls: [{throw: 'JUDGE_IDENTITY_DRIFT'}, {delayMs: 30, throw: 'JUDGE_HTTP_502'}, {delayMs: 60000}]});
+  assert.equal(killed.signal, 'SIGKILL', killed.stderr);
+  const directory = gradeDirectory(root);
+  const id = path.basename(directory);
+  const driftFailure = treeHash(path.join(directory, 'answers', 'run', 'Q1'));
+  const httpFailure = treeHash(path.join(directory, 'answers', 'run', 'Q2'));
+  assert.ok(fs.existsSync(path.join(directory, 'answers', 'run', 'Q1', 'failure.json')));
+  assert.ok(fs.existsSync(path.join(directory, 'answers', 'run', 'Q2', 'failure.json')));
+  assert.ok(fs.existsSync(path.join(directory, 'answers', 'run', 'Q3', 'request.json')));
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q3', 'reply.json')), false);
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q4')), false);
+
+  const resume = makeJudge(pkg);
+  const grade = await gradeV2(root, c2, resume.judge, {resumeGrade: id});
+  assert.equal(resume.stats.calls, 0, 'a recorded drift must forbid every new judge request');
+  assert.match(grade.rows[0].reason, /JUDGE_IDENTITY_DRIFT/);
+  assert.match(grade.rows[1].reason, /JUDGE_HTTP_502/);
+  assert.equal(grade.rows[2].reason, 'JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT');
+  assert.equal(grade.rows[3].reason, 'JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT');
+  assert.deepEqual(treeHash(path.join(directory, 'answers', 'run', 'Q1')), driftFailure);
+  assert.deepEqual(treeHash(path.join(directory, 'answers', 'run', 'Q2')), httpFailure);
+  assert.deepEqual(grade.rows[0].attempts?.map((a) => a.error), ['Error: JUDGE_IDENTITY_DRIFT']);
+  assert.deepEqual(grade.rows[1].attempts?.map((a) => a.error), ['Error: JUDGE_HTTP_502']);
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q3', 'attempt-2')), false);
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q4')), false);
+});
+
+test('a resumed grade keeps saved verdicts even when a drift was recorded elsewhere', async () => {
+  const {root, c2, pkg} = sealedRun({questions: 3});
+  // Q1 hangs, Q2 drifts immediately, Q3 answers PASS while Q1 is still in flight; the process dies.
+  const killed = killGrade(root, c2, {concurrency: 3, killAfterMs: 300, calls: [{delayMs: 60000}, {throw: 'JUDGE_IDENTITY_DRIFT'}, {delayMs: 60}]});
+  assert.equal(killed.signal, 'SIGKILL', killed.stderr);
+  const directory = gradeDirectory(root);
+  const id = path.basename(directory);
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q1', 'reply.json')), false);
+  assert.ok(fs.existsSync(path.join(directory, 'answers', 'run', 'Q2', 'failure.json')));
+  assert.ok(fs.existsSync(path.join(directory, 'answers', 'run', 'Q3', 'reply.json')));
+  const saved = treeHash(path.join(directory, 'answers', 'run', 'Q3'));
+
+  const resume = makeJudge(pkg);
+  const grade = await gradeV2(root, c2, resume.judge, {resumeGrade: id});
+  assert.equal(resume.stats.calls, 0);
+  assert.deepEqual(grade.rows.map((r) => r.status), ['INFRASTRUCTURE_FAILURE', 'INFRASTRUCTURE_FAILURE', 'PASS']);
+  assert.equal(grade.rows[0].reason, 'JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT');
+  assert.match(grade.rows[1].reason, /JUDGE_IDENTITY_DRIFT/);
+  assert.deepEqual(treeHash(path.join(directory, 'answers', 'run', 'Q3')), saved, 'a saved verdict must never be rewritten');
+  assert.equal(fs.existsSync(path.join(directory, 'answers', 'run', 'Q1', 'attempt-2')), false);
+  assert.equal(readGradeV2(root, id).rows[2].status, 'PASS');
+});
+
+test('a resumed original never becomes a second sealed original', async () => {
+  const {root, c2, pkg} = sealedRun({questions: 4});
+  const killed = killGrade(root, c2, {killAtCall: 2});
+  assert.equal(killed.signal, 'SIGKILL', killed.stderr);
+  const interrupted = gradeDirectory(root);
+  const id = path.basename(interrupted);
+  // A fresh original is still allowed while no grade of this execution is sealed.
+  const sealed = await gradeV2(root, c2, makeJudge(pkg).judge);
+  assert.notEqual(sealed.id, id);
+  assert.equal(sealed.kind, 'original');
+  assert.ok(fs.existsSync(path.join(root, 'grades-v2', sealed.id, 'sealed-grade-v2.json')));
+  const before = treeHash(interrupted);
+  await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge, {resumeGrade: id}), /ORIGINAL_GRADE_EXISTS_USE_REGRADE/);
+  assert.deepEqual(treeHash(interrupted), before);
+  assert.equal(fs.existsSync(path.join(interrupted, 'resumed-grade-v2-1.json')), false);
+  // A regrade stays available: it is the only way to add a second reading of the same execution.
+  const regrade = await gradeV2(root, c2, makeJudge(pkg).judge, {regrades: sealed.id});
+  assert.equal(regrade.kind, 'regrade');
+});
+
+test('an unsealed grade.json leftover neither blocks a new grade nor allows a resume', async () => {
+  const {root, c2, pkg} = sealedRun({questions: 3});
+  killGrade(root, c2, {killAtCall: 2});
+  const leftover = gradeDirectory(root);
+  const id = path.basename(leftover);
+  // The crash window between writing grade.json and writing the seal.
+  save(path.join(leftover, 'grade.json'), {schema: 'measurement-grade-v2', id, kind: 'original', rows: []});
+  const fresh = await gradeV2(root, c2, makeJudge(pkg).judge);
+  assert.notEqual(fresh.id, id);
+  assert.ok(fs.existsSync(path.join(root, 'grades-v2', fresh.id, 'sealed-grade-v2.json')));
+  await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge, {resumeGrade: id}), /GRADE_ALREADY_SEALED/);
+});
+
+test('a symlinked grade directory is refused at the gate', async () => {
+  const {root, c2, pkg} = sealedRun({questions: 3});
+  killGrade(root, c2, {killAtCall: 2});
+  const real = gradeDirectory(root);
+  const id = path.basename(real);
+  const moved = path.join(temp(), id);
+  fs.renameSync(real, moved);
+  fs.symlinkSync(moved, real);
+  const before = treeHash(moved);
+  await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge, {resumeGrade: id}), /GRADE_SYMLINK/);
+  assert.deepEqual(treeHash(moved), before);
+  assert.equal(fs.existsSync(path.join(moved, 'resumed-grade-v2-1.json')), false);
+});
+
+test('a disabled judge is refused before any grade record is written', async () => {
+  const {root, c2, pkg} = sealedRun({questions: 3});
+  process.env.BENCHMARK_DISABLE_JUDGE = '1';
+  try {
+    await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge), /JUDGE_DISABLED/);
+  } finally {
+    delete process.env.BENCHMARK_DISABLE_JUDGE;
+  }
+  assert.equal(fs.existsSync(path.join(root, 'grades-v2')), false);
+  killGrade(root, c2, {killAtCall: 2});
+  const directory = gradeDirectory(root);
+  const id = path.basename(directory);
+  const before = treeHash(directory);
+  process.env.BENCHMARK_DISABLE_JUDGE = '1';
+  try {
+    await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge, {resumeGrade: id}), /JUDGE_DISABLED/);
+    await assert.rejects(() => gradeV2(root, c2, makeJudge(pkg).judge, {resumeGrade: id, concurrency: 4}), /JUDGE_DISABLED/);
+  } finally {
+    delete process.env.BENCHMARK_DISABLE_JUDGE;
+  }
+  assert.deepEqual(treeHash(directory), before);
+  assert.equal(fs.existsSync(path.join(directory, 'resumed-grade-v2-1.json')), false);
 });

@@ -53,7 +53,9 @@ remaining arm later on the identical commit:
   or `runtime.piRuntime` path in the config is neither resolved nor validated for arms that are not
   scheduled. Run the deferred arm later as a second prepared run of the same commit with `arms` set to
   that arm alone; the two reports are comparable because both record `fullDenominators` and the same
-  frozen question-set hashes.
+  frozen question-set hashes. Compare the two `candidate-v2.json` files as well: equal
+  `fullDenominators` does not prove equal code, so `sources.benchmark`/`sources.sut` and `runnerHashes`
+  must match before the two runs are read as one experiment.
 
 ### Answer grading concurrency and interruption
 
@@ -61,36 +63,60 @@ remaining arm later on the identical commit:
 read-only answer grading is pooled: the judge control suite is always strictly serial, every prompt,
 parse rule, `atomic` check, bounded three-attempt format retry and drift red line is unchanged, and
 `grade.rows` keeps the planned order (execution runs and their items, then cross observations)
-regardless of `N`. An identity or revision drift stops dispatch immediately, in-flight judge calls
-finish naturally, and the remaining rows are recorded as `INFRASTRUCTURE_FAILURE`
-(`JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT`).
+regardless of `N`. Once an identity or revision drift is observed no further request is dispatched —
+including the format retries of answers that were already in flight — while those in-flight calls
+finish naturally; the remaining rows are recorded as `INFRASTRUCTURE_FAILURE`
+(`JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT`). Start E2 with a low `--concurrency`: HTTP 429/5xx and
+`READER_INCOMPLETE` are not retried and become terminal single-row failures, so a high degree is more
+likely to trip a provider rate limit.
 
-Every grade now writes `grade-started-v2.json` (id, pid, kind, regrades, execution hash, plan hash,
-scoring version, judge route/revision, package hashes) before any qualification or answer evidence, so an
-interrupted grade can be resumed instead of re-asked:
+Every grade writes `grade-started-v2.json` (id, pid, kind, regrades, execution hash, plan hash, scoring
+version, scoring implementation hashes, judge route/revision, package hashes) before any qualification
+or answer evidence, so an interrupted grade can be resumed instead of re-asked:
 
 ```sh
 # the process was killed while grading a large E2 batch: no grade.json, no sealed-grade-v2.json
 npm run benchmark -- measure-v2 grade --run RUN_UUID --resume-grade GRADE_UUID --concurrency 8
 ```
 
-- Refusals write nothing: `INVALID_GRADE_ID`, `GRADE_NOT_STARTED` (no directory or no started record),
-  `GRADE_ALREADY_SEALED` (a sealed grade is immutable), `GRADE_STILL_ACTIVE` / `INVALID_GRADE_PID` (the
-  pid in the started record or in the latest `resumed-grade-v2-<n>.json` is alive or unusable),
-  `GRADE_SYMLINK`, and `GRADE_RESUME_MISMATCH` when the execution hash, plan hash, scoring version,
-  judge route/revision or package hashes no longer match this run.
+- Refusals write nothing: `JUDGE_DISABLED` (checked before any record, including a resume record),
+  `INVALID_GRADE_ID`, `GRADE_NOT_STARTED` (no directory or no started record), `GRADE_ALREADY_SEALED`
+  (anything already holding `grade.json` or `sealed-grade-v2.json`), `GRADE_STILL_ACTIVE` /
+  `INVALID_GRADE_PID` (the pid in the started record or in the latest `resumed-grade-v2-<n>.json` is
+  alive or unusable), `GRADE_SYMLINK` (the grade directory itself or anything inside it is a symlink),
+  and `GRADE_RESUME_MISMATCH` when the execution hash, plan hash, scoring version, scoring
+  implementation hashes, judge route/revision or package hashes no longer match this run — so a resume
+  can never mix two versions of the scoring code.
+- An interrupted **original** may not be resumed once any grade of that execution is already sealed as
+  an original (`ORIGINAL_GRADE_EXISTS_USE_REGRADE`); that would leave two legal originals to choose
+  from. Use `--regrades` for a second reading. A directory left between `grade.json` and the seal keeps
+  refusing a resume, but no longer blocks a new grade or a regrade: only sealed grades are enumerated
+  as prior grades.
 - After the gates pass, an immutable `resumed-grade-v2-<n>.json` (`pid`, `at`) is written and the grade
-  continues from what is on disk. A complete saved `request.json`/`reply.json` pair is replayed, never
-  re-asked: a PASS/FAIL/UNRESOLVED verdict and any non-format failure (label mismatch, atomic
-  disagreement, drift) are kept exactly as found. Only a format-contract violation moves on to the next
-  of the three attempt slots, and only a slot with no `request.json` may dispatch a new judge call.
-- A dispatched-but-unanswered slot (killed while waiting or writing) is left byte-for-byte intact and
-  consumed; the retry goes to the next free slot, so `attempt-2`/`attempt-3` appear where the earlier
-  attempt died. Every file, including the partial one, is sealed into `sealed-grade-v2.json`. If all
-  three slots are consumed without a usable verdict the grade stops with
-  `GRADE_RESUME_ATTEMPTS_EXHAUSTED`; a broken audit trail (`GRADE_RESUME_REQUEST_MISMATCH`, request
-  bytes that do not hash to this packet) aborts the grade instead of being absorbed into one row.
-  Starting a fresh grade is always allowed while no original grade is sealed.
+  continues from what is on disk. Before any request is dispatched the whole directory is scanned for
+  evidence of an earlier drift (a saved reply whose model/revision no longer match, or a recorded
+  failure). A drift found that way arms the breaker immediately: every packet with saved evidence is
+  still replayed — including packets scheduled after the drift — and every packet without evidence,
+  including ones scheduled before it, is recorded as
+  `INFRASTRUCTURE_FAILURE` (`JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT`) without a request.
+- A saved `request.json`/`reply.json` pair is replayed, never re-asked: the saved request must equal the
+  request this packet produces (`GRADE_RESUME_REQUEST_MISMATCH` otherwise, checked on the whole request
+  and not only on its hash), and a PASS/FAIL/UNRESOLVED verdict and any non-format failure (label
+  mismatch, atomic disagreement, drift) are kept exactly as found. Only a format-contract violation
+  moves on to the next of the three attempt slots, and only a slot with no `request.json` may dispatch
+  a new judge call.
+- A judge call that throws without producing a reply (identity/revision drift, HTTP error,
+  `READER_INCOMPLETE`) writes an immutable `failure.json` (`schema`, `error`, `code`, `at`) in its slot.
+  That record is the terminal evidence: a resume replays it and never asks the same packet again.
+- A dispatched-but-unanswered slot (killed while waiting or writing) is left byte-for-byte intact,
+  recorded as `UNANSWERED_DISPATCH_NOT_REPLAYED`, and consumed; the retry goes to the next free slot, so
+  `attempt-2`/`attempt-3` appear where the earlier attempt died. Every file, including the partial one,
+  is sealed into `sealed-grade-v2.json`. `GRADE_RESUME_ATTEMPTS_EXHAUSTED` is raised only when the last
+  attempt slot is itself unanswered (all three consumed with nothing to replay); a format violation on
+  the third slot is an ordinary single-row failure. A broken audit trail
+  (`GRADE_RESUME_REQUEST_MISMATCH`, a request that does not equal this packet's request) aborts the
+  whole grade instead of being absorbed into one row. Starting a fresh grade is always allowed while no
+  original grade is sealed.
 - `--resume-grade` is mutually exclusive with `--regrades` (`GRADE_RESUME_WITH_REGRADES`) and is refused
   on an exported bundle (`BUNDLE_IS_READ_ONLY`). Reading and reporting sealed grades that predate
   `grade-started-v2.json` is unchanged.

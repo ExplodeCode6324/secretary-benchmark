@@ -1,7 +1,19 @@
 /**
- * Test-only helper: grades a sealed run and SIGKILLs its own process on the Nth judge call,
- * reproducing a hard interruption of answer grading. `truncate=1` additionally leaves a partial
- * `reply.json` behind, which is the case a resume must skip without ever rewriting it.
+ * Test-only helper: grades a sealed run with a scripted judge and can SIGKILL its own process,
+ * reproducing the hard interruptions a real E2 grade must survive.
+ *
+ *   <root> <c2> <spec-json>
+ *
+ *   {
+ *     revision?: string, concurrency?: number,
+ *     killAtCall?: number,   // SIGKILL on this judge call instead of answering it
+ *     killAfterMs?: number,  // SIGKILL after this delay, leaving in-flight calls unanswered
+ *     truncate?: boolean,    // with killAtCall: leave a partially written reply.json behind
+ *     calls?: ({delayMs?: number; throw?: string} | null)[]
+ *   }
+ *
+ * `throw` throws inside evaluate() without ever producing a reply, which is how the native judge
+ * reports identity/revision drift and HTTP failures.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,16 +21,18 @@ import {
   gradeV2,
   loadScoringPackage,
   type Judge,
-  type JudgeRequest,
   type JudgeReply,
+  type JudgeRequest,
 } from '../../../online/benchmark/measurement/v2/scoring.ts';
 import { loadPlan } from '../../../online/benchmark/measurement/v2/store.ts';
 
-const [root, c2, killAt, truncate, revision = 'fixture-r1'] = process.argv.slice(2);
-if (!root || !c2 || !killAt) throw Error('USAGE: grade-kill <root> <c2> <judge-call> [truncate] [revision]');
+const [root, c2, specArg] = process.argv.slice(2);
+if (!root || !c2) throw Error('USAGE: grade-kill <root> <c2> <spec-json>');
+const spec = specArg ? JSON.parse(specArg) : {};
 const plan = loadPlan(root);
 const pkg = loadScoringPackage(plan, c2);
 const route = plan.judge;
+const revision: string = spec.revision ?? 'fixture-r1';
 let calls = 0;
 
 function reply(request: JudgeRequest): JudgeReply {
@@ -55,17 +69,22 @@ function reply(request: JudgeRequest): JudgeReply {
   };
 }
 
+if (spec.killAfterMs) setTimeout(() => process.kill(process.pid, 'SIGKILL'), spec.killAfterMs);
+
 const judge: Judge = {
   route,
   revision,
   async evaluate(request, directory) {
-    calls++;
-    if (calls === Number(killAt)) {
-      if (truncate === '1') fs.writeFileSync(path.join(directory, 'reply.json'), '{"raw":"');
+    const call = ++calls;
+    const step = spec.calls?.[call - 1] ?? {};
+    if (step.delayMs) await new Promise((resolve) => setTimeout(resolve, step.delayMs));
+    if (spec.killAtCall === call) {
+      if (spec.truncate === true) fs.writeFileSync(path.join(directory, 'reply.json'), '{"raw":"');
       process.kill(process.pid, 'SIGKILL');
     }
+    if (step.throw) throw Error(step.throw);
     return reply(request);
   },
 };
 
-await gradeV2(root, c2, judge);
+await gradeV2(root, c2, judge, { concurrency: spec.concurrency ?? 1 });

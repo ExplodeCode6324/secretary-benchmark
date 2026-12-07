@@ -128,12 +128,36 @@ export async function executeV2(root:string,factories:Partial<Record<Arm,TargetF
 }
 export type ResumeRecord={schema:'measurement-resume-v2';pid:number;at:string;reusedRuns:string[];interruptedRuns:string[];remainingRuns:string[]};
 const resumeRecords=(root:string)=>fs.readdirSync(root).flatMap(name=>{const match=/^resumed-v2-(\d+)\.json$/.exec(name);return match?[{name,index:Number(match[1])}]:[];}).sort((a,b)=>a.index-b.index);
+function pidAlive(pid:number){try{process.kill(pid,0);return true;}catch(error:any){if(error.code==='ESRCH')return false;if(error.code==='EPERM')return true;throw error;}}
 function assertRunnerGone(file:string){
   const pid=read(file)?.pid;
   if(!Number.isSafeInteger(pid)||pid<=0)throw Error('INVALID_RUNNER_PID');
-  if(pid===process.pid)return;
-  try{process.kill(pid,0);}catch(error:any){if(error.code==='ESRCH')return;if(error.code!=='EPERM')throw error;}
-  throw Error('RUN_STILL_ACTIVE');
+  if(pid!==process.pid&&pidAlive(pid))throw Error('RUN_STILL_ACTIVE');
+}
+function assertRunResult(result:any,scheduled:ScheduledRun,code:string):RunResult{
+  if(result?.schema!=='measurement-run-v2'||result.run?.id!==scheduled.id)throw Error(code+': result does not belong to '+scheduled.id);
+  return result as RunResult;
+}
+/** Truncated or otherwise unreadable interrupted evidence is refused before this resume writes anything. */
+function readInterruptedJson<T>(file:string):T{try{return read(file) as T;}catch(error){throw Error('INTERRUPTED_EVIDENCE_UNREADABLE: '+path.basename(file)+' '+String(error));}}
+/**
+ * A hard-killed runner can leave a detached target process that keeps writing into the arm-run
+ * directory. Sealing that directory while it still writes would corrupt the seal later, so the
+ * operator must stop it first; this refuses without writing anything.
+ */
+function assertInterruptedTargetGone(directory:string){
+  const postmaster=path.join(directory,'pg','postmaster.pid');
+  if(fs.existsSync(postmaster)){
+    const pid=Number(fs.readFileSync(postmaster,'utf8').split(/\r?\n/)[0]?.trim());
+    if(!Number.isSafeInteger(pid)||pid<=0)throw Error('INTERRUPTED_TARGET_PID_UNREADABLE: pg/postmaster.pid');
+    if(pid!==process.pid&&pidAlive(pid))throw Error('INTERRUPTED_TARGET_STILL_ACTIVE: pg postmaster '+pid);
+  }
+  const starts=fs.readdirSync(directory).flatMap(name=>{const match=/^pi-start-(\d+)\.json$/.exec(name);return match?[{name,index:Number(match[1])}]:[];}).sort((a,b)=>a.index-b.index);
+  if(starts.length){
+    const latest=starts.at(-1)!.name,pid=readInterruptedJson<any>(path.join(directory,latest))?.identity?.pid;
+    if(!Number.isSafeInteger(pid)||pid<=0)throw Error('INTERRUPTED_TARGET_PID_UNREADABLE: '+latest);
+    if(pid!==process.pid&&pidAlive(pid))throw Error('INTERRUPTED_TARGET_STILL_ACTIVE: pi '+pid);
+  }
 }
 /** A sealed arm-run is reusable only when every sealed member still matches and nothing unsealed appeared. */
 function verifySealedRun(directory:string,scheduled:ScheduledRun):RunResult{
@@ -149,9 +173,7 @@ function verifySealedRun(directory:string,scheduled:ScheduledRun):RunResult{
   }
   if(!seal.hashes['result.json'])throw Error('RESUMED_RUN_SEAL_CORRUPTED: result.json is not sealed');
   if(JSON.stringify(evidenceFiles(directory).filter(n=>n!=='sealed-v2.json').sort())!==JSON.stringify([...names].sort()))throw Error('RESUMED_RUN_SEAL_CORRUPTED: unsealed evidence present');
-  const result=read(path.join(directory,'result.json')) as RunResult;
-  if(result?.schema!=='measurement-run-v2'||result.run?.id!==scheduled.id)throw Error('RESUMED_RUN_SEAL_CORRUPTED: result does not belong to '+scheduled.id);
-  return result;
+  return assertRunResult(read(path.join(directory,'result.json')),scheduled,'RESUMED_RUN_SEAL_CORRUPTED');
 }
 type PlannedDelivery={sequence:number;kind:'dispatch'|'binding';item?:ItemResult};
 /** The delivery sequence executeBranch assigns to this branch, derived only from the frozen plan. */
@@ -177,21 +199,21 @@ function plannedDeliveries(plan:Plan,run:ScheduledRun,result:RunResult):PlannedD
  */
 function interruptedResult(plan:Plan,run:ScheduledRun,directory:string):RunResult{
   const result=pendingRun(plan,run),{receive,associate}=createReceiver();
-  for(const name of fs.readdirSync(directory).filter(n=>/^boundary-\d+\.json$/.test(n)).sort((a,b)=>Number(a.slice(9,-5))-Number(b.slice(9,-5))))result.boundaries.push(read(path.join(directory,name)));
+  for(const name of fs.readdirSync(directory).filter(n=>/^boundary-\d+\.json$/.test(n)).sort((a,b)=>Number(a.slice(9,-5))-Number(b.slice(9,-5))))result.boundaries.push(readInterruptedJson(path.join(directory,name)));
   for(const planned of plannedDeliveries(plan,run,result)){
     if(planned.kind==='binding'){
       const binding=path.join(directory,`binding-${planned.sequence}.json`);
-      if(fs.existsSync(binding))result.deliveries.push(read(binding));
+      if(fs.existsSync(binding))result.deliveries.push(readInterruptedJson(binding));
       continue;
     }
     const dispatch=path.join(directory,`dispatch-${planned.sequence}.json`);
     if(!fs.existsSync(dispatch))continue;
-    const delivery=read(dispatch) as Delivery,record={delivery,delivered:false} as RunResult['deliveries'][number];
+    const delivery=readInterruptedJson<Delivery>(dispatch),record={delivery,delivered:false} as RunResult['deliveries'][number];
     result.deliveries.push(record);
     if(planned.item){planned.item.deliveryId=delivery.id;associate(delivery.id,planned.item);}
     const observationFile=path.join(directory,`observation-${planned.sequence}.json`);
     if(!fs.existsSync(observationFile))continue;
-    const observed=read(observationFile) as Observation;
+    const observed=readInterruptedJson<Observation>(observationFile);
     record.observation=observed;record.delivered=observed.delivered;record.reason_code=observed.reason_code;
     receive(observed,planned.item);
     if(planned.item&&observed.evidence)planned.item.after=observed.evidence;
@@ -216,13 +238,17 @@ export async function resumeV2(root:string,factories:Partial<Record<Arm,TargetFa
   const previous=resumeRecords(root);
   if(previous.length)assertRunnerGone(path.join(root,previous.at(-1)!.name));
   const execution:Execution={schema:'measurement-execution-v2',phase:plan.phase,planHash:digest(JSON.stringify(plan)),denominators:plan.denominators,runs:plan.runs.map(r=>pendingRun(plan,r)),cross:plan.cross,status:'INCOMPLETE'};
-  // Classify and verify every arm-run before this resume writes anything into the run.
+  // Classify, verify and read every arm-run before this resume writes anything into the run.
   const states=plan.runs.map((run,index)=>{
     const directory=path.join(root,'runs',String(index+1));
-    if(!fs.existsSync(directory))return {kind:'remaining' as const,run,directory};
-    if(!fs.existsSync(path.join(directory,'sealed-v2.json')))return {kind:'interrupted' as const,run,directory};
-    execution.runs[index]=verifySealedRun(directory,run);
-    return {kind:'reuse' as const,run,directory};
+    if(!fs.existsSync(directory))return {kind:'remaining' as const,run,directory,result:undefined};
+    if(fs.existsSync(path.join(directory,'sealed-v2.json'))){execution.runs[index]=verifySealedRun(directory,run);return {kind:'reuse' as const,run,directory,result:undefined};}
+    assertInterruptedTargetGone(directory);
+    evidenceFiles(directory);
+    const existing=path.join(directory,'result.json');
+    const result=fs.existsSync(existing)?assertRunResult(readInterruptedJson(existing),run,'INTERRUPTED_RESULT_MISMATCH'):interruptedResult(plan,run,directory);
+    execution.runs[index]=result;
+    return {kind:'interrupted' as const,run,directory,result};
   });
   const record:ResumeRecord={schema:'measurement-resume-v2',pid:process.pid,at:new Date().toISOString(),reusedRuns:states.filter(s=>s.kind==='reuse').map(s=>s.run.id),interruptedRuns:states.filter(s=>s.kind==='interrupted').map(s=>s.run.id),remainingRuns:states.filter(s=>s.kind==='remaining').map(s=>s.run.id)};
   const recordName=`resumed-v2-${previous.length?previous.at(-1)!.index+1:1}.json`;
@@ -234,11 +260,11 @@ export async function resumeV2(root:string,factories:Partial<Record<Arm,TargetFa
   const members=['plan-v2.json','prepared-v2.json','started-v2.json',recordName];
   try{
     for(let index=0;index<states.length;index++){
-      const {kind,run,directory}=states[index];
-      if(kind==='reuse')members.push(...evidenceFiles(directory).map(n=>`runs/${index+1}/${n}`));
+      const state=states[index],{run,directory}=state;
+      if(state.kind==='reuse')members.push(...evidenceFiles(directory).map(n=>`runs/${index+1}/${n}`));
       else{
-        if(kind==='interrupted'){
-          if(!fs.existsSync(path.join(directory,'result.json')))save(path.join(directory,'result.json'),interruptedResult(plan,run,directory));
+        if(state.kind==='interrupted'){
+          if(!fs.existsSync(path.join(directory,'result.json')))save(path.join(directory,'result.json'),state.result);
           execution.runs[index]=read(path.join(directory,'result.json')) as RunResult;
         }else{
           fs.mkdirSync(directory,{recursive:true,mode:0o700});

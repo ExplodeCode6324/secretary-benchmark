@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
-import {executeBranch,resumeV2} from '../../online/benchmark/measurement/v2/runner.ts';
+import {executeBranch,pendingRun,resumeV2} from '../../online/benchmark/measurement/v2/runner.ts';
 import {save,read,digest,sealV2,verifyV2,loadPlan} from '../../online/benchmark/measurement/v2/store.ts';
 import {evidenceFiles} from '../../online/benchmark/measurement/store.ts';
 import {fixture} from './fixtures/measurement-v2-package.ts';
@@ -32,6 +32,12 @@ function preparedRoot(p:Plan){const root=temp();save(path.join(root,'plan-v2.jso
 function deadPid(){const child=spawnSync(process.execPath,['-e','']);assert.ok(child.pid);return child.pid!;}
 function livePid(){const child=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore'});assert.ok(child.pid);return {pid:child.pid!,stop:()=>child.kill('SIGKILL')};}
 function treeHash(directory:string){return Object.fromEntries([...evidenceFiles(directory),'sealed-v2.json'].sort().map(name=>[name,digest(fs.readFileSync(path.join(directory,name)))]));}
+/** Every byte under the run root, including directories the evidence seal excludes. */
+function rootSnapshot(root:string){
+  const out:Record<string,string>={};
+  const walk=(directory:string,relative='')=>{for(const name of fs.readdirSync(directory).sort()){const file=path.join(directory,name),member=path.join(relative,name),stat=fs.lstatSync(file);if(stat.isDirectory())walk(file,member);else out[member]=digest(fs.readFileSync(file));}};
+  walk(root);return out;
+}
 /** Seals one arm-run exactly the way executeV2 seals it after a completed execution. */
 async function sealRun(p:Plan,root:string,index:number,factory:TargetFactory){
   const directory=path.join(root,'runs',String(index+1));fs.mkdirSync(directory,{recursive:true,mode:0o700});
@@ -202,6 +208,110 @@ test('a sealed arm-run is reused only while every sealed byte and member set sti
     assert.equal(fs.existsSync(path.join(root,'runs','3')),false,name);
     assert.deepEqual(treeHash(path.join(root,'runs','1')),before,name);
   }
+});
+
+test('an interrupted arm-run whose detached target is still alive is refused with zero writes',async()=>{
+  const factories=(calls:number[])=>({secretary:trackingFactory(calls),pi:trackingFactory(calls),prokbot:trackingFactory(calls)});
+  // A live orphaned PostgreSQL would keep writing postgres.log into the directory this resume would seal.
+  const postmaster=livePid();
+  try{
+    const {root,calls}=await interruptedRoot(['secretary','pi','prokbot']);
+    calls.length=0;
+    const data=path.join(root,'runs','2','pg');fs.mkdirSync(data,{recursive:true,mode:0o700});
+    fs.writeFileSync(path.join(data,'postmaster.pid'),`${postmaster.pid}\n${data}\n`);
+    const before=rootSnapshot(root);
+    await assert.rejects(()=>resumeV2(root,factories(calls)),/INTERRUPTED_TARGET_STILL_ACTIVE: pg postmaster/);
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(rootSnapshot(root),before);
+    assert.equal(fs.existsSync(path.join(root,'resumed-v2-1.json')),false);
+  }finally{postmaster.stop();}
+  // A stopped database leaves the same file behind and is resumed normally.
+  {
+    const {root,calls}=await interruptedRoot(['secretary','pi','prokbot']);
+    calls.length=0;
+    const data=path.join(root,'runs','2','pg');fs.mkdirSync(data,{recursive:true,mode:0o700});
+    fs.writeFileSync(path.join(data,'postmaster.pid'),`${deadPid()}\n${data}\n`);
+    const execution=await resumeV2(root,factories(calls));
+    assert.deepEqual(calls,[3]);
+    assert.equal(read(path.join(root,'runs','2','result.json')).failure,'RUN_INTERRUPTED_UNKNOWN_DISPATCH');
+    assert.equal(execution.runs.length,3);
+    assert.equal(verifyV2(root).runs.length,3);
+  }
+  // The latest pi generation owns the gate; an earlier generation is superseded.
+  const pi=livePid();
+  try{
+    const {root,calls}=await interruptedRoot(['secretary','pi','prokbot']);
+    calls.length=0;
+    const directory=path.join(root,'runs','2');
+    const start=(pid:number,generation:number)=>({identity:{pid,startTime:'2026-01-0'+generation,dataDomain:'domain',processId:'pi:'+pid+':'+generation},sessionId:null,sessionFile:null,messageCount:null,capacity:null});
+    save(path.join(directory,'pi-start-1.json'),start(deadPid(),1));
+    save(path.join(directory,'pi-start-2.json'),start(pi.pid,2));
+    const before=rootSnapshot(root);
+    await assert.rejects(()=>resumeV2(root,factories(calls)),/INTERRUPTED_TARGET_STILL_ACTIVE: pi/);
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(rootSnapshot(root),before);
+    assert.equal(fs.existsSync(path.join(root,'resumed-v2-1.json')),false);
+  }finally{pi.stop();}
+  // An unreadable recorded target pid cannot prove the target stopped.
+  const {root:unreadable,calls:unreadableCalls}=await interruptedRoot(['secretary','pi','prokbot']);
+  unreadableCalls.length=0;
+  const data=path.join(unreadable,'runs','2','pg');fs.mkdirSync(data,{recursive:true,mode:0o700});
+  fs.writeFileSync(path.join(data,'postmaster.pid'),'not-a-pid\n');
+  const before=rootSnapshot(unreadable);
+  await assert.rejects(()=>resumeV2(unreadable,factories(unreadableCalls)),/INTERRUPTED_TARGET_PID_UNREADABLE: pg\/postmaster\.pid/);
+  assert.deepEqual(rootSnapshot(unreadable),before);
+});
+
+test('corrupt, symlinked or foreign interrupted evidence is refused before the resume record is written',async()=>{
+  const factories=(calls:number[])=>({secretary:trackingFactory(calls),pi:trackingFactory(calls),prokbot:trackingFactory(calls)});
+  // A power loss can leave truncated JSON behind; every retry must fail the same way without writing.
+  for(const damage of [
+    {name:'truncated dispatch',file:'dispatch-2.json',expected:/INTERRUPTED_EVIDENCE_UNREADABLE: dispatch-2\.json/,apply:(d:string)=>fs.writeFileSync(path.join(d,'dispatch-2.json'),'{"id":"probe-q1","sequence":2')},
+    {name:'truncated observation',file:'observation-1.json',expected:/INTERRUPTED_EVIDENCE_UNREADABLE: observation-1\.json/,apply:(d:string)=>fs.writeFileSync(path.join(d,'observation-1.json'),'{"deliveryId":')},
+    {name:'truncated boundary',file:'boundary-1.json',expected:/INTERRUPTED_EVIDENCE_UNREADABLE: boundary-1\.json/,apply:(d:string)=>fs.writeFileSync(path.join(d,'boundary-1.json'),'[')},
+    {name:'symlinked evidence',file:'dispatch-9.json',expected:/SYMLINK_EVIDENCE/,apply:(d:string)=>fs.symlinkSync(path.join(d,'dispatch-1.json'),path.join(d,'dispatch-9.json'))},
+  ]){
+    const {root,calls}=await interruptedRoot(['secretary','pi','prokbot']);
+    calls.length=0;
+    damage.apply(path.join(root,'runs','2'));
+    const before=rootSnapshot(root);
+    await assert.rejects(()=>resumeV2(root,factories(calls)),damage.expected,damage.name);
+    assert.deepEqual(calls,[],damage.name);
+    assert.deepEqual(rootSnapshot(root),before,damage.name);
+    assert.equal(fs.existsSync(path.join(root,'resumed-v2-1.json')),false,damage.name);
+  }
+  // An already persisted but unsealed result.json is validated before it can be adopted.
+  for(const damage of [
+    {name:'foreign run id',expected:/INTERRUPTED_RESULT_MISMATCH: result does not belong to run2/,apply:(d:string,p:Plan)=>overwrite(path.join(d,'result.json'),{...pendingRun(p,p.runs[1]),run:{...p.runs[1],id:'other'}})},
+    {name:'wrong schema',expected:/INTERRUPTED_RESULT_MISMATCH: result does not belong to run2/,apply:(d:string,p:Plan)=>overwrite(path.join(d,'result.json'),{...pendingRun(p,p.runs[1]),schema:'measurement-run-v1'})},
+  ]){
+    const {p,root,calls}=await interruptedRoot(['secretary','pi','prokbot']);
+    calls.length=0;
+    damage.apply(path.join(root,'runs','2'),p);
+    const before=rootSnapshot(root);
+    await assert.rejects(()=>resumeV2(root,factories(calls)),damage.expected,damage.name);
+    assert.deepEqual(calls,[],damage.name);
+    assert.deepEqual(rootSnapshot(root),before,damage.name);
+    assert.equal(fs.existsSync(path.join(root,'resumed-v2-1.json')),false,damage.name);
+  }
+});
+
+test('an already persisted unsealed result.json is kept exactly as written instead of being re-synthesized',async()=>{
+  const {p,root,calls}=await interruptedRoot(['secretary','pi','prokbot']);
+  calls.length=0;
+  const directory=path.join(root,'runs','2');
+  const original=pendingRun(p,p.runs[1]);
+  original.complete=true;for(const item of original.items){item.capture='CAPTURED';item.answer='preserved';}
+  const bytes=JSON.stringify(original,null,2)+'\n';
+  fs.writeFileSync(path.join(directory,'result.json'),bytes);
+  const execution=await resumeV2(root,{secretary:trackingFactory(calls),pi:trackingFactory(calls),prokbot:trackingFactory(calls)});
+  assert.deepEqual(calls,[3]);
+  assert.equal(fs.readFileSync(path.join(directory,'result.json'),'utf8'),bytes);
+  assert.equal(execution.runs[1].complete,true);
+  assert.equal(execution.runs[1].failure,undefined);
+  assert.equal(execution.status,'COMPLETE');
+  assert.ok(fs.existsSync(path.join(directory,'sealed-v2.json')));
+  assert.equal(verifyV2(root).runs.length,3);
 });
 
 test('normal CLI resume entry recovers an interrupted run through grade, report, export and offline rebuild',async()=>{

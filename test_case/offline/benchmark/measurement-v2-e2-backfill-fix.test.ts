@@ -498,3 +498,74 @@ test('the grade command accepts --scope infra-only and refuses invalid scopes be
   assert.equal(report.report.regradeScope,'infra-only');
   assert.equal(report.report.planned,12);
 });
+
+// ---------------------------------------------------------------- R8 follow-up: B1 and N1/N4
+
+test('an unadmitted infra-only regrade inherits nothing and falls back to the unadmitted failure semantics',async()=>{
+  const {root,c2,prior}=await infraPrior({control:true});
+  assert.equal(prior.qualification.admitted,true);
+  assert.deepEqual(prior.rows.map(r=>r.status),['PASS','INFRASTRUCTURE_FAILURE','INFRASTRUCTURE_FAILURE','PASS']);
+  const priorDirectory=path.join(root,'grades-v2',prior.id),before=treeHash(priorDirectory);
+  // The control suite drifts: this re-read is not admitted, so no prior verdict may be reused.
+  const drifting:Judge={route,revision,async evaluate(){return {model:'wrong-model',revision,raw:'{}'};}};
+  const regrade=await gradeV2(root,c2,drifting,{regrades:prior.id,scope:'infra-only'});
+  assert.equal(regrade.qualification.admitted,false);
+  assert.equal(regrade.regradeScope,'infra-only');
+  assert.equal(regrade.inheritedKeys,0);
+  assert.deepEqual(regrade.rows.map(r=>r.status),['INFRASTRUCTURE_FAILURE','INFRASTRUCTURE_FAILURE','INFRASTRUCTURE_FAILURE','INFRASTRUCTURE_FAILURE']);
+  for(const row of regrade.rows){
+    assert.equal(row.reason,'JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT');
+    assert.equal(row.scored,false);
+  }
+  assert.equal(regrade.rows.some(row=>['PASS','FAIL','UNRESOLVED','NOT_TESTED'].includes(row.status)),false,'an unadmitted grade must not mix in prior verdicts');
+  assert.deepEqual(treeHash(priorDirectory),before,'the prior grade must stay byte-for-byte unchanged');
+  const report=reportV2(root,regrade.id);
+  assert.equal(report.qualification.admitted,false);
+  assert.equal(report.regradeScope,'infra-only');
+  assert.equal(report.inheritedKeys,0);
+  // The unadmitted regrade still cannot be used as another infra-only source.
+  await assert.rejects(()=>gradeV2(root,c2,makeJudge(loadScoringPackage(read(path.join(root,'plan-v2.json')),c2)).judge,{regrades:regrade.id,scope:'infra-only'}),/REGRADE_PRIOR_NOT_ADMITTED/);
+});
+
+test('replaying saved format evidence never waits, even with a long declared backoff',async()=>{
+  const {plan,execution,pkg}=sealedRun({questions:1});
+  const directory=temp();
+  // Seed attempt 1 as a recorded format failure and attempt 2 as an accepted reply.
+  const first=makeJudge(pkg,{onCall:(call)=>call===1?Error('JUDGE_REPLY_NOT_JSON: transient provider text'):undefined});
+  first.judge.policy={formatBackoffMs:[0,0]};
+  await scoreExecution(plan,execution,pkg,first.judge,directory);
+  assert.equal(first.stats.calls,2);
+  assert.ok(fs.existsSync(path.join(directory,'answers','run','Q1','failure.json')));
+  assert.ok(fs.existsSync(path.join(directory,'answers','run','Q1','attempt-2','reply.json')));
+  const replay=makeJudge(pkg);
+  replay.judge.policy={formatBackoffMs:[60000,60000]};
+  const started=Date.now();
+  const grade=await scoreExecution(plan,execution,pkg,replay.judge,directory,{reuse:true});
+  const elapsed=Date.now()-started;
+  assert.equal(replay.stats.calls,0,'replayed evidence must not reach the judge');
+  assert.ok(elapsed<5000,`replaying saved evidence waited ${elapsed}ms`);
+  assert.equal(grade.rows[0].status,'PASS');
+  assert.deepEqual(grade.rows[0].attempts?.map(a=>[a.attempt,a.outcome]),[[1,'FORMAT_CONTRACT_VIOLATION'],[2,'ACCEPTED']]);
+});
+
+test('an unsupported timeout_policy origin is refused at compile time without changing legal plans',()=>{
+  const folder=temp();
+  fixture(folder);
+  const measurement:Config={schema:'measurement-v2',phase:'E1',b2:path.join(folder,'b2'),c2:path.join(folder,'c2'),c3:path.join(folder,'c3'),work:route,judge:route};
+  const setOrigin=(origin:string)=>{
+    const runPlan=read(path.join(folder,'c3/run-plan.json'));
+    runPlan.branches[0].timeout_policy={policy:'declared_input',I:{origin,delivery:'test override',ledger_truth:false,scored:false,conditional:false}};
+    const final=read(path.join(folder,'c3/final-hashes.json'));
+    final.files['private/run-plan.json']={sha256:put(folder,'c3/run-plan.json',runPlan)};
+    put(folder,'c3/final-hashes.json',final);
+  };
+  // A supported override still compiles and is delivered as that route.
+  setOrigin('declared_input');
+  const plan=compile(measurement);
+  const input=plan.branches[0].steps.flatMap(step=>step.kind==='input'?[step.input]:[])[0];
+  assert.equal(input.route,'declared_input');
+  assert.equal(input.declaredInput,true);
+  // An unsupported override is a compile-time refusal, not a delivery-time crash.
+  setOrigin('bogus_origin');
+  assert.throws(()=>compile(measurement),/INVALID_INPUT_ROUTE_OR_TEXT/);
+});

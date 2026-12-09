@@ -128,9 +128,9 @@ write the same `wx` files into `transport-retry-2` … `transport-retry-4`, and
 file — including the retry directories and `transport-attempts.json` — is sealed into
 `sealed-grade-v2.json`. When all attempts are exhausted the last error is thrown unchanged and the
 slot records its usual terminal `failure.json`, so resume replays it instead of re-asking. The
-three-attempt format-contract retry is unchanged and keeps its own light pause
-(`[2000, 5000]` ms, only when the judge declares it) so a provider that briefly returns non-JSON text
-does not burn all three attempts within 10 ms.
+three-attempt format-contract retry is unchanged and pauses `[2000, 5000]` ms before dispatching the
+next attempt by default; a judge may override that through `policy.formatBackoffMs` (tests use an
+empty list), and replaying evidence that is already on disk never waits.
 
 Every grade writes `grade-started-v2.json` (id, pid, kind, regrades, regradeScope, execution hash, plan
 hash, scoring version, scoring implementation hashes, judge route/revision, package hashes) before any
@@ -233,17 +233,28 @@ npm run benchmark -- measure-v2 grade --run RUN_UUID --regrades PRIOR_GRADE_UUID
 - The full 36/36 control qualification is executed again in the new grade directory, so the judge
   used for the incremental read is itself admitted.
 - Every row whose prior status is not `INFRASTRUCTURE_FAILURE` (`PASS`, `FAIL`, `UNRESOLVED`,
-  `NOT_TESTED`, and every other status) is inherited byte-for-byte — `status`, `reason`,
+  `NOT_TESTED`, and every other status) is inherited byte-for-byte — `status`, `reason`, `details`,
   `deterministic`, `semantic`, `scored` and `attempts` — and is never sent to the judge. Only
   `INFRASTRUCTURE_FAILURE` rows are scored again, through the normal deterministic/host/judge path,
   bounded concurrency, drift breaker and repair rules. All `cross` observations are then re-derived
   from the resulting rows, so they reflect the new verdicts.
+- Inheritance is conditional on this re-read's own admission. If the 36/36 qualification of this
+  grade fails, no row is inherited: the regrade falls back to the same unadmitted failure semantics
+  as `--scope all` (judge-dependent rows become `INFRASTRUCTURE_FAILURE` with
+  `JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT`), `inheritedKeys` stays 0, and the sealed grade must not be
+  read as a partial re-read of the prior verdicts. The prior itself is still untouched.
 - The new grade is a separate `regrade` directory with `regradeScope: 'infra-only'` (also recorded in
   `grade-started-v2.json` and checked by resume), `inheritedKeys` counts the inherited row verdicts,
   and the report carries both fields. The prior grade is never modified. Resume of an interrupted
   infra-only regrade infers the scope from its started record and re-reads the same prior grade.
+- Export writes only the explicitly selected grade. In an infra-only regrade, inherited rows still
+  name the prior grade's attempt directories in `attempts[].directory`; those original audit files
+  stay in the source run's prior grade directory (next to the new grade) and are not copied into the
+  export bundle.
 
-Export contains sealed execution and the explicitly selected sealed grade. Raw runtime databases are excluded; original private runtime evidence remains in the owned run. Exported bundles cannot run/stop targets. The exported operator config contains only credential paths, not values, and remains private. Grading an exported bundle still needs its original protected package/reader paths; offline report reconstruction needs neither target nor judge. There is no automatic best-grade selection or unequal-denominator architecture ranking.
+Export contains sealed execution and the explicitly selected sealed grade. An infra-only regrade is
+exported as its own grade; the prior grade and its original audit files remain in the source run and
+are not copied into the bundle. Raw runtime databases are excluded; original private runtime evidence remains in the owned run. Exported bundles cannot run/stop targets. The exported operator config contains only credential paths, not values, and remains private. Grading an exported bundle still needs its original protected package/reader paths; offline report reconstruction needs neither target nor judge. There is no automatic best-grade selection or unequal-denominator architecture ranking.
 
 For program-only smoke fixtures, `mode: "fixture"` requires both route provider/model pairs `fixture`/`scripted`. Its target replies are constant nonanswers and its judge labels them FAIL; it cannot qualify the real control suite. `fixtureFailureArm` can exercise partial failure. This mode is explicitly labeled in every operator result/candidate and never creates native capacity evidence. It does not replace native-runtime scripted endpoint acceptance. The normal CLI subprocess tests construct a synthetic package with four questions, three arms and two boundaries, then check all/step commands, partial failure, stop, regrade, export and offline rebuilding. The separate native runtime checks use `mode: "native", validation: "scripted-native"` and require both endpoints on loopback. Such candidates are labeled scripted validation. Normal native experiments require provider/model/endpoint equality with C3 for both routes; they cannot silently substitute a test endpoint.
 

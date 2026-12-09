@@ -127,7 +127,6 @@ async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:st
           // This slot already reached a terminal judge failure; replay it, never re-ask.
           attempts.push({attempt,directory:relative,outcome:failure.code?'FORMAT_CONTRACT_VIOLATION':'OTHER_FAILURE',code:failure.code,error:failure.error});
           if(!failure.code||attempt===formatAttempts)throw Object.assign(Error(failure.error),{attempts});
-          await formatPause(backoff[attempt-1]??0,options.canDispatch);
           continue;
         }
         if(!reply){
@@ -144,11 +143,12 @@ async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:st
           const code=formatContractCode(error);
           attempts.push({attempt,directory:relative,outcome:code?'FORMAT_CONTRACT_VIOLATION':'OTHER_FAILURE',code,error:String(error)});
           if(!code||attempt===formatAttempts)throw Object.assign(error instanceof Error?error:new Error(String(error)),{attempts});
-          await formatPause(backoff[attempt-1]??0,options.canDispatch);
           continue;
         }
       }
     }
+    // A new request is only dispatched after the declared pause; replaying saved evidence never waits.
+    if(attempt>1)await formatPause(backoff[attempt-2]??0,options.canDispatch);
     // A tripped breaker or an aborted grade forbids every new request, including a format retry.
     if(options.canDispatch&&!options.canDispatch())throw Object.assign(Error('JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT'),{attempts});
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
@@ -162,7 +162,6 @@ async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:st
       const code=formatContractCode(error);
       attempts.push({attempt,directory:relative,outcome:code?'FORMAT_CONTRACT_VIOLATION':'OTHER_FAILURE',code,error:String(error)});
       if(!code||attempt===formatAttempts)throw Object.assign(error instanceof Error?error:new Error(String(error)),{attempts});
-      await formatPause(backoff[attempt-1]??0,options.canDispatch);
       continue;
     }
     save(path.join(dir,'reply.json'),reply);
@@ -175,7 +174,6 @@ async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:st
       const code=formatContractCode(error);
       attempts.push({attempt,directory:relative,outcome:code?'FORMAT_CONTRACT_VIOLATION':'OTHER_FAILURE',code,error:String(error)});
       if(!code||attempt===formatAttempts)throw Object.assign(error instanceof Error?error:new Error(String(error)),{attempts});
-      await formatPause(backoff[attempt-1]??0,options.canDispatch);
     }
   }
   throw Object.assign(Error(reuse?'GRADE_RESUME_ATTEMPTS_EXHAUSTED':'JUDGE_ATTEMPT_LOOP_UNREACHABLE'),{attempts});
@@ -317,16 +315,20 @@ export async function scoreExecution(plan:Plan,execution:Execution,pkg:ScoringPa
   const canDispatch=()=>!state.judgeFailed&&!state.abort;
   try{grade.qualification=await qualify(pkg,judge,path.join(directory,'qualification'),{reuse:metadata.reuse,canDispatch});}catch(error){if(resumeFailure(error))throw error;if((error as any).qualification)grade.qualification=(error as any).qualification;grade.failures.push({stage:'qualification',error:String(error)});}
   if(!grade.qualification.admitted)state.judgeFailed=true;
+  // A failed admission must never mix inherited prior verdicts into an unadmitted grade: only an
+  // admitted re-read may inherit, otherwise every row falls back to the same unadmitted failure
+  // semantics as `--scope all` (judge-dependent rows become INFRASTRUCTURE_FAILURE).
+  const inherit=!!priorRows&&grade.qualification.admitted;
   const tasks:AnswerTask[]=[];let inheritedKeys=0;
   for(const run of execution.runs){const branch=plan.branches.find(b=>b.id===run.run.branch)!;
     for(const captured of run.items){const item=pkg.items.find(i=>i.qid===captured.qid);requireValue(item,'MISSING_RUBRIC_ITEM');
       const row:GradeRow={key:run.run.id+':'+item.qid,runId:run.run.id,qid:item.qid,arm:run.run.arm,repeat:run.run.repeat,block:run.run.block,episode:branch.episode,track:branch.track,loadTier:branch.loadTier,instrument:item.instrument,capabilities:item.capabilities,capture:captured.capture,answerCaptured:captured.capture==='CAPTURED'&&!!captured.answer,scored:false,status:'NOT_TESTED',reason:'NOT_REACHED'};
       grade.rows.push(row);
       const priorRow=priorRows?.get(row.key);
-      if(priorRows)requireValue(priorRow,'REGRADE_SCOPE_SOURCE_MISMATCH: row '+row.key);
+      if(inherit)requireValue(priorRow,'REGRADE_SCOPE_SOURCE_MISMATCH: row '+row.key);
       // A prior verdict that is not an infrastructure failure is final evidence: inherit it exactly
       // and never ask the judge again. Only infrastructure failures are re-evaluated.
-      if(priorRow&&priorRow.status!=='INFRASTRUCTURE_FAILURE'){
+      if(inherit&&priorRow&&priorRow.status!=='INFRASTRUCTURE_FAILURE'){
         Object.assign(row,{status:priorRow.status,reason:priorRow.reason,scored:priorRow.scored});
         if(priorRow.details!==undefined)row.details=priorRow.details;
         if(priorRow.deterministic!==undefined)row.deterministic=priorRow.deterministic;

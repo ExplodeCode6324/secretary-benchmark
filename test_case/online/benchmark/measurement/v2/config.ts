@@ -84,9 +84,12 @@ export function compile(config:Config):Plan {
     const selected=inputs.slice(0,b.inputs_delivered);
     const stepsWithOrder:{step:Step;order:number}[]=[];
     for(const i of selected){
-      requireValue(routes.has(i.route)&&typeof i.text==='string','INVALID_INPUT_ROUTE_OR_TEXT');
+      // Validate the route that is actually delivered, not only the frozen B2 route: a policy
+      // origin is a route override and must be a supported route at compile time.
       const policy=b.timeout_policy?.[i.id];
-      stepsWithOrder.push({order:i.sequence,step:{kind:'input',input:{id:i.id,sequence:i.sequence,inputIndex:i.input_index,route:(policy?.origin??i.route) as Route,text:i.text,...(i.delivery_time?{declaredTime:i.delivery_time}:{}),...(policy?.conditional?{conditionalOwnWrite:true}:{}),...(b.timeout_policy?.policy==='declared_input'&&policy?{declaredInput:true}:{})}}});
+      const route=policy?.origin??i.route;
+      requireValue(routes.has(route)&&typeof i.text==='string','INVALID_INPUT_ROUTE_OR_TEXT');
+      stepsWithOrder.push({order:i.sequence,step:{kind:'input',input:{id:i.id,sequence:i.sequence,inputIndex:i.input_index,route:route as Route,text:i.text,...(i.delivery_time?{declaredTime:i.delivery_time}:{}),...(policy?.conditional?{conditionalOwnWrite:true}:{}),...(b.timeout_policy?.policy==='declared_input'&&policy?{declaredInput:true}:{})}}});
     }
     for(const r of b.resources_visible){
       const source=ep.resources.find((x:any)=>x.id===r.id);requireValue(source,'MISSING_RESOURCE');

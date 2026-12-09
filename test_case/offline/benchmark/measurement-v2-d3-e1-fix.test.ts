@@ -143,6 +143,8 @@ function scripted(
   const judge = {
     route,
     revision,
+    // Tests take the zero-delay path; the production default is [2000, 5000].
+    policy: { formatBackoffMs: [] },
     calls: 0,
     async evaluate(req: JudgeRequest): Promise<JudgeReply> {
       judge.calls++;

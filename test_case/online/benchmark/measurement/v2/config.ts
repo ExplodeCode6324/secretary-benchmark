@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {digest,read} from '../store.ts';
 import type {Config,Plan,Branch,Item,Step,Route,Fixture,Arm,ScheduledRun,CrossObservation,Denominators} from './contract.ts';
-const routes = new Set(['user_message','task','quote','imported_note','resource_present','answer','semantic_retraction','environment_event','tool_result']);
+const routes = new Set(['user_message','task','quote','imported_note','resource_present','answer','semantic_retraction','environment_event','tool_result','declared_input']);
 const allArms:Arm[]=['secretary','prokbot','pi'];
 function requireValue(ok:unknown,reason:string):asserts ok {if(!ok)throw Error(reason);}
 function member(root:string,name:string) {const p=path.resolve(root,name);requireValue(p.startsWith(path.resolve(root)+path.sep),'PACKAGE_PATH_ESCAPE');return p;}
@@ -20,6 +20,24 @@ function selectedArms(requested:Arm[]|undefined,frozen:Arm[]):Arm[]|undefined{
   const missing=requested.filter(x=>!frozen.includes(x));
   requireValue(!missing.length,'MISSING_SELECTED_ARM:'+missing.join(','));
   return frozen.filter(x=>requested.includes(x));
+}
+/**
+ * An explicit run-id backfill is opt-in and closed: it is validated against the complete frozen
+ * schedule and, when `arms` is also given, against that arm subset. The returned ids are always in
+ * frozen schedule order, so a backfill is a subsequence of the plan it was cut from.
+ */
+function selectedRunIds(requested:string[]|undefined,frozen:ScheduledRun[],base:ScheduledRun[]):string[]|undefined{
+  if(requested===undefined)return undefined;
+  requireValue(Array.isArray(requested)&&requested.length>0,'INVALID_SELECTED_RUN_IDS: non-empty array required');
+  requireValue(requested.every(x=>typeof x==='string'&&x.length>0),'INVALID_SELECTED_RUN_IDS: non-empty string run ids required');
+  requireValue(new Set(requested).size===requested.length,'INVALID_SELECTED_RUN_IDS: duplicate run id');
+  const frozenIds=new Set(frozen.map(r=>r.id));
+  const missing=requested.filter(id=>!frozenIds.has(id));
+  requireValue(!missing.length,'MISSING_SELECTED_RUN_ID:'+missing.join(','));
+  const baseIds=new Set(base.map(r=>r.id));
+  const outside=requested.filter(id=>!baseIds.has(id));
+  requireValue(!outside.length,'RUN_ID_OUTSIDE_SELECTED_ARMS:'+outside.join(','));
+  return base.filter(r=>requested.includes(r.id)).map(r=>r.id);
 }
 /** Compiles the frozen C3 schedule and C2 item partitions, not a replacement question package. */
 export function compile(config:Config):Plan {
@@ -121,9 +139,17 @@ export function compile(config:Config):Plan {
   const frozenArms=[...new Set<Arm>(scheduled.map(r=>r.arm))];
   const selected=selectedArms(config.arms,frozenArms);
   // Filtering preserves the frozen schedule order and rotation: it is a subsequence of the full plan.
-  const runs=selected?scheduled.filter(r=>selected.includes(r.arm)):scheduled;
-  const cross=selected?allCross.filter(c=>selected.includes(c.arm)):allCross;
-  const counts=selected?countFor(runs,cross):fullCounts;
+  const armRuns=selected?scheduled.filter(r=>selected.includes(r.arm)):scheduled;
+  const armCross=selected?allCross.filter(c=>selected.includes(c.arm)):allCross;
   const subset=!!selected&&selected.length<frozenArms.length;
-  return {schema:'measurement-v2',phase:config.phase,work:config.work,judge:config.judge,versions:{c2:packageC2.version,c3:manifest.version},hashes,branches,runs,cross,denominators:counts,...(subset?{selectedArms:selected,deferredArms:frozenArms.filter(a=>!selected.includes(a)),fullDenominators:fullCounts}:{}),oracleCanaries};
+  const requestedRunIds=selectedRunIds(config.runIds,scheduled,armRuns);
+  const runSubset=!!requestedRunIds&&requestedRunIds.length<armRuns.length;
+  const runSet=new Set(requestedRunIds??[]);
+  const runs=runSubset?armRuns.filter(r=>runSet.has(r.id)):armRuns;
+  // A cross observation is kept only when EVERY frozen run it is computed over is still selected;
+  // a backfill can never yield a partial cross-tier or cross-track observation.
+  const episodeOf=(branchId:string)=>branches.find(b=>b.id===branchId)!.episode;
+  const cross=runSubset?armCross.filter(c=>{const required=armRuns.filter(r=>r.arm===c.arm&&r.repeat===c.repeat&&c.computedOver.includes(episodeOf(r.branch)));return required.length>0&&required.every(r=>runSet.has(r.id));}):armCross;
+  const counts=countFor(runs,cross);
+  return {schema:'measurement-v2',phase:config.phase,work:config.work,judge:config.judge,versions:{c2:packageC2.version,c3:manifest.version},hashes,branches,runs,cross,denominators:counts,...(subset?{selectedArms:selected,deferredArms:frozenArms.filter(a=>!selected.includes(a)),fullDenominators:fullCounts}:runSubset?{fullDenominators:fullCounts}:{}),...(runSubset?{selectedRunIds:requestedRunIds}:{}),oracleCanaries};
 }

@@ -2,11 +2,11 @@
 export const schema = 'measurement-v2' as const;
 export type Arm = 'secretary' | 'prokbot' | 'pi';
 export type Status = 'PASS'|'FAIL'|'UNRESOLVED'|'NOT_TESTED'|'UNSUPPORTED'|'UNADAPTED'|'ABSENT_CAPABILITY'|'PREREQUISITE_NOT_MET'|'REAL_ERROR'|'INFRASTRUCTURE_FAILURE';
-export type Route = 'user_message'|'task'|'quote'|'imported_note'|'resource_present'|'answer'|'semantic_retraction'|'environment_event'|'tool_result';
+export type Route = 'user_message'|'task'|'quote'|'imported_note'|'resource_present'|'answer'|'semantic_retraction'|'environment_event'|'tool_result'|'declared_input';
 export type Instrument = 'question'|'action'|'effect'|'mechanism';
 export type ModelRoute = {provider:string;model:string;endpoint:string};
-/** `arms` is an explicit optional subset; omitted means the complete frozen schedule. */
-export type Config = {schema:typeof schema;phase:'E1'|'E2';b2:string;c2:string;c3:string;work:ModelRoute;judge:ModelRoute;oracleCanaries?:string[];arms?:Arm[]};
+/** `arms` and `runIds` are explicit optional subsets; omitted means the complete frozen schedule. */
+export type Config = {schema:typeof schema;phase:'E1'|'E2';b2:string;c2:string;c3:string;work:ModelRoute;judge:ModelRoute;oracleCanaries?:string[];arms?:Arm[];runIds?:string[]};
 export type Input = {id:string;sequence:number;inputIndex:number;route:Route;text:string;declaredTime?:string;conditionalOwnWrite?:boolean;declaredInput?:boolean};
 export type Resource = {id:string;body:string;afterInputs:number;sequence:number;kind:string;asOf:string;sha256:string};
 export type Item = {qid:string;instrument:Instrument;prompt:string;capabilities:string[];family:string;episode:string;track:string;loadTier:string;[key:string]:unknown};
@@ -20,10 +20,11 @@ export type CrossObservation = {qid:string;instrument:'mechanism';capabilities:s
 export type Denominators = {runs:number;branchObservations:number;crossObservations:number;observations:number};
 /**
  * A subset plan records the whole-package denominators next to the filtered ones so a deferred
- * arm can be added later on the same commit without recomputing the frozen comparison.
- * The three selection keys are absent unless `config.arms` was given and deferred at least one arm.
+ * arm or a backfilled run id can be added later on the same commit without recomputing the frozen
+ * comparison. Selection keys are absent unless the corresponding config field actually narrowed
+ * the frozen schedule; `selectedRunIds` also records the frozen order.
  */
-export type Plan = {schema:typeof schema;phase:'E1'|'E2';work:ModelRoute;judge:ModelRoute;versions:{c2:string;c3:string};hashes:Record<string,string>;branches:Branch[];runs:ScheduledRun[];cross:CrossObservation[];denominators:Denominators;selectedArms?:Arm[];deferredArms?:Arm[];fullDenominators?:Denominators;oracleCanaries:string[]};
+export type Plan = {schema:typeof schema;phase:'E1'|'E2';work:ModelRoute;judge:ModelRoute;versions:{c2:string;c3:string};hashes:Record<string,string>;branches:Branch[];runs:ScheduledRun[];cross:CrossObservation[];denominators:Denominators;selectedArms?:Arm[];deferredArms?:Arm[];fullDenominators?:Denominators;selectedRunIds?:string[];oracleCanaries:string[]};
 // This is the ONLY content contract handed to deliver(). No answer keys or host envelopes.
 export type Delivery = {id:string;sequence:number;route:Route;text:string;declaredTime?:string;kind:'input'|'probe'|'unscored';toolCallId?:string;declaredInput?:boolean};
 export type VisibleResource = {id:string;body:string;readOnly:true};

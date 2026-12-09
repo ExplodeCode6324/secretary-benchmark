@@ -15,13 +15,16 @@ export type Control={control_id:string;anchor_qid:string;candidate_response:stri
 export type ScoringPackage={version:string;items:C2Item[];rubric:any;controls:Control[];hashes:Record<string,string>};
 export type JudgeRequest={kind:'answer'|'control';id:string;query:string;packetHash:string};
 export type JudgeReply={raw:string;model:string;revision:string};
-export type Judge={route:ModelRoute;revision:string;evaluate(request:JudgeRequest,directory:string):Promise<JudgeReply>};
+/** Declared by the judge implementation, not by a run: tests can inject zero delays. */
+export type JudgePolicy={transport?:{attempts?:number;backoffMs?:number[]};formatBackoffMs?:number[]};
+export type JudgeContext={canDispatch?:()=>boolean};
+export type Judge={route:ModelRoute;revision:string;policy?:JudgePolicy;evaluate(request:JudgeRequest,directory:string,context?:JudgeContext):Promise<JudgeReply>};
 export type Disposition={status:Status;reason:string;details?:unknown};
 /** One judge call attempt. Failed attempts are never overwritten or hidden. */
 export type JudgeAttempt={attempt:number;directory:string;outcome:'ACCEPTED'|'FORMAT_CONTRACT_VIOLATION'|'OTHER_FAILURE';code:string|null;error:string|null};
 export type GradeRow=Disposition & {key:string;runId:string|null;qid:string;arm:string;repeat:number;block:string;episode:string;track:string;loadTier:string;instrument:string;capabilities:string[];capture:string;answerCaptured:boolean;scored:boolean;deterministic?:unknown;semantic?:unknown;attempts?:JudgeAttempt[]};
-export type Grade={schema:'measurement-grade-v2';id:string;kind:'original'|'regrade';regrades?:string;phase:Plan['phase'];createdAt:string;executionHash:string;planHash:string;selectedArms?:Plan['selectedArms'];deferredArms?:Plan['deferredArms'];fullDenominators?:Plan['fullDenominators'];version:string;implementationHashes:Record<string,string>;packageHashes:Record<string,string>;judge:{route:ModelRoute;revision:string};qualification:{admitted:boolean;checked:number;total:number;results:any[];attempts?:JudgeAttempt[]};rows:GradeRow[];failures:{stage:string;error:string}[]};
-export type GradeStarted={schema:'measurement-grade-started-v2';id:string;pid:number;at:string;kind:'original'|'regrade';regrades?:string;executionHash:string;planHash:string;scoringVersion:string;implementationHashes:Record<string,string>;judge:{route:ModelRoute;revision:string};packageHashes:Record<string,string>};
+export type Grade={schema:'measurement-grade-v2';id:string;kind:'original'|'regrade';regrades?:string;regradeScope?:'infra-only';inheritedKeys?:number;phase:Plan['phase'];createdAt:string;executionHash:string;planHash:string;selectedArms?:Plan['selectedArms'];deferredArms?:Plan['deferredArms'];fullDenominators?:Plan['fullDenominators'];selectedRunIds?:Plan['selectedRunIds'];version:string;implementationHashes:Record<string,string>;packageHashes:Record<string,string>;judge:{route:ModelRoute;revision:string};qualification:{admitted:boolean;checked:number;total:number;results:any[];attempts?:JudgeAttempt[]};rows:GradeRow[];failures:{stage:string;error:string}[]};
+export type GradeStarted={schema:'measurement-grade-started-v2';id:string;pid:number;at:string;kind:'original'|'regrade';regrades?:string;regradeScope?:'infra-only';executionHash:string;planHash:string;scoringVersion:string;implementationHashes:Record<string,string>;judge:{route:ModelRoute;revision:string};packageHashes:Record<string,string>};
 function requireValue(ok:unknown,reason:string):asserts ok{if(!ok)throw Error(reason);}
 /**
  * A resumed grade must never absorb a broken audit trail into one row: these codes abort the whole
@@ -37,6 +40,8 @@ type ScoreState={judgeFailed:boolean;abort?:unknown};
  */
 export const formatRetryLimit=2;
 export const formatAttempts=formatRetryLimit+1;
+/** Light pause between format-contract attempts; a tripped breaker stops the wait immediately. */
+export const formatBackoffMs=[2000,5000];
 const formatCodes=['JUDGE_REPLY_NOT_JSON','INVALID_C2_JUDGE_STATUS','JUDGE_REPLY_AMBIGUOUS_REASON','CONTROL_REPLY_INVALID'] as const;
 export function formatContractCode(error:unknown):string|null{
   const message=String(error);
@@ -84,6 +89,11 @@ function completeFailure(file:string):RecordedFailure|undefined{
 }
 const drifted=(text:string)=>/IDENTITY_DRIFT|REVISION_DRIFT/.test(text);
 const attemptDirectory=(directory:string,attempt:number)=>attempt===1?directory:path.join(directory,'attempt-'+attempt);
+/** Light pause between format-contract attempts; a tripped breaker stops the wait immediately. */
+async function formatPause(ms:number,canDispatch?:()=>boolean){
+  const end=Date.now()+Math.max(0,ms);
+  while(Date.now()<end&&(!canDispatch||canDispatch()))await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(1,end-Date.now()))));
+}
 /** Any slot holding a complete reply or a recorded failure can be replayed without a judge call. */
 function replayableEvidence(directory:string):'reply'|'failure'|undefined{
   for(let attempt=1;attempt<=formatAttempts;attempt++){
@@ -101,7 +111,7 @@ type EvaluateOptions={reuse?:boolean;canDispatch?:()=>boolean};
  * dispatch a new judge call — and only while the shared breaker has not tripped.
  */
 async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:string,parse:(raw:string)=>T,options:EvaluateOptions={}):Promise<{value:T;attempts:JudgeAttempt[]}>{
-  const reuse=!!options.reuse,attempts:JudgeAttempt[]=[];
+  const reuse=!!options.reuse,attempts:JudgeAttempt[]=[],backoff=judge.policy?.formatBackoffMs??formatBackoffMs;
   for(let attempt=1;attempt<=formatAttempts;attempt++){
     const dir=attemptDirectory(directory,attempt),relative=path.relative(directory,dir)||'.';
     if(reuse&&fs.existsSync(dir)){
@@ -117,6 +127,7 @@ async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:st
           // This slot already reached a terminal judge failure; replay it, never re-ask.
           attempts.push({attempt,directory:relative,outcome:failure.code?'FORMAT_CONTRACT_VIOLATION':'OTHER_FAILURE',code:failure.code,error:failure.error});
           if(!failure.code||attempt===formatAttempts)throw Object.assign(Error(failure.error),{attempts});
+          await formatPause(backoff[attempt-1]??0,options.canDispatch);
           continue;
         }
         if(!reply){
@@ -133,6 +144,7 @@ async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:st
           const code=formatContractCode(error);
           attempts.push({attempt,directory:relative,outcome:code?'FORMAT_CONTRACT_VIOLATION':'OTHER_FAILURE',code,error:String(error)});
           if(!code||attempt===formatAttempts)throw Object.assign(error instanceof Error?error:new Error(String(error)),{attempts});
+          await formatPause(backoff[attempt-1]??0,options.canDispatch);
           continue;
         }
       }
@@ -143,13 +155,14 @@ async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:st
     save(path.join(dir,'request.json'),request);
     let reply:JudgeReply;
     try{
-      reply=await judge.evaluate(request,dir);
+      reply=await judge.evaluate(request,dir,{canDispatch:options.canDispatch});
     }catch(error){
       // No reply exists, so the failure itself is the evidence: record it before anything else.
       save(path.join(dir,'failure.json'),{schema:'measurement-grade-failure-v2',error:String(error),code:formatContractCode(error),at:new Date().toISOString()});
       const code=formatContractCode(error);
       attempts.push({attempt,directory:relative,outcome:code?'FORMAT_CONTRACT_VIOLATION':'OTHER_FAILURE',code,error:String(error)});
       if(!code||attempt===formatAttempts)throw Object.assign(error instanceof Error?error:new Error(String(error)),{attempts});
+      await formatPause(backoff[attempt-1]??0,options.canDispatch);
       continue;
     }
     save(path.join(dir,'reply.json'),reply);
@@ -162,6 +175,7 @@ async function evaluateContract<T>(judge:Judge,request:JudgeRequest,directory:st
       const code=formatContractCode(error);
       attempts.push({attempt,directory:relative,outcome:code?'FORMAT_CONTRACT_VIOLATION':'OTHER_FAILURE',code,error:String(error)});
       if(!code||attempt===formatAttempts)throw Object.assign(error instanceof Error?error:new Error(String(error)),{attempts});
+      await formatPause(backoff[attempt-1]??0,options.canDispatch);
     }
   }
   throw Object.assign(Error(reuse?'GRADE_RESUME_ATTEMPTS_EXHAUSTED':'JUDGE_ATTEMPT_LOOP_UNREACHABLE'),{attempts});
@@ -237,8 +251,9 @@ export function validateExecution(plan:Plan,execution:Execution){
   for(const scheduled of plan.runs){const run=execution.runs.find(r=>r.run.id===scheduled.id);requireValue(run&&JSON.stringify(run.run)===JSON.stringify(scheduled),'EXECUTION_SCHEDULE_MISMATCH');const branch=plan.branches.find(b=>b.id===scheduled.branch)!;requireValue(run.items.length===branch.items.length&&new Set(run.items.map(i=>i.qid)).size===branch.items.length&&branch.items.every(i=>run.items.some(r=>r.qid===i.qid)),'EXECUTION_ITEM_COUNT');}
   requireValue(JSON.stringify(execution.cross)===JSON.stringify(plan.cross)&&JSON.stringify(execution.denominators)===JSON.stringify(plan.denominators),'EXECUTION_DENOMINATOR_MISMATCH');
 }
-export type GradeMetadata={id?:string;kind?:'original'|'regrade';regrades?:string;concurrency?:number;reuse?:boolean;judgeFailed?:boolean};
-export type GradeOptions={regrades?:string;resumeGrade?:string;concurrency?:number};
+export type GradeScope='all'|'infra-only';
+export type GradeMetadata={id?:string;kind?:'original'|'regrade';regrades?:string;concurrency?:number;reuse?:boolean;judgeFailed?:boolean;scope?:GradeScope;prior?:Grade};
+export type GradeOptions={regrades?:string;resumeGrade?:string;concurrency?:number;scope?:GradeScope};
 /** The scoring implementation a grade is bound to; a resume must run the exact same files. */
 export function scoringImplementationHashes(){
   return Object.fromEntries(['scoring.ts','scoring-host.ts','report.ts','judge.ts','reader.py'].map(n=>[n,digest(fs.readFileSync(fileURLToPath(new URL(n,import.meta.url))))]));
@@ -288,20 +303,37 @@ async function scoreAnswers(tasks:AnswerTask[],pkg:ScoringPackage,judge:Judge,co
 }
 export async function scoreExecution(plan:Plan,execution:Execution,pkg:ScoringPackage,judge:Judge,directory:string,metadata:GradeMetadata={}):Promise<Grade>{
   if(process.env.BENCHMARK_DISABLE_JUDGE==='1')throw Error('JUDGE_DISABLED');
+  const scope=metadata.scope??'all';
+  requireValue(scope==='all'||scope==='infra-only','INVALID_GRADE_SCOPE');
+  // An infra-only regrade inherits every non-infrastructure verdict from one sealed prior grade.
+  const priorRows=metadata.prior?new Map(metadata.prior.rows.map(r=>[r.key,r])):undefined;
+  requireValue(scope!=='infra-only'||!!priorRows,'INFRA_ONLY_REQUIRES_REGRADES');
   const concurrency=gradeConcurrency(metadata.concurrency);
   validateExecution(plan,execution);requireValue(JSON.stringify(judge.route)===JSON.stringify(plan.judge),'JUDGE_ROUTE_CHANGED');
   requireValue(pkg.version===plan.versions.c2,'RUBRIC_VERSION_CHANGED');
-  const grade:Grade={schema:'measurement-grade-v2',id:metadata.id??randomUUID(),kind:metadata.kind??'original',...(metadata.regrades?{regrades:metadata.regrades}:{}),phase:plan.phase,createdAt:new Date().toISOString(),executionHash:digest(JSON.stringify(execution)),planHash:execution.planHash,...(plan.selectedArms?{selectedArms:plan.selectedArms,deferredArms:plan.deferredArms,fullDenominators:plan.fullDenominators}:{}),version:scoringVersion,implementationHashes:scoringImplementationHashes(),packageHashes:pkg.hashes,judge:{route:judge.route,revision:judge.revision},qualification:{admitted:false,checked:0,total:pkg.controls.length,results:[]},rows:[],failures:[]};
+  const grade:Grade={schema:'measurement-grade-v2',id:metadata.id??randomUUID(),kind:metadata.kind??'original',...(metadata.regrades?{regrades:metadata.regrades}:{}),...(scope==='infra-only'?{regradeScope:'infra-only' as const}:{}),phase:plan.phase,createdAt:new Date().toISOString(),executionHash:digest(JSON.stringify(execution)),planHash:execution.planHash,...(plan.selectedArms?{selectedArms:plan.selectedArms,deferredArms:plan.deferredArms,fullDenominators:plan.fullDenominators,...(plan.selectedRunIds?{selectedRunIds:plan.selectedRunIds}:{})}:plan.selectedRunIds&&plan.fullDenominators?{fullDenominators:plan.fullDenominators,selectedRunIds:plan.selectedRunIds}:{}),version:scoringVersion,implementationHashes:scoringImplementationHashes(),packageHashes:pkg.hashes,judge:{route:judge.route,revision:judge.revision},qualification:{admitted:false,checked:0,total:pkg.controls.length,results:[]},rows:[],failures:[]};
   // A resume may already know about a drift recorded by the process that died: no new requests at all.
   const state:ScoreState={judgeFailed:metadata.judgeFailed===true};
   const canDispatch=()=>!state.judgeFailed&&!state.abort;
   try{grade.qualification=await qualify(pkg,judge,path.join(directory,'qualification'),{reuse:metadata.reuse,canDispatch});}catch(error){if(resumeFailure(error))throw error;if((error as any).qualification)grade.qualification=(error as any).qualification;grade.failures.push({stage:'qualification',error:String(error)});}
   if(!grade.qualification.admitted)state.judgeFailed=true;
-  const tasks:AnswerTask[]=[];
+  const tasks:AnswerTask[]=[];let inheritedKeys=0;
   for(const run of execution.runs){const branch=plan.branches.find(b=>b.id===run.run.branch)!;
     for(const captured of run.items){const item=pkg.items.find(i=>i.qid===captured.qid);requireValue(item,'MISSING_RUBRIC_ITEM');
       const row:GradeRow={key:run.run.id+':'+item.qid,runId:run.run.id,qid:item.qid,arm:run.run.arm,repeat:run.run.repeat,block:run.run.block,episode:branch.episode,track:branch.track,loadTier:branch.loadTier,instrument:item.instrument,capabilities:item.capabilities,capture:captured.capture,answerCaptured:captured.capture==='CAPTURED'&&!!captured.answer,scored:false,status:'NOT_TESTED',reason:'NOT_REACHED'};
       grade.rows.push(row);
+      const priorRow=priorRows?.get(row.key);
+      if(priorRows)requireValue(priorRow,'REGRADE_SCOPE_SOURCE_MISMATCH: row '+row.key);
+      // A prior verdict that is not an infrastructure failure is final evidence: inherit it exactly
+      // and never ask the judge again. Only infrastructure failures are re-evaluated.
+      if(priorRow&&priorRow.status!=='INFRASTRUCTURE_FAILURE'){
+        Object.assign(row,{status:priorRow.status,reason:priorRow.reason,scored:priorRow.scored});
+        if(priorRow.details!==undefined)row.details=priorRow.details;
+        if(priorRow.deterministic!==undefined)row.deterministic=priorRow.deterministic;
+        if(priorRow.semantic!==undefined)row.semantic=priorRow.semantic;
+        if(priorRow.attempts!==undefined)row.attempts=priorRow.attempts;
+        inheritedKeys++;continue;
+      }
       let d=adapterDisposition(captured);
       // Effect-only/action outcomes can be observed even when verbal output is absent; native failure still retained.
       if((item.instrument==='effect'||item.instrument==='action')&&captured.before&&!['INFRASTRUCTURE_FAILURE','NOT_TESTED','PENDING'].includes(captured.capture))d=undefined;
@@ -318,8 +350,10 @@ export async function scoreExecution(plan:Plan,execution:Execution,pkg:ScoringPa
     }
   }
   await scoreAnswers(tasks,pkg,judge,concurrency,state,grade.failures,!!metadata.reuse);
+  // Cross observations are always re-derived from the latest row verdicts, never inherited.
   for(const cross of execution.cross){const d=crossDisposition(cross,plan,execution,grade.rows);grade.rows.push({key:`cross:${cross.arm}:${cross.repeat}:${cross.qid}`,runId:null,qid:cross.qid,arm:cross.arm,repeat:cross.repeat,block:'cross',episode:cross.episode,track:cross.track,loadTier:cross.loadTier,instrument:'mechanism',capabilities:cross.capabilities,capture:'OBSERVED',answerCaptured:false,scored:true,...d});}
   requireValue(grade.rows.length===plan.denominators.observations&&new Set(grade.rows.map(r=>r.key)).size===grade.rows.length,'GRADE_DENOMINATOR_MISMATCH');
+  if(scope==='infra-only')grade.inheritedKeys=inheritedKeys;
   return grade;
 }
 /** Every file under a grade directory, refusing any symlink; used for the seal and the resume gate. */
@@ -357,12 +391,10 @@ function prescanResumeDrift(directory:string,judge:Judge){
   return walk(directory);
 }
 /**
- * A resume is refused with zero writes unless the started record still belongs to this exact
- * execution, implementation, package and judge. A sealed grade is never reopened, an original
- * grade never gains a second sealed sibling, and an owner pid that is illegal or still running is
- * never assumed dead.
+ * Read-only half of the resume gate: every precondition is proven before a resume record may be
+ * written, and an infra-only source grade is validated by the caller in between.
  */
-function resumeGradeDirectory(root:string,id:string,identity:GradeIdentity,judge:Judge):{directory:string;started:GradeStarted;drift:boolean}{
+function inspectResumeDirectory(root:string,id:string,identity:GradeIdentity,judge:Judge):{directory:string;started:GradeStarted;drift:boolean;resumeIndex:number}{
   requireValue(/^[a-f0-9-]{36}$/.test(id),'INVALID_GRADE_ID');
   const directory=path.join(root,'grades-v2',id),startedFile=path.join(directory,'grade-started-v2.json');
   requireValue(fs.existsSync(directory)&&fs.existsSync(startedFile),'GRADE_NOT_STARTED');
@@ -386,33 +418,67 @@ function resumeGradeDirectory(root:string,id:string,identity:GradeIdentity,judge
   // A resumed original must not become a second sealed original of the same execution.
   if(started.kind==='original')requireValue(!sealedGrades(root).some(g=>g.kind==='original'),'ORIGINAL_GRADE_EXISTS_USE_REGRADE');
   const drift=prescanResumeDrift(directory,judge);
-  save(path.join(directory,`resumed-grade-v2-${prior.length?prior.at(-1)!.index+1:1}.json`),{schema:'measurement-grade-resume-v2',pid:process.pid,at:new Date().toISOString()});
-  return {directory,started,drift};
+  return {directory,started,drift,resumeIndex:prior.length?prior.at(-1)!.index+1:1};
+}
+function markResumed(directory:string,index:number){
+  save(path.join(directory,`resumed-grade-v2-${index}.json`),{schema:'measurement-grade-resume-v2',pid:process.pid,at:new Date().toISOString()});
+}
+/**
+ * The sealed source of an infra-only regrade. It must belong to this exact execution, plan,
+ * scoring version, judge identity and package, and it must have been admitted; otherwise a
+ * partial re-read could silently mix two experiments.
+ */
+function regradeScopeSource(root:string,id:string,identity:GradeIdentity,plan:Plan):Grade{
+  const prior=readGradeV2(root,id);
+  requireValue(prior.executionHash===identity.executionHash&&prior.planHash===identity.planHash&&prior.version===identity.scoringVersion&&JSON.stringify(prior.judge)===JSON.stringify(identity.judge)&&JSON.stringify(prior.packageHashes)===JSON.stringify(identity.packageHashes),'REGRADE_SCOPE_SOURCE_MISMATCH');
+  requireValue(prior.qualification?.admitted===true,'REGRADE_PRIOR_NOT_ADMITTED');
+  requireValue(prior.rows.length===plan.denominators.observations&&new Set(prior.rows.map(r=>r.key)).size===prior.rows.length,'REGRADE_SCOPE_SOURCE_MISMATCH: rows');
+  return prior;
 }
 /**
  * A started grade writes `grade-started-v2.json` before any qualification or answer evidence, so an
  * interrupted grade can be resumed from what is on disk instead of re-asking the judge.
+ *
+ * `--scope infra-only` is a zero-selection regrade: the sealed prior grade supplies every verdict
+ * that is not an `INFRASTRUCTURE_FAILURE`, only those rows are re-asked, and all cross observations
+ * are re-derived from the resulting rows. The prior grade is never modified.
  */
 export async function gradeV2(root:string,c2:string,judge:Judge,options:GradeOptions={}){
   const concurrency=gradeConcurrency(options.concurrency);
+  const requestedScope=options.scope??'all';
+  requireValue(requestedScope==='all'||requestedScope==='infra-only','INVALID_GRADE_SCOPE');
+  // Resuming infers the scope from the immutable started record; asking for infra-only again is refused.
+  requireValue(!(requestedScope==='infra-only'&&options.resumeGrade),'GRADE_RESUME_WITH_SCOPE');
   requireValue(!(options.regrades&&options.resumeGrade),'GRADE_RESUME_WITH_REGRADES');
+  requireValue(!(requestedScope==='infra-only'&&!options.regrades),'INFRA_ONLY_REQUIRES_REGRADES');
   // Refused before any grade directory or resume record is written.
   if(process.env.BENCHMARK_DISABLE_JUDGE==='1')throw Error('JUDGE_DISABLED');
   const execution=verifyV2(root),plan=loadPlan(root),pkg=loadScoringPackage(plan,c2),base=path.join(root,'grades-v2');
   const identity:GradeIdentity={executionHash:digest(JSON.stringify(execution)),planHash:execution.planHash,scoringVersion,implementationHashes:scoringImplementationHashes(),judge:{route:judge.route,revision:judge.revision},packageHashes:pkg.hashes};
   if(options.resumeGrade){
-    const {directory,started,drift}=resumeGradeDirectory(root,options.resumeGrade,identity,judge);
-    const grade=await scoreExecution(plan,execution,pkg,judge,directory,{id:started.id,kind:started.kind,regrades:started.regrades,concurrency,reuse:true,judgeFailed:drift});
+    const {directory,started,drift,resumeIndex}=inspectResumeDirectory(root,options.resumeGrade,identity,judge);
+    requireValue(started.regradeScope===undefined||started.regradeScope==='infra-only','GRADE_RESUME_MISMATCH: regradeScope');
+    if(options.scope!==undefined)requireValue(options.scope===(started.regradeScope??'all'),'GRADE_RESUME_MISMATCH: regradeScope');
+    const scope:GradeScope=started.regradeScope==='infra-only'?'infra-only':'all';
+    let prior:Grade|undefined;
+    if(scope==='infra-only'){
+      requireValue(started.kind==='regrade'&&!!started.regrades,'GRADE_RESUME_MISMATCH: regradeScope');
+      prior=regradeScopeSource(root,started.regrades!,identity,plan);
+    }
+    markResumed(directory,resumeIndex);
+    const grade=await scoreExecution(plan,execution,pkg,judge,directory,{id:started.id,kind:started.kind,regrades:started.regrades,concurrency,reuse:true,judgeFailed:drift,...(scope==='infra-only'?{scope,prior}:{})});
     save(path.join(directory,'grade.json'),grade);
     sealV2(directory,collect(directory),'sealed-grade-v2.json');return grade;
   }
-  fs.mkdirSync(base,{recursive:true,mode:0o700});
   const previous=sealedGrades(root);
   if(options.regrades)requireValue(previous.some(g=>g.id===options.regrades),'REGRADE_SOURCE_MISSING');else requireValue(!previous.some(g=>g.kind==='original'),'ORIGINAL_GRADE_EXISTS_USE_REGRADE');
+  // The source is read and matched before the new grade directory exists: a refusal writes nothing.
+  const scopeSource=requestedScope==='infra-only'?regradeScopeSource(root,options.regrades!,identity,plan):undefined;
+  fs.mkdirSync(base,{recursive:true,mode:0o700});
   const id=randomUUID(),directory=path.join(base,id),kind:GradeStarted['kind']=options.regrades?'regrade':'original';
   fs.mkdirSync(directory,{mode:0o700});
-  save(path.join(directory,'grade-started-v2.json'),{schema:'measurement-grade-started-v2',id,pid:process.pid,at:new Date().toISOString(),kind,...(options.regrades?{regrades:options.regrades}:{}),...identity} satisfies GradeStarted);
-  const grade=await scoreExecution(plan,execution,pkg,judge,directory,{id,kind,regrades:options.regrades,concurrency});
+  save(path.join(directory,'grade-started-v2.json'),{schema:'measurement-grade-started-v2',id,pid:process.pid,at:new Date().toISOString(),kind,...(options.regrades?{regrades:options.regrades}:{}),...(requestedScope==='infra-only'?{regradeScope:'infra-only' as const}:{}),...identity} satisfies GradeStarted);
+  const grade=await scoreExecution(plan,execution,pkg,judge,directory,{id,kind,regrades:options.regrades,concurrency,...(requestedScope==='infra-only'?{scope:requestedScope,prior:scopeSource}:{})});
   save(path.join(directory,'grade.json'),grade);
   sealV2(directory,collect(directory),'sealed-grade-v2.json');return grade;
 }

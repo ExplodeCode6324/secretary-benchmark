@@ -280,6 +280,8 @@ function makeJudge(pkg: ScoringPackage, behavior: {delayMs?: number | ((call: nu
   const judge: Judge = {
     route,
     revision,
+    // Tests take the zero-delay path; the production default is [2000, 5000].
+    policy: { formatBackoffMs: [] },
     async evaluate(request) {
       stats.calls++;
       stats.inFlight++;

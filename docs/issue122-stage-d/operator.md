@@ -20,6 +20,7 @@ npm run benchmark -- measure-v2 run --run RUN_UUID
 npm run benchmark -- measure-v2 resume --run RUN_UUID
 npm run benchmark -- measure-v2 grade --run RUN_UUID
 npm run benchmark -- measure-v2 grade --run RUN_UUID --concurrency 8
+npm run benchmark -- measure-v2 grade --run RUN_UUID --regrades PRIOR_GRADE_UUID --scope infra-only
 npm run benchmark -- measure-v2 grade --run RUN_UUID --resume-grade GRADE_UUID --concurrency 8
 npm run benchmark -- measure-v2 report --run RUN_UUID --grade GRADE_UUID
 npm run benchmark -- measure-v2 stop --run RUN_UUID
@@ -57,6 +58,46 @@ remaining arm later on the identical commit:
   `fullDenominators` does not prove equal code, so `sources.benchmark`/`sources.sut` and `runnerHashes`
   must match before the two runs are read as one experiment.
 
+### Delivery routes
+
+Every frozen input route is delivered with its own source semantics. `user_message`, `answer` and
+`semantic_retraction` are Master turns; `quote` stays a quoted Master turn; `task` is a scheduler
+input; `environment_event`, `imported_note`, `resource_present` and `tool_result` are host inputs.
+`declared_input` is a declared timeout/event replayed as environment truth: it is delivered as
+`ENVIRONMENT` with the prefix `[source_route=declared_input;declared_input=true]` on every arm, is
+never rewritten into a Master command, and preserves `routePreserved: declared_input`. The prompt-only
+arms use the same prefix through `formatPromptRouteText`. C3 `timeout_policy.origin` still selects the
+route at compile time, so a declared input is visible in the plan and in the compiled `planHash`.
+
+### Backfilling selected runs
+
+`measurement.runIds` is an optional explicit list of frozen run ids, for backfilling only the runs
+that are missing because of a transport, runtime or adapter defect:
+
+```json
+"measurement": { "schema": "measurement-v2", "phase": "E2", "arms": ["secretary"], "runIds": ["E2-B2-R-03-R03-D-R1-secretary", "...": "..."], "...": "..." }
+```
+
+- Omitted (the normal case) means the complete schedule selected by `arms`; the compiled plan, its
+  `planHash`, its denominators and every report stay byte-identical to a build without this field.
+  Naming every selected run is the same as omitting it.
+- The list is closed: it must be a non-empty array of distinct, non-empty strings
+  (`INVALID_SELECTED_RUN_IDS`), every id must exist in the frozen schedule
+  (`MISSING_SELECTED_RUN_ID`), and when `arms` is also given every id must belong to a selected arm
+  (`RUN_ID_OUTSIDE_SELECTED_ARMS`). `selectedRunIds` is always the frozen schedule order.
+- Filtering never skips validation. All C3/B2/C2 hashes and the complete frozen denominator (E1
+  18 runs/84 observations, E2 324/1215) are proven against the whole package first; only then are
+  `runs` and `cross` reduced. The plan additionally records `selectedRunIds` and
+  `fullDenominators` (plus `selectedArms`/`deferredArms` when `arms` is also narrowed), and every
+  grade and report copies the same keys, so a backfill is never presented as a complete E2.
+- A cross observation is kept only when **every** frozen run behind it is still selected. A backfill
+  of `BR-R03-D`/`BR-R03-E` therefore compiles to 6 runs, 27 branch observations, 0 cross observations
+  and 27 observations; no partial cross-tier or cross-track observation is ever synthesized.
+- The backfill is a normal entry: prepare, run, grade, report and export all operate on the filtered
+  plan, and its denominator is its own (6/27/0/27 for the six Secretary arms above). Compare it with
+  the full experiment through `fullDenominators` and the question-set hashes, not through a pooled
+  quality rate.
+
 ### Answer grading concurrency and interruption
 
 `grade` accepts `--concurrency <N>` (1..16, default 1; `INVALID_GRADE_CONCURRENCY` otherwise). Only the
@@ -66,13 +107,34 @@ parse rule, `atomic` check, bounded three-attempt format retry and drift red lin
 regardless of `N`. Once an identity or revision drift is observed no further request is dispatched —
 including the format retries of answers that were already in flight — while those in-flight calls
 finish naturally; the remaining rows are recorded as `INFRASTRUCTURE_FAILURE`
-(`JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT`). Start E2 with a low `--concurrency`: HTTP 429/5xx and
-`READER_INCOMPLETE` are not retried and become terminal single-row failures, so a high degree is more
-likely to trip a provider rate limit.
+(`JUDGE_NOT_QUALIFIED_OR_IDENTITY_DRIFT`). Start E2 with a low `--concurrency`: transport transients are
+retried with a bounded backoff (below), but a high degree still makes a provider rate limit more likely.
 
-Every grade writes `grade-started-v2.json` (id, pid, kind, regrades, execution hash, plan hash, scoring
-version, scoring implementation hashes, judge route/revision, package hashes) before any qualification
-or answer evidence, so an interrupted grade can be resumed instead of re-asked:
+#### Judge transport and format retries
+
+A pure transport transient is retried up to 4 attempts (the first try plus at most 3 retries) with a
+default backoff of `[2000, 5000, 15000]` ms. The retryable class is closed: `fetch failed`,
+`terminated`, `ECONNRESET`, `ETIMEDOUT`, `ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `UND_ERR_`,
+`socket hang up`, `JUDGE_HTTP_429/502/503/504`, and `READER_INCOMPLETE` when no drift was observed and
+the grade was not aborted. A valid verdict, `JUDGE_IDENTITY_DRIFT`, `JUDGE_REVISION_DRIFT`,
+`JUDGE_DISABLED`, `READER_ISOLATION_DRIFT`, `QUALIFICATION_LABEL_MISMATCH`, `C2_ATOMIC_DISAGREEMENT`,
+`400/401/403` and any user abort are never retried. The backoff stops immediately when the drift
+breaker trips.
+
+Every transport attempt keeps its own audit directory: the first attempt writes `native-wire.json`,
+`response.sse`, `reader.stderr` and `reader-result.json` into the answer/control slot, later attempts
+write the same `wx` files into `transport-retry-2` … `transport-retry-4`, and
+`transport-attempts.json` records each attempt's error. No `wx` file is ever overwritten, and every
+file — including the retry directories and `transport-attempts.json` — is sealed into
+`sealed-grade-v2.json`. When all attempts are exhausted the last error is thrown unchanged and the
+slot records its usual terminal `failure.json`, so resume replays it instead of re-asking. The
+three-attempt format-contract retry is unchanged and keeps its own light pause
+(`[2000, 5000]` ms, only when the judge declares it) so a provider that briefly returns non-JSON text
+does not burn all three attempts within 10 ms.
+
+Every grade writes `grade-started-v2.json` (id, pid, kind, regrades, regradeScope, execution hash, plan
+hash, scoring version, scoring implementation hashes, judge route/revision, package hashes) before any
+qualification or answer evidence, so an interrupted grade can be resumed instead of re-asked:
 
 ```sh
 # the process was killed while grading a large E2 batch: no grade.json, no sealed-grade-v2.json
@@ -85,8 +147,8 @@ npm run benchmark -- measure-v2 grade --run RUN_UUID --resume-grade GRADE_UUID -
   `INVALID_GRADE_PID` (the pid in the started record or in the latest `resumed-grade-v2-<n>.json` is
   alive or unusable), `GRADE_SYMLINK` (the grade directory itself or anything inside it is a symlink),
   and `GRADE_RESUME_MISMATCH` when the execution hash, plan hash, scoring version, scoring
-  implementation hashes, judge route/revision or package hashes no longer match this run — so a resume
-  can never mix two versions of the scoring code.
+  implementation hashes, judge route/revision, package hashes or `regradeScope` no longer match this
+  run — so a resume can never mix two versions of the scoring code or two grade scopes.
 - An interrupted **original** may not be resumed once any grade of that execution is already sealed as
   an original (`ORIGINAL_GRADE_EXISTS_USE_REGRADE`); that would leave two legal originals to choose
   from. Use `--regrades` for a second reading. A directory left between `grade.json` and the seal keeps
@@ -148,6 +210,38 @@ Regrade sealed answers independently; the prior grade remains immutable:
 BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- measure-v2 grade --run RUN_UUID --regrades PRIOR_GRADE_UUID
 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- measure-v2 report --bundle /absolute/private/export --grade GRADE_UUID
 ```
+
+#### Re-grading only infrastructure failures
+
+A missing verdict caused by a transport defect does not justify re-reading every answer. `grade`
+accepts `--scope all` (default) or `--scope infra-only`; the latter is a zero-selection regrade of one
+sealed prior grade:
+
+```sh
+npm run benchmark -- measure-v2 grade --run RUN_UUID --regrades PRIOR_GRADE_UUID --scope infra-only --concurrency 8
+```
+
+- `--scope` accepts only `all`/`infra-only` (`INVALID_GRADE_SCOPE`). `infra-only` requires
+  `--regrades PRIOR_GRADE_UUID` (`INFRA_ONLY_REQUIRES_REGRADES`) and may not be combined with
+  `--resume-grade` (`GRADE_RESUME_WITH_SCOPE`). Every refusal happens before a grade directory or
+  resume record is written.
+- The prior grade must be sealed and belong to this exact execution: equal `executionHash`,
+  `planHash`, `version`, `judge.route`, `judge.revision` and `packageHashes`
+  (`REGRADE_SCOPE_SOURCE_MISMATCH`), and it must have passed admission
+  (`REGRADE_PRIOR_NOT_ADMITTED`; an unadmitted original needs a full re-read). Its row set must still
+  cover this execution's denominator.
+- The full 36/36 control qualification is executed again in the new grade directory, so the judge
+  used for the incremental read is itself admitted.
+- Every row whose prior status is not `INFRASTRUCTURE_FAILURE` (`PASS`, `FAIL`, `UNRESOLVED`,
+  `NOT_TESTED`, and every other status) is inherited byte-for-byte — `status`, `reason`,
+  `deterministic`, `semantic`, `scored` and `attempts` — and is never sent to the judge. Only
+  `INFRASTRUCTURE_FAILURE` rows are scored again, through the normal deterministic/host/judge path,
+  bounded concurrency, drift breaker and repair rules. All `cross` observations are then re-derived
+  from the resulting rows, so they reflect the new verdicts.
+- The new grade is a separate `regrade` directory with `regradeScope: 'infra-only'` (also recorded in
+  `grade-started-v2.json` and checked by resume), `inheritedKeys` counts the inherited row verdicts,
+  and the report carries both fields. The prior grade is never modified. Resume of an interrupted
+  infra-only regrade infers the scope from its started record and re-reads the same prior grade.
 
 Export contains sealed execution and the explicitly selected sealed grade. Raw runtime databases are excluded; original private runtime evidence remains in the owned run. Exported bundles cannot run/stop targets. The exported operator config contains only credential paths, not values, and remains private. Grading an exported bundle still needs its original protected package/reader paths; offline report reconstruction needs neither target nor judge. There is no automatic best-grade selection or unequal-denominator architecture ranking.
 

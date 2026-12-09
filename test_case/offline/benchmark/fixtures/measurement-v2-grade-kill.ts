@@ -6,6 +6,7 @@
  *
  *   {
  *     revision?: string, concurrency?: number,
+ *     regrades?: string, scope?: 'all' | 'infra-only',
  *     killAtCall?: number,   // SIGKILL on this judge call instead of answering it
  *     killAfterMs?: number,  // SIGKILL after this delay, leaving in-flight calls unanswered
  *     truncate?: boolean,    // with killAtCall: leave a partially written reply.json behind
@@ -87,4 +88,8 @@ const judge: Judge = {
   },
 };
 
-await gradeV2(root, c2, judge, { concurrency: spec.concurrency ?? 1 });
+await gradeV2(root, c2, judge, {
+  concurrency: spec.concurrency ?? 1,
+  ...(spec.regrades ? { regrades: spec.regrades } : {}),
+  ...(spec.scope ? { scope: spec.scope } : {}),
+});

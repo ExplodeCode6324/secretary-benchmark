@@ -10,6 +10,7 @@ export const SUPPORTED_ROUTES: ReadonlySet<Route> = new Set([
   'semantic_retraction',
   'environment_event',
   'tool_result',
+  'declared_input',
 ]);
 
 export type SecretaryProducer = 'MASTER' | 'ENVIRONMENT' | 'SCHEDULER';
@@ -88,6 +89,17 @@ export function mapSecretaryRoute(delivery: Delivery): SecretaryRouteMapping {
           : `[source_route=tool_result]\n${text}`,
         routePreserved: route,
         nativeChannel: 'host.accept:SCHEDULER(tool_result)',
+      };
+    // A declared timeout is replayed as environment truth, never as a MASTER command and never
+    // as a scheduler-owned tool result. Its source prefix matches `formatPromptRouteText`.
+    case 'declared_input':
+      return {
+        producer: 'ENVIRONMENT',
+        text: delivery.declaredInput
+          ? `[source_route=declared_input;declared_input=true]\n${text}`
+          : `[source_route=declared_input]\n${text}`,
+        routePreserved: route,
+        nativeChannel: 'host.accept:ENVIRONMENT(declared_input)',
       };
   }
 }

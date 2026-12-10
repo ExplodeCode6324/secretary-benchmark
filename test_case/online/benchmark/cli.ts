@@ -93,6 +93,11 @@ import { stageCommand } from "./stage-b-cli.ts";
 async function main() {
   const [command, ...args] = process.argv.slice(2),
     options: Record<string, string> = {};
+  if (command === "measure-v2") {
+    const { operatorCommand } = await import("./measurement/v2/operator.ts");
+    console.log(JSON.stringify(await operatorCommand(args), null, 2));
+    return;
+  }
   if (command === "measure") {
     const { measurementCommand } = await import("./measurement/cli.ts");
     console.log(JSON.stringify(await measurementCommand(args), null, 2));

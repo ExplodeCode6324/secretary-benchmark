@@ -1,5 +1,7 @@
 # Native measurement
 
+The data-driven three-target entry is documented in [Measurement v2 operator entry](issue122-stage-d/operator.md). The v1 instructions below remain the six-event regression contract.
+
 `measurement-v1` separates native target execution from independent grading. It has no call-count, aggregate-token, financial or total elapsed-time budget. Costs are optional rough arithmetic over already captured usage; missing cost data never blocks execution. Native model capacities remain native settings. Transport inactivity and native-progress stall detection handle faults.
 
 Run from a non-deployment checkout using Node 22 and PostgreSQL 18. The Prok target uses an explicitly configured dedicated, mount-free Lima VM with pinned native Host/executor images. Configure existing private credential file references and `BENCHMARK_HERMES_ROOT`/`BENCHMARK_HERMES_PYTHON`; never put credentials in the configuration. `BENCHMARK_PROKBOT_CONFIG` selects the existing private VM configuration. Secretary uses an independent sandbox and database.

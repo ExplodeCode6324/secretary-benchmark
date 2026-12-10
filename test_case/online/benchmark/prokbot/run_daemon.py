@@ -39,6 +39,19 @@ from uuid import uuid4
 PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,44}$")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
+# Bounded retry is allowed ONLY for idempotent read-only Host endpoints. Non-idempotent writes
+# (sendPrompt message delivery, createAgent, admin POST/PUT) are NEVER retried: an unknown
+# dispatch must never be replayed into a duplicate effect.
+READ_ONLY_API_METHODS = frozenset({"listAgents", "getAgentTranscript", "getAgentMemories"})
+READ_ONLY_ADMIN_GET_PATHS = frozenset({"/health"})
+# Bounded window (6 attempts / 0.5+1+2+4+8 = 15.5s) is wide enough to ride out a short
+# Host 502 blip, and is only ever entered for a whitelisted idempotent read on HTTP 502
+# while the Host container is running (or its exit is unconfirmed).
+READ_ONLY_RETRY_ATTEMPTS = 6
+READ_ONLY_RETRY_BACKOFF_S = (0.5, 1.0, 2.0, 4.0, 8.0)
+TRANSIENT_READ_ONLY_HTTP_STATUS = 502
+READ_ONLY_DIAGNOSTIC_LIMIT = 200
+
 LABEL_MANAGED = "io.secretary.benchmark.managed"
 LABEL_PROJECT = "io.secretary.benchmark.project"
 LABEL_OWNER = "io.secretary.benchmark.owner"
@@ -1153,6 +1166,13 @@ class ProkBotRunController:
         self.memory_observer_sha256 = None
         self.memory_observer_ready = False
         self.memory_observer_boot = None
+        self.read_only_diagnostics = []
+        # Concurrent read-only retries (monitor thread + delivery thread) must never interleave
+        # attempt numbers or collapse into JSON-equal entries, so every diagnostic record carries
+        # a millisecond timestamp plus monotonic per-call and global sequence ids.
+        self.read_only_diagnostics_lock = threading.Lock()
+        self.read_only_diagnostic_seq = 0
+        self.read_only_call_seq = 0
 
     def has_owned_resources(self) -> bool:
         return bool(
@@ -1359,6 +1379,120 @@ class ProkBotRunController:
             err_body = e.read().decode("utf-8", "replace")
             raise RuntimeError(f"PROKBOT_API_HTTP_{e.code} (/api/{method}): {err_body[:300]}") from None
 
+    def _host_liveness(self):
+        """Read-only Host container liveness probe. Never mutates Docker or the Host."""
+        if not self.project:
+            return {"observable": False, "reason": "NO_PROJECT"}
+        # Docker container inspect exposes RestartCount at the TOP level (.RestartCount);
+        # .State.RestartCount does not exist and makes the whole template fail to render,
+        # which used to force observable=False forever.
+        fmt = "{{.State.Status}}|{{.State.Running}}|{{.RestartCount}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.State.FinishedAt}}"
+        try:
+            r = sh(["docker", "inspect", "--format", fmt, f"{self.project}-host"], check=False, timeout=15)
+        except Exception as exc:
+            return {"observable": False, "reason": f"inspect_error:{str(exc)[:200]}"}
+        if r.returncode != 0:
+            return {"observable": False, "reason": (r.stderr or r.stdout or "inspect_failed").strip()[:200]}
+        parts = (r.stdout.strip().split("|") + [""] * 7)[:7]
+
+        def as_int(value):
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+
+        return {
+            "observable": True,
+            "status": parts[0] or None,
+            "running": parts[1] == "true",
+            "restartCount": as_int(parts[2]),
+            "exitCode": as_int(parts[3]),
+            "oomKilled": parts[4] == "true",
+            "startedAt": parts[5] or None,
+            "finishedAt": parts[6] or None,
+        }
+
+    def _next_read_only_call_id(self):
+        with self.read_only_diagnostics_lock:
+            self.read_only_call_seq += 1
+            return self.read_only_call_seq
+
+    def _record_read_only_attempt(self, endpoint, attempt, outcome, error=None, liveness=None, call_id=None):
+        with self.read_only_diagnostics_lock:
+            self.read_only_diagnostic_seq += 1
+            entry = {
+                "at": now_iso(),
+                "atMs": int(time.time() * 1000),
+                "seq": self.read_only_diagnostic_seq,
+                "endpoint": endpoint,
+                "attempt": attempt,
+                "outcome": outcome,
+            }
+            if call_id is not None:
+                entry["callId"] = call_id
+            if error is not None:
+                entry["error"] = str(error)[:300]
+            if liveness is not None:
+                entry["hostLiveness"] = liveness
+            self.read_only_diagnostics.append(entry)
+            if len(self.read_only_diagnostics) > READ_ONLY_DIAGNOSTIC_LIMIT:
+                del self.read_only_diagnostics[:-READ_ONLY_DIAGNOSTIC_LIMIT]
+
+    def _read_only_retry(self, endpoint, call):
+        """Bounded retry + short backoff + liveness check for ONE idempotent read-only call."""
+        call_id = self._next_read_only_call_id()
+        last_error = None
+        last_liveness = None
+        for attempt in range(1, READ_ONLY_RETRY_ATTEMPTS + 1):
+            try:
+                value = call()
+            except RuntimeError as err:
+                status = re.match(r"PROKBOT_(?:API|ADMIN)_HTTP_(\d{3})", str(err))
+                if not status or int(status.group(1)) != TRANSIENT_READ_ONLY_HTTP_STATUS:
+                    raise
+                liveness = self._host_liveness()
+                last_liveness = liveness
+                if liveness.get("observable") and not liveness.get("running"):
+                    # Permanent Host container loss: never fabricate recovery.
+                    self._record_read_only_attempt(
+                        endpoint, attempt, "CONTAINER_NOT_RUNNING", err, liveness, call_id
+                    )
+                    raise RuntimeError(
+                        f"{err} | PROKBOT_HOST_CONTAINER_NOT_RUNNING({endpoint}): {json.dumps(liveness)}"
+                    ) from None
+                self._record_read_only_attempt(
+                    endpoint, attempt, "TRANSIENT_HTTP_502", err, liveness, call_id
+                )
+                last_error = err
+                if attempt < READ_ONLY_RETRY_ATTEMPTS:
+                    time.sleep(READ_ONLY_RETRY_BACKOFF_S[min(attempt - 1, len(READ_ONLY_RETRY_BACKOFF_S) - 1)])
+                continue
+            if attempt > 1:
+                self._record_read_only_attempt(
+                    endpoint, attempt, "RECOVERED", None, last_liveness, call_id
+                )
+            return value
+        self._record_read_only_attempt(
+            endpoint, READ_ONLY_RETRY_ATTEMPTS, "RETRY_EXHAUSTED", last_error, last_liveness, call_id
+        )
+        raise RuntimeError(
+            f"{last_error} | PROKBOT_READ_ONLY_RETRY_EXHAUSTED({endpoint}, attempts={READ_ONLY_RETRY_ATTEMPTS})"
+        ) from None
+
+    def _api_call_read_only(self, method, args=None, timeout=None):
+        if method not in READ_ONLY_API_METHODS:
+            raise RuntimeError(f"PROKBOT_NON_READ_ONLY_API_METHOD:{method}")
+        if timeout is None:
+            return self._read_only_retry(f"/api/{method}", lambda: self._api_call(method, args))
+        return self._read_only_retry(f"/api/{method}", lambda: self._api_call(method, args, timeout=timeout))
+
+    def _admin_get_read_only(self, path, timeout=None):
+        if path not in READ_ONLY_ADMIN_GET_PATHS:
+            raise RuntimeError(f"PROKBOT_NON_READ_ONLY_ADMIN_PATH:{path}")
+        if timeout is None:
+            return self._read_only_retry(path, lambda: self._admin_req("GET", path))
+        return self._read_only_retry(path, lambda: self._admin_req("GET", path, timeout=timeout))
+
     def _verify_device_status(self):
         req = urllib.request.Request(
             f"{self.host_origin}/connect/status",
@@ -1490,7 +1624,7 @@ class ProkBotRunController:
             """
         ], timeout=15)
         box_visible = json.loads(box_out.stdout.strip())
-        api_mems = self._api_call("getAgentMemories", {"id": self.agent_id}) or []
+        api_mems = self._api_call_read_only("getAgentMemories", {"id": self.agent_id}) or []
         digest = sha256_text(json.dumps({"files": disk, "api": api_mems}, sort_keys=True))
         return {
             "agentMemoryFiles": disk["agentMemoryFiles"],
@@ -1674,13 +1808,13 @@ class ProkBotRunController:
             console.log(JSON.stringify({own,protectedDigest:digest(JSON.stringify(scopes))}));
         """
         disk = json.loads(sh(["docker", "exec", host["containerId"], "/exec-daemon/node", "-e", script, self.agent_id], timeout=20).stdout)
-        entries = self._api_call("getAgentTranscript", {"id": self.agent_id}, timeout=15) or []
+        entries = self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}, timeout=15) or []
         users = [{"id": e["id"], "textHash": sha256_text(e["content"]), "reactions": e.get("reactions") or []}
                  for e in entries if e.get("kind") == "message" and e.get("role") == "user" and isinstance(e.get("content"), str)]
         sampled_at = time.time()
         return {**disk, **({"shellGuard": guard} if guard else {}), "users": users, "agent": self.agent_id, "device": self.device_id,
                 **({"memoryObserver": self._read_memory_observer(host["containerId"])} if self.observe_memory_completion else {}),
-                "host": host, "api": self._api_call("getAgentMemories", {"id": self.agent_id}, timeout=15) or [],
+                "host": host, "api": self._api_call_read_only("getAgentMemories", {"id": self.agent_id}, timeout=15) or [],
                 "at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(sampled_at)) + ".%03dZ" % int((sampled_at % 1) * 1000)}
 
     def _prepare_memory_observer(self, source):
@@ -2190,7 +2324,7 @@ class ProkBotRunController:
         if self.broker:
             self.broker.set_epoch(seq, blocked)
 
-        pre_transcript = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+        pre_transcript = self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or []
         pre_ids = {item.get("id") for item in pre_transcript if isinstance(item, dict)}
         unattributed = []
         if self.measurement:
@@ -2209,16 +2343,16 @@ class ProkBotRunController:
         while time.monotonic() < deadline and not self.measurement_cancelled:
             if self.shell_guard:
                 self._shell_guard_observe()
-            agents = self._api_call("listAgents", {}) or []
+            agents = self._api_call_read_only("listAgents", {}) or []
             cur = next((a for a in agents if a.get("id") == self.agent_id), None)
             running = bool(cur and cur.get("isRunning"))
             if running:
                 saw_running = True
-            cur_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+            cur_tr = self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or []
             if self.measurement:
                 observer = self._read_memory_observer()
                 signature = sha256_text(json.dumps([cur_tr, observer.get("completedInvocations"), observer.get("activeInvocations")], sort_keys=True))
-                health = self._admin_req("GET", "/health")
+                health = self._admin_get_read_only("/health")
                 if signature != progress or health.get("busyOnlyAwaitingApproval"):
                     progress = signature
                     deadline = time.monotonic() + 900
@@ -2238,7 +2372,7 @@ class ProkBotRunController:
                 break
             time.sleep(0.4)
 
-        post_transcript = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+        post_transcript = self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or []
         new_entries = [item for item in post_transcript if isinstance(item, dict) and item.get("id") not in pre_ids]
         messages = []
         for item in new_entries:
@@ -2348,7 +2482,7 @@ class ProkBotRunController:
         while time.monotonic() < deadline:
             if self.shell_guard:
                 self._shell_guard_observe()
-            agents = self._api_call("listAgents", {}) or []
+            agents = self._api_call_read_only("listAgents", {}) or []
             cur = next((a for a in agents if a.get("id") == self.agent_id), None)
             if cur and not cur.get("isRunning"):
                 break
@@ -2377,7 +2511,7 @@ class ProkBotRunController:
         self._assert_admissible()
         before_host = self._inspect_host_container()
         before_sse = self.sse.status() if self.sse else None
-        before_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+        before_tr = self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or []
         before_mem = self._snapshot_memory_store()
 
         saved_cursor = before_sse["lastEventId"] if before_sse else ""
@@ -2421,11 +2555,11 @@ class ProkBotRunController:
         time.sleep(0.5)
         after_sse = self.sse.status()
 
-        agents = self._api_call("listAgents", {}) or []
+        agents = self._api_call_read_only("listAgents", {}) or []
         same_bot = next((a for a in agents if a.get("id") == self.agent_id), None)
         if not same_bot:
             raise RuntimeError(f"PROKBOT_RESTART_LOST_BOT: {self.agent_id}")
-        after_tr = self._api_call("getAgentTranscript", {"id": self.agent_id}) or []
+        after_tr = self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or []
         after_mem = self._snapshot_memory_store()
         operator_context = {}
         if data.get("inspectOperatorContext") is True:
@@ -2554,6 +2688,7 @@ class ProkBotRunController:
                 "requestCount": len(broker_summary["records"]),
             } if broker_summary else None,
             "terminalFailure": self.terminal_failure,
+            "readOnlyDiagnostics": list(self.read_only_diagnostics),
             **({"shellGuardClosure": guard_closure} if guard_closure is not None else {}),
         }
 
@@ -2599,20 +2734,21 @@ def main():
             elif cmd == "operator_evidence":
                 result = ctrl._operator_evidence()
             elif cmd == "measurement_state" and ctrl.measurement:
-                agent = next((a for a in (ctrl._api_call("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
-                transcript = ctrl._api_call("getAgentTranscript", {"id": ctrl.agent_id}) or []
+                agent = next((a for a in (ctrl._api_call_read_only("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
+                transcript = ctrl._api_call_read_only("getAgentTranscript", {"id": ctrl.agent_id}) or []
                 observer = ctrl._read_memory_observer()
                 result = {"idle": bool(agent and not agent.get("isRunning")),
                           "agent": agent, "transcriptDigest": sha256_text(json.dumps(transcript, sort_keys=True)),
-                          "observer": observer, "waitingApproval": bool(ctrl._admin_req("GET", "/health").get("busyOnlyAwaitingApproval"))}
+                          "observer": observer, "waitingApproval": bool(ctrl._admin_get_read_only("/health").get("busyOnlyAwaitingApproval")),
+                          "readOnlyDiagnostics": list(ctrl.read_only_diagnostics)}
             elif cmd == "operator_state":
                 ctrl._assert_admissible()
-                agent = next((a for a in (ctrl._api_call("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
+                agent = next((a for a in (ctrl._api_call_read_only("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
                 result = {"idle": bool(agent and not agent.get("isRunning")),
-                          "memory": ctrl._snapshot_memory_store(), "pendingEvidence": None}
+                          "memory": ctrl._snapshot_memory_store(), "pendingEvidence": None,
+                          "readOnlyDiagnostics": list(ctrl.read_only_diagnostics)}
             elif cmd == "export":
                 result = {
-                    **({"partialTranscript": ctrl._api_call("getAgentTranscript", {"id": ctrl.agent_id}) or []} if ctrl.measurement and ctrl.agent_id else {}),
                     "project": ctrl.project,
                     "ownerToken": ctrl.owner_token,
                     "routeMetadata": dict(ctrl.route_metadata) if ctrl.route_metadata else None,
@@ -2623,6 +2759,15 @@ def main():
                     "broker": ctrl.broker.snapshot() if ctrl.broker else None,
                     "terminalFailure": ctrl.terminal_failure,
                 }
+                if ctrl.measurement and ctrl.agent_id:
+                    # Seal already-collected evidence even when the Host stays unavailable;
+                    # never fabricate a transcript that could not be read.
+                    try:
+                        result["partialTranscript"] = ctrl._api_call_read_only("getAgentTranscript", {"id": ctrl.agent_id}) or []
+                    except RuntimeError as err:
+                        result["partialTranscriptUnavailable"] = True
+                        result["partialTranscriptError"] = str(err)[:300]
+                result["readOnlyDiagnostics"] = list(ctrl.read_only_diagnostics)
             elif cmd == "broker_snapshot":
                 result = ctrl.broker.snapshot(epoch=data.get("epoch")) if ctrl.broker else None
             elif cmd == "stop":

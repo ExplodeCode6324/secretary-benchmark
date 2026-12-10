@@ -1,0 +1,27 @@
+{
+  "schema": "measurement-operator-v2",
+  "mode": "native",
+  "measurement": {
+    "schema": "measurement-v2",
+    "phase": "E1",
+    "b2": "../../.local/issue122-stage-b/b2",
+    "c2": "../../.local/issue122-stage-c/c2",
+    "c3": "../../.local/issue122-stage-c/c3",
+    "work": {
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "endpoint": "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    },
+    "judge": {
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "endpoint": "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    }
+  },
+  "credentials": {
+    "work": {"file": "../../.local/test-credentials/work.env", "variable": "OPENCODE_GO_API_KEY"},
+    "judge": {"file": "../../.local/test-credentials/judge.env", "variable": "OPENCODE_GO_API_KEY"}
+  },
+  "reader": {"hermes": "/absolute/private/pinned-hermes", "python": "/absolute/private/pinned-hermes/venv/bin/python"},
+  "runtime": {"piRuntime": "/absolute/private/pinned-pi-runtime", "prokConfig": "/absolute/private/prok-runtime.json"}
+}

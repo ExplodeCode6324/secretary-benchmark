@@ -1,3 +1,4 @@
+import { reserve } from "./reserve.ts";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { noLinks, requireThat, sha } from "../../../io.ts";
@@ -51,6 +52,7 @@ export type WireCapture = {
   usage?: Record<string, unknown> | null;
   usageSource?: "scripted-cl100k-chunk1024" | "scripted-override";
   budget?: ReturnType<typeof budgetCheck>;
+  reserve?: ReturnType<typeof reserve>;
   request?: EvidenceRef;
   response?: EvidenceRef;
   receipt?: EvidenceRef;
@@ -83,6 +85,8 @@ export async function startCapture(options: CaptureOptions) {
   const active = new Set<Promise<void>>();
   let closing: Promise<void> | undefined;
   let failed = false;
+  const scoped = arm === "prokbot" && !!run.frozen.plan.lifecyclePolicy;
+  let locked = false;
   const controller = new AbortController();
   let tunnel: Awaited<ReturnType<typeof reverseBroker>> | undefined;
   let opening: ReturnType<typeof reverseBroker> | undefined;
@@ -162,6 +166,18 @@ export async function startCapture(options: CaptureOptions) {
         tools,
         requestedModel: body.model,
       });
+      if (scoped || run.frozen.plan.prokbotBuild) {
+        record.reserve = reserve(request, text);
+        record.maxTokens = record.reserve.cap;
+        if (scoped) {
+          code = "V3_SCRIPT_LOCKED";
+          requireThat(!locked, code);
+          code = "V3_SCRIPT_BUDGET_EXCEEDED";
+          requireThat(!record.reserve.reason, code);
+        }
+        code = "V3_OUTPUT_CONFLICT";
+        requireThat(record.reserve.capStatus !== "CONFLICT", code);
+      }
       code = "V3_MODEL_DRIFT";
       const budget = profile.roles.find((r) => r.role === role);
       const candidates = profile.roles.filter((r) => r.model === body.model);
@@ -214,6 +230,12 @@ export async function startCapture(options: CaptureOptions) {
             observing.removeEventListener("abort", abortObservation);
           res.off("close", disconnected);
         }
+      }
+      if (scoped) {
+        code = "V3_SCRIPT_LOCKED";
+        requireThat(!locked, code);
+        code = "V3_EXPLICIT_AUTO_REVIEW_REQUIRED";
+        requireThat(kind !== "auto_review", code);
       }
       code = "V3_SCRIPT_FAILED";
       const reply =
@@ -272,6 +294,7 @@ export async function startCapture(options: CaptureOptions) {
       record.http = 200;
       record.complete = true;
     } catch {
+      if (scoped) locked = true;
       record.error = code;
       if (!res.headersSent && !res.destroyed)
         res
@@ -335,6 +358,7 @@ export async function startCapture(options: CaptureOptions) {
     token,
     endpoint: baseUrl + "/chat/completions",
     close,
+    assertOpen: () => requireThat(!locked, "V3_SCRIPT_LOCKED"),
     capturesSince: (seq: number) =>
       structuredClone(records.filter((r) => r.seq > seq)),
     state: () =>

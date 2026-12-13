@@ -24,12 +24,15 @@ import { maintenance } from "./lifecycle/maintenance.ts";
 import { cacheReport, requests } from "./lifecycle/requests.ts";
 import { checkReadback } from "./secretary/readback.ts";
 import * as S from "./secretary/index.ts";
+import { observeProk } from "./native/observe.ts";
 import * as N from "./native/index.ts";
 import { verify, type WireCapture } from "./runtime/index.ts";
 import {
   digest,
   devBlock,
   schedule,
+  parseConfig,
+  profile,
   wireGuard,
   type Frame,
   type Inputs,
@@ -302,7 +305,7 @@ export function replaySample(
 ) {
   const v = verify(root, seal);
   const { plan } = v.frozen;
-  const s = inputs.config.samples[idx];
+  const s = parseConfig(inputs.config).samples[idx];
   const { deliveries, trajectory, actions } = schedule(
     inputs.config,
     s,
@@ -312,13 +315,35 @@ export function replaySample(
     expected.freeze === v.frozen.freeze &&
       plan.run === inputs.run &&
       plan.arm === s.arm &&
+      equalFrozenPolicy() &&
       plan.sample === idx + "-" + s.scenario &&
       plan.hashes.source === inputs.source.sha256 &&
       plan.hashes.inputs ===
         digest([inputs, idx, { actions, trajectory, deliveries }]),
     "V3_SEAL_SCOPE",
   );
+  function equalFrozenPolicy() {
+    return (
+      plan.lifecyclePolicy === s.lifecyclePolicy &&
+      plan.profile.prokbotVariant === s.prokbotVariant &&
+      (!plan.prokbotBuild || isDeepStrictEqual(plan.profile, profile(s))) &&
+      isDeepStrictEqual(
+        plan.opportunities,
+        actions
+          .filter((a) => a.action === "advance")
+          .map((a) => ({
+            phase: a.phase,
+            maxSteps: s.maxSteps,
+            maxDurationMs: s.maxDurationMs,
+            deadline: inputs.config.deadline,
+          })),
+      )
+    );
+  }
   const { frames, wire, extra } = readFrames(v);
+  const observation = plan.prokbotBuild
+    ? observeProk(v, { actions, deliveries, trajectory }, frames as N.Frame[])
+    : null;
   const stops = v.refs.filter((r) => r.source === "operator.dev-stop");
   const stopped =
     stops.length === 1
@@ -416,9 +441,10 @@ export function replaySample(
       }
     : s.arm === "secretary"
       ? S.windowCheck(plan.profile, frames as S.Frame[])
-      : N.windowCheck(plan.profile, wire);
+      : (observation?.budget.window ?? N.windowCheck(plan.profile, wire));
   const issues = [...new Set(frames.flatMap((f) => f.issues))];
   const blockers = [
+    ...(observation?.blockers ?? []),
     ...(stopped ? [stopped.reason] : []),
     ...(!routes ? ["UNBOUND_DELIVERY"] : []),
     ...(host &&
@@ -458,6 +484,18 @@ export function replaySample(
   const receipt = {
     arm: s.arm,
     sample: plan.sample,
+    ...(s.lifecyclePolicy ? { lifecyclePolicy: s.lifecyclePolicy } : {}),
+    ...(observation
+      ? {
+          build: observation.build,
+          paths: observation.budget.counts,
+          commits: observation.synthesis?.commits,
+          nextWaitSeconds: observation.synthesis?.nextWaitSeconds,
+          compactions: observation.compression?.count,
+          nativePressure: observation.exits?.pressure,
+          recovered: observation.recovered,
+        }
+      : {}),
     mode: plan.profile.mode,
     window,
     freeze: expected.freeze,
@@ -489,6 +527,7 @@ export function replaySample(
   };
   return {
     receipt,
+    ...(observation ? { observation } : {}),
     issues,
     plan,
     routes,

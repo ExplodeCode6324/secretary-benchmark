@@ -487,6 +487,21 @@ export function verify(root: string, expectedDigest?: string) {
     json: (ref: ContentRef): unknown => JSON.parse(load(root, ref).toString()),
   };
 }
+/** A chain witness for interruption reconciliation only. Cannot be exported or resumed. */
+export function prefixEvidence(root: string) {
+  requireThat(
+    process.env.BENCHMARK_DISABLE_TARGET === "1" &&
+      process.env.BENCHMARK_DISABLE_JUDGE === "1",
+    "V3_DISABLE_DISPATCH",
+  );
+  const h = replay(root);
+  requireThat(!fs.existsSync(path.join(root, sealFile)), "V3_ALREADY_SEALED");
+  return {
+    ...h,
+    load: (ref: ContentRef) => load(root, ref),
+    json: (ref: ContentRef): unknown => JSON.parse(load(root, ref).toString()),
+  };
+}
 export function exportBundle(root: string, destination: string) {
   const { digest } = verify(root);
   guard(destination);

@@ -12,6 +12,7 @@ export type Options = {
   position: () => Position;
   signal?: AbortSignal;
   fixtures?: Fixture[];
+  trajectory?: import("../lifecycle/types.ts").Trajectory;
   recordOwnWrite?: ConstructorParameters<typeof SandboxLedger>[1];
 };
 export type Context = Options & { ledger: SandboxLedger; signal: AbortSignal };

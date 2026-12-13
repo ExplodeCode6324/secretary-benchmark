@@ -17,6 +17,7 @@ import {
   syncDir,
   writeJSON,
 } from "../../io.ts";
+import { interrupted } from "./native/prefix.ts";
 import { analyzeHistory } from "./history/index.ts";
 import { begin, exportBundle, resume, seal, verify } from "./runtime/index.ts";
 import { capacities, controls, replaySample } from "./report.ts";
@@ -151,6 +152,7 @@ function report(
       s.results.length === s.batch.length,
     "V3_INCOMPLETE_SEAL",
   );
+  parseConfig(inputs.config);
   const samples = s.results.map((result, i) => {
     if ("blocked" in result) {
       validateResult(root, s, i);
@@ -162,18 +164,48 @@ function report(
   });
   const receipts = samples.map((row, i) => {
     if (row) return row.receipt;
-    const { arm, scenario } = inputs.config.samples[i];
+    const { arm, scenario, prokbotVariant, lifecyclePolicy } =
+      inputs.config.samples[i];
     return {
       arm,
       sample: i + "-" + scenario,
+      ...(prokbotVariant ? { prokbotVariant } : {}),
+      ...(lifecyclePolicy ? { lifecyclePolicy } : {}),
       status: "NOT_TESTED",
       blockers: [s.batch[i].blocked!],
     };
   });
   const checks = samples.flatMap((row) =>
-    row?.receipt.mode === "experimental" ? [row.receipt.window] : [],
+    row?.receipt.mode === "experimental" &&
+    !row.plan.prokbotBuild &&
+    !row.plan.lifecyclePolicy
+      ? [row.receipt.window]
+      : [],
   );
   const matrix = capacities(checks);
+  // Native experiments remain outside the historical matrix, grouped by policy and immutable build.
+  const groups = samples.flatMap((row) =>
+    row && (row.plan.prokbotBuild || row.plan.lifecyclePolicy) ? [row] : [],
+  );
+  const experiments = [
+    ...new Set(groups.map((g) => g.plan.lifecyclePolicy ?? "short")),
+  ].map((policy) => {
+    const scope = groups.filter(
+      (g) => (g.plan.lifecyclePolicy ?? "short") === policy,
+    );
+    const builds = scope.flatMap((g) =>
+      g.plan.prokbotBuild ? [g.plan.prokbotBuild] : [],
+    );
+    requireThat(
+      builds.every((b) => isDeepStrictEqual(b, builds[0])),
+      "V3_MIXED_BUILDS",
+    );
+    return {
+      policy,
+      build: builds[0] ?? null,
+      windows: capacities(scope.map((g) => g.receipt.window)),
+    };
+  });
   const blockers = receipts.flatMap((r) =>
     r.blockers.map((reason) => ({ sample: r.sample, reason })),
   );
@@ -191,6 +223,7 @@ function report(
     provider: "SCRIPTED_ONLY",
     receipts,
     matrix,
+    ...(experiments.length ? { experiments } : {}),
     blockers,
     limitations,
   };
@@ -452,6 +485,37 @@ export async function operatorCommand(args: string[]) {
           status: "INCOMPLETE",
           blockers: result.blockers,
         };
+  }
+  if (verb === "prefix") {
+    const root = runRoot(pair("run", "sha256")),
+      s = state(root);
+    requireThat(
+      s.status === "INTERRUPTED" &&
+        s.active !== null &&
+        s.inputs === rawHash(root, "inputs"),
+      "X_NOT_INTERRUPTED",
+    );
+    const slot = s.batch[s.active];
+    const failure = readJSON(file(root, "failure"));
+    requireThat(
+      slot.frozen && failure.sample === s.active && failure.reason === s.reason,
+      "X_FAILURE_DRIFT",
+    );
+    return {
+      ...interrupted(
+        evidence(root, s.active),
+        readJSON<Inputs>(file(root, "inputs")),
+        s.active,
+        slot.frozen.freeze,
+        {
+          state: rawHash(root, "state"),
+          failure: rawHash(root, "failure"),
+          inputs: s.inputs,
+        },
+        arg2,
+      ),
+      reason: s.reason,
+    };
   }
   if (verb === "report") return replayBundle(pair("bundle", "sha256"), arg2);
   if (verb === "preflight") return start(getConfig(pair("config")));

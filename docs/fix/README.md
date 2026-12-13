@@ -2,7 +2,7 @@
 
 | 议题 / Issue | 计划 / Plan | 状态 / Status |
 | --- | --- | --- |
-| [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) | [中文](fix_20261213_issue7_measurement.md) · [English](fix_20261213_issue7_measurement.en.md) | 2026-12-13 计划送审，未实施，未派发。 / Plan submitted for review. No implementation or dispatch. |
+| [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) | [中文](fix_20261213_issue7_measurement.md) · [English](fix_20261213_issue7_measurement.en.md) | [R1](evidence/issue7-measurement/plan-review.md) 2026-12-13 已修订，待回审，未实施。 / Revised after R1. Re-review pending. No implementation. |
 
 ## 历史入口 / Historical records
 

@@ -1,14 +1,14 @@
 # #7 有限窗口与生命周期测量计划
 
-[English](fix_20261213_issue7_measurement.en.md) · [索引与记录](README.md) · [议题及 #145 补充](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7)
+[English](fix_20261213_issue7_measurement.en.md) · [索引与记录](README.md) · [R1](evidence/issue7-measurement/plan-review.md) · [议题及 #145 补充](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7)
 
 2026-12-13，计划送独立复核。仓库 secretary-benchmark，`main@37ad9a471aee553cfa63c15c96bdca5e914712d0` → `codex/issue7-measurement` → `main`。P 只编制计划。按 Master 授权及独立计划结论进入实施，记录意见和处置。产品只读，基于 [Secretary #127 合入后](https://github.com/ExplodeCode6324/Secretary/tree/ecea5c2df5606db218452c4815b251ae09a31b8a)。本轮交付可运行的适配、预检和证据重算。#125 随后用同一入口校准窗口，benchmark #8 再冻结正式三系统、私有题及 LongMemEval 两轨。这里不运行正式批、补齐旧分、排名、扩大语料或改变产品策略。
 
 ## 1. 基线和复用
 
-- 当前 `npm run benchmark -- measure-v2 all --config …` 使用 `cli.ts`、`measurement/v2/operator.ts`。其 worker 直接读旧实现，历史 `sut/secretary` 与 `sut.lock.json` 钉在 `873b66f4b906ff53a62476ff5dd1466649c427f7`，不能代表新诊断。保留 gitlink、旧命令、reader、原生 no-clamp 配置、封存及成绩。新增独立 `sut/secretary-v3` gitlink 和 `sut.v3.lock.json` 钉在 Core `ecea5c2df5606db218452c4815b251ae09a31b8a`，两版 `src/pi_resource` 同为 `16787ad5b2dc748047f314ca1bfe7708f30f54f3`。核对递归源码、URL、干净状态和包锁，补 Core 新依赖 js-tiktoken 1.0.21、parse5 7.3.0。分进程隔离同名模块，v3 沙箱仅挂载必要的新版本资源。新代码指纹变化不能用于接续旧 run。
+- 当前 `npm run benchmark -- measure-v2 all --config …` 使用 `cli.ts`、`measurement/v2/operator.ts`。其 worker 直接读旧实现，历史 `sut/secretary` 与 `sut.lock.json` 钉在 `873b66f4b906ff53a62476ff5dd1466649c427f7`，不能代表新诊断。保留 gitlink、旧命令、reader、原生 no-clamp 配置、封存及成绩。新增独立 `sut/secretary-v3` gitlink 和 `sut.v3.lock.json` 钉在 Core `ecea5c2df5606db218452c4815b251ae09a31b8a`，两版 `src/pi_resource` 同为 `16787ad5b2dc748047f314ca1bfe7708f30f54f3`。子模块单独命名 secretary-v3，反例覆盖 v2 误引 v3 实现。核对递归源码、URL、干净状态和包锁，补 Core 新依赖 js-tiktoken 1.0.21、parse5 7.3.0。分进程隔离同名模块，v3 沙箱仅挂载必要的新版本资源。新代码指纹变化不能用于接续旧 run。
 - [Stage E §4](https://github.com/ExplodeCode6324/Secretary/blob/ecea5c2df5606db218452c4815b251ae09a31b8a/docs/fix/archive/evidence/issue122-capability/stage-e.md) 与 `aa86b38`、`7fdd392` 已覆盖 declared_input → ENVIRONMENT、实际 timeout 路由校验、限定传输重试与合格后 infra-only 继承。复用 routes、ledger、校验及回归。六臂 27 行补跑为 15 PASS / 12 FAIL。另有 49 行补评，749 行继承。整合仍为 810 行，余 27 NOT_TESTED 另有原因。CP-R03-002-Q2 R1 补评通过，R2/R3 分歧仍在。v2 scoring.ts 的异常须在新版本拆分类别。
-- H 在新只读视图核实 D2、E2 主包、首次失败、原评、两项补齐的成员清单与 SHA-256，按 run/arm/repeat/观察键及 prior 覆盖关系去重，核对 810 与各状态，禁目标和裁判。逐请求提取估算、usage、峰值及占比、维护作业、实际裁剪/退出、原件读、等待原因与评分错，列出可见数/计划数、数据源和缺口。分别核实 1M 与 32,768/24,000 条件。无封存或字段则列阻断，公开汇总不能填补；71.5% 混合作业、审批量与缓存差异不作因果推断。
+- H 在新只读视图核实 D2、E2 主包、首次失败、原评、两项补齐的成员清单与 SHA-256，按 run/arm/repeat/观察键及 prior 覆盖关系去重，逐条列出余下 27 条 NOT_TESTED 的原因并与 §5.1 路由预检交叉核对有无未修复缺口，核对 810 与各状态，禁目标和裁判。逐请求提取估算、usage、峰值及占比、维护作业、实际裁剪/退出、原件读、等待原因与评分错，列出可见数/计划数、数据源和缺口。分别核实 1M 与 32,768/24,000 条件。无封存或字段则列阻断，公开汇总不能填补；71.5% 混合作业、审批量与缓存差异不作因果推断。
 
 ## 2. 分包与接口
 
@@ -19,14 +19,14 @@
 | F，起始 | `.gitmodules`、新增 gitlink 与锁、`package{,-lock}.json`、`V/{contract,source,config}.ts` | 双锁与递归漂移反例、强类型及运行时校验、配置冻结和预算合法性 |
 | H，起始 | `V/history/` | §1 纯离线分析、封存校验、历史表复算及缺件反例 |
 | L，起始 | `V/longmem/` | §5 固定集编译、时间、隔离与 scorer 正反例 |
-| S，F 后 | `V/secretary/` | 新 SUT 启停、隔离、真实投递和预算，§3 全部 GET、恢复及权限反例 |
-| N，F 后 | `V/native/` | pi 和 ProkBot 实际运行适配、预算、维护信号及重启回收，§4 |
+| S，F 和 R 后 | `V/secretary/` | 新 SUT 启停、隔离、真实投递和预算，§3 全部 GET、恢复及权限反例 |
+| N，F 和 R 后 | `V/native/` | pi 和 ProkBot 实际运行适配、预算、维护信号及重启回收，§4 |
 | M，F 后 | `V/lifecycle/` | 轨迹和纯归约器，§4 周期、退出、#145 反例、缓存及分母 |
 | G，F 后 | `V/grading/` | §5 私包校验、路由、宿主证据和评分，分歧及设施失败回放 |
-| R，F 后 | `V/runtime/` | §6 脚本 provider、独立 wire 采集、证据封存/恢复及破坏测试 |
+| R，F 后优先 | `V/runtime/` | §6 脚本 provider、独立 wire 采集、证据封存/恢复及破坏测试 |
 | I，以上全部后 | `B/cli.ts`、`V/{operator,runner,report}.ts`、`examples/measurement-v3/`、`README{,.zh-CN}.md`、`docs/measurement{,.en}.md`、本轮计划及索引、`E/{integration,archive,local-pr}.md` | 唯一 CLI 和组合接线，§6 全链实跑、报告重算、双语操作示例和本地送审包 |
 
-F 先发布共享契约。H、L 起始可独立实现 `analyzeHistory(manifests)` 和 `compileLongMem(manifest, corpus)`，返回带版本、来源哈希、逐项记录与阻断的 JSON，由 I 接线。其余包经各目录 `index.ts` 导出。S/N 实现 `createAdapter`，方法为 prepare、deliver、observe、advance、restart、stop。observe 无副作用，advance 只给已冻结机会。M 提供 buildTrajectory、reduceLifecycle，G 提供 compilePrivate、checkRoutes、evaluate，L 另提供 scoreLongMem，R 提供 startCapture、seal、resume、verify。F 统一 Plan、Delivery、Observation、EvidenceRef、Checkpoint、Verdict 及可空值原因。每条证据关联 schema、冻结摘要、arm/run/sample/repeat/phase、事件序号、来源及版本、session/task/execution/call、时刻、水位、内容引用与独立观测类型，不适用与未观察分开。契约冲突由原包集中改版，再跑所有消费者。I 不复制各包实现。
+F 先发布共享契约。F 后优先派发 R，空位由 M、G 补足。R 按适用性复用 v2 scripted-server 夹具。S、N 必须等 F 与 R 均验收后启动，统一使用 R 的 startCapture 采集实际请求和核对预算，不另建 provider。H、L 起始可独立实现 `analyzeHistory(manifests)` 和 `compileLongMem(manifest, corpus)`，返回带版本、来源哈希、逐项记录与阻断的 JSON，由 I 接线。其余包经各目录 `index.ts` 导出。S/N 实现 `createAdapter`，方法为 prepare、deliver、observe、advance、restart、stop。observe 无副作用，advance 只给已冻结机会。M 提供 buildTrajectory、reduceLifecycle，G 提供 compilePrivate、checkRoutes、evaluate，L 另提供 scoreLongMem，R 提供 startCapture、seal、resume、verify。F 统一 Plan、Delivery、Observation、EvidenceRef、Checkpoint、Verdict 及可空值原因。每条证据关联 schema、冻结摘要、arm/run/sample/repeat/phase、事件序号、来源及版本、session/task/execution/call、时刻、水位、内容引用与独立观测类型，不适用与未观察分开。契约冲突由原包集中改版，再跑所有消费者。I 不复制各包实现。
 
 ## 3. Secretary 的独立观察
 
@@ -59,7 +59,7 @@ I 新增以下命令。示例配置通过私有引用指定冻结包和运行时
 git submodule update --init --recursive
 npm ci
 npm run check
-node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-v3-*.test.ts test_case/offline/benchmark/measurement-v2-e2-backfill-fix.test.ts
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-v3-*.test.ts test_case/offline/benchmark/measurement-v2-e2-backfill-fix.test.ts test_case/offline/benchmark/measurement-v2-resume.test.ts test_case/offline/benchmark/measurement-v2-d2-scripted-runtimes.test.ts
 npm run benchmark -- measure-v3 history --config "$HISTORY"
 npm run benchmark -- measure-v3 preflight --config "$PROFILE"
 npm run benchmark -- measure-v3 stop --run "$RUN"
@@ -68,7 +68,7 @@ npm run benchmark -- measure-v3 export --run "$RUN" --out "$BUNDLE"
 BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- measure-v3 report --bundle "$BUNDLE"
 ```
 
-- 程序正确性按包定向跑，再从干净候选串联。stop/resume 在另一次受控中断中测试。复跑受影响的 v2 operator、来源锁、路由及评分回归。仓库无 docs:check，执行双语逐项及链接检查、git diff --check、公开内容审计，CI 仍按仓库 npm run verify。记忆体系仅做脚本化机制预检，使用真实 Core + 独立 PG、固定 pi + pi-hermes-memory、专用 VM 内授权的原生 ProkBot，逐臂验证普通输入、实际调用、维护、暂停恢复、采证及评分接线，各走私有路由与 dev 代表例。ProkBot 复用固定镜像、MCP 重连和身份核对，不分发运行物。若运行时缺失，记录尝试、具体阻断与未测面，不能用模拟通过替代。完整长程校准交 #125，真实记忆能力与正式批为 NOT_TESTED。
+- 程序正确性按包定向跑，再从干净候选串联。stop/resume 在另一次受控中断中测试。复跑受影响的 v2 operator、来源锁、路由及评分回归。仓库无 docs:check，执行双语逐项及链接检查、git diff --check、公开内容审计，CI 仍按仓库 npm run verify。记忆体系仅做脚本化机制预检，使用真实 Core + 独立 PG、固定 pi + pi-hermes-memory、专用 VM 内授权的原生 ProkBot，逐臂验证普通输入、实际调用、维护、暂停恢复、采证及评分接线，各走私有路由与 dev 代表例。ProkBot 复用固定镜像、MCP 重连和身份核对，不分发运行物。若运行时缺失，记录尝试、具体阻断与未测面，不能用模拟通过替代。若 VM 或许可证阻断，ProkBot 相应运行项记 NOT_TESTED，第 12 项保留未完成，向 #8 移交证据与恢复步骤，交接本身不算实跑通过或消除缺口。完整长程校准交 #125，真实记忆能力与正式批为 NOT_TESTED。
 - 仅非部署检出和自建 `.local/benchmark/` 设施。拒绝路径别名、越界链接、缺锁、部署凭据及共享数据域。凭据独立 0700/0600。锁定代码、依赖、输入、模型、profile、角色设置、adapter、评分和运行时摘要。独占租约，派发前持久化预留，按原子 checkpoint 保存结果、游标和证据。停止后核对进程树及旧桥接关闭，同一冻结且可证未派发才续发，未知保留，漂移拒绝。测试中断、重复、缺件、篡改及跨候选恢复拒绝。禁目标和裁判离线重算确定性报告，与在线逐字节比对。
-- 每包保留首错、命令、SHA、覆盖数、偏差和未测项。I 生成脱敏矩阵，按议题验收项顺序对应 S、S/R、F/S/N、M/N、M、M/S、G、G/M、I、S、S、L/N/H/I。倒查每一行至封存。确认设施停止、归属及私有 NAS 挂载后，本地 tar.gz 打包源 run、首错、原评、恢复链和 bundle，排除凭据，逐成员校验、复制读回、隔离恢复及离线复算。异常保留原件，回退用原提交、原锁及原数据快照。公开记录仅相对路径、摘要及脱敏回执。
+- 每包保留首错、命令、SHA、覆盖数、偏差和未测项。I 生成脱敏矩阵，按议题验收项顺序对应 S、S/R、F/S/N/R、M/N/S、M/S/N/R、M/S/R、G/H、G/M/S/N/R、I、S、S、L/N/H/I。倒查每一行至封存。确认设施停止、归属及私有 NAS 挂载后，本地 tar.gz 打包源 run、首错、原评、恢复链和 bundle，排除凭据，逐成员校验、复制读回、隔离恢复及离线复算。异常保留原件，回退用原提交、原锁及原数据快照。公开记录仅相对路径、摘要及脱敏回执。
 - 调度验收后提交本地 PR 材料和准确 HEAD 给独立 reviewer，追加修订重新送审。独立复核、托管 CI、Master 终审、准确提交合并授权、合并后 CI、关闭 issue 逐项登记。同步索引与双语记录。无部署、跨分支同步或清理旧数据授权。

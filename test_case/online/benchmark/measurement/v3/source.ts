@@ -24,7 +24,7 @@ const pins = {
   v3: {
     module: "secretary-v3",
     lock: "sut.v3.lock.json",
-    commit: "6256e38329ea2eb474a1c5d2fa7a278972928f53",
+    commit: "a0c0bb3886e178d2ad51d3972355ec537acaa987",
   },
 };
 export const secretaryRoot = path.join(repository, "sut", pins.v3.module);

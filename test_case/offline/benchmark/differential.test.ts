@@ -1,12 +1,44 @@
-import test from "node:test";
+import test, { after, before } from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
-import { repository, sha } from "../../online/benchmark/io.ts";
+import { mkdir, repository, sha } from "../../online/benchmark/io.ts";
+import { verifySources } from "../../online/benchmark/measurement/v3/source.ts";
 import { differentialFixture } from "./differential-fixture.ts";
+
+// The historical harness derives its writable facility and review paths from
+// import.meta.url. Run the pinned code in its own checkout to keep the SUT read-only.
+let historical: string;
+let pin: string;
+before(() => {
+  const sut = verifySources().v2;
+  pin = sut.commit;
+  const root = path.join(repository, ".local/benchmark");
+  mkdir(root);
+  historical = fs.mkdtempSync(path.join(root, "differential-"));
+  for (const [relative, commit] of Object.entries({
+    "": pin,
+    "src/pi_resource": sut.pi,
+  })) {
+    const dest = path.join(historical, relative);
+    execFileSync("git", [
+      "clone",
+      "--quiet",
+      "--shared",
+      "--no-checkout",
+      path.join(repository, "sut/secretary", relative),
+      dest,
+    ]);
+    execFileSync("git", ["-C", dest, "checkout", "-q", "--detach", commit]);
+  }
+});
+after(() => {
+  if (historical) fs.rmSync(historical, { recursive: true, force: true });
+});
 
 test("split preserves exact judge requests, controls and selected report semantics", async () => {
   const ids = Object.fromEntries(
@@ -15,10 +47,7 @@ test("split preserves exact judge requests, controls and selected report semanti
       crypto.randomUUID(),
     ]),
   );
-  const old = await differentialFixture(
-    path.join(repository, "sut/secretary"),
-    ids,
-  );
+  const old = await differentialFixture(historical, ids);
   const current = await differentialFixture(repository, ids);
   assert.equal(current.request, old.request);
   assert.deepEqual(current.batch, old.batch);
@@ -34,7 +63,7 @@ test("public QA Opus variant packet is byte-identical to the pinned baseline", a
     packetID = crypto.randomUUID();
   const fixtureID = crypto.randomUUID();
   const packetBytes: Buffer[] = [];
-  for (const base of [path.join(repository, "sut/secretary"), repository]) {
+  for (const base of [historical, repository]) {
     const load = (name: string) =>
       import(
         pathToFileURL(
@@ -118,4 +147,8 @@ test("public QA Opus variant packet is byte-identical to the pinned baseline", a
     );
   }
   assert.deepEqual(packetBytes[0], packetBytes[1]);
+});
+
+test("differential runs leave no ignored files in the pinned source", () => {
+  assert.equal(verifySources().v2.commit, pin);
 });

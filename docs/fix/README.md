@@ -1,0 +1,18 @@
+# 计划与证据 / Plans and evidence
+
+| 议题 / Issue | 计划 / Plan | 状态 / Status |
+| --- | --- | --- |
+| [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) | [中文](fix_20261213_issue7_measurement.md) · [English](fix_20261213_issue7_measurement.en.md) | [R2 计划复核通过 / R2 plan review passed](evidence/issue7-measurement/plan-review.md#r2--2026-12-13--pass) · [实施 R3 PASS_PENDING_CI，待 Master 终审 / Implementation R3 PASS_PENDING_CI, awaiting Master’s final review](evidence/issue7-measurement/local-pr.md#实施复核-r3--implementation-review-r3) |
+
+## #7 有限窗口测量 / Finite-window measurement
+
+- 操作 / Operations: [中文](../measurement.md) · [English](../measurement.en.md)
+- 分包 / Packages: [F 来源 / Sources](evidence/issue7-measurement/F.md) · [R 运行证据 / Runtime evidence](evidence/issue7-measurement/R.md) · [S Secretary](evidence/issue7-measurement/S.md) · [N pi + ProkBot](evidence/issue7-measurement/N.md) · [M 生命周期 / Lifecycle](evidence/issue7-measurement/M.md) · [G 私有题与评分 / Private suite and grading](evidence/issue7-measurement/G.md) · [H 历史复算 / Historical replay](evidence/issue7-measurement/H.md) · [L LongMemEval](evidence/issue7-measurement/L.md)
+- 验收 / Acceptance: [计划复核 / Plan review](evidence/issue7-measurement/plan-review.md) · [组合验证 / Integration](evidence/issue7-measurement/integration.md) · [R1 修订 / R1 revision](evidence/issue7-measurement/revision.md) · [封存 / Archive](evidence/issue7-measurement/archive.md) · [本地送审 / Local review](evidence/issue7-measurement/local-pr.md)
+
+## 历史入口 / Historical records
+
+[独立发布](standalone-publication.md) · [Standalone publication](standalone-publication.en.md) · [#122 native GO](issue122-native-go.md) · [Native run](evidence/issue122-native-20261128.md) · [Results](evidence/issue122-native-results.md) · [Stage D operator](../issue122-stage-d/operator.md) · [Core E2](https://github.com/ExplodeCode6324/Secretary/blob/ecea5c2df5606db218452c4815b251ae09a31b8a/docs/fix/archive/evidence/issue122-capability/stage-e.md)
+
+各轮记录在 `evidence/issue7-measurement/` 下与计划双向链接。保留首错与未测边界，只公开脱敏回执。
+Link each round in `evidence/issue7-measurement/` back to its plan and add the return link. Preserve first failures and gaps. Publish only sanitized receipts.

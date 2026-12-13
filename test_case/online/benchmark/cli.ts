@@ -93,6 +93,18 @@ import { stageCommand } from "./stage-b-cli.ts";
 async function main() {
   const [command, ...args] = process.argv.slice(2),
     options: Record<string, string> = {};
+  if (command === "measure-v3") {
+    const { operatorCommand } = await import("./measurement/v3/operator.ts");
+    const { safeReason } = await import("./measurement/v3/runner.ts");
+    try {
+      const result = await operatorCommand(args);
+      console.log(JSON.stringify(result, null, 2));
+      if ("status" in result && result.status === "INCOMPLETE") process.exitCode = 1;
+    } catch (error) {
+      throw Error(safeReason(error));
+    }
+    return;
+  }
   if (command === "measure-v2") {
     const { operatorCommand } = await import("./measurement/v2/operator.ts");
     console.log(JSON.stringify(await operatorCommand(args), null, 2));

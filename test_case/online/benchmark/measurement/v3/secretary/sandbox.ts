@@ -1,0 +1,201 @@
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import readline from "node:readline";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import { noLinks, repository, requireThat } from "../../../io.ts";
+import { confirmGroupStopped } from "../../../operator/sandbox.ts";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+export async function portNumber() {
+  const socket = net.createServer();
+  socket.listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const { port } = socket.address() as net.AddressInfo;
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return port;
+}
+
+// operator/sandbox.ts is outbound-only. Retain its detached supervisor, no host
+// environment and narrow mounts. Permit exactly one additional local listen port.
+export function launch(
+  home: string,
+  generation: number,
+  port: number,
+  outbound: number[],
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  noLinks(home);
+  const exe = fs.realpathSync(process.execPath);
+  const operator = path.join(repository, "test_case/online/benchmark/operator");
+  const program = path.join(here, "worker.ts");
+  const mounts = [
+    program,
+    exe,
+    "/usr/bin",
+    "/bin",
+    "/usr/lib",
+    "/usr/share",
+    "/lib",
+    "/lib64",
+    "/usr/lib64",
+    "/dev/null",
+    "/dev/zero",
+    "/dev/urandom",
+    "/dev/random",
+    "/etc/localtime",
+    path.join(repository, "package.json"),
+    path.join(repository, "node_modules"),
+    path.join(
+      repository,
+      "test_case/online/benchmark/measurement/native-state.ts",
+    ),
+    ...[
+      "src/pi_secretary/src",
+      "src/pi_resource/packages",
+      "src/schema",
+      "src/contracts",
+      "src/state_machine",
+      "package.json",
+      "docs/api/v1/schema.json",
+    ].map((p) => path.join(repository, "sut/secretary-v3", p)),
+  ];
+  for (const file of mounts) if (file.startsWith(repository)) noLinks(file);
+  let args: string[];
+  if (process.platform === "darwin") {
+    mounts.push(
+      "/System",
+      "/Library/Apple",
+      "/private/etc/localtime",
+      "/usr/sbin",
+      "/opt/homebrew/Cellar",
+      "/opt/homebrew/opt",
+      "/opt/homebrew/lib",
+    );
+    const profile = [
+      '(version 1)(deny default)(import "system.sb")',
+      "(allow process-exec*)(allow process-fork)(allow sysctl-read)(allow file-read-metadata)(allow signal (target self) (target children))",
+      "(allow file-read* " +
+        mounts.map((p) => "(subpath " + JSON.stringify(p) + ")").join(" ") +
+        ")",
+      "(allow file-read* file-write* (subpath " + JSON.stringify(home) + "))",
+      ...outbound.map(
+        (p) => '(allow network-outbound (remote tcp "localhost:' + p + '"))',
+      ),
+      '(allow network-bind network-inbound (local tcp "localhost:' +
+        port +
+        '"))',
+    ].join("\n");
+    args = ["/usr/bin/sandbox-exec", "-p", profile];
+  } else {
+    requireThat(process.platform === "linux", "S_UNSUPPORTED_OS");
+    args = [
+      "python3",
+      "-I",
+      path.join(here, "landlock.py"),
+      JSON.stringify(mounts),
+      home,
+      JSON.stringify(outbound),
+      String(port),
+    ];
+  }
+  const err = fs.openSync(
+    path.join(path.dirname(home), "target-" + generation + ".stderr"),
+    "wx",
+    0o600,
+  );
+  const run = () => {
+    try {
+      return spawn(
+        exe,
+        [
+          path.join(operator, "supervisor.mjs"),
+          "--run",
+          randomUUID(),
+          ...args,
+          exe,
+          "--import",
+          path.join(repository, "node_modules/tsx/dist/loader.mjs"),
+          program,
+        ],
+        {
+          detached: true,
+          cwd: home,
+          env: {
+            HOME: home,
+            TMPDIR: home,
+            PATH: path.dirname(exe) + ":/opt/homebrew/bin:/usr/bin:/bin",
+            TSX_DISABLE_CACHE: "1",
+            NODE_NO_WARNINGS: "1",
+            LANG: "C",
+            OPENSSL_CONF: "/dev/null",
+          },
+          stdio: ["pipe", "pipe", err, "ipc"],
+        },
+      );
+    } finally {
+      fs.closeSync(err);
+    }
+  };
+  const child = run();
+  const lines = readline
+    .createInterface({ input: child.stdout! })
+    [Symbol.asyncIterator]();
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => resolve()),
+  );
+  let failed = false;
+  child.on("error", () => {
+    failed = true;
+  });
+  child.stdin!.on("error", () => {
+    failed = true;
+  });
+  const interrupt = () => {
+    if (child.connected) child.send("stop", () => {});
+  };
+  async function call(command: string, data: unknown = {}, ms = 150_000) {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+    deadline.throwIfAborted();
+    deadline.addEventListener("abort", interrupt, { once: true });
+    try {
+      requireThat(
+        !failed && child.exitCode === null && !child.stdin!.destroyed,
+        "S_WORKER_STOPPED",
+      );
+      const id = randomUUID();
+      child.stdin!.write(JSON.stringify({ id, command, data }) + "\n");
+      const line = await lines.next();
+      deadline.throwIfAborted();
+      requireThat(!line.done, "S_WORKER_EXIT");
+      const result = JSON.parse(line.value);
+      requireThat(result.id === id, "S_WORKER_PROTOCOL");
+      requireThat(!result.failure, "S_WORKER_" + command + "_FAILED");
+      return result.data;
+    } finally {
+      deadline.removeEventListener("abort", interrupt);
+    }
+  }
+  return {
+    call,
+    async close() {
+      child.stdin!.end();
+      const timer = setTimeout(interrupt, 3000);
+      try {
+        await Promise.race([
+          closed,
+          once(AbortSignal.timeout(9000), "abort").then(() => {
+            throw Error("S_STOP_UNCONFIRMED");
+          }),
+        ]);
+        if (child.pid) await confirmGroupStopped(child.pid);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}

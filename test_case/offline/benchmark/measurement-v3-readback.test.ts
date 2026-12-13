@@ -36,7 +36,11 @@ const read = {
   ...source,
   source: "log",
   event_type: "input.accepted",
-  status: "ready",
+  status: "sliced",
+  offset: 0,
+  total_length: Array.from(text).length,
+  next_offset: 512,
+  truncated: true,
   event_id: ref.id,
   body: Array.from(text).slice(0, 512).join(""),
 };
@@ -102,6 +106,11 @@ test("I readback checks the next actual tool result, session lineage and origina
     { body: "wrong" },
     { event_id: "other" },
     { status: "derived" },
+    { status: "ready" },
+    { offset: 1 },
+    { next_offset: 511 },
+    { truncated: false },
+    { total_length: 512 },
     { provenance: "MASTER" },
   ]) {
     const changed = structuredClone(frames);

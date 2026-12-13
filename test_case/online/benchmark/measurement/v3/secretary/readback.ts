@@ -81,6 +81,8 @@ export function checkReadback(
   const [search, read, next] =
     last?.wire?.filter((w) => w.role === "main") ?? [];
   const original = mapRoute("secretary", first).text;
+  const chars = Array.from(original);
+  const truncated = chars.length > 512;
   const query = tool(search, "memory_search");
   const request = tool(read, "memory_read");
   const ref = query && match(result(read?.body.messages, query.id), original);
@@ -104,12 +106,16 @@ export function checkReadback(
       isDeepStrictEqual(request?.parsedArguments, slice(ref)) &&
       got.source === "log" &&
       got.event_type === "input.accepted" &&
-      got.status === "ready" &&
+      got.status === (truncated ? "sliced" : "ready") &&
+      got.offset === 0 &&
+      got.total_length === chars.length &&
+      got.truncated === truncated &&
+      got.next_offset === (truncated ? 512 : null) &&
       got.provenance === "ENVIRONMENT" &&
       got.event_id === ref.id &&
       isDeepStrictEqual(got.ref, ref) &&
       got.body_hash === sha(original) &&
-      got.body === Array.from(original).slice(0, 512).join(""),
+      got.body === chars.slice(0, 512).join(""),
   };
   return {
     checks,

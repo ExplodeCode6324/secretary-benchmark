@@ -44,6 +44,7 @@ import {
   durable,
 } from "../../online/benchmark/measurement/v3/native/synthesis.ts";
 import {
+  nativeTurn,
   verifiedFinish,
   recovery,
 } from "../../online/benchmark/measurement/v3/native/observe.ts";
@@ -808,6 +809,32 @@ test("archive membership, actual adoption and adjacent distinct exits reject fal
   assert.equal(run(cut).pressure, "UNRESOLVED");
 });
 
+test("Host turn binds a separate daemon receipt, Main message ID and same-request native replies", () => {
+  const input = {
+    id: "turn",
+    role: "user",
+    requestId: "native",
+    content: "batch",
+  };
+  const reply = { id: "reply", kind: "send-message", requestId: "native" };
+  const ack = {
+    agentId: "agent",
+    inputId: "prokbot-agent-seq-1",
+    messages: [{ id: "reply" }],
+  };
+  const check = (messages: unknown[], receipt = ack, wire = "[turn] batch") =>
+    nativeTurn(messages, 0, "batch", wire, receipt);
+  assert(check([input, reply]));
+  assert(!check([input, reply], { ...ack, inputId: "native" }));
+  assert(!check([input, reply], { ...ack, inputId: "prokbot-agent-seq-2" }));
+  assert(!check([input, reply], ack, "[other] batch"));
+  assert(!check([input, reply, { ...input, id: "other" }]));
+  assert(!check([input, { ...reply, requestId: "other" }]));
+  assert(!check([input, { ...reply, id: "other" }]));
+  assert(!check([input, reply, reply]));
+  assert(!check([input], { ...ack, messages: [] }));
+});
+
 test("short synthetic seal independently reconstructs synthesis, retained files, boot and disabled report", async () => {
   const { replaySample } =
     await import("../../online/benchmark/measurement/v3/report.ts");
@@ -951,11 +978,18 @@ test("short synthetic seal independently reconstructs synthesis, retained files,
                 timestampMs: sent,
                 requestId: "req-" + d.id,
               });
+              const response = {
+                id: "reply-" + d.id,
+                kind: "send-message",
+                requestId: "req-" + d.id,
+              };
+              transcript.push(response);
               const ack = {
                 id: d.id,
                 sequence: ++sent,
                 agentId: bot,
-                inputId: "req-" + d.id,
+                messages: [{ id: response.id }],
+                inputId: "prokbot-" + bot + "-seq-" + sent,
                 idle: true,
               };
               observations.push(ack);

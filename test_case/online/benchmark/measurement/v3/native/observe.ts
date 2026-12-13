@@ -424,6 +424,44 @@ function synthesisAudit(
       .map((p) => p.seq),
   };
 }
+// The daemon synthesizes inputId from the Bot and delivery ordinal. The
+// native requestId instead joins a transcript input to its sent replies.
+export function nativeTurn(
+  transcript: any[],
+  index: number,
+  text: string,
+  main: unknown,
+  ack: { agentId: string; inputId: string; messages?: { id?: string }[] },
+) {
+  const users = transcript.filter((m) => m.role === "user");
+  const turn = users[index];
+  if (
+    !turn?.id ||
+    !turn.requestId ||
+    turn.content !== text ||
+    typeof main !== "string" ||
+    !main.includes("[" + turn.id + "]") ||
+    !main.includes(text) ||
+    users.filter((m) => m.requestId === turn.requestId).length !== 1 ||
+    transcript.filter((m) => m.id === turn.id).length !== 1 ||
+    ack.inputId !== "prokbot-" + ack.agentId + "-seq-" + (index + 1) ||
+    !ack.messages?.length
+  )
+    return false;
+  const replies = transcript.filter(
+    (m) => m.kind === "send-message" && m.requestId === turn.requestId,
+  );
+  return (
+    replies.every(
+      (r) => r.id && transcript.filter((m) => m.id === r.id).length === 1,
+    ) &&
+    equal(
+      replies.map((r) => r.id),
+      ack.messages.map((m) => m.id),
+    )
+  );
+}
+
 export function observeProk(v: Evidence, script: Schedule, frames: Frame[]) {
   const { plan } = v.frozen,
     build = plan.prokbotBuild!;
@@ -488,12 +526,17 @@ export function observeProk(v: Evidence, script: Schedule, frames: Frame[]) {
     ds.length === script.deliveries.length &&
     Array.isArray(transcript) &&
     equal(samples.at(-1)?.transcript, transcript) &&
+    (!plan.lifecyclePolicy ||
+      transcript.filter((m) => m.role === "user").length === ds.length) &&
     ds.every(({ ref, data }, i) => {
       const d = script.deliveries[i],
         step = script.actions[ref.sequence - 1];
       const w = captures.find(
         (w) => w.request?.sequence === ref.sequence && w.kind === "main_chat",
       );
+      const main = (w?.body.messages as any[] | undefined)?.findLast(
+        (m) => m.role === "user",
+      )?.content;
       return (
         step?.action === "deliver" &&
         equal(step.delivery, d) &&
@@ -506,13 +549,9 @@ export function observeProk(v: Evidence, script: Schedule, frames: Frame[]) {
         equal(data.ack, exports[0].data.observations[i]) &&
         w &&
         equal(data.wire, w.request) &&
-        (w.body.messages as any[])
-          .findLast((m) => m.role === "user")
-          ?.content?.includes(data.route.text) &&
+        main?.includes(data.route.text) &&
         (!plan.lifecyclePolicy ||
-          (transcript.filter((m) => m.role === "user")[i]?.content === d.text &&
-            transcript.filter((m) => m.role === "user")[i]?.requestId ===
-              data.ack.inputId))
+          nativeTurn(transcript, i, d.text, main, data.ack))
       );
     });
   const reset = frames.some((f) =>
@@ -532,13 +571,11 @@ export function observeProk(v: Evidence, script: Schedule, frames: Frame[]) {
     : null;
   const compression = t
     ? compactions(
-        states
-          .slice(1)
-          .map(({ data, ref }) => ({
-            step: ref.sequence,
-            bot,
-            checkpoint: data.storage.state.checkpoint,
-          })),
+        states.slice(1).map(({ data, ref }) => ({
+          step: ref.sequence,
+          bot,
+          checkpoint: data.storage.state.checkpoint,
+        })),
         captures,
         script.deliveries,
         transcript,

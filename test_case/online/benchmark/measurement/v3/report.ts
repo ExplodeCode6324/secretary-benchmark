@@ -386,17 +386,17 @@ export function replaySample(
       } as Parameters<typeof cacheReport>[1],
       requests(v.frozen, frames),
     );
-  const window: WindowCheck =
-    stopped?.reason === "CAPACITY_BLOCKED"
-      ? {
-          arm: s.arm,
-          window: plan.profile.roles[0].effectiveWindow,
-          status: "REJECTED",
-          reason: stopped.reason,
-        }
-      : s.arm === "secretary"
-        ? S.windowCheck(plan.profile, frames as S.Frame[])
-        : N.windowCheck(plan.profile, wire);
+  // The observed prefix cannot establish feasibility for withheld inputs.
+  const window: WindowCheck = stopped
+    ? {
+        arm: s.arm,
+        window: plan.profile.roles[0].effectiveWindow,
+        status: stopped.reason === "CAPACITY_BLOCKED" ? "REJECTED" : "UNKNOWN",
+        reason: stopped.reason,
+      }
+    : s.arm === "secretary"
+      ? S.windowCheck(plan.profile, frames as S.Frame[])
+      : N.windowCheck(plan.profile, wire);
   const issues = [...new Set(frames.flatMap((f) => f.issues))];
   const blockers = [
     ...(stopped ? [stopped.reason] : []),

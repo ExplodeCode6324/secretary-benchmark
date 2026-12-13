@@ -34,3 +34,21 @@ git diff --cached --check
 定向首轮 R 9/9。中间回归 R 11/11、v2 resume 9/10、旧 D2 0/3。4 项跳过为缺本地 E1-r3 包和未启用的旧产品实跑。终轮 R **12/12**，类型检查通过，无非预期失败。覆盖固定 pi SDK 的回环 SSE、三种系统协议、JSON 自动审查、缓存临界与超限、跨重启顺序和凭据轮换、租约、进程退出、未知派发、漂移和封存破坏。完整产品、VM 隧道实连、真实模型、CLI 组合、NAS 恢复和能力分数均为 NOT_TESTED。
 
 Initial R 9/9. Intermediate R 11/11, v2 resume 9/10 and old D2 0/3. Four skips reflect the unavailable E1-r3 export and three opt-in legacy runtime checks. Final R **12/12** and type check passed with no unexpected failure. Covered pinned pi SDK loopback SSE, the three protocols, JSON review, cached budget boundaries, ordering and capability rotation across restart, leases, process death, uncertain dispatch, drift and damaged seals. Full products, actual VM tunnel, live providers, combined CLI, NAS recovery and capability scores remain NOT_TESTED.
+
+## N 实测后的分类修订 / Classification after N runtime checks
+
+2026-12-13 · `558a3916d52e5e79a52aa88551cdc4206fafa019`
+
+N 发现 pi 的无工具摘要落为 Main，ProkBot 的流式主请求因系统说明提及 auto-review 被当成审核，出现 `V3_SCRIPT_FAILED`。按实测请求形状补两项 HTTP 回归，修前 0/2，分别误报 main 与 auto_review。核对 pi 0.87.0 固定安装 `dist/core/compaction/utils.js:139`（SHA-256 `eba26429c8ed717754bcdc3c1164715b1d2f2d68655530cf1e0df975c18f6891`）和同版 `buildSummarizationContext`。无工具且以该系统提示起始的请求标 summary / pi_summary，独立核对摘要上限。ProkBot 流式 SendToUser 先按 main_chat 识别，保留显式分类器优先级及真实审核的显式脚本要求。缺输出上限仍标 UNOBSERVED。N 负责新冻结的原生复测。
+
+N observed a pi summary attributed to Main and a ProkBot main stream routed to review by policy prose, causing `V3_SCRIPT_FAILED`. Both HTTP reproductions failed before the fix. Verified the installed pi 0.87.0 prompt and standalone compaction builder. Only a tool-free request starting with that system prompt gets summary / pi_summary and the summary allowance. Streaming SendToUser takes precedence over review prose. An explicit classifier retains priority and needs a scripted decision. A missing output cap remains UNOBSERVED. N owns the fresh native rerun.
+
+```sh
+node --import tsx --test --test-name-pattern='pi compaction|ProkBot streaming' test_case/offline/benchmark/measurement-v3-r.test.ts
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-v3-r.test.ts
+npm run check
+```
+
+修后 2/2、全部 R 14/14，定向类型检查通过。共享树首次全仓类型检查遇到 N 的 pi.ts 未就绪、S 的 Plan 未导入及下游类型错误。对应包更新后原命令复测通过。
+
+After the fix both regressions passed, all 14 R tests passed and the targeted type check passed. The first workspace check encountered unfinished N pi.ts, a missing S Plan import and resulting type errors. The same command passed after those packages updated their files.

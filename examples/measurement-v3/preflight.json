@@ -38,7 +38,7 @@
     {
       "arm": "secretary",
       "scenario": "dev",
-      "window": 100000,
+      "window": "native",
       "maxSteps": 3,
       "maxDurationMs": 90000
     },

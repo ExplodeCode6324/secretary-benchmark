@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { readJSON, repository } from "../../online/benchmark/io.ts";
 import {
+  devBlock,
   parseConfig,
   schedule,
   local,
@@ -120,5 +121,42 @@ test("I rejects alias paths, invalid run identifiers and unrecognized CLI switch
   await assert.rejects(
     operatorCommand(["report", "--bundle", "examples/measurement-v3"]),
     /OUTSIDE_BENCHMARK_ROOT/,
+  );
+});
+
+test("I halts dev on an unbound history or confirmed owner capacity block", () => {
+  const cfg = parseConfig(read("secretary-capacity"));
+  assert.equal(cfg.samples[0].window, 100000);
+  const full = parseConfig(read("preflight"));
+  assert.equal(
+    full.samples.find((s) => s.scenario === "dev" && s.arm === "secretary")
+      ?.window,
+    "native",
+  );
+  const d = {
+    id: "history",
+    sequence: 1,
+    kind: "input" as const,
+    route: "imported_note" as const,
+    text: "record",
+  };
+  const frame = {
+    arm: "secretary",
+    core: { overview: { session: { state: "CAPACITY_BLOCKED" } } },
+    snapshot: { identity: { state: "CAPACITY_BLOCKED" } },
+  };
+  const check = (f: unknown) =>
+    devBlock(f as Parameters<typeof devBlock>[0], d);
+  assert.equal(check(frame), "CAPACITY_BLOCKED");
+  frame.snapshot.identity.state = "IDLE";
+  assert.equal(check(frame), "DEV_INPUT_UNVERIFIED");
+  assert.equal(
+    check({ ...frame, receipt: d, received: { ...d, text: "changed" } }),
+    "DEV_INPUT_UNVERIFIED",
+  );
+  assert.equal(check({ ...frame, receipt: d, received: d }), null);
+  assert.equal(
+    check({ arm: "pi", receipt: { ...d, sequence: 2 } }),
+    "DEV_INPUT_UNVERIFIED",
   );
 });

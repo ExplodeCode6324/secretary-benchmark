@@ -19,7 +19,6 @@ import {
   assertInstant,
   type Arm,
   type Delivery,
-  type FrozenPlan,
   type Plan,
 } from "./contract.ts";
 import { freezePlan } from "./config.ts";
@@ -366,6 +365,27 @@ export function wireGuard(needles: string[], future: Delivery[], dev: boolean) {
       );
   };
 }
+/** Owner acceptance is distinct from effective delivery. A paused Core can
+ * accept the entire suffix while never issuing another Main request. */
+export function devBlock(frame: Frame, d: Delivery) {
+  if (frame.arm === "secretary") {
+    const state = frame.core?.overview?.session?.state;
+    if (
+      (state === "CAPACITY_BLOCKED" || state === "RECOVERY_BLOCKED") &&
+      (frame as S.Frame).snapshot?.identity.state === state
+    )
+      return state;
+    if (!isDeepStrictEqual((frame as S.Frame).received, d))
+      return "DEV_INPUT_UNVERIFIED";
+  }
+  if (
+    !frame.receipt ||
+    frame.receipt.id !== d.id ||
+    frame.receipt.sequence !== d.sequence
+  )
+    return "DEV_INPUT_UNVERIFIED";
+  return null;
+}
 export type Grade = {
   score: ReturnType<typeof prepareLongMemScore>;
   raw: string;
@@ -478,7 +498,22 @@ export async function execute(
           },
         );
         last = state;
-        if (delivery?.kind === "probe") response = state.messages.at(-1)?.text;
+        if (scenario === "dev" && delivery) {
+          const reason = devBlock(state, delivery);
+          if (reason) {
+            run.record(
+              {
+                ...pos,
+                kind: "host",
+                source: "operator.dev-stop",
+                sourceVersion: "v1",
+              },
+              { reason, attempted: sent, planned: script.deliveries.length },
+            );
+            break;
+          }
+          if (delivery.kind === "probe") response = state.messages.at(-1)?.text;
+        }
         requireThat(!capture.state().failures.length, "V3_WIRE_FAILURE");
       }
       if (scenario === "routes")

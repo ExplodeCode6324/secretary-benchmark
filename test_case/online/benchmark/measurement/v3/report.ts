@@ -27,6 +27,7 @@ import * as N from "./native/index.ts";
 import { verify, type WireCapture } from "./runtime/index.ts";
 import {
   digest,
+  devBlock,
   schedule,
   wireGuard,
   type Frame,
@@ -252,7 +253,16 @@ function devAudit(
         : null,
     };
   }
-  const audit = auditLongMem(ds, observed(), inputs.canaries);
+  const evidence = observed();
+  // A deliberately withheld suffix is missing evidence, not a changed receipt.
+  if (
+    v.refs.some((r) => r.source === "operator.dev-stop") &&
+    evidence.received &&
+    evidence.received.length < ds.length &&
+    isDeepStrictEqual(evidence.received, ds.slice(0, evidence.received.length))
+  )
+    evidence.received = null;
+  const audit = auditLongMem(ds, evidence, inputs.canaries);
   const ref = v.refs.find((r) => r.source === "operator.grade");
   let verdict = null;
   if (ref) {
@@ -303,9 +313,33 @@ export function replaySample(
     "V3_SEAL_SCOPE",
   );
   const { frames, wire, extra } = readFrames(v);
+  const stops = v.refs.filter((r) => r.source === "operator.dev-stop");
+  const stopped =
+    stops.length === 1
+      ? json<{ reason: string; attempted: number; planned: number }>(
+          v,
+          stops[0],
+        )
+      : null;
+  if (stopped) {
+    const last = frames.at(-1)!;
+    const action = actions[frames.length - 1];
+    requireThat(
+      s.scenario === "dev" &&
+        action?.action === "deliver" &&
+        stops[0].sequence === last.sequence &&
+        stopped.attempted === frames.length - 1 &&
+        stopped.planned === deliveries.length &&
+        devBlock(last, action.delivery) === stopped.reason &&
+        !!stopped.reason &&
+        !v.refs.some((r) => r.source === "operator.grade"),
+      "V3_UNVERIFIED_DEV_STOP",
+    );
+  }
   requireThat(
-    frames.length === actions.length &&
-      frames.every((f, i) => f.phase === actions[i].phase),
+    stops.length <= 1 &&
+      (stopped || frames.length === actions.length) &&
+      frames.every((f, i) => f.phase === actions[i]?.phase),
     "V3_MISSING_FRAME",
   );
   const needles = [
@@ -352,12 +386,20 @@ export function replaySample(
       } as Parameters<typeof cacheReport>[1],
       requests(v.frozen, frames),
     );
-  const window =
-    s.arm === "secretary"
-      ? S.windowCheck(plan.profile, frames as S.Frame[])
-      : N.windowCheck(plan.profile, wire);
+  const window: WindowCheck =
+    stopped?.reason === "CAPACITY_BLOCKED"
+      ? {
+          arm: s.arm,
+          window: plan.profile.roles[0].effectiveWindow,
+          status: "REJECTED",
+          reason: stopped.reason,
+        }
+      : s.arm === "secretary"
+        ? S.windowCheck(plan.profile, frames as S.Frame[])
+        : N.windowCheck(plan.profile, wire);
   const issues = [...new Set(frames.flatMap((f) => f.issues))];
   const blockers = [
+    ...(stopped ? [stopped.reason] : []),
     ...(!routes ? ["UNBOUND_DELIVERY"] : []),
     ...(host &&
     (host.status !== "PASS" ||
@@ -399,6 +441,7 @@ export function replaySample(
     seal,
     deliveries: deliveries.length,
     received: receipts.length,
+    ...(stopped ? { stopped } : {}),
     verified: routes?.observed ?? null,
     calls: wire.length,
     shutdownCalls: extra.length,

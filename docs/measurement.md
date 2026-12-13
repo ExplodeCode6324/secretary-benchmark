@@ -6,6 +6,8 @@
 
 v3 对原生 Secretary、pi + pi-hermes-memory 和 ProkBot 做有限窗口及生命周期预检。各系统在各自独立的数据域运行，由脚本提供应答。单臂通过说明所选适配、实际请求观测和重算在冻结条件下可用。私有题与 LongMemEval 的正式评分批次由 [benchmark #8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) 承接。
 
+参照 [#125 原版校准](fix/evidence/issue125-calibration/verification.md) 和[分批配置](fix/evidence/issue125-calibration/receipts.json)。提取某批的 `config` 到私有目录。仅 Secretary 的 dev 可选 `restartRead: true`，在原问题、维护和观察之后重启同域并单列一次不评分的 Log 检索与切片回读。脚本已知首条会话标识。遇 INTERRUPTED 保存原始前缀，先对账，禁止直接续派。
+
 ### 准备检出
 
 使用 Node.js 22.19+、npm、Git、Python 3，将 PostgreSQL 18 服务端工具加入 PATH。使用干净的非部署检出，检查两套 Secretary gitlink 及递归子模块。输入、运行设施和导出放在有明确归属的 `.local/benchmark/` 目录，私有文件仅属主可读写。源码指纹包含 HEAD。恢复需使用原预检提交、相符运行时及原数据域。

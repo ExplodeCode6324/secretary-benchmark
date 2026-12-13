@@ -6,6 +6,8 @@
 
 Use v3 to preflight finite-window and lifecycle observations on native Secretary, pi + pi-hermes-memory and ProkBot. The targets run in isolated domains with scripted responses. A successful arm demonstrates the selected adapter, wire observation and replay under the frozen settings. The formal scored private and LongMemEval batches belong to [benchmark #8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8).
 
+See the [#125 original calibration](fix/evidence/issue125-calibration/verification.md) and [per-batch configs](fix/evidence/issue125-calibration/receipts.json). Extract one batch’s `config` privately. Only Secretary dev accepts `restartRead: true`. After the original question, maintenance and observation, it restarts in-domain and separately probes unscored Log search and a slice read with the first session identifier supplied. Preserve INTERRUPTED prefixes for reconciliation without automatic redispatch.
+
 ### Prepare the checkout
 
 Use Node.js 22.19+, npm, Git, Python 3 and PostgreSQL 18 server tools on PATH. Use a clean non-deployment checkout, including both Secretary gitlinks and their recursive submodules. Keep inputs, run facilities and exports in owned `.local/benchmark/` directories and private files owner-only. The source fingerprint includes HEAD. Complete any resume with the exact preflight commit, matching runtime and original data domain.

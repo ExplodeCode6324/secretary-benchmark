@@ -2,15 +2,12 @@ import { requireThat } from "../../../io.ts";
 import type { ProkBotExecutorConfig } from "../../../prokbot/guest.ts";
 import type { Plan } from "../contract.ts";
 
+import { resolveProkBotRuntime as installed } from "../../../prokbot/variant.ts";
+
 export type Build = NonNullable<Plan["prokbotBuild"]>;
 export type Resolver = (
   variant: Build["variant"],
 ) => Omit<Build, "variant"> & { executor: ProkBotExecutorConfig };
-
-// X3 replaces this fail-closed binding with X1's verified resolver. No legacy fallback.
-const installed: Resolver = () => {
-  throw Error("N_PROK_VARIANT_UNAVAILABLE");
-};
 
 export function resolveBuild(
   variant: Build["variant"],

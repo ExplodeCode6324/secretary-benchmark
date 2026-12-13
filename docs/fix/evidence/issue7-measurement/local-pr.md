@@ -28,10 +28,23 @@
 
 - 独立复核查阅工作流、议题与 #145 补充、差异清单、本记录、组合与归档回执、英文计划和指南、索引。检查 `report.ts`、`runner.ts`、`operator.ts` 第 120–475 行、窗口归约、Secretary 预算和窗口回读、原生窗口回读、退出和 LongMemEval 隔离、I 测试，并检索观察器和 S 回执。中文指南未逐句核对，未运行命令，未读取私有封存或 NAS，未核验托管 CI。
 - The independent review read the workflow, issue and #145 addendum, diff inventory, this packet, integration and archive receipts, English plan and guide, and index. It checked `report.ts`, `runner.ts`, `operator.ts` lines 120–475, window reduction, Secretary budgets and Secretary/native window checks, exit and LongMemEval isolation, and I tests, and searched the observer and S receipt. It had no shell access, did not compare the Chinese guide line by line and did not verify private archives, NAS or hosted CI.
-- **B1 采纳。** 原送审 HEAD 缺少逐项对照。已补齐[双语矩阵](integration.md#十二项验收对照--acceptance-matrix)，逐项关联版本、样本、封存与缺口。第 12 项保留未完成。三套原生系统已过脚本预检，缺口是共同可行窗口。
-- **B1 accepted.** The reviewed HEAD lacked itemized evidence. The [bilingual matrix](integration.md#十二项验收对照--acceptance-matrix) records the version, sample, seal and gap for all 12 items. Item 12 remains incomplete. All three native runtimes were preflighted, and a shared feasible window remains outstanding.
+- **B1 采纳。** 原送审 HEAD 缺少逐项对照。已补齐[双语矩阵](integration.md#十二项验收对照--acceptance-matrix)，逐项关联版本、样本、封存与缺口。R1 将共同窗口计入了第 12 项的完成条件，R2 按议题原文修正了范围。
+- **B1 accepted.** The reviewed HEAD lacked itemized evidence. The [bilingual matrix](integration.md#十二项验收对照--acceptance-matrix) records the version, sample, seal and gap for all 12 items. R1 treated the shared window as part of item 12. R2 corrected the scope against the issue.
 - **C1 采纳。** `508c30d252945002c58315843e2eff153be23081` 将容量截停判为 REJECTED，将证据或恢复截停判为 UNKNOWN，保留原因。I 定向 10/10，禁目标和裁判后原始 4/4 回执仍逐字节一致，保留实跑分母与封存。[修订回执](revision.md)
 - **C1 accepted.** `508c30d252945002c58315843e2eff153be23081` resolves capacity stops to REJECTED and evidence or recovery stops to UNKNOWN, with reasons retained. The focused I suite passed 10/10. All four original reports matched byte-for-byte with targets and judges disabled. The run denominators and seals are preserved. [Revision receipt](revision.md)
+
+## 实施复核 R2 / Implementation review R2
+
+2026-12-13 · **CHANGES_REQUIRED** · `32045c0e5141de7785f28dac90879cfc98476e0a` → `main@37ad9a471aee553cfa63c15c96bdca5e914712d0`
+
+- 独立复核查阅工作流、议题与 #145 补充、差异清单、本记录、组合及 R1 修订回执、`report.ts`、`runner.ts` 第 360–529 行、`config.ts` 第 17–105 行和新增测试，并检索双语操作手册。R2 确认 C1 解决及 B1 的 12 项内容齐备。复核未执行命令，未独立复算 TAP 或报告摘要，未访问私有封存、NAS 或托管 CI。
+- Independent R2 read the workflow, issue and #145 addendum, diff inventory, this packet, integration and R1 revision receipts, `report.ts`, `runner.ts` lines 360–529, `config.ts` lines 17–105 and the new tests. It searched both operator guides. R2 confirmed C1 was resolved and B1 supplied all 12 items. The reviewer ran no commands and did not independently verify TAP or report digests, private archives, NAS, or hosted CI.
+- **D1 采纳。** 修正验收表的分隔行为六列。记录本次整表经 Markdown 表格解析为六列表头和十二条六列数据行。
+- **D1 accepted.** The acceptance table delimiter now matches the six-column header. Markdown table parsing recognizes the six-column header and all twelve six-cell rows.
+- **D2 采纳。** 第 12 项的交付状态为 MET，证据覆盖三臂配置与回读，以及 LongMemEval 接入、隔离和评分预检。原三臂实跑状态保留 INCOMPLETE。#125 复核 ProkBot 容量与非审批角色上限、Secretary ENVIRONMENT 投影与导入阻断，校准并选择共同窗口。#8 冻结并执行正式批。[议题范围](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7)
+- **D2 accepted.** Item 12 is MET for delivery of three-arm configuration and readback, LongMemEval ingestion and isolation, and scorer preflight. The original three-arm run remains INCOMPLETE. #125 rechecks ProkBot overruns and non-review output caps and Secretary ENVIRONMENT projection and blocked ingestion, then calibrates and selects the shared window. #8 freezes and executes the formal batch. [Issue scope](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7)
+- **非阻塞建议。** `report.ts` 截停分支读取首个角色的窗口。对受支持的三臂实验 32768/64000/100000 和原生配置调用现有 `runner.profile()`，12/12 均以 Main 为首、臂内各角色同窗。原生配置的 Secretary、pi、ProkBot 分别为 1000000、1000000、32768。本次仅生成配置，未启动原生目标或验证可行性。
+- **Nonblocking observation.** The stop branch in `report.ts` reads the first role's window. Generating all three experimental windows 32768/64000/100000 and native profiles for each arm through `runner.profile()` found Main first and one declared window per arm in 12/12 profiles. Native Secretary, pi and ProkBot were 1000000, 1000000 and 32768 respectively. This check generated profiles only. Native execution and feasibility rely on the original preflight.
 
 ## 状态 / Status
 
@@ -40,7 +53,7 @@
 | 计划独立复核 / Independent plan review | R2 PASS · `21f66201fe52c070e299d0ec04f44dcd3f2930a8` |
 | 组合验证与调度验收 / Integration and scheduler acceptance | [Integration](integration.md) |
 | 封存、读回与恢复 / Archive, read-back and restore | [VERIFIED_PRIVATE_ARCHIVE](archive.md) · 23/23 封存复核，4/4 报告复算 / 23/23 seals verified, 4/4 reports replayed |
-| 候选独立代码复核 / Independent candidate review | R1 CHANGES_REQUIRED · `0796cb985a58d032beeb0a189e6fce498ae7d67c` · B1/C1 修订已记录，准确 HEAD 回审待定 / B1/C1 revisions recorded, exact-HEAD re-review pending |
+| 候选独立代码复核 / Independent candidate review | R2 CHANGES_REQUIRED · `32045c0e5141de7785f28dac90879cfc98476e0a` · C1 解决，D1/D2 修订后待准确 HEAD 回审 / C1 resolved, D1/D2 revisions pending exact-HEAD re-review |
 | 托管 CI / Hosted CI | 待登记 / Pending |
 | Master 终审 / Master's final review | 待登记 / Pending |
 | 准确提交合并授权 / Exact-commit merge authorization | 待登记 / Pending |

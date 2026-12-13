@@ -1,0 +1,205 @@
+// Only this isolated process loads the new product. It receives one routed
+// input at a time and has no access to host scoring or evidence directories.
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { spawnSync } from "node:child_process";
+import { getModel } from "@earendil-works/pi-ai/compat";
+import { App } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/app.ts";
+import { serveCore } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
+import {
+  roleModel,
+  type AgentTool,
+} from "../../../../../../sut/secretary-v3/src/pi_secretary/src/model.ts";
+import {
+  budgetConfig,
+  requestBudget,
+  summaryOutputBudget,
+  type BudgetRole,
+} from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
+import { deliveryQuiescent } from "../../native-state.ts";
+import type { Profile } from "../contract.ts";
+
+let app: App | undefined;
+let server: Awaited<ReturnType<typeof serveCore>> | undefined;
+function installTools(
+  instance: App,
+  tools: AgentTool[],
+  bridge: { baseUrl: string; token: string },
+) {
+  // v2 Main-only test tool seam. Never intercept Scheduler or Task.
+  const host = instance.host as unknown as {
+    tools: (...p: unknown[]) => AgentTool[];
+  };
+  const getTools = host.tools.bind(host);
+  host.tools = (...args) => [
+    ...getTools(...args),
+    ...tools.map((spec) => ({
+      ...spec,
+      label: spec.name,
+      async execute(toolCallId: string, args: unknown) {
+        const r = await fetch(bridge.baseUrl + "/tool", {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(5000),
+          headers: {
+            authorization: "Bearer " + bridge.token,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ tool: spec.name, toolCallId, args }),
+        });
+        if (!r.ok) throw Error("S_TOOL_BRIDGE");
+        const details = await r.json();
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(details) }],
+          details,
+        };
+      },
+    })),
+  ];
+}
+async function open(data: any) {
+  if (app || fs.readFileSync("control", "utf8") !== data.control)
+    throw Error("S_START_CONTROL");
+  const check = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `
+    const fs=require('fs'),net=require('net');
+    for(const fn of [()=>fs.readFileSync(process.argv[1]),()=>fs.writeFileSync(process.argv[1],"x")]){
+      try{fn();process.exit(2)}catch(e){if(!["EPERM","EACCES"].includes(e.code))process.exit(3)}
+    }
+    const s=net.connect(+process.argv[2],"127.0.0.1");s.on("connect",()=>process.exit(4));
+    s.on("error",e=>process.exit(["EPERM","EACCES"].includes(e.code)?0:5));
+  `,
+      data.denied,
+      String(data.deniedPort),
+    ],
+    { timeout: 5000 },
+  );
+  if (check.status !== 0) throw Error("S_CONTAINMENT:" + check.status);
+  for (const [k, v] of Object.entries(data.env)) {
+    if (
+      !/^SECRETARY_(?:(?:MAIN|TASK|SUMMARY|EXTRACTION|ALIGNMENT)_(?:CONTEXT_WINDOW|INPUT_TOKENS|OUTPUT_TOKENS)|MAX_OUTPUT_TOKENS|COMPACTION_(?:OUTPUT_TOKENS|RETRY_OUTPUT_TOKENS|TARGET|THRESHOLD|FORCED_THRESHOLD)|CONTEXT_SAFETY_TOKENS|TOOL_GROWTH_RESERVE)$/.test(
+        k,
+      ) ||
+      typeof v !== "string"
+    )
+      throw Error("S_ENV");
+    process.env[k] = v;
+  }
+  // Task sandbox must block this facility's actual nonstandard port.
+  process.env.PGPORT = new URL(data.dsn).port;
+  const profile = data.profile as Profile;
+  const choose = (role: "main" | "task") => {
+    const b = profile.roles.find((b) => b.role === role)!;
+    const model = getModel(
+      b.provider as Parameters<typeof getModel>[0],
+      b.model as never,
+    );
+    if (
+      !model ||
+      model.api !== "openai-completions" ||
+      model.id !== b.model ||
+      model.provider !== b.provider ||
+      model.contextWindow !== b.catalogWindow ||
+      model.maxTokens !== b.catalogOutput ||
+      !/^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(data.endpoint)
+    )
+      throw Error("S_CATALOG");
+    return roleModel({ ...model, baseUrl: data.endpoint }, data.token, role);
+  };
+  const main = choose("main"),
+    task = choose("task");
+  const budgets = profile.roles.map((b) => {
+    const role = b.role as BudgetRole;
+    const model = role === "task" ? task.model : main.model;
+    return {
+      role,
+      provider: model.provider,
+      model: model.id,
+      config: budgetConfig(role),
+      empty: requestBudget(model, [], { role }),
+      ...(["summary", "alignment"].includes(role)
+        ? {
+            summary: [
+              summaryOutputBudget(model, 1, role),
+              summaryOutputBudget(model, 2, role),
+            ],
+          }
+        : {}),
+    };
+  });
+  app = await App.open(
+    path.join(process.cwd(), "core"),
+    { main, task },
+    data.dsn,
+  );
+  if (data.tools.length) installTools(app, data.tools, data.bridge);
+  server = await serveCore(app, data.port, undefined, { pump: false });
+  return { endpoint: server.endpoint, budgets, containment: true };
+}
+async function handle(command: string, data: any) {
+  if (command === "start") return open(data);
+  if (!app || !server) throw Error("S_NOT_STARTED");
+  if (command === "stop") {
+    await server.close();
+    server = undefined;
+    app = undefined;
+    return true;
+  }
+  if (command === "deliver") {
+    const { producer, request, text, route, kind } = data;
+    let inputId: string | undefined, channel: string;
+    if (producer === "MASTER") {
+      const { service } = server;
+      const receipt = service.command(service.principal, "messages", {
+        request_id: request,
+        text,
+      });
+      inputId = receipt.resource_ids.find((r) => r.type === "Input")?.id;
+      channel = "messages:MASTER" + (kind === "input" ? "(" + route + ")" : "");
+    } else {
+      if (!["ENVIRONMENT", "SCHEDULER"].includes(producer))
+        throw Error("S_PRODUCER");
+      const accepted = app.host.accept(text, request, producer);
+      if (accepted.producer !== producer) throw Error("S_PRODUCER");
+      inputId = accepted.id;
+      channel = "host.accept:" + accepted.producer + "(" + route + ")";
+    }
+    if (!inputId) throw Error("S_NO_INPUT");
+    await app.settle();
+    while (!app.host.withdrawalIdle)
+      await new Promise((r) => setTimeout(r, 15));
+    return { inputId, channel, producer, text, request };
+  }
+  if (command === "advance") {
+    await app.settle();
+    while (!app.host.withdrawalIdle)
+      await new Promise((r) => setTimeout(r, 15));
+    return { quiescent: deliveryQuiescent(app.activitySnapshot()) };
+  }
+  throw Error("S_COMMAND");
+}
+
+try {
+  for await (const line of readline.createInterface({ input: process.stdin })) {
+    const { id, command, data } = JSON.parse(line);
+    try {
+      const result = await handle(command, data);
+      process.stdout.write(JSON.stringify({ id, data: result }) + "\n");
+    } catch (error) {
+      console.error(
+        error instanceof Error
+          ? error.stack?.replace(/[a-f0-9]{64}/g, "[digest]")
+          : "S_FAILURE",
+      );
+      process.stdout.write(JSON.stringify({ id, failure: true }) + "\n");
+    }
+    if (command === "stop") break;
+  }
+} finally {
+  if (server) await server.close();
+  else if (app) await app.close();
+}

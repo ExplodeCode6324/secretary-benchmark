@@ -1,0 +1,871 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import {
+  deploymentGuard,
+  inventory,
+  mkdir,
+  read,
+  readJSON,
+  repository,
+  requireThat,
+  sha,
+  writeJSON,
+} from "../../../io.ts";
+import * as pg from "../../../postgres.ts";
+import type { Fixture, VisibleResource } from "../../v2/contract.ts";
+import {
+  SandboxLedger,
+  startSandboxToolServer,
+  UNIFORM_SANDBOX_TOOLS,
+  CONTROLLED_RESOURCE_TOOL,
+  type SandboxToolServer,
+} from "../../v2/sandbox-ledger.ts";
+import {
+  assertObservation,
+  type Adapter,
+  type Cursor,
+  type Observation,
+  type Plan,
+  type Delivery,
+  type Opportunity,
+} from "../contract.ts";
+import { secretaryBudgetEnv } from "../config.ts";
+import { verifySources } from "../source.ts";
+import { mapRoute, type RouteReceipt } from "../grading/routes.ts";
+import type { LifecycleFrame } from "../lifecycle/types.ts";
+import type {
+  Run,
+  Capture,
+  Position,
+  WireCapture,
+  ScriptRequest,
+} from "../runtime/index.ts";
+import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
+import { launch, portNumber } from "./sandbox.ts";
+import { checkSettings, linkRequests, type Readback } from "./budget.ts";
+import {
+  observeCore,
+  requestMemory,
+  ownerGet,
+  Unavailable,
+  type Snapshot,
+  type SourceRequest,
+} from "./observer.ts";
+import { sourceEvidence, taskEvidence, worldEvidence } from "./evidence.ts";
+export { secretaryProfile } from "./budget.ts";
+export type Options = {
+  root: string;
+  run: Run;
+  capture: Capture;
+  position: () => Position;
+  signal?: AbortSignal;
+  fixtures?: Fixture[];
+  pageSize?: number;
+  recordOwnWrite?: ConstructorParameters<typeof SandboxLedger>[1];
+  /** Resume a stopped private domain only after R has verified the same run. */
+  recover?: boolean;
+};
+type LedgerSnapshot = ReturnType<SandboxLedger["snapshotState"]>;
+export type Frame = Observation &
+  LifecycleFrame &
+  LedgerSnapshot & {
+    status: "OBSERVED" | "UNRESOLVED";
+    issues: string[];
+    receipt?: RouteReceipt;
+    received?: Delivery;
+    messages: Snapshot["messages"];
+    budget: Readback[];
+    world?: Snapshot["world"];
+    tasks?: Snapshot["tasks"];
+    taskModes?: ReturnType<typeof taskEvidence>;
+    admissions?: ReturnType<typeof worldEvidence>;
+    snapshot?: Snapshot;
+    generation: number;
+  };
+type Saved = {
+  session: string;
+  owner: string;
+  generation: number;
+  inputs: SourceRequest[];
+  spent: string[];
+  tree: string;
+  last: number;
+};
+export function createAdapter(o: Options) {
+  const { root, run, capture } = o;
+  deploymentGuard(repository, root);
+  const { plan, freeze } = run.frozen;
+  const signal = o.signal ?? new AbortController().signal;
+  requireThat(
+    plan.arm === "secretary" &&
+      plan.transport === "scripted" &&
+      !process.env.BENCHMARK_DISABLE_TARGET &&
+      capture.baseUrl === "http://127.0.0.1:" + capture.port + "/v1" &&
+      capture.endpoint === capture.baseUrl + "/chat/completions" &&
+      !plan.reset.maxCount,
+    "S_SCRIPTED_DOMAIN",
+  );
+  const env = secretaryBudgetEnv(plan.profile);
+  if (o.pageSize !== undefined)
+    requireThat(
+      Number.isInteger(o.pageSize) && o.pageSize >= 1 && o.pageSize <= 20,
+      "S_PAGE_SIZE",
+    );
+  const dir = path.join(root, "home");
+  const dbFile = path.join(root, "database-private.json");
+  const forbidden = path.join(root, "canary");
+  const enabled = (name: string) => plan.tools.includes(name);
+  const tools = [...UNIFORM_SANDBOX_TOOLS, CONTROLLED_RESOURCE_TOOL].filter(
+    (t) => enabled(t.name),
+  );
+  requireThat(tools.length === plan.tools.length, "S_TOOL_SET");
+  const ledger = new SandboxLedger(
+    structuredClone(o.fixtures ?? []),
+    o.recordOwnWrite ?? (() => {}),
+    {
+      sandbox_mail: enabled("sandbox_mail"),
+      sandbox_task_registry: enabled("sandbox_task_registry"),
+    },
+  );
+  const inputs: SourceRequest[] = [];
+  const spent = new Set<string>();
+  let child: ReturnType<typeof launch> | undefined;
+  let db: pg.Database | undefined, bridge: SandboxToolServer | undefined;
+  let release: (() => void) | undefined;
+  let endpoint: CoreEndpoint | undefined;
+  let cursor: Cursor | undefined,
+    session: string | undefined,
+    owner: string | undefined;
+  let generation = 0,
+    last = 0,
+    stopped = false,
+    active = false,
+    prepared = false;
+  let budget: Readback[] = [];
+  const previous: WireCapture[] = [];
+  const now = () => new Date().toISOString();
+  const watermark = (): Observation["watermark"] =>
+    cursor
+      ? { value: cursor }
+      : { reason: "UNOBSERVED", detail: "No stable GET boundary" };
+  function record(
+    source: string,
+    value: unknown,
+    kind: "runtime" | "diagnostic" | "delivery" | "host" = "runtime",
+  ) {
+    return run.record(
+      {
+        ...o.position(),
+        kind,
+        source: "secretary." + source,
+        sourceVersion: "core-v4",
+        watermark: watermark(),
+        ...(session ? { session: { value: session } } : {}),
+      },
+      value,
+    );
+  }
+  const projections = new Map<
+    number,
+    {
+      read?: Awaited<ReturnType<typeof requestMemory>>;
+      ref: ReturnType<typeof record>;
+    }
+  >();
+  async function onRequest(r: ScriptRequest, observing: AbortSignal) {
+    if (r.role !== "main") return;
+    requireThat(
+      r.arm === "secretary" &&
+        endpoint &&
+        session &&
+        cursor &&
+        !stopped &&
+        !projections.has(r.seq),
+      "S_REQUEST_OBSERVER",
+    );
+    const hash = sha(JSON.stringify(r.body));
+    try {
+      const read = await requestMemory(
+        ownerGet(endpoint, AbortSignal.any([signal, observing])),
+        {
+          owner: endpoint.data_domain_id,
+          instance: endpoint.instance_id,
+          previous: cursor,
+          session,
+          requests: [],
+          pageSize: o.pageSize,
+        },
+        hash,
+      );
+      const ref = run.record(
+        {
+          ...o.position(),
+          kind: "diagnostic",
+          source: "secretary.request-memory",
+          sourceVersion: "core-v4",
+          session: { value: session },
+          watermark: { value: read.cursor },
+          ...(read.call ? { call: { value: read.call.id } } : {}),
+        },
+        { seq: r.seq, ...read },
+      );
+      projections.set(r.seq, { read, ref });
+    } catch (e) {
+      if (!(e instanceof Unavailable)) throw e;
+      const ref = record(
+        "request-memory-missing",
+        { seq: r.seq, hash, reason: e.message },
+        "diagnostic",
+      );
+      projections.set(r.seq, { ref });
+    }
+  }
+  async function boot() {
+    requireThat(db && bridge, "S_NEED_PG");
+    const sources = verifySources();
+    const port = await portNumber();
+    const prior = endpoint;
+    child = launch(
+      dir,
+      ++generation,
+      port,
+      [db.port, capture.port, bridge.port],
+      signal,
+    );
+    const ack = await child.call("start", {
+      port,
+      control: read(path.join(dir, "control")).toString(),
+      denied: forbidden,
+      deniedPort: await portNumber(),
+      profile: plan.profile,
+      env,
+      dsn: pg.coreDSN(db),
+      endpoint: capture.baseUrl,
+      token: capture.token,
+      tools,
+      bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
+    });
+    const e = ack.endpoint as CoreEndpoint;
+    requireThat(
+      ack.containment &&
+        e.api_version === "1" &&
+        e.url === "http://127.0.0.1:" + port &&
+        e.token &&
+        (!owner || e.data_domain_id === owner) &&
+        (!prior ||
+          (prior.pid !== e.pid &&
+            prior.instance_id !== e.instance_id &&
+            prior.token !== e.token)),
+      "S_BOOT_IDENTITY",
+    );
+    // Confirm the genuine loopback service denies non-owner diagnostics.
+    const denied = await fetch(e.url + "/api/v1/diagnostics/overview", {
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    await denied.arrayBuffer();
+    requireThat(denied.status === 401, "S_OWNER_GATE");
+    endpoint = e;
+    owner = e.data_domain_id;
+    budget = ack.budgets;
+    record("boot", {
+      sources,
+      generation,
+      owner,
+      instance: e.instance_id,
+      pid: e.pid,
+      budget,
+      containment: ack.containment,
+      unauthenticated: denied.status,
+      tools: tools.map((t) => t.name),
+      db: sha(String(db.systemID)),
+    });
+  }
+  async function shutdown() {
+    if (!child) return;
+    try {
+      await child.call("stop", {}, 15000);
+    } finally {
+      await child.close();
+      child = undefined;
+    }
+  }
+  async function stop() {
+    if (stopped) return;
+    stopped = true;
+    const errors: unknown[] = [];
+    for (const f of [
+      shutdown,
+      async () => bridge?.close(),
+      async () => {
+        if (db?.systemID) await pg.stopDatabase(db);
+      },
+    ])
+      try {
+        await f();
+      } catch (e) {
+        errors.push(e);
+      }
+    if (errors.length) throw new AggregateError(errors, "S_STOP_UNCONFIRMED");
+    if (!release) return;
+    if (prepared && owner && session && cursor && db) {
+      const saved: Saved = {
+        owner,
+        session,
+        generation,
+        inputs,
+        spent: [...spent],
+        last,
+        tree: sha(JSON.stringify(inventory(root))),
+      };
+      record("stopped", saved);
+    }
+    release();
+    release = undefined;
+  }
+  async function start() {
+    requireThat(!release && !stopped, "S_ALREADY_OPEN");
+    for (let d = root; d !== repository; d = path.dirname(d)) {
+      requireThat(
+        !fs.existsSync(path.join(d, "frozen.json")),
+        "S_EVIDENCE_OVERLAP",
+      );
+      if (fs.existsSync(d))
+        requireThat(fs.realpathSync(d) === d, "S_PATH_ALIAS");
+    }
+    release = run.own("secretary-domain");
+    if (!o.recover) {
+      requireThat(
+        !run.refs.some((r) => r.source === "secretary.boot"),
+        "S_FRESH_RUN_REQUIRED",
+      );
+      mkdir(path.dirname(root));
+      fs.mkdirSync(root, { mode: 0o700 });
+      mkdir(dir);
+      for (const file of [forbidden, path.join(dir, "control")])
+        fs.writeFileSync(file, randomUUID(), { flag: "wx", mode: 0o600 });
+      db = await pg.newDatabase(path.join(root, "pg"));
+      pg.initializeDatabase(db);
+      pg.startDatabase(db);
+      await pg.createDatabase(db);
+      writeJSON(dbFile, db);
+    } else {
+      const refs = run.refs;
+      const saved = refs.findLast((r) => r.source === "secretary.stopped");
+      requireThat(
+        saved &&
+          "value" in saved.content &&
+          "value" in saved.watermark &&
+          refs.findLast((r) => r.source.startsWith("secretary.")) === saved,
+        "S_RECOVERY_MISSING",
+      );
+      const state = run.json(saved.content.value) as Saved;
+      requireThat(
+        state.tree === sha(JSON.stringify(inventory(root))),
+        "S_RECOVERY_DRIFT",
+      );
+      cursor = saved.watermark.value;
+      ({ session, owner, generation, last } = state);
+      for (const phase of state.spent) spent.add(phase);
+      for (const input of state.inputs) {
+        inputs.push(input);
+        ledger.onInputDelivered(input.source, input.sequence);
+      }
+      for (const ref of refs)
+        if (ref.source === "capture.receipt" && "value" in ref.content) {
+          const w = run.json(ref.content.value) as WireCapture;
+          requireThat(
+            w.request && "value" in w.request.content && w.complete,
+            "S_RECOVERY_WIRE",
+          );
+          w.body = run.json(w.request.content.value) as WireCapture["body"];
+          w.receipt = ref;
+          requireThat(
+            !w.assistantToolCalls.some((t) => enabled(t.name)),
+            "S_LEDGER_RECOVERY_UNAVAILABLE",
+          );
+          previous.push(w);
+        }
+      const recovered = readJSON<pg.Database>(dbFile);
+      requireThat(
+        recovered.directory === path.join(root, "pg") &&
+          recovered.systemID &&
+          !pg.pgRunning(recovered),
+        "S_RECOVERY_PG",
+      );
+      db = recovered;
+      pg.startDatabase(db);
+    }
+    await pg.verifyDatabase(db);
+    bridge = await startSandboxToolServer(ledger);
+    await boot();
+  }
+  async function observe(
+    extra: Pick<LifecycleFrame, "transitions" | "advance"> = {},
+    delivered?: SourceRequest,
+  ): Promise<Frame> {
+    requireThat(endpoint && child && !stopped, "S_NOT_READY");
+    const { phase, sequence } = o.position();
+    const { schema, arm, run: runId, sample, repeat } = plan;
+    const host = ledger.snapshotState();
+    const base = {
+      phase,
+      sequence,
+      schema,
+      arm,
+      run: runId,
+      sample,
+      repeat,
+      freeze,
+      generation,
+      budget,
+      ...host,
+      ...extra,
+    };
+    const evidence = [record("effects", host, "host")];
+    let snapshot: Snapshot;
+    try {
+      snapshot = await observeCore(ownerGet(endpoint, signal), {
+        previous: cursor,
+        owner: endpoint.data_domain_id,
+        instance: endpoint.instance_id,
+        session,
+        requests: inputs,
+        pageSize: o.pageSize,
+      });
+    } catch (e) {
+      if (!(e instanceof Unavailable)) throw e;
+      evidence.push(record("unresolved", { reason: e.message }, "diagnostic"));
+      return {
+        ...base,
+        at: now(),
+        status: "UNRESOLVED",
+        issues: [e.message],
+        watermark: { reason: "UNAVAILABLE", detail: e.message },
+        evidence,
+        messages: [],
+      };
+    }
+    cursor = snapshot.cursor;
+    session = snapshot.identity.session_id;
+    const pending = [...previous, ...capture.capturesSince(0)];
+    const cut = pending.findIndex((w) => !w.receipt);
+    const all = cut < 0 ? pending : pending.slice(0, cut);
+    const wire = all.filter((w) => w.seq > last);
+    for (const w of wire)
+      if (w.request && "value" in w.request.content) {
+        const raw = run.load(w.request.content.value);
+        requireThat(
+          JSON.stringify(JSON.parse(raw.toString())) === JSON.stringify(w.body),
+          "S_WIRE_REPARSE",
+        );
+      }
+    evidence.push(record("snapshot", snapshot, "diagnostic"));
+    checkSettings(plan.profile, budget, snapshot.core.overview);
+    const { links, missing } = linkRequests(
+      plan.profile,
+      snapshot.core.calls,
+      all,
+    );
+    const facts = sourceEvidence(snapshot, inputs, all, links);
+    const taskModes = taskEvidence(snapshot, plan, all, links);
+    const admissions = worldEvidence(snapshot, all);
+    if (cut >= 0) missing.push("WIRE_PENDING");
+    for (const e of host.effects.filter((e) => e.model_performed)) {
+      if (
+        !e.toolCallId ||
+        all
+          .flatMap((w) => w.assistantToolCalls)
+          .filter((t) => t.id === e.toolCallId && t.name === e.tool).length !==
+          1
+      )
+        missing.push("UNBOUND_HOST_EFFECT:" + e.id);
+    }
+    const issues = [...snapshot.issues, ...missing];
+    const requestMemory = wire
+      .filter((w) => w.role === "main")
+      .flatMap((w) => {
+        const observed = projections.get(w.seq);
+        if (observed) evidence.push(observed.ref);
+        const read = observed?.read;
+        const id = links.find((l) => l.seq === w.seq)?.callId;
+        const call = snapshot.core.calls.find((c) => c.id === id);
+        if (
+          !read?.call ||
+          !call ||
+          !read.memory.length ||
+          read.call.id !== call.id ||
+          read.digest !== w.jsonSha256 ||
+          read.call.state !== "IN_FLIGHT" ||
+          read.call.purpose !== "MAIN" ||
+          read.memory.some(
+            (page) =>
+              page.consciousness_revision !==
+              read.memory[0].consciousness_revision,
+          ) ||
+          (read.call.projected_consciousness_revision == null
+            ? read.memory.some((page) =>
+                page.targets.some((t) => t.projected),
+              ) ||
+              read.call.request_evidence.semantic?.blocks.some(
+                (b) => b.kind === "working_memory",
+              )
+            : read.call.projected_consciousness_revision !==
+              read.memory[0].consciousness_revision) ||
+          read.call.projected_consciousness_revision !==
+            call.projected_consciousness_revision
+        ) {
+          issues.push("UNOBSERVED:request-memory:" + w.seq);
+          return [];
+        }
+        const { sequence, digest } = read.cursor;
+        const ancestor =
+          sequence === snapshot.cursor.sequence
+            ? snapshot.cursor.token
+            : snapshot.transactions.find(
+                (tx) => tx.cursor === read.cursor.token,
+              )?.cursor;
+        requireThat(
+          ancestor === read.cursor.token &&
+            digest === read.memory[0].watermark.journal_digest,
+          "S_PROJECTION_ANCESTRY",
+        );
+        issues.push(...read.issues);
+        return [{ seq: w.seq, pages: read.memory }];
+      });
+    const core = {
+      ...snapshot.core,
+      requestMemory,
+      links: links.map(({ seq, callId }) => ({ seq, callId })),
+    };
+    const newCalls = new Set(
+      links.filter((l) => l.seq > last).map((l) => l.callId),
+    );
+    const messages = snapshot.messages.filter(
+      (m) => m.role === "assistant" && m.call_id && newCalls.has(m.call_id),
+    );
+    let receipt: RouteReceipt | undefined;
+    if (delivered) {
+      const w = wire.find((w) => w.role === "main");
+      const id = links.find((l) => l.seq === w?.seq)?.callId;
+      const call = core.calls.find((c) => c.id === id);
+      if (
+        w &&
+        call?.sources.input_ids.includes(delivered.inputId) &&
+        Array.isArray(w.body.messages) &&
+        w.body.messages.some(
+          (m) =>
+            m.role === "user" &&
+            JSON.stringify(m.content).includes(
+              JSON.stringify(delivered.text).slice(1, -1),
+            ),
+        )
+      ) {
+        receipt = {
+          id: delivered.source,
+          sequence: delivered.sequence,
+          channel: delivered.channel,
+          producer: delivered.producer,
+          text: delivered.text,
+          wire: w.body,
+        };
+      } else issues.push("UNBOUND_DELIVERY");
+    }
+    for (const w of wire) {
+      const link = links.find((l) => l.seq === w.seq);
+      const call = core.calls.find((c) => c.id === link?.callId);
+      if (!call || !link) continue;
+      const ids = (id: string | null) =>
+        id
+          ? { value: id }
+          : { reason: "NOT_APPLICABLE" as const, detail: "No scoped ID" };
+      evidence.push(
+        run.record(
+          {
+            phase,
+            sequence,
+            kind: "diagnostic",
+            source: "secretary.call",
+            sourceVersion: "core-v4",
+            session: { value: session },
+            watermark: watermark(),
+            call: ids(call.id),
+            task: ids(call.task_id),
+            execution: ids(call.execution_id),
+          },
+          {
+            link,
+            call,
+            request: w.request,
+            tools: w.assistantToolCalls,
+            effects: host.effects.filter(
+              (e) =>
+                e.toolCallId &&
+                w.assistantToolCalls.some((t) => t.id === e.toolCallId),
+            ),
+          },
+        ),
+      );
+    }
+    last = wire.at(-1)?.seq ?? last;
+    const result: Frame = {
+      ...base,
+      ...facts,
+      transitions: [...facts.transitions, ...(extra.transitions ?? [])],
+      evidence,
+      wire,
+      core,
+      snapshot,
+      world: snapshot.world,
+      tasks: snapshot.tasks,
+      taskModes,
+      admissions,
+      messages,
+      ...(receipt ? { receipt } : {}),
+      at: now(),
+      watermark: watermark(),
+      issues,
+      status:
+        missing.length || issues.includes("UNBOUND_DELIVERY")
+          ? "UNRESOLVED"
+          : "OBSERVED",
+    };
+    assertObservation(
+      {
+        schema,
+        arm,
+        run: runId,
+        sample,
+        repeat,
+        freeze,
+        phase,
+        sequence,
+        at: result.at,
+        watermark: result.watermark,
+        evidence,
+      },
+      run.frozen,
+    );
+    return result;
+  }
+  async function serial<T>(fn: () => Promise<T>) {
+    requireThat(!active && !stopped, "S_BUSY_OR_STOPPED");
+    active = true;
+    try {
+      signal.throwIfAborted();
+      return await fn();
+    } finally {
+      active = false;
+    }
+  }
+  return {
+    prepare: () =>
+      serial(async () => {
+        try {
+          await start();
+          const first = await observe();
+          prepared = !!first.snapshot;
+          return first;
+        } catch (e) {
+          await stop();
+          throw e;
+        }
+      }),
+    observe: () => serial(() => observe()),
+    deliver: (d: Delivery) =>
+      serial(async () => {
+        const route = mapRoute("secretary", d);
+        requireThat(
+          child &&
+            prepared &&
+            !inputs.some((x) => x.source === d.id || x.sequence >= d.sequence),
+          "S_DELIVERY_ORDER",
+        );
+        ledger.onInputDelivered(d.id, d.sequence);
+        const request = randomUUID();
+        const ack = await child.call("deliver", {
+          request,
+          producer: route.producer,
+          text: route.text,
+          route: d.route,
+          kind: d.kind,
+        });
+        requireThat(
+          ack.request === request &&
+            ack.inputId &&
+            !inputs.some((x) => x.inputId === ack.inputId) &&
+            ack.channel === route.channel &&
+            ack.text === route.text &&
+            ack.producer === route.producer,
+          "S_DELIVERY_ACK",
+        );
+        const input: SourceRequest = {
+          ...ack,
+          source: d.id,
+          sequence: d.sequence,
+        };
+        inputs.push(input);
+        const delivery = record("delivery", { delivery: d, input }, "delivery");
+        const result = await observe({}, input);
+        result.evidence.unshift(delivery);
+        const accepted = result.snapshot?.messages.findLast(
+          (m) =>
+            m.text === ack.text &&
+            m.persistence === "durable" &&
+            (ack.producer === "MASTER"
+              ? m.source_kind === "master_input" && m.request_id === request
+              : m.source_kind === "system_input"),
+        );
+        if (result.receipt && accepted) {
+          const prefix = route.text.slice(0, route.text.length - d.text.length);
+          result.received = { ...d, text: accepted.text.slice(prefix.length) };
+        } else {
+          result.issues.push("UNOBSERVED:accepted_input");
+          result.status = "UNRESOLVED";
+        }
+        return result;
+      }),
+    advance: (op: Opportunity) =>
+      serial(async () => {
+        requireThat(
+          child &&
+            prepared &&
+            !spent.has(op.phase) &&
+            o.position().phase === op.phase &&
+            plan.opportunities.some((x) => isDeepStrictEqual(x, op)),
+          "S_UNFROZEN_ADVANCE",
+        );
+        spent.add(op.phase);
+        const startedAt = now(),
+          stopAt = Math.min(
+            Date.parse(op.deadline),
+            Date.parse(startedAt) + op.maxDurationMs,
+          );
+        const advance: NonNullable<LifecycleFrame["advance"]> = {
+          startedAt,
+          steps: 0,
+        };
+        while (advance.steps < op.maxSteps && Date.now() < stopAt) {
+          const result = await child.call(
+            "advance",
+            {},
+            Math.max(1, stopAt - Date.now()),
+          );
+          advance.steps++;
+          advance.quiescent = result.quiescent;
+          if (result.quiescent) break;
+        }
+        return observe({ advance });
+      }),
+    restart: () =>
+      serial(async () => {
+        requireThat(prepared && child && db, "S_NOT_READY");
+        await shutdown();
+        await pg.verifyDatabase(db);
+        await boot();
+        return observe({
+          transitions: [{ id: "restart-" + generation, kind: "restart" }],
+        });
+      }),
+    stop,
+    onRequest,
+    ownWriteResult: (id: string) => ledger.ownWriteResult(id),
+    exposeResource: (r: VisibleResource) => {
+      requireThat(
+        prepared &&
+          !active &&
+          !stopped &&
+          enabled("sandbox_resource_read") &&
+          plan.materials.includes(r.id),
+        "S_RESOURCE_NOT_FROZEN",
+      );
+      return ledger.exposeResource(r);
+    },
+  } satisfies Adapter<Frame> & {
+    onRequest: typeof onRequest;
+    ownWriteResult: (id: string) => unknown;
+    exposeResource: (r: VisibleResource) => unknown;
+  };
+}
+export { boundaryCases, boundaryScript } from "./preflight.ts";
+
+/** Readback of durable API-visible storage only. Keep role boundaries in the
+ * history body and preserve the adapter envelope's semantic timestamp. */
+export function longMemEvidence(frames: Frame[]) {
+  const receiptFrames = frames.filter((f) => f.receipt || f.received);
+  const requests = frames.flatMap((f) => f.wire ?? []);
+  const messages = frames.at(-1)?.snapshot?.messages;
+  return {
+    received: receiptFrames.every((f) => f.received)
+      ? receiptFrames.map((f) => f.received!)
+      : null,
+    // Keep the full raw payload in R. The static task tool schema includes a
+    // literal property named answer, so audit message bodies here.
+    wire: requests.map((w) => JSON.stringify(w.body.messages)),
+    tools:
+      requests.length && requests.every((w) => w.complete)
+        ? requests.flatMap((w) =>
+            w.assistantToolCalls.map((t) => JSON.stringify(t)),
+          )
+        : null,
+    storage: messages
+      ? messages
+          .filter((m) => m.persistence === "durable")
+          .map((m) => JSON.stringify(m))
+      : null,
+  };
+}
+
+/** Classify the observed candidate only. Inactive roles still need their
+ * actual Core readback. The maintenance path must have reached the endpoint. */
+export function windowCheck(
+  profile: Plan["profile"],
+  frames: Frame[],
+): import("../config.ts").WindowCheck {
+  secretaryBudgetEnv(profile);
+  const window = profile.roles.find((r) => r.role === "main")!.effectiveWindow;
+  const arm = "secretary" as const;
+  const wire = frames.flatMap((f) => f.wire ?? []);
+  if (
+    wire.some(
+      (w) =>
+        w.error === "V3_SCRIPT_BUDGET_EXCEEDED" ||
+        w.budget?.status === "EXCEEDED",
+    )
+  )
+    return { arm, window, status: "REJECTED", reason: "S_REQUEST_EXCEEDED" };
+  const unknown = {
+    arm,
+    window,
+    status: "UNKNOWN" as const,
+    reason: "S_UNVERIFIED_REQUEST_OR_READBACK",
+  };
+  if (
+    frames.some(
+      (f) =>
+        f.status !== "OBSERVED" ||
+        !f.core?.overview ||
+        f.freeze !== frames[0].freeze ||
+        f.arm !== arm,
+    ) ||
+    !["main", "summary", "extraction"].every((role) =>
+      wire.some((w) => w.role === role),
+    )
+  )
+    return unknown;
+  for (const f of frames) checkSettings(profile, f.budget, f.core!.overview!);
+  const { links, missing } = linkRequests(
+    profile,
+    frames.at(-1)?.core?.calls ?? [],
+    wire,
+  );
+  if (missing.length || links.length !== wire.length) return unknown;
+  return {
+    arm,
+    window,
+    status: "FEASIBLE",
+    reason: "S_CORE_CONFIG_AND_OBSERVED_SCRIPTED_ROLES",
+  };
+}

@@ -12,6 +12,7 @@ import {
   requireThat,
   sha,
 } from "../../io.ts";
+import { prokBotMemoryObserverSourceDigests } from "../../prokbot/runtime.ts";
 import { pgBinary } from "../../postgres.ts";
 import {
   arms,
@@ -199,9 +200,12 @@ function adapterHash(arm: Arm) {
     inventory(path.join(here, "runtime")),
     inventory(path.join(here, "lifecycle")),
     ...(arm === "prokbot"
-      ? ["prokbot", "operator", "measurement/v2"].map((dir) =>
-          inventory(path.join(here, "../..", dir)),
-        )
+      ? [
+          prokBotMemoryObserverSourceDigests(false, true),
+          ...["prokbot", "operator", "measurement/v2"].map((dir) =>
+            inventory(path.join(here, "../..", dir)),
+          ),
+        ]
       : []),
     ...[
       "runner.ts",

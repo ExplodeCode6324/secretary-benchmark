@@ -829,7 +829,23 @@ test("short synthetic seal independently reconstructs synthesis, retained files,
   const t = schedule.trajectory!,
     synth = synthesis(t);
   const [group] = intervals(t);
-  const pin = prokBotMemoryObserverSourceDigests();
+  // Use the file loaded by measurement mode, independently of the replay pin.
+  const pin = {
+    ...prokBotMemoryObserverSourceDigests(),
+    observerSha256: sha(
+      fs.readFileSync(
+        new URL(
+          "../../online/benchmark/measurement/native-memory-progress.mjs",
+          import.meta.url,
+        ),
+      ),
+    ),
+  };
+  assert.notEqual(
+    pin.observerSha256,
+    prokBotMemoryObserverSourceDigests().observerSha256,
+  );
+  assert.deepEqual(pin, prokBotMemoryObserverSourceDigests(false, true));
   const hostContainer = { containerId: "h", pid: 123, startedAt: at };
   const settings = {
     contextWindowTokens: 100000,

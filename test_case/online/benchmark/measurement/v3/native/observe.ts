@@ -31,7 +31,7 @@ type Sample = {
   transcript: any[];
 };
 function pinned(obs: Sample["observer"], header: any) {
-  const pin = prokBotMemoryObserverSourceDigests();
+  const pin = prokBotMemoryObserverSourceDigests(false, true);
   try {
     assertNativeMemoryObservation(obs);
   } catch {

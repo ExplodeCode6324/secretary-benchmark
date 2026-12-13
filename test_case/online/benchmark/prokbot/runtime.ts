@@ -42,9 +42,15 @@ const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DAEMON_SCRIPT_LOCAL = path.join(MODULE_DIR, "run_daemon.py");
 const OBSERVER_SCRIPT_LOCAL = path.join(MODULE_DIR, "native-memory-observer.mjs");
 
-export function prokBotMemoryObserverSourceDigests(shellGuard = false) {
+function observerSource(measurement: boolean) {
+  return fs.readFileSync(measurement
+    ? path.join(MODULE_DIR, "../measurement/native-memory-progress.mjs")
+    : OBSERVER_SCRIPT_LOCAL);
+}
+
+export function prokBotMemoryObserverSourceDigests(shellGuard = false, measurement = false) {
   return {
-    observerSha256: createHash("sha256").update(fs.readFileSync(OBSERVER_SCRIPT_LOCAL)).digest("hex"),
+    observerSha256: createHash("sha256").update(observerSource(measurement)).digest("hex"),
     overlayBaseSha256: "3915a8ab48e600a16a11df6f938bc8fd2e6ef92df70c2e088e3b9a5fb7b8502d" as const,
     overlaySha256: shellGuard ? "a5be868b71e00f3c91cdb28cc3c227f41136a99d5f2c812cd420104612830df8" : "62f9498691a8db64a95727b5a38848c1298d9830c90cc2bcbb5d83b68c1db115",
     librarySha256: "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062" as const,
@@ -414,8 +420,8 @@ export class ProkBotRuntimeSession {
             manifestSha256: options.manifestSha256 } : {}),
           ...(options.observeMemoryCompletion ? {
             observeMemoryCompletion: true,
-            memoryObserverSourceBase64: fs.readFileSync(this.measurement ? path.join(MODULE_DIR,"../measurement/native-memory-progress.mjs") : OBSERVER_SCRIPT_LOCAL).toString("base64"),
-            memoryObserverSha256: this.measurement ? createHash("sha256").update(fs.readFileSync(path.join(MODULE_DIR,"../measurement/native-memory-progress.mjs"))).digest("hex") : prokBotMemoryObserverSourceDigests().observerSha256,
+            memoryObserverSourceBase64: observerSource(this.measurement).toString("base64"),
+            memoryObserverSha256: prokBotMemoryObserverSourceDigests(false, this.measurement).observerSha256,
           } : {}),
           ...(options.guardMemoryShell ? { shellGuardSources: Object.fromEntries([
             ["native-shell-guard.mjs", path.join(MODULE_DIR,"native-shell-guard.mjs")],

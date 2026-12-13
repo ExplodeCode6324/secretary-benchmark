@@ -46,6 +46,17 @@
 - **非阻塞建议。** `report.ts` 截停分支读取首个角色的窗口。对受支持的三臂实验 32768/64000/100000 和原生配置调用现有 `runner.profile()`，12/12 均以 Main 为首、臂内各角色同窗。原生配置的 Secretary、pi、ProkBot 分别为 1000000、1000000、32768。本次仅生成配置，未启动原生目标或验证可行性。
 - **Nonblocking observation.** The stop branch in `report.ts` reads the first role's window. Generating all three experimental windows 32768/64000/100000 and native profiles for each arm through `runner.profile()` found Main first and one declared window per arm in 12/12 profiles. Native Secretary, pi and ProkBot were 1000000, 1000000 and 32768 respectively. This check generated profiles only. Native execution and feasibility rely on the original preflight.
 
+## 实施复核 R3 / Implementation review R3
+
+2026-12-13 · **PASS_PENDING_CI** · `2b9a17677f05642dbd0d3603dbe99859f67cca0d` → `main@37ad9a471aee553cfa63c15c96bdca5e914712d0`
+
+- R3 核查工作流、#7 正文与 #145 补充、差异清单、组合回执、本记录、索引、英文手册前 56 行及中文对应段落。确认 D1 的验收矩阵为六列、十二行，D2 的第 12 项预检交付为 MET，三臂实跑仍为 INCOMPLETE。共同窗口由 #125 选择，正式批次由 #8 执行。C1 沿用 R2 结论。
+- R3 read the workflow, issue and #145 addendum, diff inventory, integration receipt, this packet, index, the first 56 lines of the English guide and corresponding sections of the Chinese guide. It confirmed the six-column, twelve-row matrix for D1 and the MET preflight delivery for item 12 under D2. The three-arm run remains INCOMPLETE. #125 owns shared-window selection and #8 owns formal execution. C1 retains the R2 disposition.
+- R3 未执行 Git、文档检查或测试，采用调度方的准确 HEAD 与工作树核验，按差异清单检查相关文件。未重查代码和测试、逐句对读双语手册、访问私有封存或 NAS、核验托管 CI。
+- R3 ran no Git, documentation or test commands. It used the scheduler’s verified HEAD and worktree status and inspected the files listed in the diff inventory. It did not re-review code or tests, compare both guides line by line, access private archives or NAS, or verify hosted CI.
+- 候选可交 Master 终审。托管 CI 尚未创建，等待终审。CI 通过后，按届时的准确 HEAD 另行申请合并授权。本次状态登记提交的准确 HEAD 复核结论附于本地独立复核回执，无需再次提交状态记录。
+- The candidate is ready for Master’s final review. Hosted CI has yet to be created and awaits that review. After CI passes, request separate merge authorization for the exact candidate HEAD. The local independent review receipt will carry the exact-HEAD disposition for this status-only commit without a further status commit.
+
 ## 状态 / Status
 
 | 事项 / Gate | 回执 / Receipt |
@@ -53,10 +64,10 @@
 | 计划独立复核 / Independent plan review | R2 PASS · `21f66201fe52c070e299d0ec04f44dcd3f2930a8` |
 | 组合验证与调度验收 / Integration and scheduler acceptance | [Integration](integration.md) |
 | 封存、读回与恢复 / Archive, read-back and restore | [VERIFIED_PRIVATE_ARCHIVE](archive.md) · 23/23 封存复核，4/4 报告复算 / 23/23 seals verified, 4/4 reports replayed |
-| 候选独立代码复核 / Independent candidate review | R2 CHANGES_REQUIRED · `32045c0e5141de7785f28dac90879cfc98476e0a` · C1 解决，D1/D2 修订后待准确 HEAD 回审 / C1 resolved, D1/D2 revisions pending exact-HEAD re-review |
-| 托管 CI / Hosted CI | 待登记 / Pending |
+| 候选独立代码复核 / Independent candidate review | R3 PASS_PENDING_CI · `2b9a17677f05642dbd0d3603dbe99859f67cca0d` · D1/D2 已解决，可交 Master 终审 / D1/D2 resolved, ready for Master’s final review |
+| 托管 CI / Hosted CI | 尚未创建，待 Master 终审 / Not created, awaiting Master’s final review |
 | Master 终审 / Master's final review | 待登记 / Pending |
-| 准确提交合并授权 / Exact-commit merge authorization | 待登记 / Pending |
+| 准确提交合并授权 / Exact-commit merge authorization | 待托管 CI 通过后另行申请 / Separate authorization after hosted CI passes |
 | 合并 / Merge | 待登记 / Pending |
 | 合并后 CI / Post-merge CI | 待登记 / Pending |
 | Issue 关闭 / Issue closure | 待登记 / Pending |

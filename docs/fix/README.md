@@ -2,7 +2,7 @@
 
 | 议题 / Issue | 计划 / Plan | 状态 / Status |
 | --- | --- | --- |
-| [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) | [中文](fix_20261213_issue7_measurement.md) · [English](fix_20261213_issue7_measurement.en.md) | [R2 计划复核通过 / R2 plan review passed](evidence/issue7-measurement/plan-review.md#r2--2026-12-13--pass) · [实施 R2 CHANGES_REQUIRED，文档修订待回审 / Implementation R2 CHANGES_REQUIRED, documentation pending re-review](evidence/issue7-measurement/local-pr.md#实施复核-r2--implementation-review-r2) |
+| [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) | [中文](fix_20261213_issue7_measurement.md) · [English](fix_20261213_issue7_measurement.en.md) | [R2 计划复核通过 / R2 plan review passed](evidence/issue7-measurement/plan-review.md#r2--2026-12-13--pass) · [实施 R3 PASS_PENDING_CI，待 Master 终审 / Implementation R3 PASS_PENDING_CI, awaiting Master’s final review](evidence/issue7-measurement/local-pr.md#实施复核-r3--implementation-review-r3) |
 
 ## #7 有限窗口测量 / Finite-window measurement
 

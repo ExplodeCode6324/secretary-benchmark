@@ -53,9 +53,28 @@ Set `RUN` to the run UUID, `BUNDLE` to a new private destination under `.local/b
 
 Keep each arm's planned, executed, observed and adjudicable counts with its outcomes. A capacity rejection, missing runtime, missing observation, unmet natural-pressure predicate, grader-contract disagreement and provider failure each carry their own status. A capacity stop during dev ingestion marks the window REJECTED. Unverified input or a recovery block stops ingestion, retains the observed prefix and marks the window UNKNOWN. An observed pi maintenance success has no completion-rate denominator if starts are unavailable. An OPEN commitment can retain the answer after old raw text exits, and zero natural omissions make the repair rate inapplicable. Source-body exit, actual source access, whether access is required and correct use each need evidence.
 
-Three-arm configuration, readback, ingestion and scoring preflight were delivered. The original three-arm execution remains INCOMPLETE with two capacity gaps. ProkBot exceeded 32,768 and its larger-window runs lacked output-cap observations for non-approval roles, leaving a shared feasible window unconfirmed. Secretary hit capacity at the 22nd import of the frozen dev history at 100,000. A separate native dev run delivered all 46 inputs. For #125, recheck projection, natural exit and the later request for the same ENVIRONMENT materials in an experimental window.
+Three-arm configuration, readback, ingestion and scoring preflight were delivered. The original three-arm execution remains INCOMPLETE with two capacity gaps. ProkBot exceeded 32,768 and its larger-window runs lacked output-cap observations for non-approval roles, leaving a shared feasible window unconfirmed. Secretary hit capacity at the 22nd import of the frozen dev history at 100,000. A separate native dev run delivered all 46 inputs. #125 baseline E rechecked the same ENVIRONMENT material, exit and post-restart slice read on S at 100,000. See below for separate original and revised results.
 
 Scripted usage and control responses verify the measurement pipeline. The historical LongMemEval component reader has its own protocol. The v3 cleaned-S integration retains 6 dev and 50 smoke questions in the planned dataset, including blocked identities, and uses eligible dev input for preflight. See [dataset and scorer evidence](fix/evidence/issue7-measurement/L.md) and [integrated evidence](fix/evidence/issue7-measurement/integration.md) for the observed sample denominator and missing surfaces.
+
+### #125 extension at 100k
+
+[Plan](fix/fix_20261213_issue125_prokbot.en.md) · [Runs and initial failures](fix/evidence/issue125-calibration/X3.md) · [Extractable settings and sanitized receipts](fix/evidence/issue125-calibration/X3.json)
+
+Extract one batch's `config` at a time to a new private file in the checkout. Omit `prokbotVariant` for the original. Select `native-budget-v1` explicitly for the revision. Never mix builds in a batch. The revision requires its own `prokbot/native-budget-v1/runtime.json`, cache, image and manifest under the installation described above. Verify local permission and [X1 provenance](fix/evidence/issue125-calibration/X1.md). Stop on unavailability or drift. Never copy the stock descriptor or substitute a tag. Roll back with the stock manifest and matching checkout. Use each historical bundle's recorded commit for replay.
+
+1. Start with the revised `short2` configuration. Only the `routes` sample uses the verified private pack for local tool sandbox checks. Keep external services and formal scoring disabled. Request `stop` while sample one is running. Check `STOPPED`, seal one and teardown, then `resume` in a new process. Short samples cannot qualify the window.
+2. Run revised `synthesis-check-v1` in a fresh domain, with one natural wait and one in-domain restart. Require a nonempty commit retained on restart. Use `receipts[0].nextWaitSeconds` for `maxSteps` and multiply by 1,000 for `maxDurationMs` on both long ProkBot builds. Stop long ProkBot execution without that evidence.
+3. `paired-v1` fixes 22 identical deliveries and two opportunities. Isolate all four runs and execute serially. Follow with `ultra-v1` in a fresh domain per build. Use a new UUID per run. Before answering, the script checks input plus 4,096 for ordinary calls or 16,000 for approval. Over 100,000 returns 422 and locks further replies. Missing caps remain unknown. Inspect `samples[].observation` in `report.json` for individual budgets, maintenance commits, durable compactions, adjacent request exits and restart. Keep generic pressure separate. Never pool original, revised or ultra results.
+
+For an `INTERRUPTED` extended ProkBot run, verify shutdown and ownership, then preserve the entire original run and first failure. Disable both dispatches before inspection. Save the first `proof` independently in private storage. Verify again against that digest. Report only substantiated prefix results, uncertain items and the unsent suffix. Never resume, rerun a native failure or claim a normal seal.
+
+```sh
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  npm run --silent benchmark -- measure-v3 prefix --run "$RUN"
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  npm run --silent benchmark -- measure-v3 prefix --run "$RUN" --sha256 "$PROOF"
+```
 
 ## Measurement v2
 

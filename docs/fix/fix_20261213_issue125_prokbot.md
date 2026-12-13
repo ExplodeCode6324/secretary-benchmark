@@ -1,6 +1,6 @@
 # Secretary #125 · ProkBot 100k 原生预算与维护取证扩展
 
-[English](fix_20261213_issue125_prokbot.en.md) · [#125](https://github.com/ExplodeCode6324/Secretary/issues/125) · [#7 适配](evidence/issue7-measurement/N.md) · [E 校准](evidence/issue125-calibration/verification.md) · [逐运行回执](evidence/issue125-calibration/receipts.json) · [操作](../measurement.md)
+[English](fix_20261213_issue125_prokbot.en.md) · [#125](https://github.com/ExplodeCode6324/Secretary/issues/125) · [#7 适配](evidence/issue7-measurement/N.md) · [X3 实测](evidence/issue125-calibration/X3.md) · [E 校准](evidence/issue125-calibration/verification.md) · [逐运行回执](evidence/issue125-calibration/receipts.json) · [操作](../measurement.md)
 
 Master 已授权扩展。独立 Claude 已在 R3 通过计划复核。修订版的独立加载测试见 [X1 核验](evidence/issue125-calibration/X1.md)。沿 `secretary-benchmark` 的 `codex/issue125-calibration` → `main`，从 H `67e85ab9f913d3c79cc9d63970a54b5ac54133fd` 继续，保留 #7 合并点 `8e2acce`、Core S `6256e38329ea2eb474a1c5d2fa7a278972928f53`、递归 gitlink 和 v2。仅做非部署、非评分的 `measure-v3` 校准。真实 Host 向本地脚本发送原生请求。无外部生成、裁判、正式题包执行或评分。保持 Core、pi 产品、敏捷实例和 [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) 的系统选择不变。
 

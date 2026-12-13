@@ -223,8 +223,8 @@ function frame(
   return { phase, sequence, at: at(sequence), evidence: [evidence] };
 }
 const v4 = (n: number) => ({
-  diagnostics_schema_version: "4",
-  capability_version: 4,
+  diagnostics_schema_version: "4" as const,
+  capability_version: 4 as const,
   watermark: {
     journal_sequence: String(n),
     event_sequence: String(n),
@@ -992,4 +992,174 @@ test("native estimates and independent SDK splits require the same wire usage", 
   f.metrics[0].sdk!.cacheRead = 36;
   assert.equal(run().sdkCrosscheck, "conflict");
   assert.equal(run().write, null);
+});
+
+/** Simulate a response committing memory changes after the captured Main request. */
+function captureProjection(f: LifecycleFrame, withHeader = true) {
+  const c = f.core!,
+    wire = f.wire![0],
+    call = c.calls![0];
+  const end = f.sequence * 10,
+    read = end - 1;
+  for (const row of [call, c.memory![0], c.overview!, c.maintenance![0]])
+    Object.assign(row, v4(end));
+  call.purpose = "MAIN";
+  call.projected_consciousness_revision = withHeader ? 20 : null;
+  const row = {
+    id: "pending",
+    revision: 1,
+    state: "OPEN",
+    text: "Track Juniper-7843-K.",
+  };
+  const messages = wire.body.messages as { role: string; content: string }[];
+  if (withHeader)
+    messages.unshift({
+      role: "user",
+      content:
+        "Working memory (source history remains queryable): " +
+        JSON.stringify({ items: [], commitments: [row] }),
+    });
+  const encoded = JSON.stringify(wire.body);
+  wire.jsonSha256 = sha(encoded);
+  call.request_evidence.reference = {
+    content_version: wire.jsonSha256,
+    bytes: String(Buffer.byteLength(encoded)),
+    media_type: "application/json",
+  };
+  call.request_evidence.semantic!.blocks = withHeader
+    ? [{ kind: "working_memory" } as never]
+    : [];
+  c.memory![0].consciousness_revision = 21;
+  const page = {
+    ...c.memory![0],
+    ...v4(read),
+    consciousness_revision: 20,
+    total: 2,
+  };
+  const target = { ...row, kind: "commitment", projected: withHeader };
+  const pages = [
+    { ...page, next_cursor: "next", targets: [target as never] },
+    {
+      ...page,
+      targets: [{ ...target, id: "older", projected: false } as never],
+    },
+  ];
+  c.requestMemory = [{ seq: wire.seq, pages }];
+  for (const [source, n] of [
+    ["secretary.request-memory", read],
+    ["secretary.call", end],
+  ] as const)
+    f.evidence.push({
+      ...f.evidence[0],
+      source,
+      sourceVersion: "core-v4",
+      kind: "diagnostic",
+      call: { value: call.id },
+      watermark: {
+        value: {
+          owner: "owner",
+          token: "token" + n,
+          sequence: n,
+          digest: sha(String(n)),
+        },
+      },
+    });
+  return { c, pages, call };
+}
+
+function projectedSample() {
+  const sample = setup();
+  for (const f of sample.frames) {
+    if (!f.wire?.length) {
+      for (const p of [
+        f.core!.overview!,
+        f.core!.memory![0],
+        f.core!.maintenance![0],
+      ])
+        Object.assign(p, v4(f.sequence * 10));
+      continue;
+    }
+    captureProjection(f, ["exit", "restart"].includes(f.phase));
+  }
+  return sample;
+}
+test("request projection survives a later revision, and explicit null with no header is local to its request", () => {
+  const { run, frames, exit } = projectedSample();
+  const points = run().points;
+  for (const [i, f] of [exit, frames.at(-1)!].entries()) {
+    assert.equal(points[i].surface?.memoryRevision, 20);
+    assert.equal(
+      points[i].surface?.memoryWatermark?.journal_sequence,
+      String(f.sequence * 10 - 1),
+    );
+    assert.equal(points[i].rawExit, "EXITED");
+    assert.equal(points[i].cold, "PREREQUISITE_NOT_MET");
+    assert.deepEqual(points[i].surface?.residents, ["commitment-OPEN"]);
+  }
+  for (const f of frames.filter(
+    (f) => f.wire?.length && f.sequence < exit.sequence,
+  )) {
+    f.core!.requestMemory![0].pages[0].targets[0].projected = true;
+  }
+  assert.equal(run().points[0].rawExit, "UNRESOLVED");
+});
+test("incomplete request-memory does not fall back to a later view or a different wire, cursor, call or session", () => {
+  const mutations: ((f: LifecycleFrame) => void)[] = [
+    (f) => {
+      delete f.core!.requestMemory;
+    },
+    (f) => {
+      f.core!.requestMemory = [];
+    },
+    (f) => {
+      f.core!.requestMemory![0].seq = 7;
+    },
+    (f) => {
+      f.core!.requestMemory!.push(f.core!.requestMemory![0]);
+    },
+    (f) => {
+      f.core!.requestMemory![0].pages.pop();
+    },
+    (f) => {
+      f.core!.requestMemory![0].pages[1].consciousness_revision++;
+    },
+    (f) => {
+      f.core!.requestMemory![0].pages[1].targets[0].id = "pending";
+    },
+    (f) => {
+      f.core!.requestMemory![0].pages[0].next_cursor = null;
+    },
+    (f) => {
+      f.core!.requestMemory![0].pages[1].watermark = { ...v4(999).watermark };
+    },
+    (f) => {
+      f.core!.requestMemory![0].pages[0].watermark.journal_digest = hash;
+    },
+    (f) => {
+      f.core!.calls![0].projected_consciousness_revision = 21;
+    },
+    (f) => {
+      f.core!.calls![0].request_evidence.reference!.content_version = hash;
+    },
+    (f) => {
+      f.evidence[1].call = { value: "other" };
+    },
+    (f) => {
+      f.evidence[1].session = { value: "other" };
+    },
+    (f) => {
+      const w = f.evidence[1].watermark;
+      if ("value" in w) w.value.owner = "other";
+    },
+    (f) => {
+      f.evidence.splice(1, 1);
+    },
+  ];
+  for (const change of mutations) {
+    const { exit, run } = projectedSample();
+    exit.core!.memory = structuredClone(exit.core!.requestMemory![0].pages);
+    for (const p of exit.core!.memory) Object.assign(p, v4(exit.sequence * 10));
+    change(exit);
+    assert.equal(run().points[0].rawExit, "UNRESOLVED", String(change));
+  }
 });

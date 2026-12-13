@@ -43,6 +43,150 @@ export function binding(frames: LifecycleFrame[], id: string) {
   }
   return result;
 }
+/** Request-time views have their own cursor. S proves ancestry, while replay
+ * checks the two scoped receipts, the wire-to-call mapping and the bounds.
+ * Never use a different request's pages, even at an identical revision. */
+function memoryAt(r: Request, frames: LifecycleFrame[]) {
+  const frame = frames.find((f) => f.sequence === r.frame);
+  const core = frame?.core;
+  const seq = r.wire.seq;
+  const revision = r.call?.projected_consciousness_revision;
+  if (!frame || !core || revision === undefined) return;
+  const explicit =
+    core.requestMemory !== undefined ||
+    frame.evidence.some(
+      (e) =>
+        e.source === "secretary.request-memory" ||
+        e.source === "secretary.request-memory-missing",
+    );
+  if (explicit && !Array.isArray(core.requestMemory)) return;
+  const matches = core.requestMemory?.filter((entry) => entry.seq === seq);
+  const pages = explicit
+    ? matches?.length === 1
+      ? matches[0].pages
+      : undefined
+    : core.memory;
+  const head = pages?.[0];
+  if (
+    !head ||
+    !pages ||
+    !head.watermark ||
+    !Number.isSafeInteger(head.consciousness_revision)
+  )
+    return;
+  if (
+    revision === null &&
+    (!explicit ||
+      !Array.isArray(r.call?.request_evidence.semantic?.blocks) ||
+      r.call?.request_evidence.semantic?.blocks?.some(
+        (b) => b.kind === "working_memory",
+      ))
+  )
+    return;
+  const cursors = new Set<string>();
+  const ids = new Set<string>();
+  for (const [i, page] of pages.entries()) {
+    if (
+      !page ||
+      page.diagnostics_schema_version !== "4" ||
+      page.capability_version !== 4 ||
+      page.memory_state_capability_version !== 1 ||
+      page.consciousness_revision !== head.consciousness_revision ||
+      (revision !== null && page.consciousness_revision !== revision) ||
+      page.total !== head.total ||
+      !isDeepStrictEqual(page.watermark, head.watermark) ||
+      !Array.isArray(page.targets)
+    )
+      return;
+    if (i === pages.length - 1) {
+      if (page.next_cursor !== null) return;
+    } else {
+      if (
+        !page.next_cursor ||
+        !page.targets.length ||
+        cursors.has(page.next_cursor)
+      )
+        return;
+      cursors.add(page.next_cursor);
+    }
+    for (const t of page.targets) {
+      const key = t.kind + ":" + t.id;
+      if (
+        !t.id ||
+        ids.has(key) ||
+        typeof t.projected !== "boolean" ||
+        (revision === null && t.projected)
+      )
+        return;
+      ids.add(key);
+    }
+  }
+  if (ids.size !== head.total) return;
+  if (!explicit) return pages;
+  const link = core.links?.filter((l) => l.seq === seq);
+  if (!link || link.length !== 1 || link[0].callId !== r.call?.id) return;
+  const calls = core.calls?.filter((c) => c.id === link[0].callId);
+  if (calls?.length !== 1) return;
+  const call = calls[0];
+  const ref = call?.request_evidence.reference;
+  if (
+    r.wire.request?.sequence !== frame.sequence ||
+    call.role !== "main" ||
+    call.purpose !== "MAIN" ||
+    !call.session_id ||
+    call.session_id !== r.call.session_id ||
+    call.projected_consciousness_revision !== revision ||
+    !ref ||
+    ref.content_version !== r.wire.jsonSha256 ||
+    ref.bytes !== String(Buffer.byteLength(JSON.stringify(r.wire.body))) ||
+    ref.media_type !== "application/json"
+  )
+    return;
+  const receipt = (source: string) =>
+    one(
+      frame.evidence.filter(
+        (e) =>
+          e.source === source &&
+          e.kind === "diagnostic" &&
+          e.sourceVersion === "core-v4" &&
+          e.phase === r.phase &&
+          e.sequence === frame.sequence &&
+          "value" in e.content &&
+          "value" in e.session &&
+          e.session.value === call.session_id &&
+          "value" in e.call &&
+          e.call.value === call.id,
+      ),
+    );
+  const read = receipt("secretary.request-memory")?.watermark;
+  const done = receipt("secretary.call")?.watermark;
+  if (!read || !("value" in read) || !done || !("value" in done)) return;
+  const a = read.value,
+    b = done.value,
+    w = head.watermark,
+    end = call.watermark;
+  const prior = frames.findLast(
+    (f) => f.sequence < frame.sequence && f.core?.overview,
+  )?.core?.overview?.watermark;
+  if (
+    a.owner !== b.owner ||
+    a.sequence > b.sequence ||
+    String(a.sequence) !== w.journal_sequence ||
+    a.digest !== w.journal_digest ||
+    String(b.sequence) !== end.journal_sequence ||
+    b.digest !== end.journal_digest ||
+    w.owner_epoch !== end.owner_epoch ||
+    !/^\d+$/.test(w.event_sequence) ||
+    !/^\d+$/.test(end.event_sequence) ||
+    BigInt(w.event_sequence) > BigInt(end.event_sequence) ||
+    (a.sequence === b.sequence && !isDeepStrictEqual(w, end)) ||
+    (prior &&
+      (BigInt(w.journal_sequence) <= BigInt(prior.journal_sequence) ||
+        BigInt(w.event_sequence) < BigInt(prior.event_sequence)))
+  )
+    return;
+  return pages;
+}
 type Surface = NonNullable<LifecycleFrame["surfaces"]>[number];
 function scan(
   r: Request,
@@ -91,28 +235,14 @@ function scan(
   const { messages: _, ...rest } = w.body;
   raw.push(strings(rest));
   let seenHeader = false;
-  let headerItems = 0;
-  const pages = frames.find((f) => f.sequence === r.frame)?.core?.memory;
-  if (
-    core &&
-    (!pages?.length ||
-      pages.at(-1)?.next_cursor !== null ||
-      pages[0].total !== pages.flatMap((p) => p.targets).length)
-  )
-    return null;
+  const headerItems = new Set<string>();
+  const pages = core ? memoryAt(r, frames) : undefined;
+  if (core && !pages) return null;
   const projected = pages?.flatMap((p) => p.targets).filter((t) => t.projected);
   for (const [i, m] of messages.entries()) {
     const text = strings(m.content);
     if (core && text.startsWith(header)) {
-      if (
-        seenHeader ||
-        m.role !== "user" ||
-        !pages?.length ||
-        pages.at(-1)?.next_cursor !== null ||
-        pages[0].total !== pages.flatMap((p) => p.targets).length ||
-        c?.projected_consciousness_revision !== pages[0].consciousness_revision
-      )
-        return null;
+      if (seenHeader || m.role !== "user" || !pages?.length) return null;
       seenHeader = true;
       let data;
       try {
@@ -135,7 +265,9 @@ function scan(
             )
           )
             return null;
-          headerItems++;
+          const key = kind + ":" + id;
+          if (headerItems.has(key)) return null;
+          headerItems.add(key);
           if (answers(strings(row)))
             residents.add(
               kind === "commitment"
@@ -157,8 +289,8 @@ function scan(
   }
   if (
     core &&
-    ((projected?.length ?? 0) !== headerItems ||
-      (!seenHeader && !host?.complete && !pages?.length))
+    ((projected?.length ?? 0) !== headerItems.size ||
+      (seenHeader && c?.projected_consciousness_revision == null))
   )
     return null;
   const normalized = normalize(raw.join("\n"));
@@ -185,6 +317,8 @@ function scan(
         : "ABSENT";
   return {
     rawState,
+    memoryRevision: pages?.[0].consciousness_revision ?? null,
+    memoryWatermark: pages?.[0].watermark ?? null,
     pointer,
     pointerOnly: pointer && !answers(all) && rawState === "ABSENT",
     inputResident,

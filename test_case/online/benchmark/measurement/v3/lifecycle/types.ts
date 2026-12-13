@@ -46,6 +46,9 @@ export type CoreFrame = {
   alignment?: DiagnosticsAlignment[];
   receipts?: DiagnosticsMemoryReceipts[];
   memory?: DiagnosticsMemory[];
+  /** S captures these with a dedicated call-bound cursor before replying.
+   * An explicit array (including []) disables fallback to the end-of-step view. */
+  requestMemory?: { seq: number; pages: DiagnosticsMemory[] }[];
   overview?: DiagnosticsOverview;
   /** A match established independently by S (including serialization differences). */
   links?: { seq: number; callId: string }[];

@@ -1,6 +1,8 @@
 # Secretary Benchmark
 
-For new unbudgeted native measurements, use [measurement-v1](docs/measurement.md). The older workflows below retain their historical contracts.
+[中文说明](README.zh-CN.md) · [Measurement guide](docs/measurement.en.md)
+
+For finite-window and lifecycle preflight across Secretary, pi with pi-hermes-memory, and ProkBot, use [measurement v3](docs/measurement.en.md). It exercises pinned runtimes with scripted responses and produces sealed, replayable evidence for Secretary #125 and benchmark #8. Use [measurement v1](docs/measurement.en.md#measurement-v1) for the native six-event workflow and [measurement v2](docs/issue122-stage-d/operator.md) for the historical data-driven workflow.
 
 For repeated evaluations, prospective thresholds and automatic comparison against frozen reference bundles, run `npm run benchmark -- evaluate --config examples/experiment.json`. The [experiment guide](docs/experiments.md) includes clean-checkout positive and negative controls, reference import, target-disabled regrading and offline replay.
 
@@ -8,7 +10,7 @@ For an ordered multi-question workload with factual reference answers, run `npm 
 
 Run one configured evaluation with `npm run benchmark -- evaluate --config examples/secretary-smoke.json`. For the live DeepSeek workload, fixed-prompt Hermes judge, portable regrade and offline report, follow the [operator guide](docs/operator.md).
 
-A separately versioned benchmark harness for [Secretary](https://github.com/ExplodeCode6324/Secretary). It owns isolated test facilities, immutable grading receipts, fixed-input replay and coverage reports. The Secretary SUT is pinned in `sut.lock.json` and checked out recursively under `sut/secretary`.
+A separately versioned benchmark harness for [Secretary](https://github.com/ExplodeCode6324/Secretary). It owns isolated test facilities, immutable grading receipts, fixed-input replay and coverage reports. The historical Secretary SUT is pinned in `sut.lock.json` under `sut/secretary`. Measurement v3 uses the separate `sut.v3.lock.json` pin under `sut/secretary-v3`. Initialize both recursively.
 
 **Scope:** runnable benchmark, traceable evidence and reproducible reports. Results are advisory and not human-qualified; operator-provided thresholds qualify only their declared measurements and evidence.
 
@@ -29,9 +31,11 @@ npm run verify
 
 `npm run benchmark -- ...` is the sole harness entry point. See [operations](test_case/online/benchmark/README.md). Use explicit facility roots under this repository's `.local/benchmark/`. Do not run this from a deployment checkout. The protected agile checkout and path aliases are rejected. There are no start/stop deployment scripts in this package.
 
-The SUT dependency must match the Git link and lock, including recursive submodules, and contain no tracked or untracked source changes. Only the differential regression tests import the SUT's historical harness. Production benchmark execution uses this repository's harness. Differential tests create ignored runtime fixtures under `sut/secretary/.local/`; Python helpers may create ignored bytecode caches. The source pin stays unchanged. These nested fixtures are included in verified archival and local-retention receipts. Updating the SUT pin is a separate reviewed change.
+Both Secretary dependencies must match their gitlinks and locks, including recursive submodules, and contain no tracked or untracked source changes. Only the differential regression tests import the SUT's historical harness. Production benchmark execution uses this repository's harness. Differential tests create ignored runtime fixtures under `sut/secretary/.local/`; Python helpers may create ignored bytecode caches. The source pin stays unchanged. These nested fixtures are included in verified archival and local-retention receipts. Updating the SUT pin is a separate reviewed change.
 
 ## Evidence and limits
+
+For #7, use the [plan and evidence index](docs/fix/README.md#7-有限窗口测量--finite-window-measurement). Scripted preflight, historical results, live-provider memory performance and the formal benchmark each have their own denominators.
 
 [Evidence index](evidence/README.md) separates historical delivery facts from the first standalone correctness validation. Historic private inputs are not published; retained hashes are traceability receipts, not a claim that the private pilot can be reproduced from this public tree. Historical SUT identities and the first-pilot projection were recovered from verified private sources after safe-network access resumed; see `evidence/first-pilot-validation.json`. The initial execution snapshot (31 leaf rows), resource audit (50 rows / 563 physical-send reservations) and final Opus selection (30 original trajectories / 28 eligible) remain separate snapshots. The current SUT pin is never substituted for a historical run identity.
 
@@ -45,7 +49,7 @@ Extracted from Secretary PR [#134](https://github.com/ExplodeCode6324/Secretary/
 
 No additional software license has been selected or granted for this repository. Public visibility is not a license grant. Third-party components retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
-[中文说明](README.zh-CN.md) · [reviewed extraction plan](docs/fix/standalone-publication.en.md)
+[Reviewed extraction plan](docs/fix/standalone-publication.en.md)
 
 If the operating system cannot resolve the current account in its password database (for example, a container UID with no entry), protected-checkout verification fails closed; provide a normal account entry before running the harness.
 

@@ -1,0 +1,38 @@
+# #7 本地送审材料 / Local review packet
+
+[议题 / Issue](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) · [中文计划](../../fix_20261213_issue7_measurement.md) · [English plan](../../fix_20261213_issue7_measurement.en.md) · [索引 / Index](../../README.md) · [计划复核 / Plan review](plan-review.md) · [组合验证 / Integration](integration.md) · [封存 / Archive](archive.md)
+
+## 范围 / Scope
+
+- `codex/issue7-measurement` → `main`，起点为 `37ad9a471aee553cfa63c15c96bdca5e914712d0`。独立固定 v3 Core，与历史 v1/v2 测量共享仓库但各按各自固定点执行。新增版本化只读观测、原生适配、有限窗口和生命周期取证、路由及 LongMemEval 预检、封存与离线重算。
+- `codex/issue7-measurement` → `main`, based on `37ad9a471aee553cfa63c15c96bdca5e914712d0`. Adds a separate v3 Core pin, a versioned read-only observer, native adapters, finite-window and lifecycle evidence, private route and LongMemEval preflight, sealing and offline replay. V1/v2 keep their historical pins and contracts.
+
+## 证据和交接 / Evidence and handoff
+
+- [组合验证](integration.md)按议题 12 项验收映射核对候选提交、命令、首错、复测、覆盖及缺面。[封存回执](archive.md)记录实际停止、成员核验、外部落盘和恢复重算。送审记录须写入复核真正使用的 HEAD。运行提交的指纹与最终审查提交若有差异，登记差异与影响。
+- The [integration receipt](integration.md) records the executable candidate, commands, first failures, retests, coverage and gaps against the issue's 12 acceptance items. The [archive receipt](archive.md) records shutdown, member verification, external copy and restored replay. Record the exact reviewed HEAD at handoff. Document any difference between the execution commit and the review commit and account for its impact.
+- 三臂脚本联调使用 `811d34b72b630f2e04d87d24270668b5e37bad2a`，11/11 样本已运行并封存，183/208 条计划投递有独立回执，捕获 386 次实际请求。整组 INCOMPLETE，Secretary dev 实验 100,000 缺 25 条回执，ProkBot 32,768 超限。ProkBot 较大窗口的非审批角色未观测输出上限，三臂共同可行窗口尚未确认。
+- The three-arm scripted run at `811d34b72b630f2e04d87d24270668b5e37bad2a` ran and sealed 11/11 samples, with independent receipts for 183/208 planned deliveries and 386 actual requests. It remains INCOMPLETE with 25 missing Secretary dev receipts at 100,000 and a ProkBot overrun at 32,768. Larger ProkBot windows lack output-cap observations for non-approval roles, leaving the shared feasible window unconfirmed.
+- 修订 `18df0cfeed74f846c8c5bf029adfc977f726c684` 单独复测 Secretary dev。原生 1,000,000 为 46/46 回执。实验 100,000 在第 22 条确认阻断即停，21/46 有回执，余 24 条含探针未派发，未评分。本提交未重跑三臂。各交付分母按提交、配置分别保留。
+- Revision `18df0cfeed74f846c8c5bf029adfc977f726c684` reran isolated Secretary dev cases. The native 1,000,000 case had 46/46 receipts. The 100,000 case stopped at the confirmed block on import 22, yielding 21/46 receipts. The remaining 24 deliveries, including the probe, were withheld and the case was ungraded. This revision did not rerun the full matrix. Keep both runs tied to their own commits and profiles.
+- 修订候选类型检查通过，I 定向测试 6/6，指定套件 91/113 通过、22 跳过，无失败。另保留首版指定套件 90/112 和补充回归 76/88 的分母。在线报告、导出、禁目标及禁裁判重算对照报告字节和摘要。
+- On the revised candidate, type checking passed, the focused I tests passed 6/6 and the planned suite passed 91/113 with 22 skips and no failures. The first candidate retains 90/112 for the planned suite and 76/88 for the additional regressions. Online reports, exports and target/judge-disabled replays agreed byte-for-byte and by digest.
+- 历史 E2 复算 810 行，755 行可按旧口径判 PASS/FAIL；其余 10 INFRA、27 NOT_TESTED、3 UNADAPTED、15 UNRESOLVED。LongMemEval 固定集静态核对 6 dev / 50 smoke，分别阻断 1 / 6。真实供应商记忆能力、自然遗漏修复率、正式分数和跨系统排名均未测。
+- Historical E2 replay contains 810 observations, of which 755 have historical PASS/FAIL outcomes. Counts outside that denominator are 10 INFRA, 27 NOT_TESTED, 3 UNADAPTED and 15 UNRESOLVED. The fixed LongMemEval static inventory covers 6 dev / 50 smoke, with 1 / 6 blocked. Live memory performance, natural-omission repair rate, formal scores and cross-system rankings remain untested.
+- [Secretary #125](https://github.com/ExplodeCode6324/Secretary/issues/125) 用 [v3 入口](../../../measurement.md) 和 [单臂配置](../../../../examples/measurement-v3/calibration.json) 继续做生命周期校准与窗口选择，在实验窗复核 ENVIRONMENT 材料的投影与退出及后续实际请求。[Benchmark #8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) 随后冻结并正式执行。
+- [Secretary #125](https://github.com/ExplodeCode6324/Secretary/issues/125) uses the [v3 CLI](../../../measurement.en.md) and [single-arm profile](../../../../examples/measurement-v3/calibration.json) for lifecycle and window calibration, including an experimental-window recheck of ENVIRONMENT projection, source exit and later requests. [Benchmark #8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) owns the formal freeze and runs.
+
+## 状态 / Status
+
+| 事项 / Gate | 回执 / Receipt |
+| --- | --- |
+| 计划独立复核 / Independent plan review | R2 PASS · `21f66201fe52c070e299d0ec04f44dcd3f2930a8` |
+| 组合验证与调度验收 / Integration and scheduler acceptance | [Integration](integration.md) |
+| 封存、读回与恢复 / Archive, read-back and restore | [VERIFIED_PRIVATE_ARCHIVE](archive.md) · 23/23 封存复核，4/4 报告复算 / 23/23 seals verified, 4/4 reports replayed |
+| 候选独立代码复核 / Independent candidate review | 尚未开始，送审时登记准确 HEAD / Pending submission with exact HEAD |
+| 托管 CI / Hosted CI | 待登记 / Pending |
+| Master 终审 / Master's final review | 待登记 / Pending |
+| 准确提交合并授权 / Exact-commit merge authorization | 待登记 / Pending |
+| 合并 / Merge | 待登记 / Pending |
+| 合并后 CI / Post-merge CI | 待登记 / Pending |
+| Issue 关闭 / Issue closure | 待登记 / Pending |

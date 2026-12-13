@@ -1,8 +1,8 @@
 # #7 有限窗口与生命周期测量计划
 
-[English](fix_20261213_issue7_measurement.en.md) · [索引与记录](README.md) · [R1](evidence/issue7-measurement/plan-review.md) · [议题及 #145 补充](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7)
+[English](fix_20261213_issue7_measurement.en.md) · [索引与记录](README.md) · [计划复核 R1/R2](evidence/issue7-measurement/plan-review.md) · [操作指南](../measurement.md) · [议题及 #145 补充](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7)
 
-2026-12-13，计划送独立复核。仓库 secretary-benchmark，`main@37ad9a471aee553cfa63c15c96bdca5e914712d0` → `codex/issue7-measurement` → `main`。P 只编制计划。按 Master 授权及独立计划结论进入实施，记录意见和处置。产品只读，基于 [Secretary #127 合入后](https://github.com/ExplodeCode6324/Secretary/tree/ecea5c2df5606db218452c4815b251ae09a31b8a)。本轮交付可运行的适配、预检和证据重算。#125 随后用同一入口校准窗口，benchmark #8 再冻结正式三系统、私有题及 LongMemEval 两轨。这里不运行正式批、补齐旧分、排名、扩大语料或改变产品策略。
+2026-12-13，计划经独立复核 R2 通过。仓库 secretary-benchmark，`main@37ad9a471aee553cfa63c15c96bdca5e914712d0` → `codex/issue7-measurement` → `main`。P 只编制计划。按 Master 授权及独立计划结论进入实施，记录意见和处置。产品只读，基于 [Secretary #127 合入后](https://github.com/ExplodeCode6324/Secretary/tree/ecea5c2df5606db218452c4815b251ae09a31b8a)。本轮交付可运行的适配、预检和证据重算。#125 随后用同一入口校准窗口，benchmark #8 再冻结正式三系统、私有题及 LongMemEval 两轨。这里不运行正式批、补齐旧分、排名、扩大语料或改变产品策略。
 
 ## 1. 基线和复用
 
@@ -72,3 +72,7 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- measur
 - 仅非部署检出和自建 `.local/benchmark/` 设施。拒绝路径别名、越界链接、缺锁、部署凭据及共享数据域。凭据独立 0700/0600。锁定代码、依赖、输入、模型、profile、角色设置、adapter、评分和运行时摘要。独占租约，派发前持久化预留，按原子 checkpoint 保存结果、游标和证据。停止后核对进程树及旧桥接关闭，同一冻结且可证未派发才续发，未知保留，漂移拒绝。测试中断、重复、缺件、篡改及跨候选恢复拒绝。禁目标和裁判离线重算确定性报告，与在线逐字节比对。
 - 每包保留首错、命令、SHA、覆盖数、偏差和未测项。I 生成脱敏矩阵，按议题验收项顺序对应 S、S/R、F/S/N/R、M/N/S、M/S/N/R、M/S/R、G/H、G/M/S/N/R、I、S、S、L/N/H/I。倒查每一行至封存。确认设施停止、归属及私有 NAS 挂载后，本地 tar.gz 打包源 run、首错、原评、恢复链和 bundle，排除凭据，逐成员校验、复制读回、隔离恢复及离线复算。异常保留原件，回退用原提交、原锁及原数据快照。公开记录仅相对路径、摘要及脱敏回执。
 - 调度验收后提交本地 PR 材料和准确 HEAD 给独立 reviewer，追加修订重新送审。独立复核、托管 CI、Master 终审、准确提交合并授权、合并后 CI、关闭 issue 逐项登记。同步索引与双语记录。无部署、跨分支同步或清理旧数据授权。
+
+## 实施与验证记录
+
+独立计划复核 R2 在 `21f66201fe52c070e299d0ec04f44dcd3f2930a8` 通过，范围为两版计划及索引。分包证据和组合验证见 [#7 索引](README.md#7-有限窗口测量--finite-window-measurement)。候选代码复核、托管 CI、Master 终审、合并授权、合并后 CI 和关闭各自登记于[本地送审材料](evidence/issue7-measurement/local-pr.md)。

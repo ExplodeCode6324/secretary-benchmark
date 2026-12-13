@@ -66,6 +66,7 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
 1. 先提取修订版 `short2` 的配置。仅 `routes` 用已核验的私有题包校验本地工具沙箱，外部服务和正式评分关闭。在第一条运行中 `stop`，核查 `STOPPED`、首封存和资源释放，换进程 `resume`。短演练不判窗口可行。
 2. 新域运行修订版 `synthesis-check-v1`，一次自然等待和同域重启。验证非空提交和重启保留，以 `receipts[0].nextWaitSeconds` 确定原版、修订版两组长样本的 `maxSteps` 与 `maxDurationMs`（秒数乘 1000）。无实证则停止 ProkBot 长跑。
 3. `paired-v1` 固定同一 22 条投递、两次机会，四组分域串行。随后两版各用新域运行 `ultra-v1`。每批用新的 UUID。脚本在回复前按相同规则核算输入加预留，普通请求 4,096，审批 16,000。超 100,000 时返回 422 并锁止。缺预算仍为未知。读取 `report.json` 中 `samples[].observation` 的逐请求预算、维护提交、持久压缩、连续请求退出与恢复，通用压力结果另列。原版、修订版与 U 均不得合并计数。
+4. 连续长输入单列，修订版和原版依次在新域使用 [V.json](fix/evidence/issue125-calibration/V.json) 的两份配置。`continuous-v1` 为 10 批各 2,000 行库存。仅在第 5、10 批后各留一次固定维护机会。逐次核对压缩归档、采用、后续 Main 请求及原生观测的 `budget.batches[].timing`，计时定义及边界见 [V 实测](fix/evidence/issue125-calibration/V.md)。保留此前超窗证据。
 
 遇扩展 ProkBot 的 `INTERRUPTED`，停止、核归属并保全原运行目录及首错。仅在两个派发开关都关闭时取证。首次保留 `proof` 到独立私有记录，第二次以该摘要比对。仅能确认可核验的前缀、未知项与未发后缀，禁止续发、重跑原生失败或当作正常封存。
 

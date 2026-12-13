@@ -2,7 +2,7 @@
 
 | 议题 / Issue | 计划 / Plan | 状态 / Status |
 | --- | --- | --- |
-| [Core #125](https://github.com/ExplodeCode6324/Secretary/issues/125) · ProkBot 100k | [扩展计划](fix_20261213_issue125_prokbot.md) · [Extension plan](fix_20261213_issue125_prokbot.en.md) | R2 已修订，待 R3 计划复核 / R2 revisions ready for R3 plan review |
+| [Core #125](https://github.com/ExplodeCode6324/Secretary/issues/125) · ProkBot 100k | [扩展计划](fix_20261213_issue125_prokbot.md) · [Extension plan](fix_20261213_issue125_prokbot.en.md) | R3 计划通过，[X1 加载核验 / X1 loading checks](evidence/issue125-calibration/X1.md) · 待集成 / Integration pending |
 | [Core #125](https://github.com/ExplodeCode6324/Secretary/issues/125) | [计划 §4 / Plan §4](https://github.com/ExplodeCode6324/Secretary/blob/6256e38329ea2eb474a1c5d2fa7a278972928f53/docs/fix/fix_20261213_issue125_integration.md) | [原版校准，共同窗口未证实 / Original calibration, common window unresolved](evidence/issue125-calibration/verification.md) |
 | [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) | [中文](fix_20261213_issue7_measurement.md) · [English](fix_20261213_issue7_measurement.en.md) | [R2 计划复核通过 / R2 plan review passed](evidence/issue7-measurement/plan-review.md#r2--2026-12-13--pass) · [实施 R3 PASS_PENDING_CI，待 Master 终审 / Implementation R3 PASS_PENDING_CI, awaiting Master’s final review](evidence/issue7-measurement/local-pr.md#实施复核-r3--implementation-review-r3) |
 

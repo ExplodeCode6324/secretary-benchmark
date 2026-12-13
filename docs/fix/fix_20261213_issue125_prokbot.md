@@ -2,7 +2,7 @@
 
 [English](fix_20261213_issue125_prokbot.en.md) · [#125](https://github.com/ExplodeCode6324/Secretary/issues/125) · [#7 适配](evidence/issue7-measurement/N.md) · [E 校准](evidence/issue125-calibration/verification.md) · [逐运行回执](evidence/issue125-calibration/receipts.json) · [操作](../measurement.md)
 
-Master 已授权扩展。本文为待独立 Claude 复核的执行计划，尚无修订版成绩。沿 `secretary-benchmark` 的 `codex/issue125-calibration` → `main`，从 H `67e85ab9f913d3c79cc9d63970a54b5ac54133fd` 继续，保留 #7 合并点 `8e2acce`、Core S `6256e38329ea2eb474a1c5d2fa7a278972928f53`、递归 gitlink 和 v2。仅做非部署、非评分的 `measure-v3` 校准。真实 Host 向本地脚本发送原生请求。无外部生成、裁判、正式题包执行或评分。保持 Core、pi 产品、敏捷实例和 [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) 的系统选择不变。
+Master 已授权扩展。独立 Claude 已在 R3 通过计划复核。修订版的独立加载测试见 [X1 核验](evidence/issue125-calibration/X1.md)。沿 `secretary-benchmark` 的 `codex/issue125-calibration` → `main`，从 H `67e85ab9f913d3c79cc9d63970a54b5ac54133fd` 继续，保留 #7 合并点 `8e2acce`、Core S `6256e38329ea2eb474a1c5d2fa7a278972928f53`、递归 gitlink 和 v2。仅做非部署、非评分的 `measure-v3` 校准。真实 Host 向本地脚本发送原生请求。无外部生成、裁判、正式题包执行或评分。保持 Core、pi 产品、敏捷实例和 [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) 的系统选择不变。
 
 ## 现有证据与问题
 
@@ -24,7 +24,7 @@ E 实测基于 `e7bb32a`。同一 C16-v3 轨迹（SHA-256 `1b08505ae6c3969f00cd5
 
 **合成接口先交付**。X1 核准本地访问后，优先从固定私有源码核实以下候选合同，向 X2 交脱敏字段、类型、必填项、规范化、来源绑定、批准/拒绝、失败/无工作回报、版本摘要及不可直接查阅项。只传独立样例与语义，不带私有代码或真实数据。X2 先做无依赖的投递、预算和中断工作，收到核实合同后再做合成夹具。字段差异先回填合同，无法核实则停合成路径。
 
-- 候选依据为[既有模拟应答](../../test_case/online/benchmark/prokbot/run_daemon.py#L908-L925)和[历史核验](../../test_case/online/benchmark/operator/prok-v5-evidence.ts#L429-L449)。提取应答 `{"changes":[{"action":"create","kind":"profile","content":"…","sourceEvidenceIds":["…"]}]}` 只用当前 `evidence` 中和已投递批次唯一匹配的真实 ID 与可见事实，禁用模拟器的首个 UUID 或随机回退。无匹配返回 `{"changes":[]}`。对同次调用逐项比对验证输入的 `evidence`、`currentMemories`、规范化 `proposedChanges`，完全匹配才答 `{"approved":true}`，否则按核定格式拒绝并取证。校验批准只允许 Host 尝试应用。失败、拒绝、无工作与未决各自保留。
+- 候选依据为[既有模拟应答](../../test_case/online/benchmark/prokbot/run_daemon.py#L1053-L1070)和[历史核验](../../test_case/online/benchmark/operator/prok-v5-evidence.ts#L429-L449)。提取应答 `{"changes":[{"action":"create","kind":"profile","content":"…","sourceEvidenceIds":["…"]}]}` 只用当前 `newEvidence` 中和已投递批次唯一匹配的真实 ID 与可见事实，禁用模拟器的首个 UUID 或随机回退。无匹配返回 `{"changes":[]}`。对同次调用逐项比对验证输入的 `evidence`（有序完整的 `newEvidence`）、`today`、`currentMemories`、规范化 `proposedChanges`，完全匹配才答 `{"approved":true}`，否则答 `{"approved":false}` 并取证。校验批准只允许 Host 尝试应用。失败、拒绝、无工作与未决各自保留。
 
 ### X1 · 私有构建和原生预算
 
@@ -71,4 +71,6 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- measur
 
 独立 Claude R1 对 `dc77807` 给出 `CHANGES_REQUIRED`。查阅双语计划、E 记录、运行手册、Core §4 及 runner、operator、轨迹、维护、原生适配、捕获与脚本代码，未读私有材料或执行测试。两项阻断已采纳，统一超窗拦截并保留未封存失败前缀，另核 E 投递哈希并解耦动作编号。五项建议处理见机会预算与迟到归属、模型外摘要关联、并行接口、私有差异脱敏复核、独立审批测试。
 
-独立 Claude R2 对 `b28b6b1` 给出 `CHANGES_REQUIRED`，确认 R1 两项阻断已解决。查阅双语计划、E 记录、索引、相关 v3 代码、计时器、历史夹具与接口，未查私有材料或运行测试。采纳合成合同及短演练阻断意见。公开旧夹具已有非空示例，仍需 X1 核实当前原生语义。其余建议落实于冻结开关、待处理上限、重试、U 估算、双语与索引。待 R3。
+独立 Claude R2 对 `b28b6b1` 给出 `CHANGES_REQUIRED`，确认 R1 两项阻断已解决。查阅双语计划、E 记录、索引、相关 v3 代码、计时器、历史夹具与接口，未查私有材料或运行测试。采纳合成合同及短演练阻断意见。公开旧夹具已有非空示例，仍需 X1 核实当前原生语义。其余建议落实于冻结开关、待处理上限、重试、U 估算、双语与索引。
+
+独立 Claude R3 对 `0c2f666` 给出计划 `PASS`，仅同意开始实施。复核查阅中文计划、提供的英文全文、模拟应答、历史核验与原生计时器，未查阅私有文件或执行测试。[X1](evidence/issue125-calibration/X1.md) 已核实并回填上文的提取字段、严格拒绝格式与多来源顺序。原版长跑沿用修订版 X3 演练测得的等待预算。X1 的独立加载测试不用于确定该预算。

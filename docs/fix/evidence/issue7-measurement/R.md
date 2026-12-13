@@ -52,3 +52,26 @@ npm run check
 修后 2/2、全部 R 14/14，定向类型检查通过。共享树首次全仓类型检查遇到 N 的 pi.ts 未就绪、S 的 Plan 未导入及下游类型错误。对应包更新后原命令复测通过。
 
 After the fix both regressions passed, all 14 R tests passed and the targeted type check passed. The first workspace check encountered unfinished N pi.ts, a missing S Plan import and resulting type errors. The same command passed after those packages updated their files.
+
+## 原生摘要、审核和回复前观察 / Native compaction, review and pre-reply observation
+
+2026-12-13 · `27e875de4e9527ab4b737c4063a0ba01916c10ec`
+
+N 报告 ProkBot 自动摘要沿用全部 35 个主工具，原生审核工具名为 `classify_auto_review_action`。对应 HTTP 反例修前均误报 main_chat（0/2）。修后按流式 SendToUser 的末条 user 消息开头完整匹配固定摘要包装，历史、引用、工具结果与仅有标签均不匹配。两种审核工具名均要求显式脚本及非流式请求，按原声明回传工具名。缺少输出上限继续保留 UNOBSERVED。
+
+S 发现步骤末投影可能晚于实际请求。I 在 S 启动前绑定 `startCapture({ …, onRequest: (request, signal) => adapter.onRequest(request, signal) })`。接收请求并通过可见性与身份检查后，端点传入独立副本，等待只读观察，再执行脚本和交付工具调用。以请求序号关联观察。`observationTimeoutMs` 默认 10000，观察器须尊重 AbortSignal。读取报错、到期、断连或关闭时不执行脚本，保留分类并隔离回调错误正文。适配器负责记录原始读回、失败、版本和匹配结论。
+
+N observed automatic ProkBot compaction with all 35 main tools and the native classifier name above. Both HTTP reproductions initially returned main_chat (0/2). Streaming SendToUser now checks the complete summary prefix on the final user message. Historical or quoted envelopes, tool results and bare tags stay separate. Both review tool names require an explicit non-stream decision and retain the original declared name. Missing output caps remain UNOBSERVED.
+
+S observed that the end-of-step projection could postdate a request. I should register the callback above before S starts. After visibility and identity checks the endpoint passes an isolated copy and awaits read-only observation before scripting or delivering tools. Correlate by request sequence. The default timeout is ten seconds. Respect the abort signal. Failure, timeout, disconnection or shutdown prevents scripting. The receipt records a category without the callback error body. The adapter owns raw readback, failure evidence, versions and matching.
+
+```sh
+node --import tsx --test --test-name-pattern='ProkBot native|ProkBot streaming|ProkBot external' test_case/offline/benchmark/measurement-v3-r.test.ts
+node --import tsx --test --test-name-pattern='projection|observer rejection' test_case/offline/benchmark/measurement-v3-r.test.ts
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-v3-r.test.ts
+npm run check
+```
+
+修后 HTTP 分类 4/4、回复前观察 2/2、R 18/18、类型检查通过。原生复测和组合结果分别见 S、N、I。
+
+After correction, HTTP classification passed 4/4, observation passed 2/2, all R tests passed 18/18 and type checking passed. Native reruns and integration remain with S, N and I.

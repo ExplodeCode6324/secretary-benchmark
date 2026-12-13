@@ -36,3 +36,18 @@ M passed 13/13. The v2 resume suite passed 9 and skipped the missing private E1-
 - TS2339 `eb4e76f4db013c9c88fb7219efe26d876fb32d9f0b27b700ebbc4999053508c5`
 - TS18047 `e15947c162af0fd97b3cf27f0985fe14a693e286c922b394f1d797c4d036a2b5`
 - TAP `be13c1034d9558fe6a49ed0c5c1e45c32713fc55faae90040585446334c6dd9f`
+
+## 响应前投影修订 / Pre-reply projection correction
+
+2026-12-13 · `b144a5ab2f8162c44122c63e193a6eb865fd3077`
+
+S 的首轮集成发现，步骤结束时的记忆可能已经过维护，与真实请求装配时的投影版本不同。先前以步骤末页面审计会丢失这两个观察点。S 在 R 暂缓返回脚本响应时只读采集，以 `core.requestMemory: [{seq,pages}]` 和独立诊断引用交接。M 按真实 wire 序号关联本帧 Main 调用，复核请求摘要和长度、会话、两个游标的域和水位、投影版本、完整分页与投影目标。S 负责验证事务祖先关系。明确空版本仅在没有工作记忆头和投影目标时可见，缺版本不适用。新入口一旦声明响应前采集，即使没有成功采到页面，也不会借用步骤末页面。老夹具仍须核对投影版本。M 输出实际采用的记忆版本和水位。S 报告修正后的脚本联测在两处均为 EXITED，见 S 的独立运行记录，不代表正式成绩。
+
+S found that maintenance before the end of a step can change the projection after a real request. The previous end-of-step check lost both audit points. S now reads memory while R holds the scripted reply and verifies transaction ancestry. M ties the request-specific pages to a same-frame Main call by wire index, request digest and length, session, two scoped cursors, projection revision, pagination and projected targets. An explicit null revision can describe a request without a header or projected records. A missing revision cannot. Once pre-reply observation is declared, missing pages cannot fall back to end-of-step pages. Legacy fixtures still require a matching revision. The selected memory revision and watermark remain in the report. S reported EXITED at both scripted points after the correction. Its separate runtime evidence does not establish a formal score.
+
+`node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-v3-m.test.ts` 15/15 PASS。上列独立严格编译和差异检查通过。首错 TS2322 为测试夹具扩大 v4 字面量类型，已修复。并行全仓检查仅见 N 的 TS2352，已告知负责人，随后全仓复查通过。
+
+M passed 15/15 including missing and cross-request evidence controls. The isolated strict check and whitespace checks passed. The first TS2322 came from widening v4 literals in the fixture and was corrected. A concurrent repository check identified N's TS2352, reported to its owner. The subsequent repository check passed.
+
+- TS2322 `9e1ea4443ffe721e4fb320211d495d069969c4789adf5f6ee732d04913d1bc71`
+- TAP `7acccfd8162bd2b81c39157fd4eb5917fe91f6a6ad4f38eced290cb76330e74d`

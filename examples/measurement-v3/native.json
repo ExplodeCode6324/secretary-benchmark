@@ -1,0 +1,30 @@
+{
+  "schema": "measurement-v3-preflight-1",
+  "transport": "scripted",
+  "runtime": "pinned-local",
+  "semanticTime": "2026-12-13T01:00:00.000Z",
+  "deadline": "2030-01-01T00:00:00.000Z",
+  "samples": [
+    {
+      "arm": "secretary",
+      "scenario": "window",
+      "window": "native",
+      "maxSteps": 3,
+      "maxDurationMs": 90000
+    },
+    {
+      "arm": "pi",
+      "scenario": "window",
+      "window": "native",
+      "maxSteps": 2,
+      "maxDurationMs": 5000
+    },
+    {
+      "arm": "prokbot",
+      "scenario": "window",
+      "window": "native",
+      "maxSteps": 18,
+      "maxDurationMs": 26000
+    }
+  ]
+}

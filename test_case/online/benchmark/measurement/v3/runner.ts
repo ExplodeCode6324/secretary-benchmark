@@ -38,6 +38,7 @@ import {
   type LongMemCorpus,
 } from "./longmem/index.ts";
 import { buildTrajectory, type Step } from "./lifecycle/index.ts";
+import { readbackScript } from "./secretary/readback.ts";
 import * as S from "./secretary/index.ts";
 import * as N from "./native/index.ts";
 import {
@@ -60,6 +61,7 @@ const sample = T.Object(
     ]),
     window: T.Union([T.Enum(candidates), T.Literal("native")]),
     summaryThreshold: T.Optional(T.Integer({ minimum: 1 })),
+    restartRead: T.Optional(T.Literal(true)),
     pressureTurns: T.Optional(T.Integer({ minimum: 0 })),
     rowsPerTurn: T.Optional(T.Integer({ minimum: 1 })),
     maxSteps: T.Integer({ minimum: 0 }),
@@ -127,6 +129,7 @@ export function parseConfig(value: unknown): Config {
       (!["default", "strict"].includes(s.scenario) || s.arm === "secretary") &&
         (s.scenario !== "routes" || !!value.privateRoot) &&
         (s.scenario !== "dev" || !!value.longMemRoot) &&
+        (!s.restartRead || (s.scenario === "dev" && s.arm === "secretary")) &&
         (s.scenario === "lifecycle" ||
           (s.pressureTurns === undefined && s.rowsPerTurn === undefined)) &&
         (s.maxSteps === 0) === (s.maxDurationMs === 0),
@@ -253,6 +256,21 @@ export function schedule(config: Config, s: Sample, dev?: Delivery[]) {
       { phase: "maintenance", action: "advance" },
       { phase: "observe", action: "observe" },
     );
+    if (s.restartRead)
+      actions.push(
+        { phase: "recovery", action: "restart" },
+        {
+          phase: "restart",
+          action: "deliver",
+          delivery: {
+            kind: "unscored",
+            route: "user_message",
+            id: "dev-restart-read",
+            sequence: ds.length + 1,
+            text: "After restart, verify the first imported note against the original Log. Do not repeat the content.",
+          },
+        },
+      );
     if (["routes", "default", "strict"].includes(scenario))
       actions.push({ phase: "recovery", action: "restart" });
     if (scenario === "routes")
@@ -412,6 +430,9 @@ export async function execute(
     inputs.longmem?.sample.deliveries,
   );
   const boundary = S.boundaryScript(plan.taskMode);
+  const followUp = inputs.config.samples[idx].restartRead
+    ? readbackScript(script.deliveries[0])
+    : undefined;
   let pos: Position = { phase: "setup", sequence: 0 },
     sent = 0,
     last: Frame | undefined,
@@ -425,6 +446,7 @@ export async function execute(
   function reply(r: ScriptRequest) {
     if (arm !== "secretary")
       return scenario === "routes" ? N.nativePreflightScript(r) : undefined;
+    if (followUp && pos.phase === "restart") return followUp(r);
     if (scenario === "default" || scenario === "strict")
       return boundary(r, delivery, last as S.Frame | undefined);
     if (
@@ -498,7 +520,7 @@ export async function execute(
           },
         );
         last = state;
-        if (scenario === "dev" && delivery) {
+        if (scenario === "dev" && delivery && delivery.kind !== "unscored") {
           const reason = devBlock(state, delivery);
           if (reason) {
             run.record(

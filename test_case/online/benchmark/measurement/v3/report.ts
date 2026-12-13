@@ -22,6 +22,7 @@ import {
 import { reduceLifecycle } from "./lifecycle/index.ts";
 import { maintenance } from "./lifecycle/maintenance.ts";
 import { cacheReport, requests } from "./lifecycle/requests.ts";
+import { checkReadback } from "./secretary/readback.ts";
 import * as S from "./secretary/index.ts";
 import * as N from "./native/index.ts";
 import { verify, type WireCapture } from "./runtime/index.ts";
@@ -223,6 +224,7 @@ function devAudit(
   ds: Delivery[],
   frames: Frame[],
   wire: WireCapture[],
+  followUp?: Delivery,
 ) {
   const native = v.frozen.plan.arm !== "secretary";
   function observed(): LongMemEvidence {
@@ -254,6 +256,10 @@ function devAudit(
     };
   }
   const evidence = observed();
+  // Keep all wire, tool and storage surfaces in the isolation audit. The
+  // separately checked recovery probe is outside the dev question count.
+  if (followUp && isDeepStrictEqual(evidence.received?.at(-1), followUp))
+    evidence.received = evidence.received!.slice(0, -1);
   // A deliberately withheld suffix is missing evidence, not a changed receipt.
   if (
     v.refs.some((r) => r.source === "operator.dev-stop") &&
@@ -369,8 +375,22 @@ export function replaySample(
     s.scenario === "default" || s.scenario === "strict"
       ? boundary(frames as S.Frame[], s.scenario)
       : null;
+  const original = s.restartRead ? deliveries.slice(0, -1) : deliveries;
   const dev =
-    s.scenario === "dev" ? devAudit(v, inputs, deliveries, frames, wire) : null;
+    s.scenario === "dev"
+      ? devAudit(
+          v,
+          inputs,
+          original,
+          frames,
+          wire,
+          s.restartRead ? deliveries.at(-1) : undefined,
+        )
+      : null;
+  const readback =
+    s.restartRead && !stopped
+      ? checkReadback(frames as S.Frame[], original[0], deliveries.at(-1)!)
+      : null;
   const lifecycle = trajectory
     ? reduceLifecycle(v.frozen, trajectory, frames)
     : null;
@@ -412,6 +432,9 @@ export function replaySample(
       dev.verdict?.reason !== "JUDGE_UNCERTAIN")
       ? ["DEV_AUDIT_INCOMPLETE"]
       : []),
+    ...(readback && readback.status !== "OBSERVED"
+      ? ["DEV_READBACK_INCOMPLETE"]
+      : []),
     ...(permission && permission.status !== "OBSERVED"
       ? ["BOUNDARY_INCOMPLETE"]
       : []),
@@ -449,6 +472,15 @@ export function replaySample(
     host: host?.status,
     permission: permission?.status,
     dev: dev?.audit.status,
+    ...(s.restartRead
+      ? {
+          originalDeliveries: original.length,
+          originalReceived: frames.filter(
+            (f) => f.receipt && f.phase !== "restart",
+          ).length,
+          readback,
+        }
+      : {}),
     pressure: lifecycle?.pressure,
     cycles: lifecycle?.cyclesBeforeExit.length,
     exits: lifecycle?.points.map((p) => p.rawExit),

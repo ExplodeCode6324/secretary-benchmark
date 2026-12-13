@@ -34,6 +34,12 @@ export function flattenContent(part: unknown): string {
       .join("\n");
   return "";
 }
+const reviewTool = (name: string) =>
+  name === "classify_auto_review_action" ||
+  name === "classify_sand_auto_review_action";
+const summaryPrefix =
+  "<user_query>\n<summary_request>\nPlease summarize the conversation so far.";
+
 export function inspectRequest(
   arm: Arm,
   seq: number,
@@ -75,14 +81,15 @@ export function inspectRequest(
       if (kind !== "main") role = "helper";
     }
   } else if (arm === "prokbot") {
-    // Main describes the auto-review policy in its system prompt. An actual
-    // classifier declaration still takes precedence over the main tool set.
-    kind =
-      body.stream === true &&
-      names.includes("SendToUser") &&
-      !names.some((name) => /classify_sand_auto_review/i.test(name))
-        ? "main_chat"
-        : classifyProkBotRequestRole(body, names, system);
+    // A native compaction request retains the full main tool set. Match the
+    // current user envelope only, never a historical request or policy prose.
+    if (names.some(reviewTool)) kind = "auto_review";
+    else if (body.stream === true && names.includes("SendToUser")) {
+      kind =
+        index === messages.length - 1 && lastUser.startsWith(summaryPrefix)
+          ? "compaction_summary"
+          : "main_chat";
+    } else kind = classifyProkBotRequestRole(body, names, system);
     if (kind === "compaction_summary") role = "summary";
     else if (kind === "memory_extraction") role = "extraction";
     else if (kind === "auto_review" || kind === "dreaming_consolidation")
@@ -119,9 +126,7 @@ export function autoReviewReply(
   r: ScriptRequest,
   decision: "ALLOW" | "BLOCK",
 ): ScriptReply {
-  const name = r.tools.find((t) =>
-    /classify_sand_auto_review/i.test(t.name),
-  )?.name;
+  const name = r.tools.find((t) => reviewTool(t.name))?.name;
   requireThat(
     r.arm === "prokbot" && r.kind === "auto_review" && name && !r.stream,
     "V3_INVALID_AUTO_REVIEW",

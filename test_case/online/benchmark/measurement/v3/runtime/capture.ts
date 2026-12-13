@@ -24,6 +24,9 @@ export type CaptureOptions = {
   position: () => Position;
   /** Host-only oracle/future checks. Called on the parsed value and exact text. */
   assertWire: (body: unknown) => void;
+  /** Host-only read barrier after capture and before the scripted response. */
+  onRequest?: (request: ScriptRequest, signal: AbortSignal) => Promise<void>;
+  observationTimeoutMs?: number;
   script?: (request: ScriptRequest) => ScriptReply | undefined;
   onAssistantToolCalls?: (calls: WireAssistantToolCall[]) => void;
   signal?: AbortSignal;
@@ -66,6 +69,13 @@ export async function startCapture(options: CaptureOptions) {
     "V3_SCRIPTED_ONLY",
   );
   signal?.throwIfAborted();
+  const observationTimeoutMs = options.observationTimeoutMs ?? 10000;
+  requireThat(
+    Number.isSafeInteger(observationTimeoutMs) &&
+      observationTimeoutMs > 0 &&
+      observationTimeoutMs <= 2147483647,
+    "V3_OBSERVER_TIMEOUT_INVALID",
+  );
   const token = randomBytes(32).toString("hex");
   const previous = run.refs.filter((r) => r.source === "capture.receipt");
   let sequence = previous.length;
@@ -165,6 +175,46 @@ export async function startCapture(options: CaptureOptions) {
       const model = (budget ?? candidates[0]).servedModel;
       code = "V3_OUTPUT_CONFLICT";
       record.maxTokens = outputCap(body);
+      if (options.onRequest) {
+        code = "V3_OBSERVER_FAILED";
+        const disconnect = new AbortController();
+        const disconnected = () => disconnect.abort();
+        res.once("close", disconnected);
+        const deadline = AbortSignal.timeout(observationTimeoutMs);
+        const observing = AbortSignal.any([
+          controller.signal,
+          disconnect.signal,
+          deadline,
+        ]);
+        let abortObservation: (() => void) | undefined;
+        try {
+          if (res.destroyed) disconnected();
+          observing.throwIfAborted();
+          // Race explicitly even if a faulty observer ignores the signal. A
+          // late completion can never start a script or deliver a tool call.
+          const stopped = new Promise<never>((_, reject) => {
+            abortObservation = () => reject(observing.reason);
+            observing.addEventListener("abort", abortObservation, {
+              once: true,
+            });
+          });
+          await Promise.race([
+            stopped,
+            options.onRequest(structuredClone(request), observing),
+          ]);
+          observing.throwIfAborted();
+        } catch (err) {
+          if (observing.aborted)
+            code = deadline.aborted
+              ? "V3_OBSERVER_TIMEOUT"
+              : "V3_OBSERVER_ABORTED";
+          throw err;
+        } finally {
+          if (abortObservation)
+            observing.removeEventListener("abort", abortObservation);
+          res.off("close", disconnected);
+        }
+      }
       code = "V3_SCRIPT_FAILED";
       const reply =
         options.script?.(structuredClone(request)) ?? defaultReply(request);

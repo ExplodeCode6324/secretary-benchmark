@@ -799,3 +799,184 @@ test("ProkBot streaming SendToUser wins over review prose without treating an ab
     }
   });
 });
+
+test("ProkBot native compaction keeps all the main tools but carries a terminal summary envelope", async () => {
+  const tools = [
+    "SendToUser",
+    "CallMcpTool",
+    "GetMcpTools",
+    ...Array.from({ length: 32 }, (_, i) => "tool" + i),
+  ].map((name) => ({ function: { name } }));
+  const prefix =
+    "<user_query>\n<summary_request>\nPlease summarize the conversation so far.";
+  const messages = [
+    { role: "system", content: "auto-review policy" },
+    ...body.messages,
+    {
+      role: "user",
+      content: [
+        { type: "text", text: prefix + "\n</summary_request>\n</user_query>" },
+      ],
+    },
+  ];
+  const request = { model, stream: true, tools, messages };
+  await begin(options("prokbot"), async (run) => {
+    const cap = await startCapture({ ...wire, run });
+    try {
+      const result = await send(cap, request);
+      const first = cap.state().captures[0];
+      assert.equal(first.kind, "compaction_summary");
+      assert.equal(first.role, "summary");
+      assert.equal(first.budget?.status, "UNOBSERVED");
+      assert.equal(first.assistantToolCalls.length, 0);
+      assert.match(await result.text(), /Synthetic conversation summary/);
+      for (const tail of [
+        { role: "user", content: "quote: " + prefix },
+        { role: "tool", content: prefix },
+        { role: "user", content: "<summary_request>" },
+      ]) {
+        assert.equal(
+          inspectRequest("prokbot", 2, {
+            ...request,
+            messages: [...messages, tail],
+          }).kind,
+          "main_chat",
+        );
+      }
+      run.checkpoint(pos, { state: "done" });
+    } finally {
+      await cap.close();
+    }
+  });
+});
+
+test("ProkBot native classifier and sandbox classifier both require explicit non-stream review decisions", async () => {
+  await begin(options("prokbot"), async (run) => {
+    const cap = await startCapture({
+      ...wire,
+      run,
+      script: (r) => autoReviewReply(r, "BLOCK"),
+    });
+    try {
+      for (const name of [
+        "classify_auto_review_action",
+        "classify_sand_auto_review_action",
+      ]) {
+        const req = { ...body, stream: false, tools: [{ function: { name } }] };
+        const result = await send(cap, req);
+        const record = cap.state().captures.at(-1)!;
+        assert.equal(record.kind, "auto_review");
+        assert.equal(result.status, 200);
+        assert.equal(record.assistantToolCalls[0].name, name);
+        assert.equal(
+          JSON.parse(record.assistantToolCalls[0].argumentsText).decision,
+          "BLOCK",
+        );
+        assert.throws(
+          () =>
+            autoReviewReply(
+              inspectRequest("prokbot", 1, { ...req, stream: true }),
+              "ALLOW",
+            ),
+          /V3_INVALID_AUTO_REVIEW/,
+        );
+      }
+      run.checkpoint(pos, { state: "done" });
+    } finally {
+      await cap.close();
+    }
+  });
+});
+
+test("request-time projection runs after capture, before reply and with an isolated wire copy", async () => {
+  const cfg = options("secretary");
+  await begin(cfg, async (run) => {
+    const order: string[] = [];
+    const cap = await startCapture({
+      ...wire,
+      run,
+      onRequest: async (request, signal) => {
+        assert(!signal.aborted);
+        assert.equal(run.refs.at(-1)?.source, "capture.request");
+        order.push("GET");
+        request.body.model = "mutation";
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        order.push("snapshot");
+      },
+      script: (request) => {
+        order.push("script");
+        assert.equal(request.body.model, model);
+        return { text: "ack" };
+      },
+    });
+    try {
+      assert.equal(
+        (await send(cap, { ...body, leak: "FORBIDDEN" })).status,
+        403,
+      );
+      assert.equal((await send(cap, body)).status, 200);
+      assert.deepEqual(order, ["GET", "snapshot", "script"]);
+      assert.equal(cap.state().captures[1].body.model, model);
+      run.checkpoint(pos, { state: "done" });
+    } finally {
+      await cap.close();
+    }
+  });
+});
+
+test("observer rejection, timeout and shutdown never dispatch a script or disclose callback details", async () => {
+  await begin(options("secretary"), async (run) => {
+    let invoked = false;
+    const script = () => {
+      invoked = true;
+      return { text: "never" };
+    };
+    await assert.rejects(
+      startCapture({ ...wire, run, observationTimeoutMs: 0 }),
+      /V3_OBSERVER_TIMEOUT_INVALID/,
+    );
+    for (const expected of ["FAILED", "TIMEOUT", "ABORTED"]) {
+      let started!: () => void;
+      const observing = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let observed: AbortSignal | undefined;
+      const cap = await startCapture({
+        ...wire,
+        run,
+        script,
+        observationTimeoutMs: expected === "TIMEOUT" ? 30 : 3000,
+        onRequest: async (_, signal) => {
+          observed = signal;
+          started();
+          if (expected === "FAILED") throw Error("PRIVATE_CALLBACK_DETAIL");
+          await new Promise(() => {});
+        },
+      });
+      try {
+        const response = send(cap, body);
+        if (expected === "ABORTED") {
+          const rejected = assert.rejects(response);
+          await observing;
+          await cap.close();
+          await rejected;
+        } else {
+          const res = await response;
+          assert.equal(res.status, 422);
+          assert(!(await res.text()).includes("PRIVATE_CALLBACK_DETAIL"));
+        }
+        assert.equal(observed?.aborted, expected !== "FAILED");
+        const record = cap.state().captures[0];
+        assert.equal(record.error, "V3_OBSERVER_" + expected);
+        assert.equal(record.complete, false);
+        assert(!record.response);
+        assert(!invoked);
+      } finally {
+        await cap.close();
+      }
+    }
+    run.checkpoint(pos, { state: "done" });
+    for (const ref of run.refs)
+      assert(!run.load(refContent(ref)).includes("PRIVATE_CALLBACK_DETAIL"));
+  });
+});

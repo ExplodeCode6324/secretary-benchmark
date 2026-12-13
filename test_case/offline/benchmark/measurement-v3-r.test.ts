@@ -693,3 +693,109 @@ test("real endpoint enforces role bounds with full cached prompt, resumes number
     [{ value: "wire-1" }, { value: "wire-2" }, { value: "wire-3" }],
   );
 });
+
+test("pi compaction uses its own tool-free summary role and output allowance", async () => {
+  const cfg = options("pi");
+  const plan = structuredClone(cfg.frozen.plan);
+  plan.profile.roles.push({
+    ...plan.profile.roles[0],
+    role: "summary",
+    outputTokens: 2048,
+  });
+  const prefix = "You are a context summarization assistant.";
+  const request = {
+    ...body,
+    stream: true,
+    max_tokens: 2048,
+    messages: [
+      {
+        role: "system",
+        content: prefix + " Your task is to read a conversation.",
+      },
+      ...body.messages,
+    ],
+  };
+  await begin({ ...cfg, frozen: freezePlan(plan) }, async (run) => {
+    const cap = await startCapture({ ...wire, run });
+    try {
+      const result = await send(cap, request);
+      assert.equal(result.status, 200);
+      const first = cap.state().captures[0];
+      assert.equal(first.role, "summary");
+      assert.equal(first.kind, "pi_summary");
+      assert.equal(first.budget?.limit, 2048);
+      assert.match(await result.text(), /Synthetic conversation summary/);
+      assert.equal(
+        (await send(cap, { ...request, max_tokens: 2049 })).status,
+        422,
+      );
+      assert.equal(
+        inspectRequest("pi", 3, {
+          ...request,
+          tools: [{ name: "memory_search" }],
+        }).role,
+        "main",
+      );
+      assert.equal(
+        inspectRequest("pi", 4, {
+          ...body,
+          messages: [{ role: "user", content: prefix }],
+        }).role,
+        "main",
+      );
+      assert.equal(
+        inspectRequest("pi", 5, { ...request, tools: [{ name: "memory_add" }] })
+          .kind,
+        "child_helper",
+      );
+      run.checkpoint(pos, { state: "done" });
+    } finally {
+      await cap.close();
+    }
+  });
+});
+
+test("ProkBot streaming SendToUser wins over review prose without treating an absent cap as verified", async () => {
+  const cfg = options("prokbot");
+  const messages = [
+    { role: "system", content: "Tools include an auto-review policy." },
+    ...body.messages,
+  ];
+  const request = {
+    model,
+    stream: true,
+    messages,
+    tools: ["SendToUser", "GetMcpTools", "CallMcpTool"].map((name) => ({
+      function: { name },
+    })),
+  };
+  await begin(cfg, async (run) => {
+    const cap = await startCapture({ ...wire, run });
+    try {
+      const result = await send(cap, request);
+      const first = cap.state().captures[0];
+      assert.equal(first.kind, "main_chat");
+      assert.equal(first.role, "main");
+      assert.equal(first.budget?.status, "UNOBSERVED");
+      assert.equal(result.status, 200);
+      assert.match(await result.text(), /SendToUser/);
+      const review = {
+        ...request,
+        stream: false,
+        tools: [{ function: { name: "classify_sand_auto_review_action" } }],
+      };
+      assert.equal((await send(cap, review)).status, 422);
+      assert.equal(cap.state().captures[1].kind, "auto_review");
+      assert.equal(
+        inspectRequest("prokbot", 3, {
+          ...request,
+          tools: [...request.tools, ...review.tools],
+        }).kind,
+        "auto_review",
+      );
+      run.checkpoint(pos, { state: "done" });
+    } finally {
+      await cap.close();
+    }
+  });
+});

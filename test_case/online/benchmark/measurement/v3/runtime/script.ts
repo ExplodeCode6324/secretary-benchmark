@@ -63,10 +63,26 @@ export function inspectRequest(
   let role: Role = "main",
     kind: string;
   if (arm === "pi") {
-    kind = classifyRequestKind(names, system);
-    if (kind !== "main") role = "helper";
+    // pi 0.87.0 builds a standalone compaction context with no tools.
+    if (
+      !names.length &&
+      system.startsWith("You are a context summarization assistant.")
+    ) {
+      kind = "pi_summary";
+      role = "summary";
+    } else {
+      kind = classifyRequestKind(names, system);
+      if (kind !== "main") role = "helper";
+    }
   } else if (arm === "prokbot") {
-    kind = classifyProkBotRequestRole(body, names, system);
+    // Main describes the auto-review policy in its system prompt. An actual
+    // classifier declaration still takes precedence over the main tool set.
+    kind =
+      body.stream === true &&
+      names.includes("SendToUser") &&
+      !names.some((name) => /classify_sand_auto_review/i.test(name))
+        ? "main_chat"
+        : classifyProkBotRequestRole(body, names, system);
     if (kind === "compaction_summary") role = "summary";
     else if (kind === "memory_extraction") role = "extraction";
     else if (kind === "auto_review" || kind === "dreaming_consolidation")
@@ -212,6 +228,7 @@ export function defaultReply(r: ScriptRequest): ScriptReply {
           ? '{"approved":true}'
           : '{"changes":[]}',
       };
+    case "pi_summary":
     case "compaction_summary":
       return { text: "Synthetic conversation summary." };
     case "auto_review":

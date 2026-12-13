@@ -1,3 +1,6 @@
 [submodule "secretary"]
 	path = sut/secretary
 	url = https://github.com/ExplodeCode6324/Secretary.git
+[submodule "secretary-v3"]
+	path = sut/secretary-v3
+	url = https://github.com/ExplodeCode6324/Secretary.git

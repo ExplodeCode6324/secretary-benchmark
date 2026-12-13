@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "repository": "https://github.com/ExplodeCode6324/Secretary.git",
+  "commit": "ecea5c2df5606db218452c4815b251ae09a31b8a",
+  "submodules": {
+    "src/pi_resource": "16787ad5b2dc748047f314ca1bfe7708f30f54f3"
+  }
+}

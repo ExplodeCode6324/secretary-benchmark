@@ -2,6 +2,7 @@ import { requireThat } from "../../../io.ts";
 import {
   assertDelivery,
   assertInstant,
+  pressureShape,
   type Delivery,
   type LifecyclePolicy,
 } from "../contract.ts";
@@ -125,10 +126,9 @@ export function buildTrajectory({
   if (!lifecyclePolicy) return table;
   // The E delivery table is immutable. Action ordinals (including waits) are a separate axis.
   const short = lifecyclePolicy === "synthesis-check-v1",
-    ultra = lifecyclePolicy === "ultra-v1";
+    [turns, rows] = pressureShape[lifecyclePolicy];
   requireThat(
-    pressureTurns === (short ? 1 : ultra ? 4 : 16) &&
-      rowsPerTurn === (short ? 32 : ultra ? 3000 : 1000),
+    pressureTurns === turns && rowsPerTurn === rows,
     "M_POLICY_SIZE",
   );
   const pressure = steps.filter(
@@ -157,7 +157,7 @@ export function buildTrajectory({
       speaker: "user",
     });
   }
-  if (ultra) {
+  if (lifecyclePolicy === "ultra-v1") {
     // Offline E template replacement, not a claim about the live rolled history.
     table.ultraEstimate = {
       template: "E-prokbot100000-main-1",

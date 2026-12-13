@@ -57,9 +57,16 @@ const secretary = object({
 export const policies = [
   "paired-v1",
   "ultra-v1",
+  "continuous-v1",
   "synthesis-check-v1",
 ] as const;
 export type LifecyclePolicy = (typeof policies)[number];
+export const pressureShape = {
+  "paired-v1": [16, 1000],
+  "ultra-v1": [4, 3000],
+  "continuous-v1": [10, 2000],
+  "synthesis-check-v1": [1, 32],
+} as const satisfies Record<LifecyclePolicy, readonly [number, number]>;
 const profile = object({
   prokbotVariant: T.Optional(T.Literal("native-budget-v1")),
   arm,

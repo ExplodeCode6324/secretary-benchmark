@@ -18,6 +18,7 @@ import {
   arms,
   candidates,
   policies,
+  pressureShape,
   assertInstant,
   type Arm,
   type Delivery,
@@ -153,15 +154,15 @@ export function parseConfig(value: unknown): Config {
     }
     if (policy) {
       const short = policy === "synthesis-check-v1",
-        ultra = policy === "ultra-v1";
+        [turns, rows] = pressureShape[policy];
       requireThat(
         s.scenario === "lifecycle" &&
           (s.arm === "prokbot" || policy === "paired-v1") &&
           (!short || !!s.prokbotVariant) &&
           value.semanticTime === "2026-12-13T01:00:00.000Z" &&
           value.deadline === "2030-01-01T00:00:00.000Z" &&
-          s.pressureTurns === (short ? 1 : ultra ? 4 : 16) &&
-          s.rowsPerTurn === (short ? 32 : ultra ? 3000 : 1000) &&
+          s.pressureTurns === turns &&
+          s.rowsPerTurn === rows &&
           (s.arm === "prokbot"
             ? s.maxSteps >= (short ? 90 : 26) &&
               s.maxSteps <= 90 &&

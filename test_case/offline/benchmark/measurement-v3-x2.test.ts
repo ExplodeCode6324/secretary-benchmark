@@ -35,7 +35,10 @@ import {
   checkReadback,
   type Resolver,
 } from "../../online/benchmark/measurement/v3/native/variant.ts";
-import { budgetSummary } from "../../online/benchmark/measurement/v3/native/wire-audit.ts";
+import {
+  budgetSummary,
+  withoutBatch,
+} from "../../online/benchmark/measurement/v3/native/wire-audit.ts";
 import {
   intervals,
   clipped,
@@ -172,6 +175,48 @@ test("paired schedule retains the exact E table, phases and original delivery cl
     () => maintenance(frozen(base), [wait, wait]),
     /M_OPPORTUNITY_REPLAY/,
   );
+});
+
+test("continuous profile fixes two natural opportunities, ten consecutive batches and just the current body cost", () => {
+  const v: Sample = {
+    ...base,
+    lifecyclePolicy: "continuous-v1",
+    pressureTurns: 10,
+    rowsPerTurn: 2000,
+  };
+  const run = script(v);
+  assert.deepEqual(run, script({ ...v, prokbotVariant: "native-budget-v1" }));
+  assert.equal(run.deliveries.length, 16);
+  assert.equal(
+    digest(run.deliveries),
+    "b28f0c3699c0ee4cb651f855028abe257c712d33f29b609818ee2fdc0c8ee915",
+  );
+  assert.deepEqual(
+    intervals(run.trajectory!).map((g) => g.group.length),
+    [9, 5],
+  );
+  assert.equal(run.trajectory!.targets[1].source, "c16-10");
+  assert.equal(frozen(v).plan.opportunities.length, 2);
+  assert.throws(() =>
+    config({ ...v, arm: "pi", maxSteps: 2, maxDurationMs: 5000 }),
+  );
+  assert.throws(() => config({ ...v, pressureTurns: 8 }));
+  assert.throws(() => config({ ...v, rowsPerTurn: 1999 }));
+  const withText = (s: string) => ({
+    messages: [
+      { role: "user", content: "batch" },
+      { role: "user", content: "[pointer] " + s + " tail" },
+    ],
+    tools: [{ id: "batch" }],
+  });
+  const body = withText("batch");
+  assert.equal(
+    withoutBatch(body, "batch"),
+    estimate(JSON.stringify(withText(""))),
+  );
+  assert.deepEqual(body, withText("batch"));
+  assert.equal(withoutBatch(withText("batch batch"), "batch"), null);
+  assert.equal(withoutBatch(body, "missing"), null);
 });
 
 test("variant, policy, frozen hashes and per-boot readback reject drift and fallback", () => {

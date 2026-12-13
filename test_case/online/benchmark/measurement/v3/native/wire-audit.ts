@@ -38,6 +38,19 @@ function responseTime(response: Buffer) {
   requireThat(Number.isSafeInteger(created), "X_RESPONSE_TIMESTAMP");
   return created;
 }
+/** Estimate only the delivered body's marginal cost. Keep all native history,
+ * wrappers and tools, replacing the exact current input in a detached copy. */
+export function withoutBatch(body: Record<string, unknown>, text: string) {
+  const copy = structuredClone(body);
+  if (!Array.isArray(copy.messages) || !text) return null;
+  const user = copy.messages.findLast((m) => m?.role === "user");
+  if (typeof user?.content !== "string") return null;
+  const parts = user.content.split(text);
+  if (parts.length !== 2) return null;
+  user.content = parts.join("");
+  return estimate(JSON.stringify(copy));
+}
+
 export function wireAudit(v: Evidence, script: Schedule) {
   const { plan } = v.frozen;
   const synth =
@@ -210,6 +223,39 @@ export function wireAudit(v: Evidence, script: Schedule) {
       responses.length === captures.filter((c) => c.response).length,
     "X_WIRE_GAP",
   );
+  const continuous = plan.lifecyclePolicy === "continuous-v1";
+  const inputs = continuous ? events(v, "prokbot.input") : [];
+  const deliveries = continuous ? events(v, "prokbot.delivery") : [];
+  function batchTiming(step: number, id: string, text: string) {
+    const first = rows.find((r) => r.step === step && r.kind === "main");
+    const prior = rows.findLast((r) => r.step < step && r.kind === "main");
+    const sent = inputs.filter(
+      (x) => x.ref.sequence === step && x.data.id === id,
+    );
+    const done = deliveries.filter(
+      (x) => x.ref.sequence === step && x.data.d.id === id,
+    );
+    const inputAt = sent.length === 1 ? sent[0].data.at : null;
+    const recordedAt = done.length === 1 ? done[0].ref.at : null;
+    const base = first
+      ? withoutBatch(captures[first.seq - 1].body, text)
+      : null;
+    return {
+      inputAt,
+      recordedAt,
+      elapsedMs:
+        inputAt && recordedAt
+          ? Date.parse(recordedAt) - Date.parse(inputAt)
+          : null,
+      firstMain: first?.seq ?? null,
+      previousMain: prior?.seq ?? null,
+      withoutBody: base,
+      bodyTokens: base !== null && first ? first.input - base : null,
+      // Includes changes to native wrappers and summaries. Interpret only with
+      // a verified archive adopted by this Main, never as an internal counter.
+      netReduction: base !== null && prior ? prior.input - base : null,
+    };
+  }
   const batches = script.actions.flatMap((action, i) => {
     if (action.action !== "deliver" || action.phase !== "pressure") return [];
     const d = action.delivery;
@@ -218,6 +264,7 @@ export function wireAudit(v: Evidence, script: Schedule) {
         id: d.id,
         step: i + 1,
         bytes: Buffer.byteLength(d.text),
+        ...(continuous ? { timing: batchTiming(i + 1, d.id, d.text) } : {}),
         sha256: sha(d.text),
         requests: rows
           .filter((x) => x.step === i + 1)

@@ -2,13 +2,13 @@
 
 | 议题 / Issue | 计划 / Plan | 状态 / Status |
 | --- | --- | --- |
-| [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) | [中文](fix_20261213_issue7_measurement.md) · [English](fix_20261213_issue7_measurement.en.md) | [R2 计划复核通过 / R2 plan review passed](evidence/issue7-measurement/plan-review.md#r2--2026-12-13--pass) · [实施回执已记录，候选待复核 / Implementation recorded, candidate review pending](evidence/issue7-measurement/local-pr.md) |
+| [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) | [中文](fix_20261213_issue7_measurement.md) · [English](fix_20261213_issue7_measurement.en.md) | [R2 计划复核通过 / R2 plan review passed](evidence/issue7-measurement/plan-review.md#r2--2026-12-13--pass) · [实施 R1 CHANGES_REQUIRED，修订待回审 / Implementation R1 CHANGES_REQUIRED, revisions pending re-review](evidence/issue7-measurement/local-pr.md) |
 
 ## #7 有限窗口测量 / Finite-window measurement
 
 - 操作 / Operations: [中文](../measurement.md) · [English](../measurement.en.md)
 - 分包 / Packages: [F 来源 / Sources](evidence/issue7-measurement/F.md) · [R 运行证据 / Runtime evidence](evidence/issue7-measurement/R.md) · [S Secretary](evidence/issue7-measurement/S.md) · [N pi + ProkBot](evidence/issue7-measurement/N.md) · [M 生命周期 / Lifecycle](evidence/issue7-measurement/M.md) · [G 私有题与评分 / Private suite and grading](evidence/issue7-measurement/G.md) · [H 历史复算 / Historical replay](evidence/issue7-measurement/H.md) · [L LongMemEval](evidence/issue7-measurement/L.md)
-- 验收 / Acceptance: [计划复核 / Plan review](evidence/issue7-measurement/plan-review.md) · [组合验证 / Integration](evidence/issue7-measurement/integration.md) · [封存 / Archive](evidence/issue7-measurement/archive.md) · [本地送审 / Local review](evidence/issue7-measurement/local-pr.md)
+- 验收 / Acceptance: [计划复核 / Plan review](evidence/issue7-measurement/plan-review.md) · [组合验证 / Integration](evidence/issue7-measurement/integration.md) · [R1 修订 / R1 revision](evidence/issue7-measurement/revision.md) · [封存 / Archive](evidence/issue7-measurement/archive.md) · [本地送审 / Local review](evidence/issue7-measurement/local-pr.md)
 
 ## 历史入口 / Historical records
 

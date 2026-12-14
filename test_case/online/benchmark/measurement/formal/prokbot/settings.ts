@@ -101,7 +101,7 @@ export function verifySettings(s: FormalSpec) {
       p.prokbotBuild &&
       !p.reset.maxCount &&
       p.taskMode === "default" &&
-      s.track === "private" &&
+      (s.track === "private" || s.track === "diagnostic") &&
       ["window", "preflight", "formal"].includes(s.purpose),
     "FORMAL_PROK_SCOPE",
   );

@@ -1,3 +1,4 @@
+import { reserve, registered } from "./registry.ts";
 import { selected } from "./core.ts";
 import {
   workPolicy,
@@ -56,6 +57,7 @@ export type Context = {
   lease: LeaseContext;
   credential?: CredentialRef;
   recheck: () => void;
+  origin?: (id: string) => string;
 };
 export const controls = {
   maxSteps: 180,
@@ -335,12 +337,19 @@ export async function work(
   resuming: boolean,
 ) {
   active(c);
+  const origin = c.origin?.(id) ?? id;
+  reserve(c.dir, s.schedule, id, origin);
   const root = formalRoot(id);
   const options = {
     id,
-    current: () => s.current(id),
-    retryCurrent: (signal: AbortSignal, trace: RetryTiming) =>
-      s.retryCurrent(id, signal, trace),
+    current: () => {
+      registered(c.dir, s.schedule, id, origin);
+      return s.current(id);
+    },
+    retryCurrent: (signal: AbortSignal, trace: RetryTiming) => {
+      registered(c.dir, s.schedule, id, origin);
+      return s.retryCurrent(id, signal, trace);
+    },
     credential: c.credential,
   };
   if (!fs.existsSync(root)) {

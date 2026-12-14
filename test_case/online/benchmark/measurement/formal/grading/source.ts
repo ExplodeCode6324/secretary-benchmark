@@ -56,6 +56,7 @@ type ArmConfig = {
   permissions: readonly string[];
 };
 export type Schedule = {
+  diagnostic?: "issue8-diagnostic-v1";
   version: string;
   purpose: string;
   batch: string;
@@ -107,7 +108,7 @@ export function checkBasis(
   const { spec } = verifyFrozen(basis);
   check(
     ["formal", "preflight"].includes(spec.purpose) &&
-      spec.track === "private" &&
+      (spec.track === "private" || spec.track === "diagnostic") &&
       spec.plan.arm !== "pi" &&
       spec.bindings.materials === m.p.inputs &&
       spec.bindings.controls === m.controls &&
@@ -281,7 +282,11 @@ export function readWork(
       .find((b) => b.id === r.branch)!
       .steps.flatMap((s) => (s.kind === "resource" ? [s.resource.id] : []));
     check(
-      purpose === "formal" &&
+      v.frozen.spec.track ===
+        (manifest.diagnostic === "issue8-diagnostic-v1"
+          ? "diagnostic"
+          : "private") &&
+        purpose === "formal" &&
         plan.run === run.run &&
         plan.sample === r.id &&
         plan.arm === arm &&

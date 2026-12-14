@@ -254,7 +254,7 @@ export function assertFormalSpec(spec: unknown): asserts spec is FormalSpec {
   if (spec.plan.profile.workPolicy === workPolicy) {
     const p = spec.plan;
     requireThat(
-      spec.track === "private" &&
+      (spec.track === "private" || spec.track === "diagnostic") &&
         (spec.purpose === "window") === (p.windowVersion === windowVersion),
       "FORMAL_CAMPAIGN_DRIFT",
     );

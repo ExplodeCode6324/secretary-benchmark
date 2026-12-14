@@ -52,6 +52,7 @@ export type Conditions = {
 };
 type Shared = WindowInput &
   Pick<FormalSpec, "route" | "backoffMs" | "idleMs"> & {
+    diagnostic?: "issue8-diagnostic-v1";
     batch: string;
     conditions: Conditions;
   };
@@ -221,7 +222,13 @@ export function assemble(o: ScheduleOptions, t: Table) {
   const campaign = t.historical ? priorPairPolicy : version;
   const { conditions, route, idleMs, backoffMs } = common;
   const { audit, materials, controls, scorer } = t;
+  check(
+    o.diagnostic === undefined ||
+      (!t.historical && o.diagnostic === "issue8-diagnostic-v1"),
+    "H4_TRACK",
+  );
   const contract = {
+    ...(o.diagnostic ? { diagnostic: o.diagnostic } : {}),
     version: campaign,
     ...(t.historical ? {} : { opportunityPolicy, workPolicy, approvalPolicy }),
     ...(t.windowVersion ? { windowVersion: t.windowVersion } : {}),
@@ -363,7 +370,7 @@ export function assemble(o: ScheduleOptions, t: Table) {
     const spec: FormalSpec = {
       schema: "formal-v1",
       purpose,
-      track: "private",
+      track: o.diagnostic ? "diagnostic" : "private",
       route,
       idleMs,
       backoffMs,

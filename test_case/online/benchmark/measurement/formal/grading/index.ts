@@ -140,7 +140,7 @@ function descriptor(
   const spec: FormalSpec = {
     schema: "formal-v1",
     purpose: phase,
-    track: "private",
+    track: basis.spec.track,
     route,
     idleMs,
     backoffMs,

@@ -281,9 +281,10 @@ export function checkpoint(state: NativeState) {
   }
 }
 export function transition(s: WorkStep, rawExit: boolean) {
-  if (s.phase === "restart") return "restart";
   if (rawExit) return "raw_exit";
+  if (s.phase === "restart") return "restart";
   if (s.phase === "unchanged") return "no_op";
   if (s.phase === "append") return "stable_append";
-  return "content_update";
+  if (s.phase === "update" || s.phase === "withdraw") return "content_update";
+  return undefined;
 }

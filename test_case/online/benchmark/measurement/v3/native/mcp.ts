@@ -14,7 +14,11 @@ import {
   rebuildBridgeWithBoundedAttempts,
   type BridgeRebuildAttemptRecord,
 } from "../../v2/prokbot-adapter.ts";
-import { PAGED_RESOURCE_TOOL } from "../../v2/sandbox-ledger.ts";
+import {
+  PAGED_RESOURCE_TOOL,
+  PAGED_RESOURCE_TOOL_V2,
+  type PageVersion,
+} from "../../v2/sandbox-ledger.ts";
 import type { Context } from "./types.ts";
 
 const name = "benchmark-sandbox";
@@ -23,13 +27,17 @@ const source = fileURLToPath(
   new URL("../../v2/prokbot-mcp-server.mjs", import.meta.url),
 );
 
-/** One authenticated bridge per Host generation. Only the current turn's R replies can authorize effects. */
-export function pageArgs() {
+export function pageArgs(version: PageVersion = "resource-pages-v2") {
+  const tool =
+    version === "resource-pages-v2"
+      ? PAGED_RESOURCE_TOOL_V2
+      : PAGED_RESOURCE_TOOL;
   return [
-    "--resource-pages-v1",
-    Buffer.from(JSON.stringify(PAGED_RESOURCE_TOOL)).toString("base64url"),
+    "--" + version,
+    Buffer.from(JSON.stringify(tool)).toString("base64url"),
   ];
 }
+/** One authenticated bridge per Host generation. Only this turn's replies can authorize effects. */
 export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
   const resourceRead =
     o.run.frozen.plan.transport === "live" &&
@@ -322,7 +330,7 @@ export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
       return {
         status,
         ...(resourceRead
-          ? { resourceRead: true, version: "resource-pages-v1" }
+          ? { resourceRead: true, version: "resource-pages-v2" }
           : {}),
         attempts: structuredClone(attempts),
         provenance: matcher.snapshot(),

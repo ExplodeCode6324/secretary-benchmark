@@ -104,6 +104,7 @@ export function verifyPause(
         },
         undefined,
         domain,
+        "resource-pages-v2",
       );
       ledger.restore(read(witness.ledger), witness.ledger.content.value.sha256);
       check(

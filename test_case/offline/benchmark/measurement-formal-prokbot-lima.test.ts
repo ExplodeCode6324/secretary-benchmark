@@ -171,7 +171,7 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
     assert.equal(count("prokbot.pause"), 1);
     assert.equal(count("prokbot.attached"), 1);
     assert.equal(count("prokbot.restore"), 1);
-    assert.equal(count("formal.call"), n);
+    assert.equal(count("prokbot.call"), n);
     assert.equal(count("prokbot.guard"), n);
     assert.equal(count("formal.route"), 29);
     assert.equal(count("prokbot.tool"), 1);
@@ -188,6 +188,7 @@ if (
   process.env.V3_PRIVATE_PACK
 ) {
   const seedPath = process.env.BENCHMARK_FORMAL_LIMA_R08_SEED;
+  const scan = process.env.BENCHMARK_FORMAL_LIMA_SCAN === "1";
   const second = process.env.BENCHMARK_FORMAL_LIMA_R08_BRANCH === "B";
   const branch = seedPath ? (second ? "BR-R08-B" : "BR-R08-A") : "BR-X01-A";
   test(
@@ -195,16 +196,20 @@ if (
       ? "H3N local Lima native " +
           branch +
           " paired pressure, restart and raw exits"
-      : "H3N local native MCP forwards successive X01 pages with proof of partial delivery",
+      : scan
+        ? "H3N X01 reads the full resource in five native turns"
+        : "H3N X01 resumes from an active list after a real native pause",
     async (t) => {
       let n = 0,
         trigger = "",
-        nextTurn = "",
+        active = -1,
+        pagesRead = 0,
         pause = false,
         sent = 0;
       let args: Record<string, unknown> = { operation: "list" };
       let template: Record<string, any> | undefined;
       const seen = new Set<string>();
+      let turns: string[] = [];
       const server = http.createServer(async (req, res) => {
         try {
           assert.equal(req.headers.authorization, undefined);
@@ -241,18 +246,25 @@ if (
               call.arguments.tool_name === "sandbox_resource_read" &&
               ["list", "read"].includes(call.arguments.arguments?.operation);
             reply = autoReviewReply(r, allow ? "ALLOW" : "BLOCK");
-          } else if (
-            r.kind === "main_chat" &&
-            trigger &&
-            r.lastUser.includes(trigger) &&
-            sent < 3
-          ) {
+          } else if (r.kind === "main_chat" && !seedPath) {
+            const index = turns.findIndex((text) => r.lastUser.includes(text));
+            if (index >= 0 && index > active) {
+              active = index;
+              trigger = turns[active];
+              template = undefined;
+              seen.clear();
+              args = { operation: "list" };
+            }
             const called = r.turn.flatMap((m) =>
               Array.isArray(m.tool_calls)
-                ? m.tool_calls.map((x) => x.function?.name)
+                ? m.tool_calls.map((c) => c.function?.name)
                 : [],
             );
-            if (called.includes("SendToUser")) {
+            if (
+              index >= 0 &&
+              index === active &&
+              called.includes("SendToUser")
+            ) {
               if (!template) {
                 const original = pairReply(r, "tool", trigger)?.calls?.[0];
                 if (original?.name === "GetMcpTools")
@@ -260,28 +272,42 @@ if (
                 if (original?.name === "CallMcpTool") template = original.args;
               }
               if (template) {
-                const m = r.turn.findLast((x) => x.role === "tool");
-                const text = flattenContent(m?.content).replaceAll('\\"', '"');
-                if (sent === 1) {
-                  const resource_id =
-                    /"resources"\s*:\s*\[\s*\{\s*"id"\s*:\s*"([^"]+)"/.exec(
-                      text,
-                    )?.[1];
-                  if (resource_id) args = { operation: "read", resource_id };
-                }
-                if (sent === 2) {
-                  const cursor = /"next_cursor"\s*:\s*"([a-f0-9]{64})"/.exec(
+                const last = r.turn.findLast((m) => m.role === "tool");
+                const text = flattenContent(last?.content).replaceAll(
+                  '\\"',
+                  '"',
+                );
+                const resourceId =
+                  /"resources"\s*:\s*\[\s*\{\s*"id"\s*:\s*"([^"]+)"/.exec(
                     text,
                   )?.[1];
-                  if (cursor && !pause) {
-                    stopFormal(id);
-                    args = { ...args, cursor };
-                    pause = true;
-                    trigger = nextTurn;
+                if (resourceId) {
+                  const cursor = /"resume_cursor"\s*:\s*"([a-f0-9]{64})"/.exec(
+                    text,
+                  )?.[1];
+                  if (!pagesRead || cursor)
+                    args = {
+                      operation: "read",
+                      resource_id: resourceId,
+                      ...(cursor ? { cursor } : {}),
+                    };
+                } else if (text.includes("resource-pages-v2")) {
+                  const offset = Number(/"offset"\s*:\s*(\d+)/.exec(text)?.[1]);
+                  if (offset === pagesRead * 2048) {
+                    pagesRead++;
+                    if (!scan && index === 0 && !pause) {
+                      stopFormal(id);
+                      pause = true;
+                    }
+                    const cursor = /"next_cursor"\s*:\s*"([a-f0-9]{64})"/.exec(
+                      text,
+                    )?.[1];
+                    if (scan && cursor && pagesRead % 10 !== 0)
+                      args = { ...args, cursor };
                   }
                 }
                 const key = JSON.stringify(args);
-                if (!seen.has(key) && r.lastUser.includes(trigger)) {
+                if (!seen.has(key)) {
                   const p = { ...template };
                   p[
                     "toolName" in p
@@ -337,13 +363,11 @@ if (
           ? read(seedPath).toString("utf8")
           : randomBytes(32).toString("hex"),
         semanticTime: "2026-12-14T00:00:00.000Z",
-        maxSteps: seedPath ? 180 : 30,
-        maxDurationMs: seedPath ? 180000 : 36000,
-        deadline: seedPath
-          ? "2099-01-01T00:00:00.000Z"
-          : new Date(Date.now() + 86400000).toISOString(),
-        idleMs: seedPath ? 30000 : 120000,
-        backoffMs: seedPath ? 100 : 1000,
+        maxSteps: 180,
+        maxDurationMs: 180000,
+        deadline: "2099-01-01T00:00:00.000Z",
+        idleMs: 30000,
+        backoffMs: 100,
         route: {
           kind: "fixture",
           endpoint:
@@ -368,16 +392,15 @@ if (
       )!.run;
       const { spec, workload } = schedule.select(id);
       if (!seedPath) {
-        const [first, next] = workload.steps
+        turns = workload.steps
           .slice(workload.steps.findIndex((s) => s.action === "resource") + 1)
           .flatMap((s) =>
             s.action === "deliver"
               ? [mapRoute("prokbot", s.delivery).text]
               : [],
-          );
-        assert.ok(first && next);
-        trigger = first;
-        nextTurn = next;
+          )
+          .slice(0, scan ? 5 : 2);
+        assert.equal(turns.length, scan ? 5 : 2);
       }
       const current = () => spec;
       const { freeze } = await prepareFormal({ current });
@@ -422,7 +445,7 @@ if (
         );
         assert.equal(count("formal.route"), second ? 102 : 94);
         assert.equal(count("prokbot.restore"), 1);
-        assert.equal(count("formal.call"), n);
+        assert.equal(count("prokbot.call"), n);
         assert.equal(count("prokbot.guard"), n);
         assert.ok(proof.historyBound);
         assert.equal(v.seal.result, "COMPLETE");
@@ -441,10 +464,29 @@ if (
           total: pages[0].pages,
         }),
       );
-      assert.ok(pause);
-      assert.equal(sent, 3);
-      assert.equal(pages[0].status, "PARTIAL");
-      assert.equal(pages[0].observed.length, 2);
+      assert.equal(pause, !scan);
+      assert.equal(sent, scan ? 55 : 4);
+      assert.equal(pagesRead, scan ? 50 : 2);
+      assert.equal(pages[0].status, scan ? "COMPLETE" : "PARTIAL");
+      assert.equal(pages[0].observed.length, scan ? 50 : 2);
+      assert.equal(pages[0].listings.length, scan ? 5 : 2);
+      assert.ok(pages[0].listings.slice(1).every((x: any) => x.issuedBy));
+      const checkpoint = v.refs.find(
+        (r) => r.source === "prokbot.pages-at-checkpoint",
+      );
+      assert.ok(checkpoint && "value" in checkpoint.content);
+      const view = v.json(checkpoint.content.value) as any;
+      assert.equal(view.at, 14);
+      assert.equal(view.pages[0].observed.length, scan ? 20 : 2);
+      assert.equal(view.pages[0].status, "PARTIAL");
+      const observed = v.refs
+        .filter((r) => r.source === "formal.observation")
+        .map((r) => v.json((r.content as any).value) as any);
+      assert.equal(
+        observed.find((o) => o.mechanism?.item === "CP-X01-001-M1")?.mechanism
+          .status,
+        "PASS",
+      );
     },
   );
 }

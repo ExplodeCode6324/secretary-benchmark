@@ -2,7 +2,38 @@
 
 [English](fix_20261214_issue8_formal.en.md) · [索引](README.md) · [验收原文](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [总排期](https://github.com/ExplodeCode6324/Secretary/issues/119) · [#125 最新移交](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-14，`secretary-benchmark`，`codex/issue8-formal` → `main`，基线 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`。**P4 计划 R5 通过，W01/W02 均未放行。** 关联 Secretary 当轮 `docs/fix/fix_20261214_issue125_integration.md`。
+2026-12-14，`secretary-benchmark`，`codex/issue8-p5-summary` → `main`，基线 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`。**P5 计划待复核，W01–W03 均未放行。** 关联 Secretary 当轮 `docs/fix/fix_20261214_issue125_integration.md`。
+
+## P5 · 普通摘要纠错与重新冻结（计划待复核）
+
+**授权与顺序。** Master 已批准先做 Core 通用修复，保留终态保护和人工裁决，再重新冻结联调。先由未参与调度或编写的本机 Claude Code 独立审查两仓准确提交、完整中英文计划和索引。记录意见及处置，要求修改就回审，通过后按已授权范围本地实施。R5 只覆盖 P4。P5 覆盖下文 Core 只改驱动的限制及旧批次的准入顺序。本次只排障、非评分校准、冻结和交接，到 W04 验收或封停为止。九项 R-Core 实发、F（含预检与裁判控制）、正式工作、评分和发布都不开。两臂正式各 0/108。计划提交未构建、未测试、未发请求。
+
+**从 P4 继承。** Core `codex/benchmark8-p5-summary` 从 `main` 的 `9fe5ac3fbb4f840fbd87b11054f022c33769b8f8` 合入 `665f8d355b039b28d64da56e4b352468c9f7fdc2` 得 `9d446a3`。#191 仅变更文档和离线测试，索引保留 #182、#189 最新记录和 #125 第二阶段。benchmark `codex/issue8-p5-summary` 从 `main` 的 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf` 快进到 `b44cffc7a684a9ed58662b94d0500aeaad6ba6cc`。两仓仍指向 `main`。Git 拉取远端遇 HTTP/2 和 TLS 错误，改由 GitHub 逐仓核实 main 与本地引用一致。
+
+**W03 实发记录。** 先前“未发”只描述回环交接时点。128000 档原版 P 首笔因无 cap 在预留前拒绝，零发送。另冻修订版未发。S 完成 5/34 动作，接收 5/29、绑定 4/29。59/59 次 HTTP 200，Main、摘要、提取各 30、27、2，工作思考关闭，返回版本与费用 UNKNOWN。两次都是本地保守估值拒发，均无服务方 prompt 用量。
+
+- 第 5 动作受前缀 0→125 的摘要 #17 错误 `item_id` 阻断，132079 > 109312。原作业实钟退避 300 秒后在同一动作内恢复。Tx290 提交，提取合并、周期完成，实际裁剪 141047→47134，#29 是该输入唯一后继，随后正常续调。
+- Tx290 的单轮核对已被记作 OPEN r1 约束，缺原义务范围。Main 用后来的持续更正首填范围并于 Tx455 完成同一项。新作业 125→363 冻结时已为 COMPLETED r2。Tx496 确实提供此状态。Tx497 改了约束，逐字引文随撤回嵌在事项内，顶层只有 `items`。解析白名单丢了操作，补回旧值，Tx498 起新旧并存。即使把撤回移至顶层，也不能赋予终态写权限。Tx589 摘要提交，Tx601 提取已合并，仍有 1/1 提案未处置，无完成证明、无原生重试排期。第 6 动作 Tx609 的 112624 > 109312，未发 Main，动作 UNKNOWN，传输无未决。36 条原消息仍受保护，裁剪水位停在 125。
+- W03 `INCOMPLETE`，完整长链 0/2，无共同窗。缺诊断及未观察段保持原判。不能推出裁决后会自动裁剪、余量足够或服务方超窗。W01–W03 均永久只读，不重开、不补写、不手工裁决。P4 的预算、身份、实钟与保护条件继续有效。
+
+### B1 · 固定新版本与离线复验
+
+- 先验收 Core C1/C2。查 `src/pi_secretary/src/{summary,memory-summary}.ts` 的普通计划边界。校验必须在语义投影前发现错位或混填的约束操作和冻结时已终态的约束修改，用原分段检查点和实钟重试纠正。保留有效的项内新主题引证、OPEN 待审、冻结后竞争、旧计划恢复和人工权限。先验 W03 原始错误形状与无关主题正反例，证明有效纠正保留更正意图、原始证据和终态。禁止用专用应答绕过拒绝、替换既有提案或把待决当完成。
+- 收到干净的新 S 与同版模拟 cold 回执后更新 `sut/secretary-v3` gitlink、`sut.v3.lock.json`、`measurement/v3/source.ts` 和 `measurement/formal/host/core.ts` 的提交、严格分支、cold 标签及 closed/configuration/report。同步源码与测试中的固定断言及 [手册](../formal.md) 中英文。以上 measurement 路径相对 `test_case/online/benchmark/`。保留 v2、两套 SUT 的原始来源、递归 Pi `16787ad5b2dc748047f314ca1bfe7708f30f54f3`、依赖锁和旧版只读重建。不得更改冻结的题包、顺序、时点、阈值、上限或判据。
+- 运行 `npm run check`，复跑受影响的 v3、formal、来源、容量、材料、适配器、恢复和 H2–H6 定向离线回归，拒绝错版本、错分支、旧 cold、过期、重发和未决效果。双禁核验 H1 的 74 文件及各摘要。按 [P4 回执](evidence/issue8-formal/P4.md) 和 `scripts/issue8-capacity.ts` 重建静态投递前缀 W/E1/E2 各 58/504/4854，区分只读复算和新测试。P4 八条夹具轨迹 1174 笔，动态覆盖 2/2、4/12、2/216，222 行未测，四个 R08 未决。旧结果只作对照。新 S 重验受影响的 W、R08-A/B、X01 v2、cold、各角色和压力长链，核未变的 P 证据。计入新增提示、实际分段、重试和后继，保留缺口、损失与原分母，不把旧响应套给分叉请求。离线材料核验不得触发正式投递或评分。
+
+### B2 · 隔离回环
+
+- 以新版本复验 [Secretary 适配器](evidence/issue8-formal/P4-Secretary.md) 和 [ProkBot 两版](evidence/issue8-formal/P4-ProkBot.md)。专用 PG18 新库、独立 socket，专用无挂载 Lima。按原配置核 P 原版及 `native-budget-v1` 的许可、镜像、清单、实际文件、加载回读、重启、逐角色请求和停域。S 验原生失败、唯一排期、实钟到期、同动作纠正与再失败、待审无排期、处理唯一性。区分 `pump:false` 到点 `settle` 与默认服务定时器的隔离对照。按 P4 到期后 5 秒只约束启动，不能放宽，流和真实进展仍独立监督。
+- 验收 R-B 后按 P4 的 `BENCHMARK_H6_REHEARSAL=window` 经真实 CLI 复跑成对回环。用无凭据本机端点、禁裁判、新域及新种子。旧 H6 在 `d98a99f` 两臂各 34/34、29/29，S 87 笔、修订 P 70 笔，仅原生审批一笔例外，均属夹具。新版须独立核每臂动作、来源、停续、工具、重启、预算、停域和双禁报告，`FIXTURE_ONLY` 不生成实发选窗。
+
+### 双仓交付顺序与 W04 停止条件
+
+每包单独会话。准备隔离依赖、只读核对可并行。实施按 Core C1 → C2 → benchmark B1 → B2 → W04 执行，调度逐包验收。Core 详见 `docs/fix/fix_20261214_issue125_integration.md`，benchmark 详见 `docs/fix/fix_20261214_issue8_formal.md`。新 S 的严格分支和同版 cold 通过后，B1 重新固定 v3、递归 Pi、来源及宿主断言，双禁复算材料及长链，重验受影响路径。B2 在相同配置重验原版及修订 P、PG18 与无挂载 Lima 成对 CLI 回环，含原生时钟、停域与报告。共享设施、锁、集成提交和派发跨检出串行。保持干净非部署检出，凭据只由既有测试入口核验，私有目录 0700、文件 0600，不借敏捷服务、数据或身份。
+
+- **新冻。** 调度核实两仓准确运行头、依赖、配置、实际来源、回环和停域后才开始 W04。非评分实模使用全新批号、种子、域和台账，双臂同材料同机会，禁裁判。保留 `issue8-private-pair-v2`、`issue8-private-window-v4`、`issue8-native-recovery-v1`、128000/87040、七档及 `off-v1`。沿用 Hermes OpenCode Go 的 DeepSeek V4.1 Flash，逐发核实际请求、返回身份、用量、工具和余量。逐笔核工作角色关闭思考，发现正推理用量或非空思考即停。仅 P 可绑定的原生审批沿用 `native-auto-review-low-v1`。不查余额、额度或刷新账务，真实阻断即停报 Master。不改 tokenizer、预算、时钟、测试材料或产品身份策略。
+- **正常入口。** 在 benchmark 执行 `npm run benchmark -- formal stock`，核 `status`、原版决定及停域后 `formal resume`。原版优先。仅当本批同档原始请求确缺 cap、预留前拒绝、零发送且停域封存可核，才另冻 `native-budget-v1`（工作 4096、审批 16000）。S 保持 `pump:false`，仅对唯一合格排期按实钟到期推进一次原生机会。每臂独立核 34/34 动作、29/29 投递及绑定、两处各 12 条来源、完整周期与自然退出、后继采用、工具效果、必要角色、预算及同域重启。记录错误和遗漏，不能用摘要提交代替完成证明。
+- **停与交接。** 获准的原生机会后纠错仍失败、需人工裁决、反复阻断、无进展、必要证据缺失、身份漂移、发送或效果未明即停相关链，保留首帧、首错、用量、未决与停域原件。不得自动处置、改时、扩窗掩盖停滞、强制裁剪、重发或续跑失败域。P4 调整次数不重置，本轮无材料变更。用禁目标和禁裁判的 `formal window-report` 按决定或失败臂封存摘要复算。只有真实 `SELECTED` 经调度验收才私交 selection 及独立摘要。失败交 `INCOMPLETE`、不可续状态、原因和未测清单，不交选窗。记录命令、版本、处置、偏差、首败和复测。原件原位保留，封存索引和恢复方法私交，公开仅脱敏。有效执行变更须重新冻结并复验。实施后按准确 HEAD 独立复核，候选 CI、Master 终审、合并、部署和关闭另计。本次均未完成。
 
 ## P4 · 共同窗口与原生恢复（R5 计划通过）
 

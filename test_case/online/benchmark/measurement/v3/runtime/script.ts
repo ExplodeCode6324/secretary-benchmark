@@ -379,6 +379,11 @@ export function encodeReply(
     reply.usage === undefined
       ? {
           prompt_tokens: prompt,
+          // The local script has no prompt cache. Leave caller-supplied
+          // usage untouched so missing provider counters stay unknown.
+          ...(r.arm === "secretary"
+            ? { prompt_tokens_details: { cached_tokens: 0 } }
+            : {}),
           completion_tokens: output,
           total_tokens: prompt + output,
         }

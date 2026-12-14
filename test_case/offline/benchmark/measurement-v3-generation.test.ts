@@ -13,6 +13,7 @@ import type {
 import { cacheReport } from "../../online/benchmark/measurement/v3/lifecycle/requests.ts";
 import {
   budgetCheck,
+  encodeReply,
   inspectRequest,
 } from "../../online/benchmark/measurement/v3/runtime/script.ts";
 import {
@@ -445,6 +446,46 @@ test("script cap, policy, final body and wire diagnostics bind each of seven rol
         assert.throws(() => link(pair(b, retry, patch)), /S_WIRE_GENERATION/);
     }
   }
+});
+
+test("scripted Secretary declares zero cache hits only for its own default usage", () => {
+  const p = profile();
+  const { wire } = pair(p.roles[0]);
+  const r = inspectRequest("secretary", 1, { ...wire.body, stream: true });
+  const encode = (usage?: Record<string, unknown> | null) =>
+    encodeReply(wire.servedModel, r, { text: "ok", usage });
+  const synthetic = encode();
+  assert.deepEqual(synthetic.usage?.prompt_tokens_details, {
+    cached_tokens: 0,
+  });
+  assert.match(
+    synthetic.bytes.toString(),
+    /"prompt_tokens_details":\{"cached_tokens":0\}/,
+  );
+  const missing = { prompt_tokens: 10, completion_tokens: 5 };
+  const hit = { ...missing, prompt_tokens_details: { cached_tokens: 3 } };
+  for (const usage of [missing, hit, null])
+    assert.deepEqual(encode(usage).usage, usage);
+  const report = cacheReport(
+    freeze(p),
+    { steps: [] } as unknown as Parameters<typeof cacheReport>[1],
+    [synthetic.usage, missing, hit].map((usage) => ({
+      wire: { ...wire, usage },
+      phase: "initial",
+      frame: 1,
+    })) as unknown as Parameters<typeof cacheReport>[2],
+  );
+  assert.deepEqual(
+    report.calls.map((c) => c.cached),
+    [0, null, 3],
+  );
+  assert.equal(report.calls[1].uncached, null);
+  for (const arm of ["pi", "prokbot"] as const)
+    assert.equal(
+      encodeReply(wire.servedModel, { ...r, arm }, { text: "ok" }).usage
+        ?.prompt_tokens_details,
+      undefined,
+    );
 });
 
 test("reasoning is a subset, explicit zero is preserved, unknown or conflict stays unknown", () => {

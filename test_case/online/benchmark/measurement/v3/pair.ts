@@ -19,14 +19,14 @@ export const firstWindow = 128000;
 export function isP4Window(w: number) {
   return Number.isSafeInteger(w) && w >= firstWindow && w <= 1_000_000;
 }
-export const prokbotThreshold = (window: number) =>
+export const prokbotThreshold = (window: number = firstWindow) =>
   Math.floor((68 * window) / 100);
 export const isPair = (policy: unknown) =>
   policy === pairPolicy || policy === priorPairPolicy;
 
 export function pairProfile(
   arm: Arm,
-  window: number,
+  window: number = firstWindow,
   variant?: Profile["prokbotVariant"],
 ): Profile {
   // Historical profiles are reconstructed only by the sealed readers.

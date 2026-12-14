@@ -1,3 +1,4 @@
+import { recoveredBlocks } from "./recovery.ts";
 import { resident } from "./sizing.ts";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check, sha } from "../../../io.ts";
@@ -365,6 +366,7 @@ export function requestPressures(
   return {
     requests,
     peak,
+    blocked: recoveredBlocks(v, calls),
     missing: requests
       .filter(
         (r) =>

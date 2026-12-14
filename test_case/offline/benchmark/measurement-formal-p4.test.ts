@@ -1,3 +1,9 @@
+import { recoveredBlocks } from "../../online/benchmark/measurement/formal/host/recovery.ts";
+import {
+  parseConfig,
+  profile,
+  compileInputs,
+} from "../../online/benchmark/measurement/v3/runner.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -317,5 +323,75 @@ test("real provider quota blocks do not become retryable rate limits or answer-t
       200,
       '{"choices":[{"message":{"content":"error: insufficient quota"}}]}',
     ),
+  );
+});
+test("New ProkBot tests start at stock 128000/87040 and preserve alternate explicit profiles", () => {
+  const path = "examples/measurement-v3/prokbot-default.json";
+  const example = JSON.parse(readFileSync(path, "utf8"));
+  assert.throws(() => parseConfig(example));
+  const input = { ...example, pairSeed: h };
+  const [sample] = parseConfig(input).samples;
+  assert.equal(sample.window, 128000);
+  assert(!Object.hasOwn(input.samples[0], "window"));
+  const stock = profile(sample);
+  assert.deepEqual(stock, pairProfile("prokbot"));
+  assert.equal(stock.prokbotVariant, undefined);
+  assert.equal(stock.workPolicy, "off-v1");
+  assert.equal(stock.summaryThreshold, 87040);
+  assert.deepEqual(
+    stock.roles.map((r) => r.outputTokens),
+    [4096, 4096, 4096, 16000],
+  );
+  const revised = { ...sample, prokbotVariant: "native-budget-v1" as const };
+  assert.equal(profile(revised).prokbotVariant, revised.prokbotVariant);
+  assert.throws(() => parseConfig({ ...input, samples: [sample, revised] }));
+  assert.throws(() =>
+    parseConfig({ ...input, windowVersion: "issue8-private-window-v3" }),
+  );
+  const single = (window: number) =>
+    parseConfig({ ...input, samples: [{ ...sample, window }] });
+  const explicit = single(150000);
+  assert.equal(profile(explicit.samples[0]).summaryThreshold, 102000);
+  assert.throws(
+    () => compileInputs(explicit, "not-frozen"),
+    /RB_FROZEN_WINDOW/,
+  );
+  assert.throws(() => single(100000));
+  const prior = pairProfile("prokbot", 100000);
+  assert.equal(prior.workPolicy, undefined);
+  assert.equal(prior.summaryThreshold, 68000);
+});
+test("H6 rejects a recovery claim missing its first frame, order, receipt or unique action", () => {
+  type Verified = Parameters<typeof recoveredBlocks>[0];
+  const make = (stages: string[]) =>
+    ({
+      frozen: { spec: spec("secretary") },
+      refs: stages.map((name) => ({
+        source: "secretary." + name,
+        sequence: 9,
+      })),
+    }) as unknown as Verified;
+  const stages = [
+    "block",
+    "block-frame",
+    "native-first",
+    "backoff",
+    "native-result",
+    "recovery",
+  ];
+  assert.deepEqual(recoveredBlocks(make([]), []), []);
+  for (const names of [
+    ["recovery"],
+    ["recovery-failure"],
+    stages.slice(0, -1),
+    [...stages, ...stages],
+  ])
+    assert.throws(
+      () => recoveredBlocks(make(names), []),
+      /FORMAL_RECOVERY_ORPHAN/,
+    );
+  assert.throws(
+    () => recoveredBlocks(make(stages.reverse()), []),
+    /FORMAL_RECOVERY_ORDER/,
   );
 });

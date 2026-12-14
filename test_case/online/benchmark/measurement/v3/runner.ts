@@ -159,7 +159,32 @@ export function profile(s: Sample) {
   }
   return p;
 }
-export function parseConfig(value: unknown): Config {
+/** Only a new W4 pair template may omit the ProkBot window. Materialize
+ * before freezing so replay always reads an explicit value. Old scenarios
+ * retain their own settings and "native" continues to mean native. */
+function newPairDefaults(input: unknown) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    !("windowVersion" in input) ||
+    input.windowVersion !== windowVersion ||
+    !("samples" in input) ||
+    !Array.isArray(input.samples)
+  )
+    return input;
+  return {
+    ...input,
+    samples: input.samples.map((s) =>
+      s?.arm === "prokbot" &&
+      s.scenario === "pair" &&
+      !Object.hasOwn(s, "window")
+        ? { ...s, window: firstWindow }
+        : s,
+    ),
+  };
+}
+export function parseConfig(input: unknown): Config {
+  const value = newPairDefaults(input);
   requireThat(Check(schema, value), "V3_PREFLIGHT_CONFIG");
   assertInstant(value.semanticTime);
   assertInstant(value.deadline);

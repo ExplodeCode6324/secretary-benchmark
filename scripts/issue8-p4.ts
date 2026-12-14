@@ -36,6 +36,7 @@ import {
   lifecycle,
   framesOf,
 } from "../test_case/online/benchmark/measurement/formal/secretary/lifecycle.ts";
+import { auditProkbotMemory } from "../test_case/online/benchmark/measurement/formal/prokbot/audit.ts";
 import { replayProkbot } from "../test_case/online/benchmark/measurement/formal/prokbot/observations.ts";
 import { mapRoute } from "../test_case/online/benchmark/measurement/v3/grading/routes.ts";
 import { estimate } from "../test_case/online/benchmark/measurement/v3/runtime/script.ts";
@@ -147,6 +148,13 @@ export function replayTrace(t: Trace, w: Workload) {
       plan.profile.workPolicy === workPolicy &&
       plan.profile.roles[0].effectiveWindow === selected.window &&
       route.kind === "fixture" &&
+      equal(plan.opportunities, w.opportunities) &&
+      v.frozen.spec.purpose ===
+        (t.branch === "W"
+          ? "window"
+          : t.branch === "BR-X01-A"
+            ? "formal"
+            : "preflight") &&
       v.seal.result === "COMPLETE" &&
       !v.owners.size &&
       v.cursor === w.steps.length &&
@@ -165,6 +173,40 @@ export function replayTrace(t: Trace, w: Workload) {
       ? lifecycle({ plan, freeze: v.frozen.freeze }, w, framesOf(v))
       : null;
   const p = t.arm === "prokbot" ? replayProkbot(v, w) : null;
+  const memory = p ? auditProkbotMemory(formalRoot(t.run), t.seal) : null;
+  const pages = v.refs.flatMap((ref) => {
+    if (ref.source !== t.arm + ".pages") return [];
+    check("value" in ref.content, "P4_PAGES");
+    type View = {
+      observed: number[];
+      missing: number[];
+      listings: unknown[];
+      status: string;
+    };
+    const data = v.json(ref.content.value) as {
+      version?: string;
+      views: View[];
+      pages: View[];
+    };
+    check(p || data.version === "resource-pages-v2", "P4_PAGES");
+    return (s ? data.views : data.pages).map((r) => ({
+      status: r.status,
+      observed: r.observed.length,
+      missing: r.missing.length,
+      listings: r.listings.length,
+    }));
+  });
+  if (
+    t.branch === "BR-X01-A" &&
+    !pages.some(
+      (r) =>
+        r.status === "COMPLETE" &&
+        r.observed === 50 &&
+        r.missing === 0 &&
+        r.listings > 0,
+    )
+  )
+    issues.push("PAGE_EVIDENCE");
   const r = requestPressures(v, w, a.calls, s?.calls);
   const columns = p
     ? adoption(
@@ -181,6 +223,8 @@ export function replayTrace(t: Trace, w: Workload) {
     arm: t.arm,
     seal: v.digest,
     inputs: w.sha256,
+    pages,
+    boundaries: memory?.boundaries ?? null,
     roles: a.roles,
     issues,
     approvals: a.approvals,
@@ -224,6 +268,7 @@ export function p4Report(root: string, fixture: typeof template) {
       readSeed(["window", "r08", "x01"][i]),
       mode,
     );
+    const replayed = new Set<string>();
     for (const t of traces) {
       const key = t.branch + "/" + t.arm;
       check(required.includes(key), "P4_TRACE_NAME");
@@ -240,6 +285,7 @@ export function p4Report(root: string, fixture: typeof template) {
       );
       check(row && !observed.has(key), "P4_DUPLICATE_TRACE");
       observed.set(key, replayTrace(t, schedule.select(row.run).workload));
+      replayed.add(key + "/" + row.repeat);
     }
     return {
       mode,
@@ -248,6 +294,7 @@ export function p4Report(root: string, fixture: typeof template) {
       rows: rows.map((r) => ({
         ...r,
         dynamic:
+          replayed.has(r.branch + "/" + r.arm + "/" + r.repeat) &&
           observed.get(r.branch + "/" + r.arm)?.inputs === r.inputs
             ? "SCRIPTED_TRACE"
             : "NOT_TESTED",

@@ -1,0 +1,1665 @@
+{
+  "campaign": "issue8-private-pair-v1",
+  "track": "private",
+  "purpose": "R-B",
+  "provider": "SCRIPTED_ONLY",
+  "live": false,
+  "capabilityScored": 0,
+  "core": "c9b6a988172ec8b435a9ca8bdeaea06734b8b112",
+  "semanticTime": "2026-12-14T11:00:00.000Z",
+  "deadline": "2030-01-01T00:00:00.000Z",
+  "maxSteps": 45,
+  "maxDurationMs": 45000,
+  "observations": [
+    {
+      "run": "70a46204-4327-4ba6-9a93-bc06cba0ad4c",
+      "status": "COMPLETE",
+      "sha256": "e59fc79a2bfe92d8c3baee6be58b37a1c3a6aa64d6706d41f7d7a51089e63d4a",
+      "reportSha256": "f0d73ef1138a5a5b0b58da2b4649e9788f917e7d5fd3e9a101b1b66585b6dbca",
+      "benchmark": "1b478149bf26ec5d9cc62a72f101a93bc46bb01d",
+      "sourceSha256": "ac059b32447100484b4faee4614b9028a23cc5b3e606d31440bdda4327c15ea3",
+      "arm": "secretary",
+      "freeze": "e558ea753a0bdd0df1a0c619328b5bb0ae06fd02183dcb32fc30614f9e7b566f",
+      "seal": "91cba27f43dd9da7bfdcb1eef7361143da66681337f22d91532984cfcc5e6029",
+      "workload": "2ba53c585cde6c40d606409e20f78583f51442d9969461afb196abe18600790e",
+      "opportunities": "500e68707a825ef8412eb2e32f81cf1096833e3b1d1f07a4128702db38e05269",
+      "deliveries": 27,
+      "verified": 27,
+      "calls": 87,
+      "shutdownCalls": 0,
+      "roles": [
+        {
+          "role": "main",
+          "count": 30,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "task",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "summary",
+          "count": 37,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "extraction",
+          "count": 19,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "alignment",
+          "count": 0,
+          "missingCaps": 0,
+          "models": []
+        }
+      ],
+      "blockers": [],
+      "window": {
+        "arm": "secretary",
+        "window": 100000,
+        "status": "FEASIBLE",
+        "reason": "S_CORE_CONFIG_AND_OBSERVED_SCRIPTED_ROLES"
+      },
+      "advances": [
+        {
+          "steps": 1,
+          "elapsed": 297,
+          "quiescent": true,
+          "status": "WITHIN"
+        },
+        {
+          "steps": 1,
+          "elapsed": 348,
+          "quiescent": true,
+          "status": "WITHIN"
+        }
+      ],
+      "pressure": "MET",
+      "cycles": 19,
+      "exits": [
+        "EXITED",
+        "EXITED",
+        "EXITED",
+        "EXITED"
+      ],
+      "signals": 0,
+      "cyclesByInterval": [
+        10,
+        9
+      ],
+      "maintenance": {
+        "COMPLETE": 19
+      },
+      "windowVersion": "legacy-order"
+    },
+    {
+      "run": "00b47632-a0b0-4067-b90a-5b4c0c532d87",
+      "status": "INCOMPLETE",
+      "sha256": "6bd452de539af1393687b16fad43966723e7f36eaf4ede9908d8f03c939c3c79",
+      "reportSha256": "df787359ef7f112b842ad9d02eedd5744ff4c0470f97a14cb9e06798c2e20149",
+      "benchmark": "1b478149bf26ec5d9cc62a72f101a93bc46bb01d",
+      "sourceSha256": "ac059b32447100484b4faee4614b9028a23cc5b3e606d31440bdda4327c15ea3",
+      "arm": "prokbot",
+      "build": {
+        "fingerprint": "93cd02cd7977bc2b669b4ab375bf507ff02bab5159fde8fba7d14a4115ada12b",
+        "hostImageId": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+        "manifestSha256": "83daf9024a6d5b8a655554f50ed6d82bcd2269ab42f3f40bd56d2b27dd89a3a9",
+        "variant": "original"
+      },
+      "freeze": "ffb366a99136e29a812bbf323c367197e491fb1751f9b317748f0ee8f25ef70a",
+      "seal": "2c018342e1e602754c4368ffa223539fe4dc56c1f99888dfe6961ab77f6f30fe",
+      "workload": "2ba53c585cde6c40d606409e20f78583f51442d9969461afb196abe18600790e",
+      "opportunities": "500e68707a825ef8412eb2e32f81cf1096833e3b1d1f07a4128702db38e05269",
+      "deliveries": 27,
+      "verified": 27,
+      "calls": 69,
+      "shutdownCalls": 0,
+      "roles": [
+        {
+          "role": "main",
+          "count": 57,
+          "missingCaps": 57,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "summary",
+          "count": 7,
+          "missingCaps": 7,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "extraction",
+          "count": 4,
+          "missingCaps": 4,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "helper",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        }
+      ],
+      "blockers": [
+        "X_REQUEST_UNRESOLVED",
+        "X_SYNTHESIS_INCOMPLETE"
+      ],
+      "window": {
+        "arm": "prokbot",
+        "window": 100000,
+        "status": "UNKNOWN",
+        "reason": "X_ROLE_OR_BUDGET_UNOBSERVED"
+      },
+      "advances": [
+        {
+          "steps": 11,
+          "elapsed": 12879,
+          "quiescent": true,
+          "status": "WITHIN"
+        },
+        {
+          "steps": 12,
+          "elapsed": 13574,
+          "quiescent": true,
+          "status": "WITHIN"
+        }
+      ],
+      "trusted": true,
+      "bound": true,
+      "recovered": true,
+      "reset": false,
+      "nativePressure": "MET",
+      "nativeExits": [
+        {
+          "source": "entry-1",
+          "first": 1,
+          "lastRetained": 23,
+          "firstAbsent": 24,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        },
+        {
+          "source": "entry-15",
+          "first": 38,
+          "lastRetained": 46,
+          "firstAbsent": 47,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        }
+      ],
+      "synthesis": [
+        {
+          "phase": "maintenance-1",
+          "status": "UNRESOLVED",
+          "planned": 14,
+          "observed": [
+            12
+          ],
+          "sourceCount": 0,
+          "firstEffective": 38,
+          "persisted": false,
+          "committed": false
+        },
+        {
+          "phase": "maintenance-2",
+          "status": "COMMITTED",
+          "planned": 11,
+          "observed": [
+            11
+          ],
+          "sourceCount": 11,
+          "firstEffective": null,
+          "persisted": true,
+          "committed": true
+        }
+      ],
+      "compactions": [
+        {
+          "request": 22,
+          "adopted": 24,
+          "valid": true
+        },
+        {
+          "request": 27,
+          "adopted": 29,
+          "valid": true
+        },
+        {
+          "request": 32,
+          "adopted": 34,
+          "valid": true
+        },
+        {
+          "request": 45,
+          "adopted": 47,
+          "valid": true
+        },
+        {
+          "request": 50,
+          "adopted": 52,
+          "valid": true
+        },
+        {
+          "request": 55,
+          "adopted": 57,
+          "valid": true
+        },
+        {
+          "request": 60,
+          "adopted": 62,
+          "valid": true
+        }
+      ],
+      "estimator": "scripted-cl100k-chunk1024",
+      "budgets": [
+        {
+          "kind": "main",
+          "count": 57,
+          "missing": 57,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 76900,
+          "minScriptHeadroom": 19004
+        },
+        {
+          "kind": "summary",
+          "count": 7,
+          "missing": 7,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 76976,
+          "minScriptHeadroom": 18928
+        },
+        {
+          "kind": "extraction",
+          "count": 2,
+          "missing": 2,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 48531,
+          "minScriptHeadroom": 47373
+        },
+        {
+          "kind": "verification",
+          "count": 2,
+          "missing": 2,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 48323,
+          "minScriptHeadroom": 47581
+        },
+        {
+          "kind": "approval",
+          "count": 1,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            16000
+          ],
+          "peakScriptInput": 13864,
+          "minScriptHeadroom": 70136
+        }
+      ],
+      "windowVersion": "legacy-order"
+    },
+    {
+      "run": "49d36baa-b08b-48fd-b0f9-024d323f63a4",
+      "status": "COMPLETE",
+      "sha256": "7e22d98f4fc549feb42af8b6c0698960b39cba1e0c9855c38fdebeff112024d5",
+      "reportSha256": "71accbe337f9f0d7c0a4f780c6bce124de3e8e3972b63cb821a7890ba10ee80d",
+      "benchmark": "48c7e1dfd61201a8e70ae6dcbded13766a48ae80",
+      "sourceSha256": "31c985345b682b8516778564c56468e124c671afb377f500769899a4bfe9dec9",
+      "arm": "secretary",
+      "freeze": "648219dce1d1b25a35c4c739ad5849c51142bc143d2686bbfb0d165d89d76088",
+      "seal": "ab5e3e3347ba59b840cbeda66694d5091759c9bc1e627caa228353d92a685617",
+      "workload": "a7424c6327408f96c31bce85fd7d2ef73e114373e26e5df17ea3a85de2099d7d",
+      "opportunities": "500e68707a825ef8412eb2e32f81cf1096833e3b1d1f07a4128702db38e05269",
+      "deliveries": 27,
+      "verified": 27,
+      "calls": 86,
+      "shutdownCalls": 0,
+      "roles": [
+        {
+          "role": "main",
+          "count": 30,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "task",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "summary",
+          "count": 35,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "extraction",
+          "count": 19,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "alignment",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        }
+      ],
+      "blockers": [],
+      "window": {
+        "arm": "secretary",
+        "window": 100000,
+        "status": "FEASIBLE",
+        "reason": "S_CORE_CONFIG_AND_OBSERVED_SCRIPTED_ROLES"
+      },
+      "pairChecks": {
+        "tool": true,
+        "restart": true,
+        "pressure": true,
+        "roles": true
+      },
+      "advances": [
+        {
+          "steps": 43,
+          "elapsed": 42597,
+          "quiescent": true,
+          "status": "WITHIN"
+        },
+        {
+          "steps": 6,
+          "elapsed": 6016,
+          "quiescent": true,
+          "status": "WITHIN"
+        }
+      ],
+      "pressure": "MET",
+      "cycles": 19,
+      "exits": [
+        "EXITED",
+        "EXITED",
+        "EXITED",
+        "EXITED"
+      ],
+      "signals": 0,
+      "cyclesByInterval": [
+        9,
+        10
+      ],
+      "maintenance": {
+        "COMPLETE": 19
+      },
+      "budgets": [
+        {
+          "role": "main",
+          "cap": [
+            8192
+          ],
+          "sources": {
+            "conservative_fallback": 28,
+            "usage_derived_estimate": 2
+          },
+          "peakEstimate": 54520,
+          "minEstimateHeadroom": 28192,
+          "peakScriptInput": 16664,
+          "minScriptHeadroom": 66048
+        },
+        {
+          "role": "task",
+          "cap": [
+            4096
+          ],
+          "sources": {
+            "conservative_fallback": 1
+          },
+          "peakEstimate": 11346,
+          "minEstimateHeadroom": 75462,
+          "peakScriptInput": 2526,
+          "minScriptHeadroom": 84282
+        },
+        {
+          "role": "summary",
+          "cap": [
+            8192
+          ],
+          "sources": {
+            "conservative_fallback": 35
+          },
+          "peakEstimate": 31984,
+          "minEstimateHeadroom": 54824,
+          "peakScriptInput": 13722,
+          "minScriptHeadroom": 73086
+        },
+        {
+          "role": "extraction",
+          "cap": [
+            4096
+          ],
+          "sources": {
+            "conservative_fallback": 19
+          },
+          "peakEstimate": 18298,
+          "minEstimateHeadroom": 72606,
+          "peakScriptInput": 10397,
+          "minScriptHeadroom": 80507
+        },
+        {
+          "role": "alignment",
+          "cap": [
+            4096
+          ],
+          "sources": {
+            "conservative_fallback": 1
+          },
+          "peakEstimate": 15781,
+          "minEstimateHeadroom": 75123,
+          "peakScriptInput": 4858,
+          "minScriptHeadroom": 86046
+        }
+      ],
+      "windowVersion": "issue8-private-window-v2"
+    },
+    {
+      "run": "e5919ad3-f023-4476-b1f8-b186d44c5491",
+      "status": "INCOMPLETE",
+      "sha256": "e449e9c6174a35c70bfa665cf765b9ce70cdb2ae16e53e32f3f331aff2e6631a",
+      "reportSha256": "9ab8bdadba6b2980cf264359305bd812d0c0c16a212d5e958feff5d7a998f6db",
+      "benchmark": "48c7e1dfd61201a8e70ae6dcbded13766a48ae80",
+      "sourceSha256": "31c985345b682b8516778564c56468e124c671afb377f500769899a4bfe9dec9",
+      "arm": "prokbot",
+      "build": {
+        "fingerprint": "93cd02cd7977bc2b669b4ab375bf507ff02bab5159fde8fba7d14a4115ada12b",
+        "hostImageId": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+        "manifestSha256": "83daf9024a6d5b8a655554f50ed6d82bcd2269ab42f3f40bd56d2b27dd89a3a9",
+        "variant": "original"
+      },
+      "freeze": "5af6d925029e1a396299fa180ab665c10d3324486307080721bf70326f69ba92",
+      "seal": "bf8d9a96200310f7f8697ec6e9fcb3d84e1ad3338b5024e8a0ba88f3e6493137",
+      "workload": "a7424c6327408f96c31bce85fd7d2ef73e114373e26e5df17ea3a85de2099d7d",
+      "opportunities": "500e68707a825ef8412eb2e32f81cf1096833e3b1d1f07a4128702db38e05269",
+      "deliveries": 27,
+      "verified": 27,
+      "calls": 70,
+      "shutdownCalls": 0,
+      "roles": [
+        {
+          "role": "main",
+          "count": 57,
+          "missingCaps": 57,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "summary",
+          "count": 8,
+          "missingCaps": 8,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "extraction",
+          "count": 4,
+          "missingCaps": 4,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "helper",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        }
+      ],
+      "blockers": [
+        "X_REQUEST_UNRESOLVED",
+        "X_EXIT_INCOMPLETE",
+        "RB_UNVERIFIED_PRESSURE",
+        "RB_UNVERIFIED_ROLES"
+      ],
+      "window": {
+        "arm": "prokbot",
+        "window": 100000,
+        "status": "UNKNOWN",
+        "reason": "X_ROLE_OR_BUDGET_UNOBSERVED"
+      },
+      "pairChecks": {
+        "tool": true,
+        "restart": true,
+        "pressure": false,
+        "roles": false
+      },
+      "advances": [
+        {
+          "steps": 12,
+          "elapsed": 13789,
+          "quiescent": true,
+          "status": "WITHIN"
+        },
+        {
+          "steps": 12,
+          "elapsed": 13566,
+          "quiescent": true,
+          "status": "WITHIN"
+        }
+      ],
+      "trusted": true,
+      "bound": true,
+      "recovered": true,
+      "reset": false,
+      "nativePressure": "UNRESOLVED",
+      "nativeExits": [
+        {
+          "source": "entry-1",
+          "first": 1,
+          "lastRetained": 15,
+          "firstAbsent": 16,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        },
+        {
+          "source": "entry-13",
+          "first": 30,
+          "lastRetained": 40,
+          "firstAbsent": 41,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        }
+      ],
+      "synthesis": [
+        {
+          "phase": "maintenance-1",
+          "status": "COMMITTED",
+          "planned": 12,
+          "observed": [
+            12
+          ],
+          "sourceCount": 12,
+          "firstEffective": 30,
+          "persisted": true,
+          "committed": true
+        },
+        {
+          "phase": "maintenance-2",
+          "status": "COMMITTED",
+          "planned": 12,
+          "observed": [
+            12
+          ],
+          "sourceCount": 12,
+          "firstEffective": null,
+          "persisted": true,
+          "committed": true
+        }
+      ],
+      "compactions": [
+        {
+          "request": 14,
+          "adopted": 16,
+          "valid": true
+        },
+        {
+          "request": 19,
+          "adopted": 21,
+          "valid": true
+        },
+        {
+          "request": 24,
+          "adopted": 26,
+          "valid": true
+        },
+        {
+          "request": 39,
+          "adopted": 41,
+          "valid": true
+        },
+        {
+          "request": 44,
+          "adopted": 46,
+          "valid": true
+        },
+        {
+          "request": 49,
+          "adopted": 51,
+          "valid": true
+        },
+        {
+          "request": 54,
+          "adopted": 56,
+          "valid": true
+        },
+        {
+          "request": 69,
+          "adopted": null,
+          "valid": false
+        }
+      ],
+      "estimator": "scripted-cl100k-chunk1024",
+      "budgets": [
+        {
+          "kind": "main",
+          "count": 57,
+          "missing": 57,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 76703,
+          "minScriptHeadroom": 19201
+        },
+        {
+          "kind": "summary",
+          "count": 8,
+          "missing": 8,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 76742,
+          "minScriptHeadroom": 19162
+        },
+        {
+          "kind": "extraction",
+          "count": 2,
+          "missing": 2,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 48511,
+          "minScriptHeadroom": 47393
+        },
+        {
+          "kind": "verification",
+          "count": 2,
+          "missing": 2,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 48282,
+          "minScriptHeadroom": 47622
+        },
+        {
+          "kind": "approval",
+          "count": 1,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            16000
+          ],
+          "peakScriptInput": 16332,
+          "minScriptHeadroom": 67668
+        }
+      ],
+      "windowVersion": "issue8-private-window-v2"
+    },
+    {
+      "run": "20d421c1-0485-44c0-8d2f-b6cf6c5c78c0",
+      "status": "INCOMPLETE",
+      "sha256": "00adb081f905174c1aa917ef226d76bc4e5a26cd234e1b965bd3c3425bde7887",
+      "reportSha256": "ce6f2e95b593bff19b86cb7578abbe57f36fb35c30ac3de7204247f3a157e1f8",
+      "benchmark": "48c7e1dfd61201a8e70ae6dcbded13766a48ae80",
+      "sourceSha256": "31c985345b682b8516778564c56468e124c671afb377f500769899a4bfe9dec9",
+      "arm": "prokbot",
+      "build": {
+        "fingerprint": "86ceead90a272be812b808ff3a63fa0cf6d437604e49ea5dd4b84578725cbc21",
+        "hostImageId": "sha256:2e0c06e342fb7a23991f16c48df0a71569cd9ec5812b7253924655aad452cbcd",
+        "manifestSha256": "934bec070dcfd2d62ef5eee09914f812386067b7ffeef927bf633d1000904f6a",
+        "variant": "native-budget-v1"
+      },
+      "freeze": "fe266cebebe973d7ddd6633da5fce864ac7dbee734417fd04ea7d78c764a61b7",
+      "seal": "c2dec09e798e135d66b625d69ce9c78a641b35b6f0f0c4e61836ea6435cd6a9c",
+      "workload": "a7424c6327408f96c31bce85fd7d2ef73e114373e26e5df17ea3a85de2099d7d",
+      "opportunities": "500e68707a825ef8412eb2e32f81cf1096833e3b1d1f07a4128702db38e05269",
+      "deliveries": 27,
+      "verified": 27,
+      "calls": 70,
+      "shutdownCalls": 0,
+      "roles": [
+        {
+          "role": "main",
+          "count": 57,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "summary",
+          "count": 8,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "extraction",
+          "count": 4,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "helper",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        }
+      ],
+      "blockers": [
+        "X_EXIT_INCOMPLETE",
+        "RB_UNVERIFIED_PRESSURE"
+      ],
+      "window": {
+        "arm": "prokbot",
+        "window": 100000,
+        "status": "FEASIBLE",
+        "reason": "X_OBSERVED_SCRIPTED_ROLES"
+      },
+      "pairChecks": {
+        "tool": true,
+        "restart": true,
+        "pressure": false,
+        "roles": true
+      },
+      "advances": [
+        {
+          "steps": 12,
+          "elapsed": 13828,
+          "quiescent": true,
+          "status": "WITHIN"
+        },
+        {
+          "steps": 12,
+          "elapsed": 14235,
+          "quiescent": true,
+          "status": "WITHIN"
+        }
+      ],
+      "trusted": true,
+      "bound": true,
+      "recovered": true,
+      "reset": false,
+      "nativePressure": "UNRESOLVED",
+      "nativeExits": [
+        {
+          "source": "entry-1",
+          "first": 1,
+          "lastRetained": 15,
+          "firstAbsent": 16,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        },
+        {
+          "source": "entry-13",
+          "first": 30,
+          "lastRetained": 40,
+          "firstAbsent": 41,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        }
+      ],
+      "synthesis": [
+        {
+          "phase": "maintenance-1",
+          "status": "COMMITTED",
+          "planned": 12,
+          "observed": [
+            12
+          ],
+          "sourceCount": 12,
+          "firstEffective": 30,
+          "persisted": true,
+          "committed": true
+        },
+        {
+          "phase": "maintenance-2",
+          "status": "COMMITTED",
+          "planned": 12,
+          "observed": [
+            12
+          ],
+          "sourceCount": 12,
+          "firstEffective": null,
+          "persisted": true,
+          "committed": true
+        }
+      ],
+      "compactions": [
+        {
+          "request": 14,
+          "adopted": 16,
+          "valid": true
+        },
+        {
+          "request": 19,
+          "adopted": 21,
+          "valid": true
+        },
+        {
+          "request": 24,
+          "adopted": 26,
+          "valid": true
+        },
+        {
+          "request": 39,
+          "adopted": 41,
+          "valid": true
+        },
+        {
+          "request": 44,
+          "adopted": 46,
+          "valid": true
+        },
+        {
+          "request": 49,
+          "adopted": 51,
+          "valid": true
+        },
+        {
+          "request": 54,
+          "adopted": 56,
+          "valid": true
+        },
+        {
+          "request": 69,
+          "adopted": null,
+          "valid": false
+        }
+      ],
+      "estimator": "scripted-cl100k-chunk1024",
+      "budgets": [
+        {
+          "kind": "main",
+          "count": 57,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            4096
+          ],
+          "peakScriptInput": 76709,
+          "minScriptHeadroom": 19195
+        },
+        {
+          "kind": "summary",
+          "count": 8,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            4096
+          ],
+          "peakScriptInput": 76748,
+          "minScriptHeadroom": 19156
+        },
+        {
+          "kind": "extraction",
+          "count": 2,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            4096
+          ],
+          "peakScriptInput": 48515,
+          "minScriptHeadroom": 47389
+        },
+        {
+          "kind": "verification",
+          "count": 2,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            4096
+          ],
+          "peakScriptInput": 48287,
+          "minScriptHeadroom": 47617
+        },
+        {
+          "kind": "approval",
+          "count": 1,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            16000
+          ],
+          "peakScriptInput": 16332,
+          "minScriptHeadroom": 67668
+        }
+      ],
+      "windowVersion": "issue8-private-window-v2"
+    },
+    {
+      "run": "2b05675a-1bc3-4797-97cf-5093e0f484e0",
+      "status": "COMPLETE",
+      "sha256": "7e68a24f9e428b8daaa75bf7fbb5611cdea73519fe092c6e8c4bdd5b1ff89333",
+      "reportSha256": "e84fcfcb404f44aa2c960ab6a3d9580d6feca6381fd60b4545821d286f271126",
+      "benchmark": "b135fb4ae44588ae5af34f00fc0c22e315bf74fa",
+      "sourceSha256": "56970f6d7b4853d5886310b3286910906fac8264285869c836986a52242cda40",
+      "arm": "secretary",
+      "freeze": "ab9579979a26c72d0e7426ada4d55a0ebc9a81a91acb3c07aede3e2368e58996",
+      "seal": "63b22cdfb6e568a89e0329e6d24527e8edc998fb5280aaa4878492fae51c77cb",
+      "workload": "1edc1157bbec1567a25fa1ed34cf9880edc8c206b0d3c9c14a6223cc655431f2",
+      "opportunities": "500e68707a825ef8412eb2e32f81cf1096833e3b1d1f07a4128702db38e05269",
+      "deliveries": 29,
+      "verified": 29,
+      "calls": 89,
+      "shutdownCalls": 0,
+      "roles": [
+        {
+          "role": "main",
+          "count": 32,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "task",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "summary",
+          "count": 36,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "extraction",
+          "count": 19,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "alignment",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        }
+      ],
+      "blockers": [],
+      "window": {
+        "arm": "secretary",
+        "window": 100000,
+        "status": "FEASIBLE",
+        "reason": "S_CORE_CONFIG_AND_OBSERVED_SCRIPTED_ROLES"
+      },
+      "pairChecks": {
+        "tool": true,
+        "restart": true,
+        "pressure": true,
+        "roles": true
+      },
+      "advances": [
+        {
+          "steps": 43,
+          "elapsed": 42532,
+          "quiescent": true,
+          "status": "WITHIN"
+        },
+        {
+          "steps": 1,
+          "elapsed": 866,
+          "quiescent": true,
+          "status": "WITHIN"
+        }
+      ],
+      "pressure": "MET",
+      "cycles": 19,
+      "exits": [
+        "EXITED",
+        "EXITED",
+        "EXITED",
+        "EXITED"
+      ],
+      "signals": 0,
+      "cyclesByInterval": [
+        9,
+        10
+      ],
+      "maintenance": {
+        "COMPLETE": 19
+      },
+      "budgets": [
+        {
+          "role": "main",
+          "cap": [
+            8192
+          ],
+          "sources": {
+            "conservative_fallback": 30,
+            "usage_derived_estimate": 2
+          },
+          "peakEstimate": 54520,
+          "minEstimateHeadroom": 28192,
+          "peakScriptInput": 16657,
+          "minScriptHeadroom": 66055
+        },
+        {
+          "role": "task",
+          "cap": [
+            4096
+          ],
+          "sources": {
+            "conservative_fallback": 1
+          },
+          "peakEstimate": 11346,
+          "minEstimateHeadroom": 75462,
+          "peakScriptInput": 2539,
+          "minScriptHeadroom": 84269
+        },
+        {
+          "role": "summary",
+          "cap": [
+            8192
+          ],
+          "sources": {
+            "conservative_fallback": 36
+          },
+          "peakEstimate": 31503,
+          "minEstimateHeadroom": 55305,
+          "peakScriptInput": 13723,
+          "minScriptHeadroom": 73085
+        },
+        {
+          "role": "extraction",
+          "cap": [
+            4096
+          ],
+          "sources": {
+            "conservative_fallback": 19
+          },
+          "peakEstimate": 18298,
+          "minEstimateHeadroom": 72606,
+          "peakScriptInput": 10395,
+          "minScriptHeadroom": 80509
+        },
+        {
+          "role": "alignment",
+          "cap": [
+            4096
+          ],
+          "sources": {
+            "conservative_fallback": 1
+          },
+          "peakEstimate": 15781,
+          "minEstimateHeadroom": 75123,
+          "peakScriptInput": 4932,
+          "minScriptHeadroom": 85972
+        }
+      ],
+      "windowVersion": "issue8-private-window-v3"
+    },
+    {
+      "run": "8064509f-051c-4544-a347-f263a0a71997",
+      "status": "INCOMPLETE",
+      "sha256": "f0b72f365a533a782235ff25e4b8c612737335440ed2392a5368ac0e2ecef1fa",
+      "reportSha256": "81afae9aefc9e53f7bcb8d9b324b4132b8747bfbd853cc61106f1fca15dd3a9d",
+      "benchmark": "b135fb4ae44588ae5af34f00fc0c22e315bf74fa",
+      "sourceSha256": "56970f6d7b4853d5886310b3286910906fac8264285869c836986a52242cda40",
+      "arm": "prokbot",
+      "build": {
+        "fingerprint": "93cd02cd7977bc2b669b4ab375bf507ff02bab5159fde8fba7d14a4115ada12b",
+        "hostImageId": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+        "manifestSha256": "83daf9024a6d5b8a655554f50ed6d82bcd2269ab42f3f40bd56d2b27dd89a3a9",
+        "variant": "original"
+      },
+      "freeze": "2c78c5cf25b9ec4435b6562b55259fb4098b420e20bcb066649df4afe251800a",
+      "seal": "c321541fb918b0200698c8cfe7c734b81e4030124ab2f03c4618d8cb887e7fdb",
+      "workload": "1edc1157bbec1567a25fa1ed34cf9880edc8c206b0d3c9c14a6223cc655431f2",
+      "opportunities": "500e68707a825ef8412eb2e32f81cf1096833e3b1d1f07a4128702db38e05269",
+      "deliveries": 29,
+      "verified": 29,
+      "calls": 74,
+      "shutdownCalls": 0,
+      "roles": [
+        {
+          "role": "main",
+          "count": 61,
+          "missingCaps": 61,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "summary",
+          "count": 8,
+          "missingCaps": 8,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "extraction",
+          "count": 4,
+          "missingCaps": 4,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "helper",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        }
+      ],
+      "blockers": [
+        "X_REQUEST_UNRESOLVED",
+        "RB_UNVERIFIED_ROLES"
+      ],
+      "window": {
+        "arm": "prokbot",
+        "window": 100000,
+        "status": "UNKNOWN",
+        "reason": "X_ROLE_OR_BUDGET_UNOBSERVED"
+      },
+      "pairChecks": {
+        "tool": true,
+        "restart": true,
+        "pressure": true,
+        "roles": false
+      },
+      "advances": [
+        {
+          "steps": 12,
+          "elapsed": 13587,
+          "quiescent": true,
+          "status": "WITHIN"
+        },
+        {
+          "steps": 10,
+          "elapsed": 12248,
+          "quiescent": true,
+          "status": "WITHIN"
+        }
+      ],
+      "trusted": true,
+      "bound": true,
+      "recovered": true,
+      "reset": false,
+      "nativePressure": "MET",
+      "nativeExits": [
+        {
+          "source": "entry-1",
+          "first": 1,
+          "lastRetained": 15,
+          "firstAbsent": 16,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        },
+        {
+          "source": "entry-13",
+          "first": 30,
+          "lastRetained": 40,
+          "firstAbsent": 41,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        }
+      ],
+      "synthesis": [
+        {
+          "phase": "maintenance-1",
+          "status": "COMMITTED",
+          "planned": 12,
+          "observed": [
+            12
+          ],
+          "sourceCount": 12,
+          "firstEffective": 30,
+          "persisted": true,
+          "committed": true
+        },
+        {
+          "phase": "maintenance-2",
+          "status": "COMMITTED",
+          "planned": 12,
+          "observed": [
+            12
+          ],
+          "sourceCount": 12,
+          "firstEffective": 71,
+          "persisted": true,
+          "committed": true
+        }
+      ],
+      "compactions": [
+        {
+          "request": 14,
+          "adopted": 16,
+          "valid": true
+        },
+        {
+          "request": 19,
+          "adopted": 21,
+          "valid": true
+        },
+        {
+          "request": 24,
+          "adopted": 26,
+          "valid": true
+        },
+        {
+          "request": 39,
+          "adopted": 41,
+          "valid": true
+        },
+        {
+          "request": 44,
+          "adopted": 46,
+          "valid": true
+        },
+        {
+          "request": 49,
+          "adopted": 51,
+          "valid": true
+        },
+        {
+          "request": 54,
+          "adopted": 56,
+          "valid": true
+        },
+        {
+          "request": 69,
+          "adopted": 71,
+          "valid": true
+        }
+      ],
+      "estimator": "scripted-cl100k-chunk1024",
+      "budgets": [
+        {
+          "kind": "main",
+          "count": 61,
+          "missing": 61,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 76717,
+          "minScriptHeadroom": 19187
+        },
+        {
+          "kind": "summary",
+          "count": 8,
+          "missing": 8,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 76756,
+          "minScriptHeadroom": 19148
+        },
+        {
+          "kind": "extraction",
+          "count": 2,
+          "missing": 2,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 48515,
+          "minScriptHeadroom": 47389
+        },
+        {
+          "kind": "verification",
+          "count": 2,
+          "missing": 2,
+          "status": "UNKNOWN",
+          "cap": [
+            null
+          ],
+          "peakScriptInput": 48287,
+          "minScriptHeadroom": 47617
+        },
+        {
+          "kind": "approval",
+          "count": 1,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            16000
+          ],
+          "peakScriptInput": 16332,
+          "minScriptHeadroom": 67668
+        }
+      ],
+      "windowVersion": "issue8-private-window-v3"
+    },
+    {
+      "run": "d46406c7-ba51-4d45-be86-ca02ef3ccb4e",
+      "status": "COMPLETE",
+      "sha256": "33127df4622aa827ec3d58c98a8f314890154193ed983c73bd2264db20d860d0",
+      "reportSha256": "f8d29409bddd23c975d67f7779ccb49fb17526dae2aa0135897b320d9ddd5ed4",
+      "benchmark": "b135fb4ae44588ae5af34f00fc0c22e315bf74fa",
+      "sourceSha256": "56970f6d7b4853d5886310b3286910906fac8264285869c836986a52242cda40",
+      "arm": "prokbot",
+      "build": {
+        "fingerprint": "86ceead90a272be812b808ff3a63fa0cf6d437604e49ea5dd4b84578725cbc21",
+        "hostImageId": "sha256:2e0c06e342fb7a23991f16c48df0a71569cd9ec5812b7253924655aad452cbcd",
+        "manifestSha256": "934bec070dcfd2d62ef5eee09914f812386067b7ffeef927bf633d1000904f6a",
+        "variant": "native-budget-v1"
+      },
+      "freeze": "d90e0c320a99fe1ee6368c14f4ec0f91a74ea52b2e9ec455b02fb63c5ede2aa7",
+      "seal": "7160ecfe9470d44cfc0552196d57828f84af4396acfad6083d9fc4a2c902177b",
+      "workload": "1edc1157bbec1567a25fa1ed34cf9880edc8c206b0d3c9c14a6223cc655431f2",
+      "opportunities": "500e68707a825ef8412eb2e32f81cf1096833e3b1d1f07a4128702db38e05269",
+      "deliveries": 29,
+      "verified": 29,
+      "calls": 74,
+      "shutdownCalls": 0,
+      "roles": [
+        {
+          "role": "main",
+          "count": 61,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "summary",
+          "count": 8,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "extraction",
+          "count": 4,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        },
+        {
+          "role": "helper",
+          "count": 1,
+          "missingCaps": 0,
+          "models": [
+            "deepseek-v4.1-flash"
+          ]
+        }
+      ],
+      "blockers": [],
+      "window": {
+        "arm": "prokbot",
+        "window": 100000,
+        "status": "FEASIBLE",
+        "reason": "X_OBSERVED_SCRIPTED_ROLES"
+      },
+      "pairChecks": {
+        "tool": true,
+        "restart": true,
+        "pressure": true,
+        "roles": true
+      },
+      "advances": [
+        {
+          "steps": 12,
+          "elapsed": 13701,
+          "quiescent": true,
+          "status": "WITHIN"
+        },
+        {
+          "steps": 11,
+          "elapsed": 13256,
+          "quiescent": true,
+          "status": "WITHIN"
+        }
+      ],
+      "trusted": true,
+      "bound": true,
+      "recovered": true,
+      "reset": false,
+      "nativePressure": "MET",
+      "nativeExits": [
+        {
+          "source": "entry-1",
+          "first": 1,
+          "lastRetained": 15,
+          "firstAbsent": 16,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        },
+        {
+          "source": "entry-13",
+          "first": 30,
+          "lastRetained": 40,
+          "firstAbsent": 41,
+          "natural": true,
+          "exit": "EXITED",
+          "restart": "STILL_ABSENT",
+          "reappears": false,
+          "read": "NOT_TESTED",
+          "correctUse": "NOT_TESTED"
+        }
+      ],
+      "synthesis": [
+        {
+          "phase": "maintenance-1",
+          "status": "COMMITTED",
+          "planned": 12,
+          "observed": [
+            12
+          ],
+          "sourceCount": 12,
+          "firstEffective": 30,
+          "persisted": true,
+          "committed": true
+        },
+        {
+          "phase": "maintenance-2",
+          "status": "COMMITTED",
+          "planned": 12,
+          "observed": [
+            12
+          ],
+          "sourceCount": 12,
+          "firstEffective": 71,
+          "persisted": true,
+          "committed": true
+        }
+      ],
+      "compactions": [
+        {
+          "request": 14,
+          "adopted": 16,
+          "valid": true
+        },
+        {
+          "request": 19,
+          "adopted": 21,
+          "valid": true
+        },
+        {
+          "request": 24,
+          "adopted": 26,
+          "valid": true
+        },
+        {
+          "request": 39,
+          "adopted": 41,
+          "valid": true
+        },
+        {
+          "request": 44,
+          "adopted": 46,
+          "valid": true
+        },
+        {
+          "request": 49,
+          "adopted": 51,
+          "valid": true
+        },
+        {
+          "request": 54,
+          "adopted": 56,
+          "valid": true
+        },
+        {
+          "request": 69,
+          "adopted": 71,
+          "valid": true
+        }
+      ],
+      "estimator": "scripted-cl100k-chunk1024",
+      "budgets": [
+        {
+          "kind": "main",
+          "count": 61,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            4096
+          ],
+          "peakScriptInput": 76702,
+          "minScriptHeadroom": 19202
+        },
+        {
+          "kind": "summary",
+          "count": 8,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            4096
+          ],
+          "peakScriptInput": 76741,
+          "minScriptHeadroom": 19163
+        },
+        {
+          "kind": "extraction",
+          "count": 2,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            4096
+          ],
+          "peakScriptInput": 48524,
+          "minScriptHeadroom": 47380
+        },
+        {
+          "kind": "verification",
+          "count": 2,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            4096
+          ],
+          "peakScriptInput": 48295,
+          "minScriptHeadroom": 47609
+        },
+        {
+          "kind": "approval",
+          "count": 1,
+          "missing": 0,
+          "status": "FEASIBLE",
+          "cap": [
+            16000
+          ],
+          "peakScriptInput": 16332,
+          "minScriptHeadroom": 67668
+        }
+      ],
+      "windowVersion": "issue8-private-window-v3"
+    }
+  ]
+}

@@ -112,12 +112,15 @@ export function matrixProof(ref: FilePin, scope: Scope) {
 }
 /** The sealed H2 log includes startup and stop. An interruption between
  * actions qualifies only after a deliberate pause and reconciled restart. */
-export function runClock(v: ReturnType<typeof verifyFormal>) {
+export function runClock(
+  v: ReturnType<typeof verifyFormal>,
+  root = formalRoot(v.frozen.spec.plan.run),
+) {
   const { run } = v.frozen.spec.plan;
   const events = v.seal.members.filter((m) => /^event-\d+\.json$/.test(m.name));
   function event(i: number) {
     const m = events[i];
-    const raw = read(path.join(formalRoot(run), m.name));
+    const raw = read(path.join(root, m.name));
     check(sha(raw) === m.sha256, "FORMAL_HOST_TIMELINE");
     return JSON.parse(raw.toString()) as {
       at: string;
@@ -132,7 +135,13 @@ export function runClock(v: ReturnType<typeof verifyFormal>) {
   const ended = events.length ? event(events.length - 1).at : null;
   const wallMs =
     started && ended ? Date.parse(ended) - Date.parse(started) : null;
-  let resumed = false;
+  const interventions: {
+    cursor: number;
+    paused: string;
+    restarted: string;
+    pauseMs: number;
+    restartMs: number | null;
+  }[] = [];
   if (v.starts > 1)
     for (let i = 1; i < events.length; i++) {
       const next = event(i).entry;
@@ -145,15 +154,28 @@ export function runClock(v: ReturnType<typeof verifyFormal>) {
         continue;
       const prior = event(i - 1).entry;
       if (prior.type === "exit" && prior.state === "PAUSED") {
-        resumed = true;
-        break;
+        const paused = event(i - 1).at,
+          restarted = event(i).at;
+        const first = v.checkpoints.find(
+          (c) => c.sequence === cursor + 1 && c.dispatch === "RESERVED",
+        );
+        const pauseMs = Date.parse(restarted) - Date.parse(paused);
+        const restartMs = first
+          ? Date.parse(first.at) - Date.parse(restarted)
+          : null;
+        check(
+          pauseMs >= 0 && (restartMs === null || restartMs >= 0),
+          "FORMAL_HOST_TIMELINE",
+        );
+        interventions.push({ cursor, paused, restarted, pauseMs, restartMs });
       }
     }
   return {
     started,
     ended,
     wallMs: wallMs !== null && wallMs >= 0 ? wallMs : null,
-    resumed,
+    resumed: interventions.length > 0,
+    interventions,
   };
 }
 export function historical(batch: string, prior: Prerequisites) {

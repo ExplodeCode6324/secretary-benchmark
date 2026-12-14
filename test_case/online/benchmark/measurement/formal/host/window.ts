@@ -1,3 +1,7 @@
+import { freezeChoices, verifyChoice } from "./choices.ts";
+import { contained, reconcile } from "./continuation.ts";
+import { inspectIsolation } from "./isolation.ts";
+import { openBatch } from "./registry.ts";
 import { selected, candidates } from "./core.ts";
 import {
   workPolicy,
@@ -66,6 +70,7 @@ function begin(file: string) {
   const dir = create(input.config.batch);
   const header = {
     ...input,
+    choices: freezeChoices(),
     source,
     capacity,
     seed: randomBytes(32).toString("hex"),
@@ -74,7 +79,7 @@ function begin(file: string) {
   return header;
 }
 export type WindowHeader = ReturnType<typeof begin>;
-function load(batch: string) {
+export function load(batch: string) {
   const dir = folder(batch);
   const header = readPin<WindowHeader>(dir, "window");
   const cfg = validate(header.config);
@@ -94,7 +99,7 @@ export function ids(batch: string) {
     batch + "-pair.window.W-prokbot",
   ];
 }
-function phaseOptions(
+export function phaseOptions(
   h: WindowHeader,
   name: "stock" | "pair",
   variant: Variant,
@@ -102,6 +107,20 @@ function phaseOptions(
   readArms?: ReadArms,
 ): WindowOptions {
   const { batch, route, semanticTime, deadline } = h.config;
+  const bound = conditions(
+    h.source.sha256,
+    variant,
+    {
+      name,
+      evidence,
+      input: h.digest,
+      capacity: h.capacity,
+      choices: h.choices.digest,
+    },
+    disabledJudge,
+    readArms,
+  );
+  verifyChoice(h.choices, variant, bound.arms.prokbot);
   return {
     batch: batch + "-" + name,
     purpose: "window",
@@ -110,20 +129,16 @@ function phaseOptions(
     semanticTime,
     deadline,
     ...controls,
-    conditions: conditions(
-      h.source.sha256,
-      variant,
-      { name, evidence, input: h.digest, capacity: h.capacity },
-      disabledJudge,
-      readArms,
-    ),
+    conditions: bound,
   };
 }
-function contract(s: Schedule, variant: Variant, h: WindowHeader) {
+export function contract(s: Schedule, variant: Variant, h: WindowHeader) {
   const m = s.manifest,
     p = m.conditions.arms.prokbot;
+  if (h.choices) verifyChoice(h.choices, variant, p);
   check(
-    m.version === version &&
+    !m.diagnostic &&
+      m.version === version &&
       m.windowVersion === windowVersion &&
       m.purpose === "window" &&
       m.conditions.source === h.source.sha256 &&
@@ -148,7 +163,12 @@ function contract(s: Schedule, variant: Variant, h: WindowHeader) {
     "FORMAL_W_CONTRACT",
   );
 }
-function stopped(dir: string, name: string, h: WindowHeader, variant: Variant) {
+export function stopped(
+  dir: string,
+  name: string,
+  h: WindowHeader,
+  variant: Variant,
+) {
   const saved = readPin<{
     options: WindowOptions;
     manifest: unknown;
@@ -167,7 +187,7 @@ function stopped(dir: string, name: string, h: WindowHeader, variant: Variant) {
   contract(s, variant, h);
   return s;
 }
-function admission(h: WindowHeader, dir: string, stock: Schedule) {
+export function admission(h: WindowHeader, dir: string, stock: Schedule) {
   const [id] = ids(h.config.batch);
   const v = recorded(dir, id, stock);
   const receipt = (name: string) => {
@@ -205,7 +225,10 @@ function admission(h: WindowHeader, dir: string, stock: Schedule) {
         ]
       : [];
   if (rejection) {
-    check(rejection.window === selected.window, "FORMAL_STOCK_WINDOW");
+    check(
+      rejection.sent === 0 && rejection.window === selected.window,
+      "FORMAL_STOCK_WINDOW",
+    );
     excluded.push({
       window: rejection.window,
       reason: rejection.reason,
@@ -260,6 +283,11 @@ export function windowReport(
       equal(recorded(dir, ids(batch)[0], stock).frozen.auth, account),
     "FORMAL_W_ACCOUNT",
   );
+  if (h.choices) {
+    const idsSeen = new Set<string>();
+    for (const [i, id] of ids(batch).entries())
+      contained(reconcile(dir, id, i ? pair : stock, account, idsSeen).audit);
+  }
   const arms = verified.map((v) => auditArm(v, pair));
   const issues = arms.flatMap((a) =>
     a.issues.map((issue) => a.arm + "." + issue),
@@ -379,6 +407,7 @@ async function dispatch(
       equal(h.capacity, capacities(config.coreRoot)),
     "FORMAL_W_SOURCE",
   );
+  check(equal(h.choices, freezeChoices()), "FORMAL_VARIANT_DRIFT");
   const [stockId, ...pairIds] = ids(config.batch);
   const stock = stage(c, "stock", (readArms) =>
     phaseOptions(h, "stock", "original", null, readArms),
@@ -388,6 +417,10 @@ async function dispatch(
   if (!status) return { batch: config.batch, status: "PAUSED", id: stockId };
   if (status.failure?.reason === "FORMAL_QUOTA_BLOCKED")
     return { batch: config.batch, status: "INCOMPLETE", ...summary(stockId) };
+  const arrivals = new Set<string>();
+  contained(
+    reconcile(dir, stockId, stock.schedule, status.frozen.auth, arrivals).audit,
+  );
   const first = admission(h, dir, stock.schedule);
   pin(dir, "admission", first);
   if (stockOnly)
@@ -417,6 +450,9 @@ async function dispatch(
     if (!sealed) return { batch: config.batch, status: "PAUSED", id };
     if (sealed.seal.result !== "COMPLETE")
       return { batch: config.batch, status: "INCOMPLETE", ...summary(id) };
+    contained(
+      reconcile(dir, id, pair.schedule, status.frozen.auth, arrivals).audit,
+    );
   }
   process.env.BENCHMARK_DISABLE_TARGET = "1";
   try {
@@ -451,6 +487,8 @@ const retired = new Set([
   ...abandoned.keys(),
   "issue8-w-20261214-03",
   "issue8-w-20261215-04",
+  "issue8-w-20261215-05",
+  "issue8-w-20261215-06",
 ]);
 
 /** A quarantined failed pair can never mint a selection. Verify the original
@@ -513,11 +551,14 @@ export function readWindow(batch: string, expected: string) {
       "FORMAL_W_FAILED_SCOPE",
     );
     if (exists(dir, id + "-seal")) recorded(dir, id, pair);
+    const { calls, ...isolation } = inspectIsolation(v, pair);
     return {
       version,
       batch,
       source: source.benchmark,
       status: "INCOMPLETE",
+      isolation,
+      calls: calls.length,
       resumable: false,
       ...summary(id),
       recovery: v.seal.recovery,
@@ -536,6 +577,7 @@ export function windowStatus(batch: string, requestStop = false) {
     source: h.source.benchmark,
     route: h.config.route.kind,
     header: sha(read(path.join(dir, "window.json"))),
+    switchDigest: h.choices?.digest ?? null,
     runs: domainIds.map(summary),
     decision: exists(dir, "decision")
       ? formalDigest(readPin(dir, "decision"))
@@ -559,6 +601,8 @@ export function runWindow(
   return lease(area, async (owner) => {
     const h = "file" in input ? begin(input.file) : load(input.resume);
     const dir = folder(h.config.batch);
+    openBatch(h.config.batch);
+    check(h.choices && !exists(dir, "first-error"), "FORMAL_RETIRED_CAMPAIGN");
     check(!exists(dir, "decision"), "FORMAL_W_SEALED");
     if ("resume" in input) {
       for (const id of ids(input.resume).slice(1)) {

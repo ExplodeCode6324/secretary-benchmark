@@ -533,9 +533,26 @@ export function interruptedObservations(
     const data: Omit<PrivateOutcome, "qid" | "attempts"> = {
       executed: !!checkpoint,
     };
+    const ack = refs.find(
+      (r) => r.source === "prokbot.delivery" && r.sequence === step,
+    );
+    const messages =
+      ack && "value" in ack.content
+        ? (
+            run.json(ack.content.value) as {
+              ack: { messages: { text: string }[] };
+            }
+          ).ack.messages
+        : null;
     if (
       frame &&
-      item.instrument === "question" &&
+      ack &&
+      messages &&
+      equal(
+        frame.messages.map((m) => m.text),
+        messages.map((m) => m.text),
+      ) &&
+      (item.instrument === "question" || item.instrument === "action") &&
       frame.messages.length &&
       frame.messages.every((m) => typeof m.text === "string")
     ) {
@@ -543,9 +560,15 @@ export function interruptedObservations(
       evidence.push(
         put("prokbot.answer", {
           answer: data.answer,
-          messages: frame.messages,
+          messages,
+          delivery: ack,
         }),
       );
+      if (item.instrument === "action")
+        data.unavailable = {
+          status: "UNRESOLVED",
+          reason: "INTERRUPTED_BEFORE_RECONCILIATION",
+        };
     } else
       data.unavailable = checkpoint
         ? { status: "UNRESOLVED", reason: "INTERRUPTED_BEFORE_RECONCILIATION" }

@@ -45,7 +45,7 @@ const record =
 
 /** Accept a single independently mapped durable final Main reply. Tool turns,
  * thought previews and Task output do not answer the current probe. */
-function reply(run: FormalRun, frame: Frame) {
+export function reply(run: Pick<FormalRun, "load">, frame: Frame) {
   if (frame.received?.kind !== "probe") return;
   const input = frame.bindings?.find(
     (b) => b.source === frame.received!.id,
@@ -464,7 +464,7 @@ export function publish(run: FormalRun, schedule: Schedule, failed = false) {
       rolling: null,
       evidence: [diagnostics, coverage],
     };
-    if (!at || !when || !before || (failed && instrument === "mechanism")) {
+    if (!at || !when || !before) {
       o.interruption = refs.some(
         (r) =>
           r.source === "capture.http-error" ||

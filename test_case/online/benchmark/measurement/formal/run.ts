@@ -15,6 +15,7 @@ import {
   journal,
   replay,
   stopped,
+  stopFormal,
   load,
   now,
   recoverable,
@@ -35,6 +36,7 @@ export type FormalRun = Run & {
 export type ExecutionOptions = FormalOptions & {
   id: string;
   freeze: string;
+  pausePreflight?: boolean;
   /** H6 joins fresh independent reads and recompiles the same schedule. */
   retryCurrent?: (
     signal: AbortSignal,
@@ -207,7 +209,20 @@ function controller(
     json: (ref: ContentRef): unknown => JSON.parse(load(root, ref).toString()),
     cursor: () => h.cursor,
     status: (key: string) => h.actions.get(key)?.dispatch ?? "UNSENT",
-    stopping: () => stopped(id, h),
+    stopping: () => {
+      // Exercise the real controller stop file after the first completed delivery.
+      if (
+        options.pausePreflight &&
+        spec.purpose === "preflight" &&
+        h.cursor === 2 &&
+        h.starts === 1 &&
+        !h.pending &&
+        !h.failure &&
+        !stopped(id, h)
+      )
+        stopFormal(id);
+      return stopped(id, h);
+    },
     own(name: string) {
       active();
       requireThat(!h.failure && !h.owners.has(name), "FORMAL_ALREADY_OPEN");

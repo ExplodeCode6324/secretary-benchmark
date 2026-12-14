@@ -57,6 +57,7 @@ export type Context = {
   lease: LeaseContext;
   credential?: CredentialRef;
   recheck: () => void;
+  pausePreflight?: boolean;
   origin?: (id: string) => string;
 };
 export const controls = {
@@ -380,6 +381,7 @@ export async function work(
       plan.arm === "secretary" ? executeSecretary : executeProkbot;
     const call: ExecutionOptions = {
       ...options,
+      pausePreflight: c.pausePreflight,
       freeze,
       checkResponse(raw, stream) {
         const returned = serviceVersion(raw, stream);

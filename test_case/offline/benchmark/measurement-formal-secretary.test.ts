@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -14,6 +13,7 @@ import {
 } from "../../online/benchmark/measurement/formal/index.ts";
 import {
   executeSecretary,
+  secretaryEvidence,
   secretarySettings,
 } from "../../online/benchmark/measurement/formal/secretary/index.ts";
 import {
@@ -62,12 +62,12 @@ function fixture(endpoint: string): WindowOptions {
     backoffMs: 100,
     semanticTime: "2026-12-14T00:00:00.000Z",
     deadline: "2099-01-01T00:00:00.000Z",
-    maxDurationMs: 90000,
-    maxSteps: 90,
+    maxDurationMs: 180000,
+    maxSteps: 180,
   };
 }
 test(
-  "isolated Core on H2 local SSE, W2, restart, host ledger recovery and seal",
+  "isolated Core on H2 local SSE, W3, restart, host ledger recovery and seal",
   { skip: process.env.H3S_PRODUCT !== "1" },
   async (t) => {
     let seq = 0,
@@ -90,9 +90,6 @@ test(
         : r.lastUser.includes(task)
           ? "tool"
           : "source";
-      // Native alignment first becomes due after 120 real seconds. Keep the
-      // fixture slower than that clock, without changing Core time or policy.
-      if (r.role === "main" && counts.main <= 18) await delay(6100);
       const reply = pairReply(r, phase, task) ?? defaultReply(r);
       if (!paused && reply.calls?.[0].name === "sandbox_task_registry") {
         paused = true;
@@ -155,6 +152,28 @@ test(
       "summary",
       "task",
     ]);
+    const outcome = secretaryEvidence(formalRoot(id), digest, s);
+    assert.equal(outcome.pressure, "MET");
+    assert.ok(outcome.sameDomain);
+    assert.deepEqual(
+      outcome.cuts.map((c) => c.covered),
+      [12, 12],
+    );
+    assert.ok(
+      outcome.calls.every((c) => c.layout === null || c.layout.observed),
+    );
+    assert.ok(
+      outcome.calls.every(
+        (c) =>
+          c.budget?.status === "WITHIN_FIXTURE" && c.method && c.countSource,
+      ),
+    );
+    assert.equal(outcome.boundaries.length, 7);
+    assert.equal(
+      outcome.calls.filter((c) => c.phase === "followup" && c.role === "main")
+        .length,
+      2,
+    );
     t.diagnostic(digest);
   },
 );

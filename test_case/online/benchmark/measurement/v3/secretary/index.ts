@@ -116,9 +116,14 @@ export function createFormalAdapter(
   return adapter(
     o,
     o.run.spec.route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE",
+    o.run.spec.purpose === "window",
   );
 }
-function adapter(o: Options, formal?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE") {
+function adapter(
+  o: Options,
+  formal?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE",
+  windowProbe = false,
+) {
   const { root, run, capture } = o;
   deploymentGuard(repository, root);
   const { plan, freeze } = run.frozen;
@@ -812,8 +817,9 @@ function adapter(o: Options, formal?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE") {
           // #8 grants both systems the same bounded opportunity. An idle
           // queue is insufficient if no ordinary alignment tick has run.
           if (
-            plan.lifecyclePolicy !== pairPolicy ||
-            !plan.windowVersion ||
+            (!windowProbe &&
+              (plan.lifecyclePolicy !== pairPolicy || !plan.windowVersion)) ||
+            previous.some((w) => w.role === "alignment" && w.complete) ||
             capture
               .capturesSince(0)
               .some((w) => w.role === "alignment" && w.complete) ||
@@ -854,7 +860,14 @@ function adapter(o: Options, formal?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE") {
           plan.materials.includes(r.id),
         "S_RESOURCE_NOT_FROZEN",
       );
-      return ledger.exposeResource(r);
+      const result = ledger.exposeResource(r);
+      if (formal)
+        record(
+          "resource",
+          { id: result.id, readOnly: result.readOnly, body: sha(result.body) },
+          "host",
+        );
+      return result;
     },
   } satisfies Adapter<Frame> & {
     onRequest: typeof onRequest;

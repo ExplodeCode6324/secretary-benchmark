@@ -19,6 +19,7 @@ import type { Schedule } from "../schedule/batch.ts";
 import { bindWorkload } from "../schedule/execute.ts";
 import { secretarySettings } from "./settings.ts";
 export { secretarySettings };
+export { secretaryEvidence } from "./lifecycle.ts";
 
 function recovery(
   root: string,

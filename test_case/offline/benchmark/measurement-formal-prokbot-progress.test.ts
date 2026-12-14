@@ -132,6 +132,8 @@ with patch("run_daemon.time.monotonic",now):
                 current.accept({**pulse,"ordinal":current.ordinal+1})
                 if current.ordinal==6:
                     state["running"]=False
+            elif mode=="background":
+                c._read_memory_observer = lambda: {"completedInvocations": int(clock[0]*10), "activeInvocations":[]}
             elif mode=="stale":
                 current.accept({**pulse,"delivery":"previous"})
                 current.accept({**pulse,"domain":"b"*64})
@@ -154,7 +156,7 @@ with patch("run_daemon.time.monotonic",now):
             current.accept({**pulse,"ordinal":expected+1})
             current.observed()
             assert current.deadline==expired
-    for mode in ("flow","silence","stale"): delivery(mode)
+    for mode in ("flow","silence","stale","background"): delivery(mode)
 print("PASS")
 `,
     ],

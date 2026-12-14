@@ -19,4 +19,4 @@ Link each round in `evidence/issue7-measurement/` back to its plan and add the r
 
 ## Core #189 · 角色预算读取 / Role-budget reader
 
-[独立 X 回执 / X receipt](evidence/issue189-reader.md) · [Core #189](https://github.com/ExplodeCode6324/Secretary/issues/189) · 现役仅读新配置。开发树联验已修复分段，待 K 验证与更新指针。 / Only new settings are accepted. Development integration corrected segment matching. K verification and repinning remain pending.
+[独立 X 回执 / X receipt](evidence/issue189-reader.md) · [Core #189](https://github.com/ExplodeCode6324/Secretary/issues/189) · 本地 v3 已固定 K1，默认 F 和隔离 worker 定向检查通过。远端可取性、独立复核、CI 和发布待办。 / The local v3 pin is K1. Default F and selected isolated worker checks passed. Remote availability, independent review, CI and publication remain pending.

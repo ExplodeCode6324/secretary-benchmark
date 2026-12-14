@@ -24,7 +24,9 @@ Active measurement v3 requires `request-local-tokenizer-v3`. Set `generation.req
 
 For scripted preflight, `secretaryProfile(100000)` sets a 100000 input limit, 4096 tool reserve and 5000 safety. Main uses 8192, Task 4096, summary 8192 → 16384, extraction 4096 and alignment 4096 → 8192. Other scripted windows explicitly set 4096 for each ordinary role and 2048 → 4096 each for summary and alignment. Their input limit is the window minus 4096, with 512 tool reserve and 1024 safety. Each role's ceiling equals its largest tier. Alignment uses off, the other roles low. Freeze #8 separately.
 
-**Current blocker.** The Core pin `ecea5c2` still uses the retired policy. Complete [K verification and pin update](fix/evidence/issue189-reader.md) before running the Secretary arm or expecting the default offline F check to pass. The old target fails with `S_POLICY_VERSION`. Replay archived bundles on their original commits.
+**Local candidate.** Measurement v3 [pins Core K1](fix/evidence/issue189-reader.md) at `601838551a4d51150efca1970fb73515666bdbeb`. Default F and the isolated worker use that pin. The current checkout obtained the object from a verified local Core checkout. Before release verify a fresh recursive checkout from the approved remote, complete independent review and pass CI. Replay archived bundles with the original commits and settings.
+
+The default Secretary script has no prompt cache and reports zero hits explicitly. Custom usage is preserved as supplied. Missing counters remain unknown.
 
 ### Run and replay
 

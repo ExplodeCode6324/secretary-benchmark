@@ -10,12 +10,15 @@
 | X 初版（已替换） / Superseded X | `0877aa6e53105bd0c548e671d523fe49c623c922` |
 | 单轨代码与现行文档 / Single-policy change | `03b1db26815c5ba5aea878db1d0b593b1d458e02` |
 | I-X 请求分段修复 / I-X request segment fix | `e5c91d9a4440785828e56a6c87d78e2093326fca` |
+| Core K1 | `601838551a4d51150efca1970fb73515666bdbeb` |
+| 本地四处换版 / Local pin update | `97f7fa9ccf58981a6ef9282263c15fab7dc8d495` |
+| 模拟用量修复 / Scripted usage fix | `d4c909ab8fb887badfbe2d0a8867474a8baa2a02` |
 | 原受测 Core / Original measurement v3 target | `ecea5c2df5606db218452c4815b251ae09a31b8a` |
 | [#13](https://github.com/ExplodeCode6324/secretary-benchmark/pull/13) 只读归档 / Read-only archive | `0680062cf065aa0694ef313f9d6ff07f402ac8ab` |
 
-**现状 / Status.** 依 Master 后续决定，现役只读新配置。原单轨版定向 15/16，旧指针阻塞正例。I-X 准备期修复分段后，开发树 19/19 精确关联，K 联验及发布换版待办。按原代码和原冻结复查历史证据。
+**现状 / Status.** 依 Master 后续决定，现役只读新配置。本地 v3 已固定 K1，默认 F 等定向检查 21/21，隔离 worker 选测 4/4。远端可取性、独立复核、CI 与发布待办。按原代码和原冻结复查历史证据。
 
-Master subsequently selected the new configuration only. The initial single-policy checks passed 15/16. The old pin blocks the positive check. After the segment fix, I-X linked 19/19 requests exactly on the development tree. K verification and a release pin update remain pending. Use original code and settings for historical evidence.
+Master subsequently selected the new configuration only. The local v3 reader now pins K1. All 21 focused checks including default F and four selected isolated worker checks passed. Remote availability, independent review, CI and publication remain pending. Use original code and settings for historical evidence.
 
 ## 范围与首错 / Scope and first failures
 
@@ -60,9 +63,9 @@ node_modules/.bin/prettier --check $(git diff --name-only 8e2acce HEAD -- '*.ts'
 git diff --check 8e2acce HEAD
 ```
 
-当前代码首次及最终定向运行均 15/16，跳过 0。类型、格式及差异检查通过。五组新测试覆盖角色变量、拒绝旧键、档次、冻结、预算、匹配但错误的 DTO、限制与终发冲突和用量。唯一失败为 [F 正向联调](../../../test_case/offline/benchmark/measurement-v3-f.test.ts)，默认旧指针与显式指定相同旧提交均报 `S_POLICY_VERSION`，实际 v2，要求 v3。保留原 32768 窗正例并增加 100000 窗，默认在第一窗阻断。
+原单轨版（`03b1db2`）首次及最终定向运行均 15/16，跳过 0。类型、格式及差异检查通过。五组新测试覆盖角色变量、拒绝旧键、档次、冻结、预算、匹配但错误的 DTO、限制与终发冲突和用量。唯一失败为 [F 正向联调](../../../test_case/offline/benchmark/measurement-v3-f.test.ts)，默认旧指针与显式指定相同旧提交均报 `S_POLICY_VERSION`，实际 v2，要求 v3。保留原 32768 窗正例并增加 100000 窗，默认在第一窗阻断。
 
-Both current focused runs passed 15/16 with zero skips. Type, formatting and whitespace checks passed. Five new cases cover role settings, retired keys, tiers, freeze drift, matching but incorrect DTOs, wire conflicts and usage. The sole failure was F's positive integration check. Default and explicitly selected old pins both returned v2 instead of v3 and failed with `S_POLICY_VERSION` on the first window. The original 32768 check remains and 100000 was added.
+Both focused runs at `03b1db2` passed 15/16 with zero skips. Type, formatting and whitespace checks passed. Five new cases cover role settings, retired keys, tiers, freeze drift, matching but incorrect DTOs, wire conflicts and usage. The sole failure was F's positive integration check. Default and explicitly selected old pins both returned v2 instead of v3 and failed with `S_POLICY_VERSION` on the first window. The original 32768 check remains and 100000 was added.
 
 ## #13
 
@@ -77,11 +80,11 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
   test_case/offline/benchmark/measurement-v3-{generation,f,m,r,readback,x2}.test.ts
 ```
 
-## K 联验与正式更新 / K checks and release update
+## 初始交接方案 / Original integration handoff
 
-常规测试中仅 F 离线测试可指定独立非部署 Core。使用已核准的绝对路径和 40 位提交，安装锁定依赖，初始化 Pi，保持检出干净。分别核验 32768 与 100000 两个窗的实际配置、两档结果和两组空输入。此入口不改变 worker、schema 或受测指针。
+以下记录换版前的交接方案。本地换版和远端发布现分开核验。常规测试中仅 F 离线测试可指定独立非部署 Core。使用已核准的绝对路径和 40 位提交，安装锁定依赖，初始化 Pi，保持检出干净。分别核验 32768 与 100000 两个窗的实际配置、两档结果和两组空输入。此入口不改变 worker、schema 或受测指针。
 
-Among the regular tests only offline F accepts a separate non-deployment checkout. Supply its approved absolute path and full commit, install locked dependencies and initialize Pi. Keep the checkout clean. This tests actual role settings, retry pairs and two empty computations per role at both windows. The runtime, schema and pins are unchanged.
+This earlier handoff predates the local pin change. Remote publication now has a separate check. Among the regular tests only offline F accepts a separate non-deployment checkout. Supply its approved absolute path and full commit, install locked dependencies and initialize Pi. Keep the checkout clean. This tests actual role settings, retry pairs and two empty computations per role at both windows. The runtime, schema and pins are unchanged.
 
 ```sh
 BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
@@ -131,3 +134,40 @@ The first PG launch required an explicit locale. The helper originally asserted 
 The first full link failed for every call. The reader added two empty blocks for absent Pi cache options. Core already skipped them. An independent failing test reproduced the drift. Counting serialized properties only passed all six generation checks and rejects added empty blocks. Type, formatting and whitespace checks passed. The read-only #13 trial merge above had no conflicts and passed 12 selected generation/F/M/R checks, excluding F's positive target test.
 
 Four warnings remain visible. Alignment omits resident input IDs, reported in list and detail. Two COMPLETE cycles have no reason or first error. The partial memory read above sets the same truncation flag on owner and observation views. These warnings did not remove request evidence or pages. This fixture establishes neither full source retrieval nor pressure-driven exit.
+
+## K1 本地换版 / Local K1 pin
+
+2026-12-14 HKT · Node 22.22.0 · npm 10.9.4 · PostgreSQL 18.6 · macOS arm64
+
+**换版前 / Before the pin change.** X `bbc39ea` 与干净 Core K1 联验，选测 20/20，其中 F 显式指定候选。双仓源码类型、归一化锁及依赖清单检查通过。独立 App 使用 K1 schema 验证概览、调用和详情，1/1 通过。五角色概览、七档预算、19/19 精确关联、260 个语义块、251 个字节块及四条观察提示与上节一致。重试档仅试算。保留原 K0、K1 私有回执。
+
+X `bbc39ea` passed 20/20 focused checks with F explicitly targeting clean K1. The combined source snapshot passed type and dependency checks, including the normalized lock. The independent K1 App test passed 1/1 using its schema for overview and calls. The five roles, seven tiers, 19 exact joins, 260 semantic blocks, 251 wire chunks and four observer warnings matched the preparation record. Retry tiers were calculations only. Original K0 and K1 receipts are unchanged.
+
+**本地来源 / Local source.** 从已核验的本地 Core 检出按完整 SHA 取得 K1，仅允许本地 Git 文件协议。保留 GitHub origin、子模块 URL 和原有来源校验。提交 `97f7fa9` 同步 `sut/secretary-v3`、[v3 锁](../../../sut.v3.lock.json)、[来源常量](../../../test_case/online/benchmark/measurement/v3/source.ts)与 [F 固定断言](../../../test_case/offline/benchmark/measurement-v3-f.test.ts)。v2 仍为 `873b66f4b906ff53a62476ff5dd1466649c427f7`，两套 Pi 均为 `16787ad5b2dc748047f314ca1bfe7708f30f54f3`。
+
+Only local Git file transport was allowed when importing the exact K1 object from the verified Core checkout. The GitHub origin, submodule URLs and source checks stayed intact. Commit `97f7fa9` updated the gitlink, v3 lock, source pin and F assertion together. Both Pi revisions and the historical v2 pin are unchanged.
+
+**首次失败和复测 / First failures and reruns.** 未设两个候选覆盖变量。切换后默认 F 等 20/20，包括 32768 与 100000 窗。隔离 PG 与 worker 首次 2/4。两个边界用量样例通过，Task 和 World 的 default、strict 因 `USAGE_UNKNOWN` 报 `UNRESOLVED`。默认脚本没有提示缓存，但省略了命中数。K1 对缺失保留未知。新反例首次 0/1，实收 undefined。提交 `d4c909a` 仅为 Secretary 默认合成用量写入 `prompt_tokens_details.cached_tokens=0`。显式用量、null、其他两臂与诊断判断不变。复测 21/21、隔离选测 4/4，均零跳过。类型、改动 TS 格式和空白检查通过。各隔离实例结束后核对停机。
+
+With both candidate overrides unset, the first 20 focused checks passed including default F at 32768 and 100000. The isolated worker first passed 2/4. Both budget boundaries passed, but Task/World default and strict returned `UNRESOLVED` with `USAGE_UNKNOWN`. The script has no prompt cache, yet omitted the hit counter. K1 preserved that unknown. A new test first failed 0/1 with undefined. Commit `d4c909a` reports zero hits only on the default Secretary script. Caller-supplied usage, null, the other arms and diagnostics checks are unchanged. Reruns passed 21/21 focused and 4/4 isolated with no skips. Types, formatting and whitespace checks passed. Shutdown was checked for each instance.
+
+~~~sh
+unset BENCHMARK_TEST_CORE_ROOT BENCHMARK_TEST_CORE_SHA
+npm run check
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  node --import tsx --test --test-concurrency=1 \
+  --test-name-pattern 'scripted Secretary declares zero cache|wire segments|only the explicit|malformed generation|configured_budget|script cap|reasoning is a subset|explicit windows|invalid capacity|budget allowlist|lossless immutable|input whitelist|v2 worker|isolated lock|S refuses v3|S validates every|S restarts on concurrent|SDK and provider occupancy|native estimates and independent|evidence scope, wrong version|scripted occupancy' \
+  test_case/offline/benchmark/measurement-v3-{generation,f,m,r,s}.test.ts
+BENCHMARK_V3_S_RUNTIME=1 BENCHMARK_DISABLE_JUDGE=1 \
+  node --import tsx --test --test-concurrency=1 \
+  --test-name-pattern 'S scripted usage|S records a rejected R|S Task and World boundary' \
+  test_case/offline/benchmark/measurement-v3-s.test.ts
+~~~
+
+**发布顺序 / Publication order.** K1 联验时 GitHub 按 SHA 查询返回 422。此后仅做本地换版。发布前须由 Core 保留 K1 并从批准远端用新递归检出验证。建议 #13 先入 main，再在新基线上整合 X。换版前 X 与 #13 `0680062` 私有合成后切 K1，四处换版的试验树为 `934f13be622817aaa294d914d0754a2244be8d8d`。首次导出缺备用对象路径，修复后又缺副本自己的依赖，10/13。补入锁定依赖后类型与默认 F、generation 13/13。该试验早于合成缓存修复，未合并 #13。
+
+The GitHub lookup by K1 SHA returned 422 at integration time. Only local import was attempted for this pin change. Before publication preserve K1 in Core history and verify a fresh recursive checkout from the approved remote. Prefer landing #13 first and integrating X on the resulting main. The earlier private trial merged pre-pin X with #13 `0680062` and then changed all four references to K1 in the tree above. The first export lacked the alternate object path. The next fixture lacked its own dependencies and passed 10/13. With locked dependencies, types passed and default F plus generation passed 13/13. This trial predates the cache fixture change and did not merge #13 into X.
+
+用本地 X `d4c909a` 与 #13 试合成，K1 对象已在本机时 gitlink 可从 S2 快进。v3 锁、来源常量和 F 断言有三处冲突。整合时四处均保留 K1，保留 #13 功能和历史证据。重新核对实际合成提交、默认测试、隔离 worker、完整 verify、独立复核和 CI。本包未运行全套 benchmark、真实模型、#8 或远端 CI。各轮有重叠，分母不相加。
+
+With K1 locally available the X `d4c909a` and #13 trial fast-forwards the gitlink from S2. The v3 lock, source constant and F assertion conflict. Keep K1 in all four places and retain #13 features and historical receipts. Recheck the actual combined commit with default tests, isolated worker, full verify, independent review and CI. This package did not run a full benchmark, external models, #8 or remote CI. The reported test groups overlap.

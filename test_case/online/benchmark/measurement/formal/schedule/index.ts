@@ -6,6 +6,7 @@ import { windowSchedule, type ScheduleOptions } from "./batch.ts";
 export {
   windowSchedule,
   replayWindowV1,
+  replayWindowV2,
   disabledJudge,
   type ScheduleOptions,
   type Conditions,
@@ -15,7 +16,13 @@ export {
   type PrivateOptions,
   type WindowOptions,
 } from "./batch.ts";
-export { windowWorkload, windowWorkloadV2, windowVersion } from "./window.ts";
+export {
+  windowWorkload,
+  windowWorkloadV2,
+  windowWorkloadV3,
+  windowVersionV2,
+  windowVersion,
+} from "./window.ts";
 export {
   version,
   type Workload,

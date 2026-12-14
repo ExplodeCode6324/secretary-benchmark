@@ -2,7 +2,9 @@ import { requireThat } from "../../io.ts";
 import {
   windowWorkload,
   windowWorkloadV2,
-  type windowVersion,
+  windowWorkloadV3,
+  windowVersion,
+  type windowVersionV2,
   type WindowInput,
 } from "../formal/schedule/window.ts";
 import type { Trajectory, Step } from "./lifecycle/types.ts";
@@ -15,11 +17,16 @@ import {
 /** Project H4's unscored workload onto #7 actions. Open/close are handled by
  * prepare and stop. Never pass target spans or the private seed to a worker. */
 export function pairWorkload(
-  input: WindowInput & { windowVersion?: typeof windowVersion },
+  input: WindowInput & {
+    windowVersion?: typeof windowVersion | typeof windowVersionV2;
+  },
 ) {
-  const work = input.windowVersion
-    ? windowWorkloadV2(input)
-    : windowWorkload(input);
+  const work =
+    input.windowVersion === windowVersion
+      ? windowWorkloadV3(input)
+      : input.windowVersion
+        ? windowWorkloadV2(input)
+        : windowWorkload(input);
   const steps: Step[] = work.steps.slice(1, -1).map((s) => {
     requireThat(
       s.action === "deliver" ||

@@ -24,7 +24,7 @@ import {
   type Delivery,
   type Plan,
 } from "./contract.ts";
-import { windowVersion } from "../formal/schedule/window.ts";
+import { windowVersion, windowVersionV2 } from "../formal/schedule/window.ts";
 import { pairProfile, pairPolicy } from "./pair.ts";
 import { pairReply, pairWorkload } from "./pair-workload.ts";
 import { freezePlan } from "./config.ts";
@@ -87,7 +87,9 @@ const schema = T.Object(
     runtime: T.Literal("pinned-local"),
     semanticTime: T.String(),
     deadline: T.String(),
-    windowVersion: T.Optional(T.Literal(windowVersion)),
+    windowVersion: T.Optional(
+      T.Union([T.Literal(windowVersionV2), T.Literal(windowVersion)]),
+    ),
     pairSeed: T.Optional(T.String({ pattern: "^[a-f0-9]{64}$" })),
     privateRoot: T.Optional(T.String()),
     longMemRoot: T.Optional(T.String()),

@@ -47,7 +47,7 @@ const config = (...samples: Sample[]) => ({
   runtime: "pinned-local",
   semanticTime: "2026-12-14T11:00:00.000Z",
   deadline: "2030-01-01T00:00:00.000Z",
-  windowVersion: "issue8-private-window-v2",
+  windowVersion: "issue8-private-window-v3",
   pairSeed: seed,
   samples,
 });
@@ -69,6 +69,12 @@ test("R-B binds the unscored H4 workload, tools, cuts, routes and restart on bot
   const cfg = parseConfig(config(sample, native));
   const old = parseConfig({ ...config(sample), windowVersion: undefined });
   assert.throws(() => compileInputs(old, randomUUID()), /RB_RETIRED_WINDOW/);
+  const v2 = parseConfig({
+    ...config(sample),
+    windowVersion: "issue8-private-window-v2",
+  });
+  assert.throws(() => compileInputs(v2, randomUUID()), /RB_RETIRED_WINDOW/);
+  assert.equal(schedule(v2, sample).deliveries.length, 27);
   assert.deepEqual(
     workload(old, sample).work.cuts.map((c) => c.sources.length),
     [14, 11],
@@ -86,9 +92,12 @@ test("R-B binds the unscored H4 workload, tools, cuts, routes and restart on bot
   );
   const script = schedule(cfg, native);
   assert.deepEqual(script, schedule(cfg, sample));
-  assert.equal(script.deliveries.length, 27);
+  assert.equal(script.deliveries.length, 29);
   assert.equal(script.actions.filter((a) => a.action === "restart").length, 1);
-  assert.equal(script.actions.at(-1)?.phase, "restart");
+  assert.deepEqual(
+    script.actions.slice(-3).map((s) => s.phase),
+    ["restart", "followup", "followup"],
+  );
   assert.equal(
     script.deliveries.filter((d) => d.route === "semantic_retraction").length,
     1,

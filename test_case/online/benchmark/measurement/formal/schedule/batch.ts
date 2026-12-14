@@ -15,7 +15,13 @@ import {
   type WindowInput,
   type Workload,
 } from "./workload.ts";
-import { windowVersion, windowWorkload, windowWorkloadV2 } from "./window.ts";
+import {
+  windowVersion,
+  windowVersionV2,
+  windowWorkload,
+  windowWorkloadV2,
+  windowWorkloadV3,
+} from "./window.ts";
 import { wireGuard } from "./guard.ts";
 
 type Arm = "secretary" | "prokbot";
@@ -48,7 +54,7 @@ export type PrivateOptions = Shared & {
 export type WindowOptions = Shared & { purpose: "window" };
 export type ScheduleOptions = PrivateOptions | WindowOptions;
 type Table = {
-  windowVersion?: typeof windowVersion;
+  windowVersion?: typeof windowVersion | typeof windowVersionV2;
   runs: ScheduledRun[];
   keys: {
     run: string | null;
@@ -66,22 +72,31 @@ type Table = {
 };
 export const disabledJudge = formalDigest({ version, judge: "DISABLED" });
 export function windowSchedule(o: WindowOptions) {
-  return buildWindowSchedule(o, false);
+  return buildWindowSchedule(o, 3);
 }
 
 /** No spec or dispatch handle is returned for the superseded workload. */
 export function replayWindowV1(o: WindowOptions) {
-  const { manifest, schedule, batch } = buildWindowSchedule(o, true);
+  const { manifest, schedule, batch } = buildWindowSchedule(o, 1);
   return { manifest, schedule, batch };
 }
-function buildWindowSchedule(o: WindowOptions, legacy: boolean) {
+export function replayWindowV2(o: WindowOptions) {
+  const { manifest, schedule, batch } = buildWindowSchedule(o, 2);
+  return { manifest, schedule, batch };
+}
+function buildWindowSchedule(o: WindowOptions, revision: 1 | 2 | 3) {
   check(
     o.purpose === "window" &&
       !("root" in o) &&
       o.conditions.judge === disabledJudge,
     "H4_WINDOW_ONLY",
   );
-  const w = legacy ? windowWorkload(o) : windowWorkloadV2(o);
+  const w =
+    revision === 1
+      ? windowWorkload(o)
+      : revision === 2
+        ? windowWorkloadV2(o)
+        : windowWorkloadV3(o);
   const runs = (["secretary", "prokbot"] as const).map((arm) => ({
     id: "W-" + arm,
     block: "W",
@@ -90,7 +105,9 @@ function buildWindowSchedule(o: WindowOptions, legacy: boolean) {
     repeat: 1,
   }));
   return assemble(o, {
-    ...(legacy ? {} : { windowVersion }),
+    ...(revision === 1
+      ? {}
+      : { windowVersion: revision === 2 ? windowVersionV2 : windowVersion }),
     runs,
     keys: [],
     work: new Map([["W", w]]),

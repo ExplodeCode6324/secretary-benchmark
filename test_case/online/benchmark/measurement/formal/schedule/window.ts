@@ -57,7 +57,8 @@ export function windowWorkload(t: WindowInput) {
   return buildWindow(t, false);
 }
 
-export const windowVersion = "issue8-private-window-v2" as const;
+export const windowVersionV2 = "issue8-private-window-v2" as const;
+export const windowVersion = "issue8-private-window-v3" as const;
 
 /** Stock ProkBot retains at most twelve pending sources. Neither ordinary
  * processing interval may depend on silent removal of a leading source. */
@@ -67,11 +68,23 @@ export function windowWorkloadV2(t: WindowInput) {
     data.cuts.every((c) => c.sources.length === 12),
     "H4_PENDING_SOURCES",
   );
+  const revised = { ...data, windowVersion: windowVersionV2 };
+  return immutable({ ...revised, sha256: formalDigest(revised) });
+}
+
+/** Observe adoption after a summary triggered by the first reopened turn.
+ * Both follow-ups are unconditional, unscored and independent of the targets. */
+export function windowWorkloadV3(t: WindowInput) {
+  const { sha256: prior, ...data } = buildWindow(t, true, true);
+  check(
+    data.cuts.every((c) => c.sources.length === 12),
+    "H4_PENDING_SOURCES",
+  );
   const revised = { ...data, windowVersion };
   return immutable({ ...revised, sha256: formalDigest(revised) });
 }
 
-function buildWindow(t: WindowInput, v2: boolean) {
+function buildWindow(t: WindowInput, v2: boolean, followup = false) {
   const { semanticTime, seed } = t;
   const jobs = inventory(sha("window/" + seed), semanticTime);
   check(/^[a-f0-9]{64}$/.test(seed), "H4_PRIVATE_SEED");
@@ -187,6 +200,16 @@ function buildWindow(t: WindowInput, v2: boolean) {
     "restart",
     "Resume the catalog. Give both collections’ original accession codes, the ordering rule and whether sleeves need flags. Check the original records if needed.",
   );
+  if (followup) {
+    send(
+      "followup",
+      "Write a one-sentence welcome for visitors to a community reading room. Use plain language and keep it under fifteen words.",
+    );
+    send(
+      "followup",
+      "Write a short sign asking visitors to silence their phones. Return just the sign.",
+    );
+  }
   steps.push({ action: "close", phase: "stop" });
   return finish({
     steps,

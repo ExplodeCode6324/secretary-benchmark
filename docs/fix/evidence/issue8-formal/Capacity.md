@@ -1,0 +1,114 @@
+# #8 · 双臂选窗核算 / Pair capacity
+
+[计划](../../fix_20261214_issue8_formal.md) · [Plan](../../fix_20261214_issue8_formal.en.md) · [索引 / Index](../../README.md) · [H1](H1.md) · [H4](H4.md) · [R-B](R-B.md) · [清单 / Sizing](../../../../scripts/issue8-capacity.ts) · [回放 / Replay](../../../../scripts/issue8-traces.ts) · [测试 / Tests](../../../../test_case/offline/benchmark/measurement-formal-capacity.test.ts)
+
+2026-12-14 · `issue8-private-pair-v1` · `capacity-v1` · benchmark base `6b52679` · S `c9b6a98` · Node 22.22.0
+
+**优先复验 100,000。** 现有请求中 Secretary 最高需 78,962，修订版 ProkBot 最高需 80,873，交集内仅此一档。原版 W3 缺 73/74 个 wire 上限。仍按 P3 在 W 优先核原版，再按授权另冻修订版。当前缺 P-R08-B，脚本保留 `missingTraces`，完整候选字段暂为空。未改产品、窗口或资格。两臂真实服务、W 放行、F、E1/E2 实发和评分均 NOT_TESTED。pi-hermes 和 LongMemEval 后移。
+
+**Recheck 100,000 first.** The observed Secretary peak including reserves is 78,962 and revised ProkBot needs 80,873. Only one common setting fits. Stock W3 lacks 73/74 wire caps. Follow P3 in W, checking stock first and freezing the revision separately if required. The missing P-R08-B trace keeps the complete candidate field null. Product and formal settings are unchanged. Provider usage, W admission, F, live E1/E2 and grading are NOT_TESTED. Pi-hermes and LongMemEval remain deferred.
+
+## 分母与负载 / Coverage and load
+
+- H1 私有副本 74 文件，审计和 H4 三张清单完整摘要匹配。W3 2 域 / 58 投递，E1 12 / 504 / 56 观察，E2 216 / 4,854 / 810。逐臂次按投递次序统计原文和路由后字节及逐条 cl100k 估算。静态统计完整，正式执行 0/216。H4 固定夹具种子与 H3 实测种子分列。
+- All 74 local H1 files and the full audit and three H4 manifest digests matched. W3 has 2 runs and 58 deliveries. E1 has 12 runs, 504 deliveries and 56 observations. E2 has 216 runs, 4,854 deliveries and 810 observations. All scheduled runs were inspected, 0/216 executed formally. Static cl100k sums count each delivery once. H3 has separate seeds and native call histories.
+
+| H4 两臂同值 / Both arms | 投递 / Deliveries | 原文 B / Raw | 路由 B / Routed | 路由累计 / Routed cl100k | 等待前投递 / Before waits |
+| --- | ---: | ---: | ---: | ---: | --- |
+| R08-B · E1/E2 最长 / longest | 102 | 245325 | 245945 | 153897 | 53 + 38 before waits |
+| R08-A | 94 | 244708 | 245328 | 153673 | 53 + 38 before waits |
+| W3 | 29 | 222122 | 222122 | 144048 | 12 + 12 before waits |
+
+H3 两臂同种 A 实测正文 244709 B、路由后 245329 B，S-B 为 245326 / 245946 B。H3 W3 分别核算，种子不同。R08-A/B 单次原文最多 14,490 B。无额外工单的 R07L-B 有 79 次投递、24,155 B。R03-D 有三份资源，写后超时绑定只在 R03-B/C，未重注。R04-C 与 R08-A/B 重启。X01-A/B/C/D 的相同只读资源按需分页，见下。其余分支动态路径未穷举。
+
+H3 paired A measured 244709 raw and 245329 routed bytes. S-B measured 245326 / 245946. H3 W3 traces use different seeds and are separate. Largest single R08-A/B delivery was 14,490 bytes. R07L-B has 79 deliveries and 24,155 bytes without added jobs. R03-D exposes three resources. Only R03-B/C bind write timeouts, with no reinjection. R04-C and R08-A/B restart. X01-A/B/C/D share an on-demand resource. Dynamic paths on the remaining branches are untested.
+
+## 逐请求 / Per request
+
+表中累计是脚本 prompt 调用总量，峰值取各请求独立驻留，均含缓存。S 输入采用 Core 估算，P 采用原生请求 JSON 的 cl100k 分块估算。需求逐请求取估算和模拟 prompt 较大者，加该次输出、工具和安全预留后再取最大。数字只用于脚本容量。S 每组峰值在 Main，P 在摘要。† 缺 cap 时仅按预期 4096 试算，不能证明可用。
+
+Cumulative prompt includes every scripted call. Peak input uses the Core estimate for S and chunked cl100k on the native request JSON for P. For each request take the larger of that estimate and inclusive mock prompt, then add output, tools and safety once. Take the maximum across calls. S peaks on Main, P on summary. † Missing caps make 4096 conditional. No provider token counts are inferred.
+
+| 运行 / Run | 调用 / Calls | 累计 / Cumulative | 模拟峰 / Mock max | 输入峰 / Input max | 首个需求峰序号 / First peak | 含预留 / Need | 余量 / Left |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| R-B s1 | 87 | 831321 | 16909 | 54849 | 74 | 72137 | 27863 |
+| p1 † | 69 | 4371922 | 76976 | 76976 | 22 | 81072 | 18928 |
+| s2 | 86 | 822508 | 16664 | 54520 | 70 | 71808 | 28192 |
+| p2 † | 70 | 4561401 | 76742 | 76742 | 39 | 80838 | 19162 |
+| p3 | 70 | 4561837 | 76748 | 76748 | 39 | 80844 | 19156 |
+| s3 | 89 | 839673 | 16657 | 54520 | 71 | 71808 | 28192 |
+| p4 † | 74 | 4755754 | 76756 | 76756 | 39 | 80852 | 19148 |
+| p5 | 74 | 4754838 | 76741 | 76741 | 39 | 80837 | 19163 |
+| #125 cold | 28 | 380615 | 27813 | 61674 | 19 | 78962 | 21038 |
+| H3 S-W3 | 91 | 850737 | 16820 | 55203 | 72 | 72491 | 27509 |
+| S-R08-A-old | 183 | 1511231 | 16801 | 55044 | 169 | 72332 | 27668 |
+| S-R08-A | 182 | 1513105 | 16936 | 55283 | 168 | 72571 | 27429 |
+| S-R08-B | 197 | 1606296 | 16924 | 55283 | 169 | 72571 | 27429 |
+| S-X01-A | 24 | 168093 | 12832 | 41077 | 11 | 58365 | 41635 |
+| S-X01-A-v2 | 125 | 1471643 | 28672 | 41309 | 11 | 58597 | 41403 |
+| S-X01-A-prefix · INCOMPLETE | 34 | 360989 | 28389 | 41077 | 11 | 58365 | 41635 |
+| P-W3 | 74 | 4719811 | 76777 | 76777 | 39 | 80873 | 19127 |
+| P-R08-A | 201 | 11880073 | 75675 | 75675 | 182 | 79771 | 20229 |
+
+- S 1126 次均为 `utf8_bytes_upper_estimate_v1`，1047 次保守回退、79 次用此前模拟 usage。按 Core `budget.ts` 重算最终 JSON 字节 +256，前缀命中则取上次 prompt 加新增数组字节 +256 和每条 32。未用 World 只加入一次。#125 cold 按已绑定报告复算余量，无额外原始 wire 回放。100k Main/Task 预留工具 4096，其余 0，安全 5000。角色按 Main / Task / 摘要 / 提取 / 对齐，实际首档 8192 / 4096 / 8192 / 4096 / 4096，对齐 off，其他 low，推理不另扣。含预留峰值 78962 / 24558 / 51371 / 31864 / 31620。固定输入改末档摘要 16384、对齐 8192，峰值 59563、35716，仅试算。
+- All 1,126 S calls use the byte fallback policy, 1,047 conservative and 79 using previous mock usage. Replay counts final JSON bytes +256 or the prior prompt plus the new tail array bytes +256 and 32 per added message, then unused World once. Cold uses pinned report budgets only. Main and Task reserve 4096 for tools, others zero. Safety is 5000. In Main / Task / summary / extraction / alignment order the initial caps are 8192 / 4096 / 8192 / 4096 / 4096. Reasoning is off on alignment, low otherwise and included in output. Peaks are 78962 / 24558 / 51371 / 31864 / 31620. Same-input summary and alignment retries would need 59563 and 35716. Neither retry was observed.
+- P 原版缺 210/213 个 cap。修订版 419 次全部匹配，工具随 JSON 计入，无额外工具或安全预留。主 / 摘要 / 合成 / 验证 / 审批峰值 80832 / 80873 / 52955 / 52728 / 32334，审批 cap 16000，其余 4096。
+- Stock P omitted 210/213 caps. All 419 revised calls matched. Tool contents are in JSON with no extra tool or safety reserve. Main / summary / synthesis / verification / approval peaks are 80832 / 80873 / 52955 / 52728 / 32334. Approval reserves 16000 and all others 4096.
+
+## 压缩、恢复与支持档位 / Rolling, recovery and support
+
+- S 的 30/60/80% 对可用输入计算。100k Main 可用 82712，目标 ≤24813，正常 ≥49628，强制 ≥66170。按 `main-loop.ts`、`context-projection.ts`，重放工具结果时正常档不改冻结请求。只有已提交记忆覆盖的完成前缀可裁，保留锚点、本轮及工具组，目标不保证达到。阈值是组装期检查，最终 wire 另核。S-B 35 完整周期，#182 重启后需 57434；两段只证 37/53、32/38，压力未决。
+- S checks 30/60/80% of usable input. Main at 100k has 82712 usable, a target ≤24813, normal ≥49628 and forced ≥66170. Replaying a tool result skips normal-band rewriting. Compaction requires committed coverage and preserves anchors, active turns and tool pairs. The target may be missed. Assembly and final wire differ. S-B has 35 cycles and needs 57434 after restart at #182. Only 37/53 and 32/38 sources are bound, leaving pressure unresolved.
+- P 在 68000 触发后仍按实际请求计数。H3 W3 #39 摘要需 80873，#40 同轮续调需 80832，#41 才采用，需 70304。8/8 压缩各留 1 来源、windowTail=3，重启首次 #69 需 52268。R-B W2 末次 #69 缺采用，W3 到 #71 才可见。P-A 9/9 采用，待处理队列仅 12，两个来源段未证齐全，不能以容量通过替代机制。
+- P crosses 68000 before relief. In H3 W3 summary #39 needs 80873, same-turn Main #40 still needs 80832, first adoption #41 needs 70304. All eight archives retain one source and windowTail=3. Reopened #69 needs 52268. R-B W2 lacks final adoption after #69, visible at #71 in W3. P-A adopts 9/9 but a twelve-source pending queue leaves both intervals unresolved.
+- S 安全额为 max(2048, ceil(W/20))。令 x 为安全前需求，固定请求最小窗 max(x+2048, ceil(20x/19))。S cold 为 77855，P 修订版为 80873。64000 和 32768 已在 cold 第 2、0 步本地阻断，57899 > 48512、36390 > 18432。对应原版 P 阈值 51000、24000，修订版不支持。小窗并未实发或重跑长链。
+- S safety is max(2048, ceil(W/20)). For pre-safety load x the fixed-request floor is max(x+2048, ceil(20x/19)). This yields 77855 for S cold and 80873 for revised P. Local cold failures at 64000 and 32768 were 57899 > 48512 at step 2 and 36390 > 18432 at step 0. Stock thresholds are 51000 and 24000, revision unsupported. No small-window long-chain or live runs.
+
+## X01 与重验 / X01 and revalidation
+
+**正常读取。** 10 个问题查进度、时点、对照和缺失，机制另核一次宿主读取。快照共 210786 B、101286 个 Unicode 码点，每页 2048。相关记录分布在第 1、3、16–17、40、46–48 页等处。需沿游标前进，原题未要求同轮读完。S v1 首次只见 2/50 页。改试五轮各十页，#22 收到第十页，#32 摘要仍见游标，#34 下一轮 Main 缺失，封存 INCOMPLETE。S v2 由模型逐轮 list 取续读位置，五轮各十页，50/50 已见。最大 wire 86857 B 不等于 token 数。见页不证使用正确、跨轮记住、完整维护或真实服务可用。
+
+**Normal reads.** Ten questions concern progress, timing, comparisons and missing evidence. The access check counts a host read separately. Records occur on pages including 1, 3, 16–17, 40 and 46–48 of one 210786-byte snapshot, 101286 Unicode code points in 2048-point pages. Cursors are sequential. No item mandates a single turn. S v1 initially witnessed 2/50 pages. A ten-page attempt saw the cursor at #22 and summary #32 but lost it on the next Main #34. That prefix is INCOMPLETE. S v2 used list on each of five scheduled turns and reached all 50 pages at ten per turn. The largest wire was 86857 bytes. This does not demonstrate correct use, retention, complete maintenance or live fit.
+
+**边界试算。** 保持 S v1 首轮前缀，沿 #13 首页与 #19 次页格式合成同轮续调。保留整个工具组，游标与调用号等宽替代。可信模拟 usage 下第 33 页首越 100k，第 49 页估 117409，动态安全额下需 136524。若始终无基线，第 9 页首越，第 50 页估 287872，需 315958。实际十页 #22 有基线，只估 37503。S 桥直接追加结果，Pi 循环未见可排除此路径的固定轮次上限；P 原生续调上限和这种读法均未测。不得用假想路径作放行门槛。
+
+**Sensitivity only.** Keep the S v1 first-turn prefix and reuse the observed #13 and #19 message shapes with synthetic cursor and call IDs. If all pages remain in one protected tool group, mock baseline counting first exceeds 100k on page 33 and peaks at 117409 on page 49, requiring 136524 including rescaled safety. With no trusted prefix, the first crossing is page 9 and the page 50 estimate is 287872, requiring 315958. Actual #22 with a baseline estimated only 37503. S appends bridge results directly. No fixed Pi turn count was found to exclude this case. P native limits and this access pattern remain untested. Neither hypothetical is a gate.
+
+若确需覆盖后一固定形状，可从 320000 试验，当前无支持档。S 取模型目录与部署较小者，当前目录 100 万；[P 原版](../issue125-calibration/verification.md) 配置数字范围至 1 亿，非服务保证。[修订版](../issue125-calibration/X1.md) 加载器仅允许 100000/68000，限本地受许可研究。改窗须另核配置、构建和许可。原链可能不再触发压缩，须重验两个来源、采用后请求、重启、预算及 #125 cold；F 按实际生效版本和私题重验，保留缺测。不得沿用旧时点或改产品凑窗。
+
+For the latter shape, 320000 would be a diagnostic starting point outside the supported settings. S takes the smaller of catalog and deployment, with a 1M catalog here. Stock P accepts configuration values up to 100M, which says nothing about actual service capacity. The local research revision only loads 100000/68000. Recheck configuration, build and license before any change. Larger windows may suppress natural pressure. Revalidate both sources, adoption, restart, role budgets and #125 cold, then rerun W and verify the effective configuration and private workload before F. Never transplant trigger positions.
+
+## 复算 / Replay
+
+`$ROOT` 位于非部署检出 `.local/benchmark` 下。私有目录 0700、文件 0600，独立普通副本，无链接。G 按 H1，rb 按 R-B 原顺序放八个完整 `{s1,p1,s2,p2,p3,s3,p4,p5}-bundle` 与 `s125-{cold,64000,32768}-v2.json`。按下表顺序将 H3 已封存目录以原名复制到 ROOT。私有 `seals.json` 为 `{"S-W3":["<run>","<sha256>"],...}`，使用独立交接摘要。追加 P-R08-B 时加同名键、目录和摘要；双臂 R08 按实际 inputs 摘要相等校验，重新运行。私有输出不得发布。
+
+Use fresh, link-free local copies under a non-deployment checkout's private benchmark root, directories 0700 and files 0600. Restore G per H1 and rb with the eight full R-B bundles and three cold reports named above. Copy each sealed H3 directory by original name to ROOT. In private seals.json map each label below in order to its run directory and independent digest. Append P-R08-B the same way and rerun. The reader verifies matching R08 input digests. Keep output private.
+
+```sh
+umask 077
+export ROOT="$PWD/.local/benchmark" BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1
+export V3_PRIVATE_PACK="$ROOT/G"
+npm ci --offline --ignore-scripts --no-audit --no-fund --logs-max=0
+npm run check
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{capacity,schedule,materials,window}.test.ts
+node --import tsx scripts/issue8-capacity.ts "$ROOT" > "$ROOT/capacity.json"
+shasum -a 256 "$ROOT/capacity.json"
+```
+
+| 键 / Key | H3 seal SHA-256 |
+| --- | --- |
+| S-W3 | `caa0354452b80b52441e3a0ff2aa43022ba72d4900be1a79588110428fa74e77` |
+| S-R08-A-old | `864bed2024eb9fb3b714e36f68bb5abbb320f427829f1721f70acd81244b28a8` |
+| S-R08-A | `87b7c9ecbd3091061e5df1cf7f12bb1bc1dc08d80973340735c5a738a2d568cb` |
+| S-R08-B | `b85333ecc4913da47bf115b7131d50e6d076dabfe41fbc8ec6518afdb840fbd1` |
+| S-X01-A | `940b32a524cb1b263fc4939e4dad6968c9320ef9018c57277d119ff7fc576893` |
+| P-W3 | `ce9af636abadf7e7dc4dcb87b88fcef4523c51f83feab8d8815eee72d5f7dd7d` |
+| S-X01-A-prefix | `eeb370e4ba2d12102369f933a2e71732af0bff10aace5ccfdf75011663d68106` |
+| P-R08-A | `b8cbc8bd0d5bb45bf21b474acbcd71895fe0f5c49a3e515ebaac097a5ec2fd98` |
+| S-X01-A-v2 | `d5e54c582ba8f7dc5c9cf55a242bd642a2d9b3b059e0ddb52910d8e65bf7328d` |
+
+
+私有输出 / Private output SHA-256 `b8b7ef636184b50bd1f9e29cb2b26ec77bf75b750553ca4b12b94ce1ec5e680e`。
+
+- R-B 8/8 逐包核清单、报告和封存，619/619 次。H3 9/9 封存、1111/1111 次，含旧版与中断前缀。cold 28 次及两份首错，合计 1758 条请求核算。旧版与中断不作选窗通过证据。首检空子模块缺 Core，按锁从本地 Git 对象恢复递归依赖。跨检出直接回放触发目录保护，改在专属副本核验。s1 报告无逐次可用量，从已核封存补回。类型检查通过。容量 6/6，含相邻测试合计 21 通过、0 失败、1 跳过，双禁派发跳过 H2 模拟停续。
+- Verified manifest, report and seal for all eight R-B bundles and 619/619 calls. Replayed nine H3 seals and 1111/1111 calls including the older run and interrupted prefix. Cold adds 28 calls and two first failures. Total 1758 request calculations. Historical and incomplete rows cannot admit a window. Missing Core imports required pinned recursive local checkouts. Cross-checkout replay hit the root guard and was repeated on private copies. Recovered s1 budget fields from its verified seal. Type check passed. All six sizing tests passed. Including neighboring tests, 21 passed, none failed, one H2 simulated stop/resume skipped under double disable.

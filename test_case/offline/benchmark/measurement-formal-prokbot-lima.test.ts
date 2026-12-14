@@ -3,7 +3,8 @@
 import { strict as assert } from "node:assert";
 import { randomBytes, randomUUID } from "node:crypto";
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import {
   go,
@@ -36,7 +37,7 @@ import {
 import { privateSchedule } from "../../online/benchmark/measurement/formal/schedule/private.ts";
 import { mapRoute } from "../../online/benchmark/measurement/v3/grading/routes.ts";
 import { category } from "../../online/benchmark/measurement/v3/runtime/reserve.ts";
-import { sha } from "../../online/benchmark/io.ts";
+import { read, repository, sha } from "../../online/benchmark/io.ts";
 
 if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
   test("H3N native-budget-v1 isolated W3 fixture with a real stopped VM workload and fresh attachment", async (t) => {
@@ -187,13 +188,19 @@ if (
   process.env.V3_PRIVATE_PACK
 ) {
   const seedPath = process.env.BENCHMARK_FORMAL_LIMA_R08_SEED;
+  const second = process.env.BENCHMARK_FORMAL_LIMA_R08_BRANCH === "B";
+  const branch = seedPath ? (second ? "BR-R08-B" : "BR-R08-A") : "BR-X01-A";
   test(
     seedPath
-      ? "H3N local Lima native R08-A paired pressure, restart and raw exits"
+      ? "H3N local Lima native " +
+          branch +
+          " paired pressure, restart and raw exits"
       : "H3N local native MCP forwards successive X01 pages with proof of partial delivery",
     async (t) => {
       let n = 0,
         trigger = "",
+        nextTurn = "",
+        pause = false,
         sent = 0;
       let args: Record<string, unknown> = { operation: "list" };
       let template: Record<string, any> | undefined;
@@ -266,10 +273,15 @@ if (
                   const cursor = /"next_cursor"\s*:\s*"([a-f0-9]{64})"/.exec(
                     text,
                   )?.[1];
-                  if (cursor) args = { ...args, cursor };
+                  if (cursor && !pause) {
+                    stopFormal(id);
+                    args = { ...args, cursor };
+                    pause = true;
+                    trigger = nextTurn;
+                  }
                 }
                 const key = JSON.stringify(args);
-                if (!seen.has(key)) {
+                if (!seen.has(key) && r.lastUser.includes(trigger)) {
                   const p = { ...template };
                   p[
                     "toolName" in p
@@ -305,12 +317,24 @@ if (
       const settings = prokbotSettings("native-budget-v1", 100000);
       const { prokbotBuild, ...other } = settings;
       const h = sha("unscored isolated Lima fixture only");
+      if (seedPath) {
+        const file = lstatSync(seedPath);
+        assert.ok(
+          path
+            .resolve(seedPath)
+            .startsWith(path.join(repository, ".local/benchmark/")) &&
+            file.isFile() &&
+            file.uid === process.getuid?.() &&
+            (file.mode & 0o777) === 0o600 &&
+            file.nlink === 1,
+        );
+      }
       const schedule = privateSchedule({
         batch: (seedPath ? "h3n-r08-" : "h3n-pages-") + randomUUID(),
         purpose: seedPath ? "preflight" : "formal",
         root: process.env.V3_PRIVATE_PACK!,
         seed: seedPath
-          ? readFileSync(seedPath, "utf8")
+          ? read(seedPath).toString("utf8")
           : randomBytes(32).toString("hex"),
         semanticTime: "2026-12-14T00:00:00.000Z",
         maxSteps: seedPath ? 180 : 30,
@@ -340,24 +364,38 @@ if (
         },
       });
       const id = schedule.manifest.runs.find(
-        (r) =>
-          r.branch === (seedPath ? "BR-R08-A" : "BR-X01-A") &&
-          r.arm === "prokbot",
+        (r) => r.branch === branch && r.arm === "prokbot",
       )!.run;
       const { spec, workload } = schedule.select(id);
-      const step = workload.steps
-        .slice(workload.steps.findIndex((s) => s.action === "resource") + 1)
-        .find((s) => s.action === "deliver");
-      assert.ok(step?.action === "deliver");
-      if (!seedPath) trigger = mapRoute("prokbot", step.delivery).text;
+      if (!seedPath) {
+        const [first, next] = workload.steps
+          .slice(workload.steps.findIndex((s) => s.action === "resource") + 1)
+          .flatMap((s) =>
+            s.action === "deliver"
+              ? [mapRoute("prokbot", s.delivery).text]
+              : [],
+          );
+        assert.ok(first && next);
+        trigger = first;
+        nextTurn = next;
+      }
       const current = () => spec;
       const { freeze } = await prepareFormal({ current });
       t.diagnostic(JSON.stringify({ id, freeze }));
-      const result = await executeProkbot(
+      let result = await executeProkbot(
         { id, freeze, current },
         "run",
         schedule,
       );
+      if (pause) {
+        assert.ok(result.paused);
+        assert.deepEqual(statusFormal(id).owners, []);
+        result = await executeProkbot(
+          { id, freeze, current },
+          "resume",
+          schedule,
+        );
+      }
       assert.equal(result.cursor, result.total);
       const { digest } = await sealFormal(id, freeze);
       const v = verifyFormal(formalRoot(id), digest);
@@ -382,7 +420,7 @@ if (
             exits: proof.cuts.map((c) => c.rawExit),
           }),
         );
-        assert.equal(count("formal.route"), 94);
+        assert.equal(count("formal.route"), second ? 102 : 94);
         assert.equal(count("prokbot.restore"), 1);
         assert.equal(count("formal.call"), n);
         assert.equal(count("prokbot.guard"), n);
@@ -403,6 +441,7 @@ if (
           total: pages[0].pages,
         }),
       );
+      assert.ok(pause);
       assert.equal(sent, 3);
       assert.equal(pages[0].status, "PARTIAL");
       assert.equal(pages[0].observed.length, 2);

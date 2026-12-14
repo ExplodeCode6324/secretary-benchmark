@@ -18,13 +18,15 @@
 
 ### B1 · 固定新版本与离线复验
 
-[B1 实施与证据](evidence/issue8-formal/P5-B1.md) · 仅离线夹具。B2、W04、候选复核与 CI 待办。
+[B1 实施与证据](evidence/issue8-formal/P5-B1.md) · 仅离线夹具。B2 见下。
 
 - 仅只读核对 Core C2 回执和调度验收结论。须列明准确候选、实际测试清单及相对基线的差异、受影响既有套件完整复跑通过、27/27 独立对照且合法误拒为零、已知错误检出、新增拒绝均有依据，以及脚本应答和模型实测的边界。缺项退回 Core，不在 B1 重审 Core 源码。
 - 收到干净的新 S 与同版模拟 cold 回执后更新 `sut/secretary-v3` gitlink、`sut.v3.lock.json`、`measurement/v3/source.ts` 和 `measurement/formal/host/core.ts` 的提交、严格分支、cold 标签及 closed/configuration/report。同步源码与测试中的固定断言及 [手册](../formal.md) 中英文。以上 measurement 路径相对 `test_case/online/benchmark/`。保留 v2、两套 SUT 的原始来源、递归 Pi `16787ad5b2dc748047f314ca1bfe7708f30f54f3`、依赖锁和旧版只读重建。不得更改冻结的题包、顺序、时点、阈值、上限或判据。
 - 运行 `npm run check`，复跑受影响的 v3、formal、来源、容量、材料、适配器、恢复和 H2–H6 定向离线回归，拒绝错版本、错分支、旧 cold、过期、重发和未决效果。双禁核验 H1 的 74 文件及各摘要。按 [P4 回执](evidence/issue8-formal/P4.md) 和 `scripts/issue8-capacity.ts` 重建静态投递前缀 W/E1/E2 各 58/504/4854，区分只读复算和新测试。P4 八条夹具轨迹 1174 笔，动态覆盖 2/2、4/12、2/216，222 行未测，四个 R08 未决。旧结果只作对照。新 S 重验受影响的 W、R08-A/B、X01 v2、cold、各角色和压力长链，核未变的 P 证据。计入新增提示、实际分段、重试和后继，保留缺口、损失与原分母，不把旧响应套给分叉请求。离线材料核验不得触发正式投递或评分。
 
 ### B2 · 隔离回环
+
+[B2 实施与证据](evidence/issue8-formal/P5-B2.md) · FIXTURE_ONLY。双臂各 34/34 动作、29/29 投递，未选窗。调度验收后另冻 W04。候选复核和 CI 待办。
 
 - 以新版本复验 [Secretary 适配器](evidence/issue8-formal/P4-Secretary.md) 和 [ProkBot 两版](evidence/issue8-formal/P4-ProkBot.md)。专用 PG18 新库、独立 socket，专用无挂载 Lima。按原配置核 P 原版及 `native-budget-v1` 的许可、镜像、清单、实际文件、加载回读、重启、逐角色请求和停域。S 验原生失败、唯一排期、实钟到期、同动作纠正与再失败、待审无排期、处理唯一性。区分 `pump:false` 到点 `settle` 与默认服务定时器的隔离对照。按 P4 到期后 5 秒只约束启动，不能放宽，流和真实进展仍独立监督。
 - 验收 R-B 后按 P4 的 `BENCHMARK_H6_REHEARSAL=window` 经真实 CLI 复跑成对回环。用无凭据本机端点、禁裁判、新域及新种子。旧 H6 在 `d98a99f` 两臂各 34/34、29/29，S 87 笔、修订 P 70 笔，仅原生审批一笔例外，均属夹具。新版须独立核每臂动作、来源、停续、工具、重启、预算、停域和双禁报告，`FIXTURE_ONLY` 不生成实发选窗。

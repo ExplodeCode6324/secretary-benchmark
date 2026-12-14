@@ -1,6 +1,6 @@
 # #8 双臂私题运行手册
 
-[English](formal.en.md) · [P5 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
+[English](formal.en.md) · [P5 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P5 回环](fix/evidence/issue8-formal/P5-B2.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
 
 ## W4 选窗
 

@@ -1,6 +1,6 @@
 # #8 private pair operator guide
 
-[中文](formal.md) · [P5 plan](fix/fix_20261214_issue8_formal.en.md) · [P5 pins](fix/evidence/issue8-formal/P5-B1.md) · [P4 receipt](fix/evidence/issue8-formal/P4.md) · [W template](../examples/formal/window.json)
+[中文](formal.md) · [P5 plan](fix/fix_20261214_issue8_formal.en.md) · [P5 pins](fix/evidence/issue8-formal/P5-B1.md) · [P5 rehearsal](fix/evidence/issue8-formal/P5-B2.md) · [P4 receipt](fix/evidence/issue8-formal/P4.md) · [W template](../examples/formal/window.json)
 
 ## W4 window qualification
 

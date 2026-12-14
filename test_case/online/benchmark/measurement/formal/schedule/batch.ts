@@ -1,3 +1,8 @@
+import {
+  priorPairPolicy,
+  workPolicy,
+  opportunityPolicy,
+} from "../../v3/pair.ts";
 /** Independent serial manifest for one P3 batch. Never send this object to a target. */
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check } from "../../../io.ts";
@@ -18,6 +23,8 @@ import {
 import {
   windowVersion,
   windowVersionV2,
+  windowVersionV3,
+  windowWorkloadV4,
   windowWorkload,
   windowWorkloadV2,
   windowWorkloadV3,
@@ -54,7 +61,9 @@ export type PrivateOptions = Shared & {
 export type WindowOptions = Shared & { purpose: "window" };
 export type ScheduleOptions = PrivateOptions | WindowOptions;
 type Table = {
-  windowVersion?: typeof windowVersion | typeof windowVersionV2;
+  historical?: boolean;
+  windowVersion?:
+    typeof windowVersion | typeof windowVersionV2 | typeof windowVersionV3;
   runs: ScheduledRun[];
   keys: {
     run: string | null;
@@ -72,7 +81,7 @@ type Table = {
 };
 export const disabledJudge = formalDigest({ version, judge: "DISABLED" });
 export function windowSchedule(o: WindowOptions) {
-  return buildWindowSchedule(o, 3);
+  return buildWindowSchedule(o, 4);
 }
 
 /** No spec or dispatch handle is returned for the superseded workload. */
@@ -84,11 +93,20 @@ export function replayWindowV2(o: WindowOptions) {
   const { manifest, schedule, batch } = buildWindowSchedule(o, 2);
   return { manifest, schedule, batch };
 }
-function buildWindowSchedule(o: WindowOptions, revision: 1 | 2 | 3) {
+export function replayWindowV3(o: WindowOptions) {
+  const { manifest, schedule, batch } = buildWindowSchedule(o, 3);
+  return { manifest, schedule, batch };
+}
+export const priorDisabledJudge = formalDigest({
+  version: priorPairPolicy,
+  judge: "DISABLED",
+});
+function buildWindowSchedule(o: WindowOptions, revision: 1 | 2 | 3 | 4) {
+  const judge = revision === 4 ? disabledJudge : priorDisabledJudge;
+  if (revision !== 4 && o.conditions.judge === disabledJudge)
+    o = { ...o, conditions: { ...o.conditions, judge } };
   check(
-    o.purpose === "window" &&
-      !("root" in o) &&
-      o.conditions.judge === disabledJudge,
+    o.purpose === "window" && !("root" in o) && o.conditions.judge === judge,
     "H4_WINDOW_ONLY",
   );
   const w =
@@ -96,7 +114,9 @@ function buildWindowSchedule(o: WindowOptions, revision: 1 | 2 | 3) {
       ? windowWorkload(o)
       : revision === 2
         ? windowWorkloadV2(o)
-        : windowWorkloadV3(o);
+        : revision === 3
+          ? windowWorkloadV3(o)
+          : windowWorkloadV4(o);
   const runs = (["secretary", "prokbot"] as const).map((arm) => ({
     id: "W-" + arm,
     block: "W",
@@ -105,22 +125,30 @@ function buildWindowSchedule(o: WindowOptions, revision: 1 | 2 | 3) {
     repeat: 1,
   }));
   return assemble(o, {
+    historical: revision !== 4,
     ...(revision === 1
       ? {}
-      : { windowVersion: revision === 2 ? windowVersionV2 : windowVersion }),
+      : {
+          windowVersion:
+            revision === 2
+              ? windowVersionV2
+              : revision === 3
+                ? windowVersionV3
+                : windowVersion,
+        }),
     runs,
     keys: [],
     work: new Map([["W", w]]),
     audit: null,
     materials: w.sha256,
-    controls: disabledJudge,
-    scorer: disabledJudge,
+    controls: judge,
+    scorer: judge,
     protectedTexts: [],
     canaries: [],
   });
 }
 
-function validate(o: ScheduleOptions) {
+function validate(o: ScheduleOptions, historical = false) {
   check(
     /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$/.test(o.batch) &&
       /^[a-f0-9]{64}$/.test(o.seed),
@@ -132,7 +160,8 @@ function validate(o: ScheduleOptions) {
     check(typeof v === "string" && /^[a-f0-9]{64}$/.test(v), "H4_CONDITIONS");
   [c.source, c.tooling, c.judge, c.policy, c.evidence].forEach(digest);
   check(
-    (o.purpose === "window") === (c.judge === disabledJudge) &&
+    (o.purpose === "window") ===
+      (c.judge === (historical ? priorDisabledJudge : disabledJudge)) &&
       equal(Object.keys(c.arms).sort(), ["prokbot", "secretary"]),
     "H4_ARMS",
   );
@@ -154,6 +183,13 @@ function validate(o: ScheduleOptions) {
     );
   }
   const { maxDurationMs, maxSteps, deadline } = timing;
+  check(
+    [secretary, prokbot].every(
+      (a) => (a.profile.workPolicy === workPolicy) === !historical,
+    ) &&
+      (historical || (maxSteps === 180 && maxDurationMs === 180000)),
+    "H4_POLICY_DRIFT",
+  );
   return {
     conditions: structuredClone(c),
     timing: { maxDurationMs, maxSteps, deadline },
@@ -170,11 +206,13 @@ const expected = {
 
 export function assemble(o: ScheduleOptions, t: Table) {
   const { purpose, batch: label, seed } = o;
-  const common = validate(o);
+  const common = validate(o, t.historical);
+  const campaign = t.historical ? priorPairPolicy : version;
   const { conditions, route, idleMs, backoffMs } = common;
   const { audit, materials, controls, scorer } = t;
   const contract = {
-    version,
+    version: campaign,
+    ...(t.historical ? {} : { opportunityPolicy, workPolicy }),
     ...(t.windowVersion ? { windowVersion: t.windowVersion } : {}),
     purpose,
     ...common,
@@ -207,7 +245,7 @@ export function assemble(o: ScheduleOptions, t: Table) {
       work: w.sha256,
     });
     const domain = formalDigest({
-      version,
+      version: campaign,
       purpose,
       batch: label,
       run,
@@ -216,7 +254,7 @@ export function assemble(o: ScheduleOptions, t: Table) {
       repeat,
     });
     return {
-      version,
+      version: campaign,
       id,
       run,
       arm,
@@ -246,7 +284,7 @@ export function assemble(o: ScheduleOptions, t: Table) {
         .filter((r) => r.arm === arm && r.repeat === repeat)
         .map((r) => r.conditionSha256);
       return {
-        version,
+        version: campaign,
         key,
         id: null,
         run: null,
@@ -263,7 +301,7 @@ export function assemble(o: ScheduleOptions, t: Table) {
       "H4_UNPLANNED",
     );
     return {
-      version,
+      version: campaign,
       key,
       id,
       run: r.run,
@@ -299,7 +337,12 @@ export function assemble(o: ScheduleOptions, t: Table) {
     denominators,
   });
   const schedule = formalDigest(manifest);
-  const batch = formalDigest({ version, purpose, batch: label, schedule });
+  const batch = formalDigest({
+    version: campaign,
+    purpose,
+    batch: label,
+    schedule,
+  });
   const lookup = new Map(runs.map((r) => [r.run, r]));
   const specs = new Map<string, FormalSpec>();
   for (const r of runs) {
@@ -316,6 +359,12 @@ export function assemble(o: ScheduleOptions, t: Table) {
       plan: {
         schema: "measurement-v3",
         ...settings,
+        ...(t.historical
+          ? {}
+          : {
+              lifecyclePolicy: version,
+              ...(t.windowVersion ? { windowVersion: t.windowVersion } : {}),
+            }),
         arm: r.arm,
         sample: r.id,
         run: r.run,

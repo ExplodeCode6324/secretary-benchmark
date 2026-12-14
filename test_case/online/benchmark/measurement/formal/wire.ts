@@ -74,19 +74,24 @@ export function workload(spec: FormalSpec, seq: number, body: Data) {
   const b = profile.roles.find((r) => r.role === role);
   requireThat(b, "FORMAL_ROLE");
   if (arm === "secretary") {
-    const off = role === "alignment";
+    const off = role === "alignment" || profile.workPolicy === "off-v1";
     requireThat(
       request.stream &&
         body.stream_options?.include_usage === true &&
         (off
           ? body.thinking?.type === "disabled" &&
             !("reasoning_effort" in body) &&
-            !tools.length
+            (role !== "alignment" || !tools.length)
           : body.thinking?.type === "enabled" &&
             body.reasoning_effort === "low"),
       "FORMAL_CORE_THINKING",
     );
   }
+  if (arm === "prokbot" && profile.workPolicy === "off-v1")
+    requireThat(
+      body.thinking?.type === "disabled" && body.reasoning_effort === "none",
+      "FORMAL_PROK_THINKING",
+    );
   const cap = outputCap(body);
   requireThat(cap !== null, "FORMAL_CAP_UNKNOWN");
   const allowed =
@@ -178,13 +183,21 @@ export function parseResponse(raw: string, stream: boolean, disabled = false) {
   const usage: Data | null = frames.at(-1)!.usage ?? null;
   if (disabled)
     requireThat(
-      choices.every(
-        (c) => !c.delta?.reasoning_content && !c.message?.reasoning_content,
+      choices.every((c) =>
+        [c.delta, c.message].every(
+          (m) =>
+            !m?.reasoning_content &&
+            !m?.reasoning &&
+            !m?.reasoning_details?.length,
+        ),
       ) &&
-        [
-          usage?.completion_tokens_details?.reasoning_tokens,
-          usage?.opencode?.tokens?.reasoning,
-        ].every((v) => v == null || v === 0),
+        frames.every(({ usage }) =>
+          [
+            usage?.completion_tokens_details?.reasoning_tokens,
+            usage?.opencode?.tokens?.reasoning,
+            usage?.reasoning_tokens,
+          ].every((v) => v == null || v === 0),
+        ),
       "FORMAL_UNEXPECTED_REASONING",
     );
   if (usage?.opencode?.billing_source != null)

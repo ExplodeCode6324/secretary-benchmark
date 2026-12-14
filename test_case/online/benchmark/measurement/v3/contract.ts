@@ -72,6 +72,7 @@ export const pressureShape = {
   "synthesis-check-v1": [1, 32],
 } as const satisfies Record<LifecyclePolicy, readonly [number, number]>;
 const profile = object({
+  workPolicy: T.Optional(T.Literal("off-v1")),
   prokbotVariant: T.Optional(T.Literal("native-budget-v1")),
   arm,
   mode: T.Enum(["native", "experimental"]),
@@ -104,10 +105,15 @@ const plan = object({
     T.Union([
       T.Literal("issue8-private-window-v2"),
       T.Literal("issue8-private-window-v3"),
+      T.Literal("issue8-private-window-v4"),
     ]),
   ),
   lifecyclePolicy: T.Optional(
-    T.Union([T.Enum(policies), T.Literal("issue8-private-pair-v1")]),
+    T.Union([
+      T.Enum(policies),
+      T.Literal("issue8-private-pair-v1"),
+      T.Literal("issue8-private-pair-v2"),
+    ]),
   ),
   prokbotBuild: T.Optional(
     object({

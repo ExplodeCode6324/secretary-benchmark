@@ -3,6 +3,8 @@ import {
   windowWorkload,
   windowWorkloadV2,
   windowWorkloadV3,
+  windowWorkloadV4,
+  windowVersionV3,
   windowVersion,
   type windowVersionV2,
   type WindowInput,
@@ -18,15 +20,18 @@ import {
  * prepare and stop. Never pass target spans or the private seed to a worker. */
 export function pairWorkload(
   input: WindowInput & {
-    windowVersion?: typeof windowVersion | typeof windowVersionV2;
+    windowVersion?:
+      typeof windowVersion | typeof windowVersionV3 | typeof windowVersionV2;
   },
 ) {
   const work =
     input.windowVersion === windowVersion
-      ? windowWorkloadV3(input)
-      : input.windowVersion
-        ? windowWorkloadV2(input)
-        : windowWorkload(input);
+      ? windowWorkloadV4(input)
+      : input.windowVersion === windowVersionV3
+        ? windowWorkloadV3(input)
+        : input.windowVersion
+          ? windowWorkloadV2(input)
+          : windowWorkload(input);
   const steps: Step[] = work.steps.slice(1, -1).map((s) => {
     requireThat(
       s.action === "deliver" ||

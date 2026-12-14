@@ -9,18 +9,33 @@ import {
 } from "./contract.ts";
 import { rolePolicy } from "./secretary/environment.ts";
 
-export const pairPolicy = "issue8-private-pair-v1";
+export const priorPairPolicy = "issue8-private-pair-v1";
+export const pairPolicy = "issue8-private-pair-v2";
+export const windowVersion = "issue8-private-window-v4";
+export const opportunityPolicy = "issue8-native-recovery-v1";
+export const workPolicy = "off-v1";
+export const firstWindow = 128000;
+export function isP4Window(w: number) {
+  return Number.isSafeInteger(w) && w >= firstWindow && w <= 1_000_000;
+}
+export const prokbotThreshold = (window: number) =>
+  Math.floor((68 * window) / 100);
+export const isPair = (policy: unknown) =>
+  policy === pairPolicy || policy === priorPairPolicy;
+
 export function pairProfile(
   arm: Arm,
   window: number,
   variant?: Profile["prokbotVariant"],
 ): Profile {
+  // Historical profiles are reconstructed only by the sealed readers.
+  const p4 = isP4Window(window);
   requireThat(
     (arm === "secretary" || arm === "prokbot") &&
-      candidates.some((n) => n === window) &&
+      (p4 || candidates.some((n) => n === window)) &&
       (!variant ||
         (arm === "prokbot" &&
-          window === 100000 &&
+          (p4 || window === 100000) &&
           variant === "native-budget-v1")),
     "RB_PAIR_SCOPE",
   );
@@ -45,7 +60,7 @@ export function pairProfile(
       ? {
           generation: {
             reasoning:
-              role === "alignment" ? ("off" as const) : ("low" as const),
+              p4 || role === "alignment" ? ("off" as const) : ("low" as const),
             requestOutputTokens: initial,
             ...(retry ? { retryRequestOutputTokens: retry } : {}),
           },
@@ -53,12 +68,13 @@ export function pairProfile(
       : {}),
     toolReserve: core ? 4096 : 0,
     worldReserve: core && role === "main" ? 6144 : 0,
-    safetyTokens: core ? Math.max(2048, Math.ceil(window * 0.05)) : 0,
+    safetyTokens: core ? Math.max(2048, Math.ceil(window / 20)) : 0,
   });
   const source = "Core projected source";
   return {
     arm,
     mode: "experimental",
+    ...(p4 ? { workPolicy } : {}),
     ...(variant ? { prokbotVariant: variant } : {}),
     ...(core
       ? {
@@ -74,8 +90,13 @@ export function pairProfile(
         }
       : {
           policyVersion: "native-v3.1",
-          summaryThreshold:
-            window === 100000 ? 68000 : window === 64000 ? 51000 : 24000,
+          summaryThreshold: p4
+            ? prokbotThreshold(window)
+            : window === 100000
+              ? 68000
+              : window === 64000
+                ? 51000
+                : 24000,
           roles: [
             role("main", "session", 4096),
             role("summary", "native compaction", 4096),

@@ -138,3 +138,31 @@ env -i PATH="$PATH" HOME="$HOME" V3_PRIVATE_PACK="$V3_PRIVATE_PACK" \
 
 - 交付版回归 47/47，跳过 0，约 84 秒。以上包含四条私题的回环模拟驱动。X01-A 资源分页仍待真实 Host 验证。未派发上游请求，未执行计分或部署，未选择正式运行窗。
 - Delivery regression passed 47/47 with zero skipped in about 84 seconds, including simulated loopback drivers on four private branches. Actual Host delivery of X01-A pages remains untested. No upstream call, scoring, deployment or final window choice was made.
+
+## W01 后的进展判定 / Inactivity after W01
+
+- H6 `6158c26`、`5759a68`、`91eaf05` 提供 H2 请求进度和固定的动作、调用序号及类型。H3N `7e5ff218` 在此基础上只把当前投递的最新前台主调用、压缩或审批的实际进展传给原生运行时。H2 校验整份 SSE 后再放行，主机的会话记录和记忆观察器在此期间可能不变。旧代码在模拟服务每 150 毫秒活动一次时，0.8 秒仍触发 `TURN_TIMEOUT_0.8s`，当时已有 5 次活动。该故障在隔离模拟中重现，不能据此判定 W01 的 ProkBot 曾实发或失效。
+- 通知只走宿主至当前守护进程的单向通道，无独立定时心跳。域、投递 RPC、序号和递增计数必须匹配，使用各端单调时钟。旧状态、其他动作、后台提取、重复或跳号、静默、已过期读、暂停和关闭均不续期。每个上游请求另有独立 H2 无进展超时。保持正式 120 秒不变。MCP 的 30 秒只限本机工具桥接，审批请求在这之前完成。
+- H6 `6158c26`, `5759a68` and `91eaf05` provide H2 activity bound to an immutable action, request number and kind. H3N `7e5ff218` forwards actual activity only for the latest foreground main, summary or approval call of a pending delivery. H2 buffers SSE until the response passes validation. Host transcript and observer state can stay unchanged. The old daemon reported `TURN_TIMEOUT_0.8s` despite five simulated updates spaced 150 ms apart. This isolated reproduction establishes no live ProkBot dispatch or failure in W01.
+- The one-way control message uses local monotonic clocks, an exact domain, delivery RPC, sequence and consecutive counter. It creates no periodic heartbeat. Stale actions, background extraction, replayed or skipped counts, silence, expired reads and closed calls cannot renew the timer. Each H2 request has a separate inactivity check. Formal inactivity stays at 120 seconds. The 30-second MCP guard applies only to the local tool bridge after approval.
+
+- 初次 Lima 缩窗验证在冷启动时即触发 `TURN_TIMEOUT_8.0s`，上层报 `N_PROK_DELIVERY`，0 次 H2 请求和 0 次进展，已停机并保留 3 卷。历史三个健康 W3 从投递到首次请求分别需 13.2、14.1、15.4 秒。只有验证夹具 `b4271136` 将无进展门槛重冻为 22 秒，首次压缩响应分 28 秒放行。原失败保留，freeze `dff3c7eb063036ce8245b44e8b247c290b8d8cae9fb73fb37d545bcf4be68fc1`，INCOMPLETE seal `4b637f48bb876eafca4983b4e53e5af7b3bde4e1179eea8e298002f88153e2ac`。
+- The initial shortened Lima fixture reached `TURN_TIMEOUT_8.0s` during cold start, surfaced as `N_PROK_DELIVERY`. It made zero H2 requests, received zero notifications and stopped with three retained volumes. The prior healthy W3 fixtures took 13.2, 14.1 and 15.4 seconds before the first request. Only the new test fixture `b4271136` uses 22 seconds of inactivity and a 28-second first summary. The first incomplete seal and freeze are retained above.
+
+- 重冻长流 W3 · freeze `6f7c68fada04612fdfb26925881b859e464441b908507b1e210572a236d3ec3b` · COMPLETE seal `a9783c25bc9a32c27b212556118372f87c7f5aa9a79466ba9a1b11d0f5fea669`。
+- 34/34 步、29 次投递、第 28 步停续、原生重启和关闭通过。76 个请求包括主 61、压缩 8、提取 3、验证 3 和审批 1。首段自然发生 7 + 5 两次合成，次段一次 12。每段均覆盖 12、截短 8、丢失 0。两处指定退出通过。第 14 个请求为延迟摘要，H2 首字节至完成 28078 毫秒。并发第 15 次主请求已在 UTC 12:54:21.461 完成。投递返回后的原生快照时间为 12:54:22.126，已空闲。第 14 次响应在 12:54:49.092 才结束，最后约 27 秒由 H2 自身逐流监督。随后第 18 次主请求未见摘要，第 19 次又触发压缩，第 21 次才见摘要。可核实 7/8 次采用，保留 `pressure=UNRESOLVED`。
+- 首次长流测试在完整封存后有一项断言失败。夹具错误地要求至少 28 次投递进展通知，混淆了并发后台流和前台投递。核得该轮 7 次，全部 29 轮各为 5 至 17 次。`a06b4a43` 只修正测试，按原封存记录分开核对 H2 活动时长、每轮进展、所有权和完成状态。双禁用下调用 `assertSlowSummary(verifyFormal(root, digest))` 通过。此次复算未重跑 Lima，未将其作为完整 W 选窗证据。专属环境交回调度时无容器、网络或活动锁。原有 6 个保留卷和本次冷启动失败的 3 个保留卷均未动。
+- The long-stream fixture completed 34/34 steps, 29 deliveries, a pause at step 28, reattachment, native restart and closure. Its 76 calls comprised 61 main calls, eight summaries, three extractions, three verifications and one approval. The two intervals covered 7 + 5 and 12 sources respectively, eight clipped per interval and none missing. Both designated originals exited. The first byte to completion interval for summary 14 was 28078 ms. Concurrent main call 15 finished at 12:54:21.461 UTC. The post-delivery native snapshot already showed idle at 12:54:22.126. H2 independently monitored the remaining 27 seconds until summary 14 finished at 12:54:49.092. Main 18 contained no summary, call 19 requested another compression and main 21 first showed a summary. Adoption is verified for 7/8. Pressure remains unresolved.
+- The first long-stream test failed one assertion after the complete seal. The fixture expected at least 28 foreground notifications for a concurrent background stream. Seven were recorded in that turn, with five to 17 per turn across all 29. Test-only revision `a06b4a43` separately checks H2 duration, turn activity, ownership and completion. The double-disabled read-only assertion above passed on the original seal. No further Lima run or window selection followed. At handoff there were no containers, networks or active locks. The six existing retained volumes and three from the cold-start failure remain untouched.
+
+```sh
+env -i PATH="$PATH" HOME="$HOME" BENCHMARK_DISABLE_JUDGE=1 \
+  BENCHMARK_FORMAL_LIMA_FIXTURE=1 BENCHMARK_FORMAL_LIMA_PROGRESS=1 \
+  node --import tsx --test "$test_file"
+node --import tsx --test --test-concurrency=1 \
+  --test-name-pattern='H3N (provider activity|rolling idle|H2 buffered|quarantines|preserves the missing cap|keeps the owner|blocks the next)|W01 a (flowing|stalled)' \
+  test_case/offline/benchmark/measurement-formal-{h2,prokbot,prokbot-progress}.test.ts
+```
+
+- 定向 10/10，含主请求 450 毫秒静默上限下持续超过两倍时长的真实回环分段传输、首字节后静默、保留 UNKNOWN 并阻断重发、过期及错误活动拒绝、已核实与未核实停机。类型、Python 编译和差异检查通过。没有上游模型请求。
+- All 10 targeted tests passed. They cover loopback main SSE over twice the 450 ms idle interval, silence after the first byte, UNKNOWN without redispatch, expired and unrelated activity, and confirmed versus unconfirmed shutdown. Type, Python compilation and diff checks passed. No live provider was contacted.

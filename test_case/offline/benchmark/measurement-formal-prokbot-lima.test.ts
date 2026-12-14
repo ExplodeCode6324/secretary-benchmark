@@ -40,6 +40,32 @@ import { mapRoute } from "../../online/benchmark/measurement/v3/grading/routes.t
 import { category } from "../../online/benchmark/measurement/v3/runtime/reserve.ts";
 import { read, repository, sha } from "../../online/benchmark/io.ts";
 
+/** A summary may finish after a concurrent main call. The local deliver RPC
+ * receives activity only while it is pending. Verify H2's actual wire interval
+ * separately, without assuming one RPC notification per upstream chunk. */
+export function assertSlowSummary(v: ReturnType<typeof verifyFormal>) {
+  const rows = (source: string) =>
+    v.refs
+      .filter((r) => r.source === source)
+      .map((r) => {
+        assert.ok("value" in r.content);
+        return v.json(r.content.value) as any;
+      });
+  const summary = rows("capture.receipt").find(
+    (x) => x.kind === "compaction_summary",
+  );
+  assert.ok(summary?.complete && summary.stream && summary.response);
+  const elapsed =
+    Date.parse(summary.finishedAt) - Date.parse(summary.firstByteAt);
+  assert.ok(elapsed > v.frozen.spec.idleMs);
+  const progress = rows("prokbot.delivery").map((x) => x.ack.formalProgress);
+  assert.equal(progress.length, 29);
+  assert.ok(progress.every((n) => Number.isSafeInteger(n) && n > 0));
+  assert.equal(v.owners.size, 0);
+  assert.equal(v.seal.result, "COMPLETE");
+  return { elapsed, progress };
+}
+
 if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
   test("H3N native-budget-v1 isolated W3 fixture with a real stopped VM workload and fresh attachment", async (t) => {
     let n = 0,
@@ -49,7 +75,6 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
     const roles: Record<string, number> = {};
     const slow = process.env.BENCHMARK_FORMAL_LIMA_PROGRESS === "1";
     const chunksSent = 28;
-    let elapsed = 0;
     const server = http.createServer(async (req, res) => {
       try {
         assert.equal(req.headers.authorization, undefined);
@@ -90,13 +115,11 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
           t.diagnostic(JSON.stringify({ n, kind }));
         const response = encodeReply(go.model, r, reply);
         if (slow && kind === "summary" && roles.summary === 1) {
-          const start = performance.now();
           res.writeHead(200, { "content-type": response.mediaType });
           for (let i = 0; i < chunksSent; i++) {
             res.write(response.bytes.subarray(i, i + 1));
             await delay(1000);
           }
-          elapsed = performance.now() - start;
           res.end(response.bytes.subarray(chunksSent));
           return;
         }
@@ -190,18 +213,7 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
     assert.equal(count("prokbot.guard"), n);
     assert.equal(count("formal.route"), 29);
     assert.equal(count("prokbot.tool"), 1);
-    if (slow) {
-      const progress = v.refs
-        .filter((r) => r.source === "prokbot.delivery")
-        .map((r) => {
-          assert.ok("value" in r.content);
-          return (v.json(r.content.value) as any).ack.formalProgress;
-        });
-      assert.ok(elapsed > config.idleMs);
-      assert.ok(progress.every((n) => n > 0));
-      assert.ok(Math.max(...progress) >= chunksSent);
-      t.diagnostic(JSON.stringify({ elapsed, progress }));
-    }
+    if (slow) t.diagnostic(JSON.stringify(assertSlowSummary(v)));
     assert.equal(v.owners.size, 0);
     assert.equal(v.seal.result, "COMPLETE");
   });

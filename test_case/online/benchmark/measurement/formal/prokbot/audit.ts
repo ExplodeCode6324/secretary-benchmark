@@ -11,6 +11,7 @@ import { category } from "../../v3/runtime/reserve.ts";
 import { verifiedFinish } from "../../v3/native/observe.ts";
 import { retained, type Proposal } from "../../v3/native/synthesis.ts";
 import type { FormalWire } from "../transport.ts";
+import { originFrames } from "./origins.ts";
 import { coverage, sources } from "./evidence.ts";
 
 type Sample = Parameters<typeof verifiedFinish>[0]["before"];
@@ -88,7 +89,7 @@ export function auditProkbotMemory(root: string, digest: string) {
       },
     } = read(ref);
     assertNativeMemoryObservation(observer);
-    const b = boots.find((x) => x.bootId === observer.bootId);
+    const b = boots.find((x) => x?.bootId === observer.bootId);
     check(
       b &&
         b.pid === observer.pid &&
@@ -259,6 +260,7 @@ export function auditProkbotMemory(root: string, digest: string) {
   return {
     digest,
     boots: boots.length,
+    origins: originFrames(v, wires),
     snapshots: samples.length,
     rows,
     boundaries,

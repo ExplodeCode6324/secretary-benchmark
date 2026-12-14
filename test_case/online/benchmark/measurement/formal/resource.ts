@@ -16,6 +16,8 @@ export function resourceCoverage(
   );
   const seen = new Set<number>(),
     ids = new Set<string>();
+  const version = rows.find((row) => row.resourceId === resource.id)?.page
+    ?.version;
   for (const row of rows) {
     if (row.resourceId !== resource.id) continue;
     const p = row.page;
@@ -24,7 +26,8 @@ export function resourceCoverage(
         p &&
         p.toolCallId &&
         !ids.has(p.toolCallId) &&
-        p.version === "resource-pages-v1" &&
+        p.version === version &&
+        (version === "resource-pages-v1" || version === "resource-pages-v2") &&
         p.total === total &&
         offsets.includes(p.offset) &&
         p.length === Math.min(pageSize, total - p.offset) &&

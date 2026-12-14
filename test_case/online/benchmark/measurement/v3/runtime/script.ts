@@ -262,7 +262,7 @@ export function defaultReply(r: ScriptRequest): ScriptReply {
 }
 
 let tokenizer: ReturnType<typeof getEncoding> | undefined;
-function estimate(text: string) {
+export function estimate(text: string) {
   tokenizer ??= getEncoding("cl100k_base");
   let count = 0;
   for (let i = 0; i < text.length; i += 1024)
@@ -342,6 +342,7 @@ export function encodeReply(
   model: string,
   r: ScriptRequest,
   reply: ScriptReply,
+  created = Math.floor(Date.now() / 1000),
 ) {
   const calls =
     reply.calls?.map(({ name, args, id }, i) => {
@@ -370,7 +371,7 @@ export function encodeReply(
     ...(calls.length ? { tool_calls: calls } : {}),
   };
   const id = "chatcmpl-v3-" + r.seq;
-  const base = { id, created: Math.floor(Date.now() / 1000), model };
+  const base = { id, created, model };
   const prompt = estimate(JSON.stringify(r.body)),
     output = estimate(JSON.stringify(message));
   const usage =

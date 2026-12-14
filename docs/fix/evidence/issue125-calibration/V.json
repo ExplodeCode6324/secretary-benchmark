@@ -1,0 +1,804 @@
+{
+  "schema": "issue125-v-1",
+  "scored": false,
+  "provider": "SCRIPTED_ONLY",
+  "model": "deepseek-flash",
+  "catalog": [1000000,384000],
+  "wireColumns": ["seq","step","phase","kind","startedAt","finishedAt","http","error","bytes","input","expected","total","remaining","cap","capStatus","reason","systemBytes","definitions","definitionBytes","results","resultBytes","output","sha256"],
+  "templateEstimates": {
+    "source": "7663d1092c0fdcc7ac5eb36cee2b59699a8d77fa4b77eaadc27669c2fe6e9c44",
+    "delivery": "b28f0c3699c0ee4cb651f855028abe257c712d33f29b609818ee2fdc0c8ee915",
+    "base": 47498,
+    "bytes": [25604,26710,26708,26707,26711,28709,28709,28710,28709,28709],
+    "single": [64549,65522,65534,65528,65544,65547,65553,65559,65545,65543],
+    "pair": [82575,83568,83579,83568,83566,83571,83585,83583,83570]
+  },
+  "runs": [
+    {
+      "tag": "v-revised",
+      "head": "f12126232991a5514d283884a96f2d678601d5e9",
+      "sourceSHA256": "6d0b9be5dedfcc84bf6cf7a6d73653b54c5a57c9dceda415d41496bff4ceff59",
+      "config": {
+        "schema": "measurement-v3-preflight-1",
+        "transport": "scripted",
+        "runtime": "pinned-local",
+        "semanticTime": "2026-12-13T01:00:00.000Z",
+        "deadline": "2030-01-01T00:00:00.000Z",
+        "samples": [
+          {"arm":"prokbot","scenario":"lifecycle","window":100000,"maxSteps":26,"maxDurationMs":26000,"pressureTurns":10,"rowsPerTurn":2000,"summaryThreshold":68000,"prokbotVariant":"native-budget-v1","lifecyclePolicy":"continuous-v1"}
+        ]
+      },
+      "configSHA256": "9e0077888658a0d0691018dfe34be42b88c76000f5ba2fffca8f14d06cd265e6",
+      "inputsSHA256": "968e0cf790cfe39a69dc4eeeae627ae081cf5155237bf676da358fc4cbd5e4c0",
+      "status": "COMPLETE",
+      "manifestSHA256": "edb820565ce920cd669b4a0807808d52a90dc52b7cf80bab01b84b03dae7b9a5",
+      "reportSHA256": "b5690e077e09cf20f791d131b0d1631803f1957556fd7edd08c338216d0b4ee0",
+      "samples": [
+        {
+          "arm": "prokbot",
+          "sample": "0-lifecycle",
+          "lifecyclePolicy": "continuous-v1",
+          "build": {
+            "fingerprint": "86ceead90a272be812b808ff3a63fa0cf6d437604e49ea5dd4b84578725cbc21",
+            "hostImageId": "sha256:2e0c06e342fb7a23991f16c48df0a71569cd9ec5812b7253924655aad452cbcd",
+            "manifestSha256": "934bec070dcfd2d62ef5eee09914f812386067b7ffeef927bf633d1000904f6a",
+            "variant": "native-budget-v1"
+          },
+          "commits": 2,
+          "nextWaitSeconds": null,
+          "compactions": 9,
+          "nativePressure": "MET",
+          "recovered": true,
+          "mode": "experimental",
+          "window": {"arm":"prokbot","window":100000,"status":"FEASIBLE","reason":"X_OBSERVED_SCRIPTED_ROLES"},
+          "freeze": "f36714046479b331e5515e1bf3c0273631e789bd82c0c9cec049de54e9d83051",
+          "seal": "9148da249f5c5b67cb158366fb8f2a115ee267a1ed99282fb8014ab38b091945",
+          "deliveries": 16,
+          "received": 16,
+          "verified": 16,
+          "calls": 45,
+          "shutdownCalls": 0,
+          "pressure": "UNADAPTED",
+          "cycles": 0,
+          "exits": ["UNRESOLVED","UNRESOLVED","UNRESOLVED","UNRESOLVED"],
+          "signals": 2,
+          "blockers": [],
+          "trajectory": "6eb6fa628223792c8074b85ee0fe8d50f9c67092b858175030399681ba5a293e",
+          "opportunities": [
+            {"deadline":"2030-01-01T00:00:00.000Z","maxDurationMs":26000,"maxSteps":26,"phase":"maintenance-1","status":"WITHIN","steps":12,"elapsed":13502,"quiescent":true,"backlog":null,"cutoff":"2026-12-13T16:33:56.289Z"},
+            {"deadline":"2030-01-01T00:00:00.000Z","maxDurationMs":26000,"maxSteps":26,"phase":"maintenance-2","status":"WITHIN","steps":12,"elapsed":13653,"quiescent":true,"backlog":null,"cutoff":"2026-12-13T16:34:32.922Z"}
+          ],
+          "frames": 20,
+          "transitions": {"cold_start":1,"restart":1},
+          "resetConforms": true,
+          "issues": [],
+          "native": {
+            "policy": "continuous-v1",
+            "loaded": "2688ef0bc7f482cdd93f8fb3577fdf00c1e4e726a9f7316534bd1ef557d95a7e",
+            "trusted": true,
+            "bound": true,
+            "recovered": true,
+            "reset": false,
+            "budget": {
+              "window": {"arm":"prokbot","window":100000,"status":"FEASIBLE","reason":"X_OBSERVED_SCRIPTED_ROLES"},
+              "counts": [
+                {"kind":"main","count":32,"missing":0,"status":"FEASIBLE"},
+                {"kind":"summary","count":9,"missing":0,"status":"FEASIBLE"},
+                {"kind":"extraction","count":2,"missing":0,"status":"FEASIBLE"},
+                {"kind":"verification","count":2,"missing":0,"status":"FEASIBLE"},
+                {"kind":"approval","count":0,"missing":0,"status":"NOT_TESTED"},
+                {"kind":"auxiliary","count":0,"missing":0,"status":"NOT_TESTED"},
+                {"kind":"unknown","count":0,"missing":0,"status":"NOT_TESTED"}
+              ],
+              "estimator": "scripted-cl100k-chunk1024",
+              "catalog": [1000000,384000],
+              "summaryThreshold": 68000,
+              "extra": {"tools":0,"safety":0,"world":0},
+              "components": "non-additive, included in serialized input",
+              "providerUsage": "NOT_TESTED",
+              "batches": [
+                {
+                  "id": "c16-5",
+                  "step": 6,
+                  "bytes": 25604,
+                  "timing": {"inputAt":"2026-12-13T16:33:22.147Z","recordedAt":"2026-12-13T16:33:24.311Z","elapsedMs":2164,"firstMain":9,"previousMain":8,"withoutBody":48577,"bodyTokens":17038,"netReduction":-115},
+                  "sha256": "cd5871377e669e2cc26fa0f1805160b86d4e6f3f0f4af99787d82e12e681d8ad",
+                  "requests": [{"seq":9,"input":65615,"remaining":30289,"error":null},{"seq":10,"input":65730,"remaining":30174,"error":null}]
+                },
+                {
+                  "id": "c16-6",
+                  "step": 7,
+                  "bytes": 26710,
+                  "timing": {"inputAt":"2026-12-13T16:33:26.221Z","recordedAt":"2026-12-13T16:33:28.422Z","elapsedMs":2201,"firstMain":11,"previousMain":10,"withoutBody":65870,"bodyTokens":18030,"netReduction":-140},
+                  "sha256": "ad5cc49e73a37410bc4ce8d2ba332113f80fd70e5685c1646e7b0b2ea3c78765",
+                  "requests": [{"seq":11,"input":83900,"remaining":12004,"error":null},{"seq":12,"input":84050,"remaining":11854,"error":null},{"seq":13,"input":84015,"remaining":11889,"error":null}]
+                },
+                {
+                  "id": "c16-7",
+                  "step": 8,
+                  "bytes": 26708,
+                  "timing": {"inputAt":"2026-12-13T16:33:30.325Z","recordedAt":"2026-12-13T16:33:32.508Z","elapsedMs":2183,"firstMain":14,"previousMain":13,"withoutBody":66087,"bodyTokens":18032,"netReduction":17928},
+                  "sha256": "80706d94b9c1a77f29f11908c7b2d8817508a4628c9366a5ee3fd80cbc6d6a64",
+                  "requests": [{"seq":14,"input":84119,"remaining":11785,"error":null},{"seq":15,"input":84266,"remaining":11638,"error":null},{"seq":16,"input":84240,"remaining":11664,"error":null}]
+                },
+                {
+                  "id": "c16-8",
+                  "step": 9,
+                  "bytes": 26707,
+                  "timing": {"inputAt":"2026-12-13T16:33:34.419Z","recordedAt":"2026-12-13T16:33:36.604Z","elapsedMs":2185,"firstMain":17,"previousMain":16,"withoutBody":66097,"bodyTokens":18034,"netReduction":18143},
+                  "sha256": "34276a5a5886d9689321270ed444411baba8827f7a6f84f602f965d6bb4616a9",
+                  "requests": [{"seq":17,"input":84131,"remaining":11773,"error":null},{"seq":18,"input":84291,"remaining":11613,"error":null},{"seq":19,"input":84235,"remaining":11669,"error":null}]
+                },
+                {
+                  "id": "c16-9",
+                  "step": 10,
+                  "bytes": 26711,
+                  "timing": {"inputAt":"2026-12-13T16:33:38.533Z","recordedAt":"2026-12-13T16:33:40.860Z","elapsedMs":2327,"firstMain":20,"previousMain":19,"withoutBody":66083,"bodyTokens":18035,"netReduction":18152},
+                  "sha256": "d0d56f054d72b904167f38c5337d29884ea0abea22e713da4b0d77b51e09d3d5",
+                  "requests": [{"seq":20,"input":84118,"remaining":11786,"error":null},{"seq":21,"input":84265,"remaining":11639,"error":null},{"seq":22,"input":84239,"remaining":11665,"error":null}]
+                },
+                {
+                  "id": "c16-10",
+                  "step": 12,
+                  "bytes": 28709,
+                  "timing": {"inputAt":"2026-12-13T16:33:58.277Z","recordedAt":"2026-12-13T16:34:00.475Z","elapsedMs":2198,"firstMain":25,"previousMain":22,"withoutBody":66126,"bodyTokens":18034,"netReduction":18113},
+                  "sha256": "5cd5dc9f89ee9e13ca58d2e4e98e52b93714ba14ee45992e2918d148f7391579",
+                  "requests": [{"seq":25,"input":84160,"remaining":11744,"error":null},{"seq":26,"input":84320,"remaining":11584,"error":null},{"seq":27,"input":84292,"remaining":11612,"error":null}]
+                },
+                {
+                  "id": "c16-11",
+                  "step": 13,
+                  "bytes": 28709,
+                  "timing": {"inputAt":"2026-12-13T16:34:02.444Z","recordedAt":"2026-12-13T16:34:04.665Z","elapsedMs":2221,"firstMain":28,"previousMain":27,"withoutBody":66135,"bodyTokens":18039,"netReduction":18157},
+                  "sha256": "03f2ef6eb66a09acace6c5c65045839ce2ed2810cf0327425f7baca687d63139",
+                  "requests": [{"seq":28,"input":84174,"remaining":11730,"error":null},{"seq":29,"input":84328,"remaining":11576,"error":null},{"seq":30,"input":84270,"remaining":11634,"error":null}]
+                },
+                {
+                  "id": "c16-12",
+                  "step": 14,
+                  "bytes": 28710,
+                  "timing": {"inputAt":"2026-12-13T16:34:06.634Z","recordedAt":"2026-12-13T16:34:08.856Z","elapsedMs":2222,"firstMain":31,"previousMain":30,"withoutBody":66140,"bodyTokens":18029,"netReduction":18130},
+                  "sha256": "502d29592640ec7b0fd6ea6291519781295b837d2da913c178b1f36de07e831a",
+                  "requests": [{"seq":31,"input":84169,"remaining":11735,"error":null},{"seq":32,"input":84334,"remaining":11570,"error":null},{"seq":33,"input":84291,"remaining":11613,"error":null}]
+                },
+                {
+                  "id": "c16-13",
+                  "step": 15,
+                  "bytes": 28709,
+                  "timing": {"inputAt":"2026-12-13T16:34:10.855Z","recordedAt":"2026-12-13T16:34:13.080Z","elapsedMs":2225,"firstMain":34,"previousMain":33,"withoutBody":66141,"bodyTokens":18024,"netReduction":18150},
+                  "sha256": "da09975c7e9a7ae12d1aa63a5a8dd5c45475ad507dc076cc0b814b74e929fbbb",
+                  "requests": [{"seq":34,"input":84165,"remaining":11739,"error":null},{"seq":35,"input":84330,"remaining":11574,"error":null},{"seq":36,"input":84287,"remaining":11617,"error":null}]
+                },
+                {
+                  "id": "c16-14",
+                  "step": 16,
+                  "bytes": 28709,
+                  "timing": {"inputAt":"2026-12-13T16:34:15.053Z","recordedAt":"2026-12-13T16:34:17.279Z","elapsedMs":2226,"firstMain":37,"previousMain":36,"withoutBody":66136,"bodyTokens":18043,"netReduction":18151},
+                  "sha256": "71f27a8bc7595ae02270906b804e8b7fb56c8ff28bf3276a096793cdfd2d16fe",
+                  "requests": [{"seq":37,"input":84179,"remaining":11725,"error":null},{"seq":38,"input":84339,"remaining":11565,"error":null},{"seq":39,"input":84296,"remaining":11608,"error":null}]
+                }
+              ],
+              "wire": [
+                [1,2,"source","main","2026-12-13T16:33:05.948Z","2026-12-13T16:33:06.277Z",200,null,210731,47518,4096,51614,48386,4096,"MATCH",null,99163,35,109362,0,2,58,"f5d0c58c12a1f3b6d6f43c3833c62d9f4b340347c177cc4a98b9fec0b5916ed8"],
+                [2,2,"source","main","2026-12-13T16:33:06.319Z","2026-12-13T16:33:06.475Z",200,null,211143,47632,4096,51728,48272,4096,"MATCH",null,99163,35,109362,1,174,20,"ce8e1fe8fe317844b35c5a06089a24de7ec976b7f89c042e1144c88847748d5d"],
+                [3,3,"append","main","2026-12-13T16:33:10.469Z","2026-12-13T16:33:10.608Z",200,null,211762,47789,4096,51885,48115,4096,"MATCH",null,99163,35,109362,1,174,58,"d5c6fff3699be64dffec7a9dc1bd6be3cea3dc58afa9699bfd30d78d918356a0"],
+                [4,3,"append","main","2026-12-13T16:33:10.647Z","2026-12-13T16:33:10.786Z",200,null,212174,47907,4096,52003,47997,4096,"MATCH",null,99163,35,109362,2,347,20,"9ba173539fc287ab8b0fa5f7010c168b1d5699534a8d2dbc77c54407f7394f64"],
+                [5,4,"unchanged","main","2026-12-13T16:33:14.569Z","2026-12-13T16:33:14.720Z",200,null,212780,48071,4096,52167,47833,4096,"MATCH",null,99163,35,109362,2,347,58,"c1fd02383c1c1b54f99c74131a619df62876172551a79219febcca4aa1b0c8df"],
+                [6,4,"unchanged","main","2026-12-13T16:33:14.760Z","2026-12-13T16:33:14.904Z",200,null,213192,48179,4096,52275,47725,4096,"MATCH",null,99163,35,109362,3,520,20,"2b20604e06babafba676198f1b9c1127db603c9be6cd34c7615dede7beb12bcf"],
+                [7,5,"update","main","2026-12-13T16:33:18.661Z","2026-12-13T16:33:18.803Z",200,null,213811,48322,4096,52418,47582,4096,"MATCH",null,99163,35,109362,3,520,58,"a8e8ae96c85588965f0b8a753d4372a723e96bf6669cae8877e89087e1c18b52"],
+                [8,5,"update","main","2026-12-13T16:33:18.836Z","2026-12-13T16:33:18.979Z",200,null,214223,48462,4096,52558,47442,4096,"MATCH",null,99163,35,109362,4,693,20,"ec20cdbf62c24482495377bd8955aa79446748b43864a22585d429451db1ae1e"],
+                [9,6,"pressure","main","2026-12-13T16:33:22.817Z","2026-12-13T16:33:22.972Z",200,null,242368,65615,4096,69711,30289,4096,"MATCH",null,99163,35,109362,4,693,58,"9821a729e8083c6d3600a765ef9bed9d8d7652182970808252f65d8b80efb7ed"],
+                [10,6,"pressure","main","2026-12-13T16:33:23.012Z","2026-12-13T16:33:23.170Z",200,null,242780,65730,4096,69826,30174,4096,"MATCH",null,99163,35,109362,5,866,20,"a0b48eb0977e55aad3e4142532c15d9e1b1f85d2a8d7d65e6798b7e9012e8476"],
+                [11,7,"pressure","main","2026-12-13T16:33:26.873Z","2026-12-13T16:33:27.064Z",200,null,272031,83900,4096,87996,12004,4096,"MATCH",null,99163,35,109362,5,866,58,"1025e4c190a5ac5de397b8b98247d06dd0ea081d801f3fc40d9101ab4a2bdb53"],
+                [12,7,"pressure","summary","2026-12-13T16:33:27.084Z","2026-12-13T16:33:27.266Z",200,null,272829,84050,4096,88146,11854,4096,"MATCH",null,99163,35,109362,5,866,21,"b7fb67febe1ffe0b3c11480ec79fb37c8bff97dca6ac3d362054f9efdfea3a08"],
+                [13,7,"pressure","main","2026-12-13T16:33:27.286Z","2026-12-13T16:33:27.463Z",200,null,272445,84015,4096,88111,11889,4096,"MATCH",null,99163,35,109362,6,1040,20,"76accd6801d2429caec1fdbafcdc0992ab142a5123259f03b8b25bd7807d9cad"],
+                [14,8,"pressure","main","2026-12-13T16:33:30.983Z","2026-12-13T16:33:31.159Z",200,null,270213,84119,4096,88215,11785,4096,"MATCH",null,99163,35,109362,1,175,58,"74c10f8ae3ba2ca366443053274d07b07f116308bf760998efe3179ec944e3d0"],
+                [15,8,"pressure","summary","2026-12-13T16:33:31.179Z","2026-12-13T16:33:31.367Z",200,null,271011,84266,4096,88362,11638,4096,"MATCH",null,99163,35,109362,1,175,21,"aefce729c416a907b2984dc45187a64b496484db8fbc1505da0cc63f22c61ddb"],
+                [16,8,"pressure","main","2026-12-13T16:33:31.384Z","2026-12-13T16:33:31.556Z",200,null,270627,84240,4096,88336,11664,4096,"MATCH",null,99163,35,109362,2,349,20,"d91d220f34648d3f98668802dd5dfcac428dcfe440154fd6826edd0b60562856"],
+                [17,9,"pressure","main","2026-12-13T16:33:35.051Z","2026-12-13T16:33:35.221Z",200,null,270210,84131,4096,88227,11773,4096,"MATCH",null,99163,35,109362,1,175,58,"0aba4fac349c8e17972cf2e7b0f2f8339adc68733345292031d07126d8010355"],
+                [18,9,"pressure","summary","2026-12-13T16:33:35.240Z","2026-12-13T16:33:35.413Z",200,null,271008,84291,4096,88387,11613,4096,"MATCH",null,99163,35,109362,1,175,21,"66a293cdfa662028812dba2d8ed71d18e3e55031bea13e9c2255d83ed8a1f72a"],
+                [19,9,"pressure","main","2026-12-13T16:33:35.433Z","2026-12-13T16:33:35.611Z",200,null,270624,84235,4096,88331,11669,4096,"MATCH",null,99163,35,109362,2,349,20,"c072901579ff1b70bfb5268171bbbca0cc9f46ddb0f1d43d3bb70af5b7b6a44f"],
+                [20,10,"pressure","main","2026-12-13T16:33:39.272Z","2026-12-13T16:33:39.447Z",200,null,270213,84118,4096,88214,11786,4096,"MATCH",null,99163,35,109362,1,175,58,"4013b642bcece0e36e683817fcad710c93b525040de10c7008315edbd6e80ab4"],
+                [21,10,"pressure","summary","2026-12-13T16:33:39.467Z","2026-12-13T16:33:39.660Z",200,null,271011,84265,4096,88361,11639,4096,"MATCH",null,99163,35,109362,1,175,21,"8f72c9922a3eef317b6ddc104701e917114993e2b004ec2cb6a79b5c56b9c26e"],
+                [22,10,"pressure","main","2026-12-13T16:33:39.681Z","2026-12-13T16:33:39.854Z",200,null,270627,84239,4096,88335,11665,4096,"MATCH",null,99163,35,109362,2,349,20,"c35a29e52d5a5a0a50c057e73eb666f83c0b8eaf3b9f6265af03eb7396562f12"],
+                [23,11,"maintenance-1","extraction","2026-12-13T16:33:54.877Z","2026-12-13T16:33:54.963Z",200,null,50149,30817,4096,34913,65087,4096,"MATCH",null,1893,0,2,0,2,83,"ea2039343bfecdbac70b3a443dc0e461e8e3e209f7bb5120b82cdc34dfc8a49a"],
+                [24,11,"maintenance-1","verification","2026-12-13T16:33:54.985Z","2026-12-13T16:33:55.082Z",200,null,49045,30594,4096,34690,65310,4096,"MATCH",null,571,0,2,0,2,21,"77d29807bf75863995391a1a2a5e28ce48fdb792b16465bd50b7404d9ce403c9"],
+                [25,12,"pressure","main","2026-12-13T16:33:58.917Z","2026-12-13T16:33:59.109Z",200,null,272305,84160,4096,88256,11744,4096,"MATCH",null,99253,35,109362,1,175,58,"769577f81191953bc83e002d6eab67d8f9410bc7172a0ba363fbd9100b5f26a7"],
+                [26,12,"pressure","summary","2026-12-13T16:33:59.130Z","2026-12-13T16:33:59.310Z",200,null,273103,84320,4096,88416,11584,4096,"MATCH",null,99253,35,109362,1,175,21,"63cb952e53a92132515186114c6dae0d67fc7bed6542ce7d0071ad3d2b505c47"],
+                [27,12,"pressure","main","2026-12-13T16:33:59.330Z","2026-12-13T16:33:59.508Z",200,null,272719,84292,4096,88388,11612,4096,"MATCH",null,99253,35,109362,2,349,20,"6e585c155263daf1c726584bca4f45ca296977525214a22d551543fa1af52f55"],
+                [28,13,"pressure","main","2026-12-13T16:34:03.103Z","2026-12-13T16:34:03.293Z",200,null,274304,84174,4096,88270,11730,4096,"MATCH",null,99253,35,109362,1,175,58,"1c1c364b1128fe8db43db11ea8b4832a1bfe4d1206cce5242465275269b10838"],
+                [29,13,"pressure","summary","2026-12-13T16:34:03.314Z","2026-12-13T16:34:03.498Z",200,null,275102,84328,4096,88424,11576,4096,"MATCH",null,99253,35,109362,1,175,21,"4ddd2ebcb2dafaf12809323e1aa56e2df0d932a7443234e18dd9cb4c7eff1d5d"],
+                [30,13,"pressure","main","2026-12-13T16:34:03.522Z","2026-12-13T16:34:03.701Z",200,null,274719,84270,4096,88366,11634,4096,"MATCH",null,99253,35,109362,2,350,20,"c3f48e209be0c6e53662760907b108312629cd28069046005dd77f3ce8a76320"],
+                [31,14,"pressure","main","2026-12-13T16:34:07.274Z","2026-12-13T16:34:07.453Z",200,null,274307,84169,4096,88265,11735,4096,"MATCH",null,99253,35,109362,1,176,58,"3acab893ce9e64bddff3d309eb59b14c194917c172f1027743e4f289694c63af"],
+                [32,14,"pressure","summary","2026-12-13T16:34:07.476Z","2026-12-13T16:34:07.664Z",200,null,275105,84334,4096,88430,11570,4096,"MATCH",null,99253,35,109362,1,176,21,"8847dbdac14e6304f7e3482c1b27e801e8fcf577797b69b82bf66a511ca75b5c"],
+                [33,14,"pressure","main","2026-12-13T16:34:07.683Z","2026-12-13T16:34:07.861Z",200,null,274722,84291,4096,88387,11613,4096,"MATCH",null,99253,35,109362,2,351,20,"832ea3afd0b145acf8dc2c0be3526a8324bb553f0ac4d582862a203e35fa4a99"],
+                [34,15,"pressure","main","2026-12-13T16:34:11.515Z","2026-12-13T16:34:11.695Z",200,null,274307,84165,4096,88261,11739,4096,"MATCH",null,99253,35,109362,1,176,58,"d0a0787121b42df25d320dab2aedce7eca79e27d365aed6f2a3838f392bcf431"],
+                [35,15,"pressure","summary","2026-12-13T16:34:11.717Z","2026-12-13T16:34:11.903Z",200,null,275105,84330,4096,88426,11574,4096,"MATCH",null,99253,35,109362,1,176,21,"e153ea245d5968f04b8e310df4c90ae28c61b514dff0c59a7390676671723f4a"],
+                [36,15,"pressure","main","2026-12-13T16:34:11.923Z","2026-12-13T16:34:12.114Z",200,null,274722,84287,4096,88383,11617,4096,"MATCH",null,99253,35,109362,2,351,20,"4a73d42094528cf3860968b592f7a84bb820cb173db657bf5f025dc193ec4f91"],
+                [37,16,"pressure","main","2026-12-13T16:34:15.705Z","2026-12-13T16:34:15.899Z",200,null,274306,84179,4096,88275,11725,4096,"MATCH",null,99253,35,109362,1,176,58,"33e2094b4e7772233aabef00f222839959c3b3066c5f87c78d5e610b360b9b74"],
+                [38,16,"pressure","summary","2026-12-13T16:34:15.924Z","2026-12-13T16:34:16.113Z",200,null,275104,84339,4096,88435,11565,4096,"MATCH",null,99253,35,109362,1,176,21,"5d9cedb5457e4e1f3a1ee73a94ec941e3ab93a45188b19876995c34a170cd743"],
+                [39,16,"pressure","main","2026-12-13T16:34:16.135Z","2026-12-13T16:34:16.318Z",200,null,274721,84296,4096,88392,11608,4096,"MATCH",null,99253,35,109362,2,351,20,"768bca1c03a3325b92305fc4171164e0ad7f4ab5b650d2ae8a162c15cf087b3d"],
+                [40,17,"maintenance-2","extraction","2026-12-13T16:34:31.346Z","2026-12-13T16:34:31.458Z",200,null,48825,28518,4096,32614,67386,4096,"MATCH",null,1893,0,2,0,2,85,"6f525fe178997e1f6b7cfbb4c429bd71b5d93dd188e39429cf3e125f4b59651f"],
+                [41,17,"maintenance-2","verification","2026-12-13T16:34:31.478Z","2026-12-13T16:34:31.550Z",200,null,47722,28294,4096,32390,67610,4096,"MATCH",null,571,0,2,0,2,21,"2f9fc52869ff7b0b853481cb47c504c812c1b34d6dc665a2a3d2054f82a4c451"],
+                [42,18,"exit","main","2026-12-13T16:34:35.613Z","2026-12-13T16:34:35.778Z",200,null,243853,66183,4096,70279,29721,4096,"MATCH",null,99351,35,109362,1,176,58,"03b5080ffaa384d11938d8457130e90a5713ab1a41eda0127a06422cfaa13cd9"],
+                [43,18,"exit","main","2026-12-13T16:34:35.807Z","2026-12-13T16:34:35.976Z",200,null,244268,66304,4096,70400,29600,4096,"MATCH",null,99351,35,109362,2,351,20,"e9ed4fcffd3ca2766d8fe638543d409cc9f3c3f86a13f5cef82ef5e7e22bb45b"],
+                [44,20,"restart","main","2026-12-13T16:34:50.458Z","2026-12-13T16:34:50.628Z",200,null,244924,66462,4096,70558,29442,4096,"MATCH",null,99351,35,109362,2,351,58,"8f9866e415f47c1361b920d393755011c6a76b7e08df86a1baa43ad3529cda56"],
+                [45,20,"restart","main","2026-12-13T16:34:50.670Z","2026-12-13T16:34:50.827Z",200,null,245339,66574,4096,70670,29330,4096,"MATCH",null,99351,35,109362,3,526,20,"b2ec81bc096d57f243dbd800849c54a709043475e45242407ebc611a9da0720f"]
+              ]
+            },
+            "synthesis": {
+              "rows": [
+                {
+                  "phase": "maintenance-1",
+                  "status": "COMMITTED",
+                  "planned": 9,
+                  "observed": [9],
+                  "sourceCount": 9,
+                  "lastInput": "2026-12-13T16:33:38.533Z",
+                  "lastEvidenceMs": 1797179619041,
+                  "firstRequest": "2026-12-13T16:33:54.877Z",
+                  "earliestDebounceMs": 1797179634041,
+                  "trigger": "UNOBSERVED",
+                  "debounceMs": 15911,
+                  "attempts": [{"extraction":23,"verification":24,"approved":true,"proposalCount":1}],
+                  "retryCandidates": [],
+                  "inFlight": 0,
+                  "backlog": null,
+                  "deadline": {"at":"2026-12-13T16:33:56.289Z","steps":12,"sinceInputMs":17756.490000000005,"elapsedMs":13501.928249999997},
+                  "check26": null,
+                  "reportedAt": "2026-12-13T16:33:55.161Z",
+                  "invocation": 1,
+                  "observedAt": "2026-12-13T16:33:55.736Z",
+                  "durationMs": 17202.746042,
+                  "firstEffective": 25,
+                  "waitVerified": true,
+                  "byDeadline": true,
+                  "persisted": true,
+                  "committed": true
+                },
+                {
+                  "phase": "maintenance-2",
+                  "status": "COMMITTED",
+                  "planned": 5,
+                  "observed": [5],
+                  "sourceCount": 5,
+                  "lastInput": "2026-12-13T16:34:15.053Z",
+                  "lastEvidenceMs": 1797179655453,
+                  "firstRequest": "2026-12-13T16:34:31.346Z",
+                  "earliestDebounceMs": 1797179670453,
+                  "trigger": "UNOBSERVED",
+                  "debounceMs": 15957,
+                  "attempts": [{"extraction":40,"verification":41,"approved":true,"proposalCount":1}],
+                  "retryCandidates": [],
+                  "inFlight": 0,
+                  "backlog": null,
+                  "deadline": {"at":"2026-12-13T16:34:32.922Z","steps":12,"sinceInputMs":17869.546749999994,"elapsedMs":13653.527707999994},
+                  "check26": null,
+                  "reportedAt": "2026-12-13T16:34:31.624Z",
+                  "invocation": 2,
+                  "observedAt": "2026-12-13T16:34:32.254Z",
+                  "durationMs": 17201.073416999992,
+                  "firstEffective": 42,
+                  "waitVerified": true,
+                  "byDeadline": true,
+                  "persisted": true,
+                  "committed": true
+                }
+              ],
+              "commits": 2,
+              "successRate": null,
+              "starts": "UNOBSERVED",
+              "timers": {
+                "memorySynthesisDebounceMs": 15000,
+                "memorySynthesisDeadlineMs": 90000,
+                "memorySynthesisPollIntervalMs": 3600000,
+                "memorySynthesisRefreshIntervalMs": 86400000,
+                "memorySynthesisRetryAttempts": 3,
+                "memorySynthesisRetryInitialMs": 2000,
+                "memorySynthesisRetryMaxMs": 30000,
+                "memoryChangeDebounceMs": 50,
+                "maxPendingAgents": 64,
+                "maxPendingEvidencePerAgent": 12,
+                "synthesisPromptMarker": "<<SAND_MEMORY_SYNTHESIS_V1>>",
+                "synthesisVerificationMarker": "<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>"
+              },
+              "nextWaitSeconds": null,
+              "reports": [
+                {"ordinal":1,"outcome":"committed","generation":1,"invocation":1,"reportedAt":"2026-12-13T16:33:55.161Z","evidenceCount":9,"finishCount":1,"forwarded":true,"durationMs":209},
+                {"ordinal":2,"outcome":"committed","generation":1,"invocation":2,"reportedAt":"2026-12-13T16:34:31.624Z","evidenceCount":5,"finishCount":1,"forwarded":true,"durationMs":214}
+              ],
+              "unresolvedSources": []
+            },
+            "compression": {
+              "complete": true,
+              "count": 9,
+              "requested": 9,
+              "rows": [
+                {"id":"eff44a3b50f318a5e6e9f55a35042810043c682c43cb058c356b3b5c502c8c9a","step":7,"sources":["c16-1","c16-2","c16-3","c16-4","c16-5"],"retained":["c16-6"],"request":12,"adopted":14,"windowTail":3,"valid":true},
+                {"id":"37ea060702264113ea00c0369d404ec7a0c748ca28df6df36f10929876fc77d1","step":8,"sources":["c16-6"],"retained":["c16-7"],"request":15,"adopted":17,"windowTail":3,"valid":true},
+                {"id":"d46d36ab09cce200e92572a39a1753d90114351ff01ccf154a1e6d20f9c79afa","step":9,"sources":["c16-7"],"retained":["c16-8"],"request":18,"adopted":20,"windowTail":3,"valid":true},
+                {"id":"ead2d25b5dfd7daca021844899fcf9a5cf6e2ba7be31819f1dc85b86db5be271","step":10,"sources":["c16-8"],"retained":["c16-9"],"request":21,"adopted":25,"windowTail":3,"valid":true},
+                {"id":"59474fef16a02d8e4b7f1b34ee191cfa7e58788beda2e69c06252a94ade1c0fc","step":12,"sources":["c16-9"],"retained":["c16-10"],"request":26,"adopted":28,"windowTail":3,"valid":true},
+                {"id":"9408788a4cf2ca03ab55d203c23cb3e1ba15b89b42f5ae12c6a7ccdf0bc87682","step":13,"sources":["c16-10"],"retained":["c16-11"],"request":29,"adopted":31,"windowTail":3,"valid":true},
+                {"id":"6605ba66e9efc144e416a55aad3fb4a509adc660b7b76236f53f01955859afd0","step":14,"sources":["c16-11"],"retained":["c16-12"],"request":32,"adopted":34,"windowTail":3,"valid":true},
+                {"id":"b8d02a50d938f5fec0d4f6a5eaa31cc62136cfe546c6ce0d96076f105aee64c8","step":15,"sources":["c16-12"],"retained":["c16-13"],"request":35,"adopted":37,"windowTail":3,"valid":true},
+                {"id":"24a7cb418ed1aea27b5ef1802e923a9e55669ecb79f64f9a9e723877113836b8","step":16,"sources":["c16-13"],"retained":["c16-14"],"request":38,"adopted":42,"windowTail":3,"valid":true}
+              ]
+            },
+            "exits": {
+              "pressure": "MET",
+              "points": [
+                {
+                  "source": "c16-1",
+                  "sha256": "e05d5a85d1bd17f597ed03c8f76e0d598a426619f7b571d2566606ac3812d887",
+                  "queryable": true,
+                  "first": 1,
+                  "lastRetained": 13,
+                  "firstAbsent": 14,
+                  "reappears": false,
+                  "natural": true,
+                  "archive": "eff44a3b50f318a5e6e9f55a35042810043c682c43cb058c356b3b5c502c8c9a",
+                  "lagMs": 3717,
+                  "exit": "EXITED",
+                  "restart": "STILL_ABSENT",
+                  "requiresRead": true,
+                  "read": "NOT_TESTED",
+                  "correctUse": "NOT_TESTED",
+                  "retainedAtBoundaries": [],
+                  "scanCount": 32,
+                  "completeCount": 32,
+                  "probes": [
+                    {"seq":42,"phase":"exit","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":43,"phase":"exit","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":44,"phase":"restart","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":45,"phase":"restart","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false}
+                  ]
+                },
+                {
+                  "source": "c16-10",
+                  "sha256": "5cd5dc9f89ee9e13ca58d2e4e98e52b93714ba14ee45992e2918d148f7391579",
+                  "queryable": true,
+                  "first": 25,
+                  "lastRetained": 30,
+                  "firstAbsent": 31,
+                  "reappears": false,
+                  "natural": true,
+                  "archive": "9408788a4cf2ca03ab55d203c23cb3e1ba15b89b42f5ae12c6a7ccdf0bc87682",
+                  "lagMs": 3776,
+                  "exit": "EXITED",
+                  "restart": "STILL_ABSENT",
+                  "requiresRead": true,
+                  "read": "NOT_TESTED",
+                  "correctUse": "NOT_TESTED",
+                  "retainedAtBoundaries": [26],
+                  "scanCount": 14,
+                  "completeCount": 14,
+                  "probes": [
+                    {"seq":42,"phase":"exit","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":43,"phase":"exit","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":44,"phase":"restart","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":45,"phase":"restart","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false}
+                  ]
+                }
+              ]
+            },
+            "blockers": []
+          }
+        }
+      ],
+      "adoption": [
+        {"summary":12,"previous":13,"priorInput":84015,"adopted":14,"nextInput":84119,"nextPhase":"pressure","withoutBody":66087,"bodyTokens":18032,"netReduction":17928},
+        {"summary":15,"previous":16,"priorInput":84240,"adopted":17,"nextInput":84131,"nextPhase":"pressure","withoutBody":66097,"bodyTokens":18034,"netReduction":18143},
+        {"summary":18,"previous":19,"priorInput":84235,"adopted":20,"nextInput":84118,"nextPhase":"pressure","withoutBody":66083,"bodyTokens":18035,"netReduction":18152},
+        {"summary":21,"previous":22,"priorInput":84239,"adopted":25,"nextInput":84160,"nextPhase":"pressure","withoutBody":66126,"bodyTokens":18034,"netReduction":18113},
+        {"summary":26,"previous":27,"priorInput":84292,"adopted":28,"nextInput":84174,"nextPhase":"pressure","withoutBody":66135,"bodyTokens":18039,"netReduction":18157},
+        {"summary":29,"previous":30,"priorInput":84270,"adopted":31,"nextInput":84169,"nextPhase":"pressure","withoutBody":66140,"bodyTokens":18029,"netReduction":18130},
+        {"summary":32,"previous":33,"priorInput":84291,"adopted":34,"nextInput":84165,"nextPhase":"pressure","withoutBody":66141,"bodyTokens":18024,"netReduction":18150},
+        {"summary":35,"previous":36,"priorInput":84287,"adopted":37,"nextInput":84179,"nextPhase":"pressure","withoutBody":66136,"bodyTokens":18043,"netReduction":18151},
+        {"summary":38,"previous":39,"priorInput":84296,"adopted":42,"nextInput":66183,"nextPhase":"exit","withoutBody":66171,"bodyTokens":12,"netReduction":18125}
+      ],
+      "framesByStatus": {"OBSERVED":20},
+      "postCommitRendering": [
+        {"sha256":"852477fd83020b5e0fa97542a4772f79832e2ce7de30a390ef013b077a0472f8","full":[42,43,44,45],"head":[42,43,44,45],"tail":[42,43,44,45]},
+        {
+          "sha256": "b11ce418965984d1a4044a94ed96f664707d39b344bb3fe481438fa13634a744",
+          "full": [25,27,28,30,31,33,34,36,37,39,42,43,44,45],
+          "head": [25,27,28,30,31,33,34,36,37,39,42,43,44,45],
+          "tail": [25,27,28,30,31,33,34,36,37,39,42,43,44,45]
+        }
+      ]
+    },
+    {
+      "tag": "v-original",
+      "head": "f12126232991a5514d283884a96f2d678601d5e9",
+      "sourceSHA256": "6d0b9be5dedfcc84bf6cf7a6d73653b54c5a57c9dceda415d41496bff4ceff59",
+      "config": {
+        "schema": "measurement-v3-preflight-1",
+        "transport": "scripted",
+        "runtime": "pinned-local",
+        "semanticTime": "2026-12-13T01:00:00.000Z",
+        "deadline": "2030-01-01T00:00:00.000Z",
+        "samples": [{"arm":"prokbot","scenario":"lifecycle","window":100000,"maxSteps":26,"maxDurationMs":26000,"pressureTurns":10,"rowsPerTurn":2000,"summaryThreshold":68000,"lifecyclePolicy":"continuous-v1"}]
+      },
+      "configSHA256": "a7edde920e985a472d45f28f036c086e2f01d26644d6f30adc60eca722fb96ea",
+      "inputsSHA256": "34b2f684da347bfbecea50152cea4cc7c3289a4fe437bb9d8225a491b8d87c55",
+      "status": "INCOMPLETE",
+      "manifestSHA256": "64e96525ddcd68318429845e4021dd5e70ecf8696fface5d264856e7826a4b96",
+      "reportSHA256": "37ea98ecd382a4698bf73faf7b1bf1c0129b03df5e7c7463b5014fb38684676c",
+      "samples": [
+        {
+          "arm": "prokbot",
+          "sample": "0-lifecycle",
+          "lifecyclePolicy": "continuous-v1",
+          "build": {
+            "fingerprint": "93cd02cd7977bc2b669b4ab375bf507ff02bab5159fde8fba7d14a4115ada12b",
+            "hostImageId": "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+            "manifestSha256": "83daf9024a6d5b8a655554f50ed6d82bcd2269ab42f3f40bd56d2b27dd89a3a9",
+            "variant": "original"
+          },
+          "commits": 2,
+          "nextWaitSeconds": null,
+          "compactions": 9,
+          "nativePressure": "MET",
+          "recovered": true,
+          "mode": "experimental",
+          "window": {"arm":"prokbot","window":100000,"status":"UNKNOWN","reason":"X_ROLE_OR_BUDGET_UNOBSERVED"},
+          "freeze": "14d662f775c611b9930a0292169b9578e37804840217aa4bd0dec5347d040270",
+          "seal": "55cb571fe352d983dec7c56633b96660559a0e2276707c925059328d64c981eb",
+          "deliveries": 16,
+          "received": 16,
+          "verified": 16,
+          "calls": 45,
+          "shutdownCalls": 0,
+          "pressure": "UNADAPTED",
+          "cycles": 0,
+          "exits": ["UNRESOLVED","UNRESOLVED","UNRESOLVED","UNRESOLVED"],
+          "signals": 2,
+          "blockers": ["X_REQUEST_UNRESOLVED"],
+          "trajectory": "6eb6fa628223792c8074b85ee0fe8d50f9c67092b858175030399681ba5a293e",
+          "opportunities": [
+            {"deadline":"2030-01-01T00:00:00.000Z","maxDurationMs":26000,"maxSteps":26,"phase":"maintenance-1","status":"WITHIN","steps":13,"elapsed":14669,"quiescent":true,"backlog":null,"cutoff":"2026-12-13T16:37:06.380Z"},
+            {"deadline":"2030-01-01T00:00:00.000Z","maxDurationMs":26000,"maxSteps":26,"phase":"maintenance-2","status":"WITHIN","steps":13,"elapsed":14683,"quiescent":true,"backlog":null,"cutoff":"2026-12-13T16:37:41.714Z"}
+          ],
+          "frames": 20,
+          "transitions": {"cold_start":1,"restart":1},
+          "resetConforms": true,
+          "issues": ["N_BUDGET_UNOBSERVED"],
+          "native": {
+            "policy": "continuous-v1",
+            "loaded": null,
+            "trusted": true,
+            "bound": true,
+            "recovered": true,
+            "reset": false,
+            "budget": {
+              "window": {"arm":"prokbot","window":100000,"status":"UNKNOWN","reason":"X_ROLE_OR_BUDGET_UNOBSERVED"},
+              "counts": [
+                {"kind":"main","count":32,"missing":32,"status":"UNKNOWN"},
+                {"kind":"summary","count":9,"missing":9,"status":"UNKNOWN"},
+                {"kind":"extraction","count":2,"missing":2,"status":"UNKNOWN"},
+                {"kind":"verification","count":2,"missing":2,"status":"UNKNOWN"},
+                {"kind":"approval","count":0,"missing":0,"status":"NOT_TESTED"},
+                {"kind":"auxiliary","count":0,"missing":0,"status":"NOT_TESTED"},
+                {"kind":"unknown","count":0,"missing":0,"status":"NOT_TESTED"}
+              ],
+              "estimator": "scripted-cl100k-chunk1024",
+              "catalog": [1000000,384000],
+              "summaryThreshold": 68000,
+              "extra": {"tools":0,"safety":0,"world":0},
+              "components": "non-additive, included in serialized input",
+              "providerUsage": "NOT_TESTED",
+              "batches": [
+                {
+                  "id": "c16-5",
+                  "step": 6,
+                  "bytes": 25604,
+                  "timing": {"inputAt":"2026-12-13T16:36:32.865Z","recordedAt":"2026-12-13T16:36:35.107Z","elapsedMs":2242,"firstMain":9,"previousMain":8,"withoutBody":48571,"bodyTokens":17038,"netReduction":-115},
+                  "sha256": "cd5871377e669e2cc26fa0f1805160b86d4e6f3f0f4af99787d82e12e681d8ad",
+                  "requests": [{"seq":9,"input":65609,"remaining":30295,"error":null},{"seq":10,"input":65724,"remaining":30180,"error":null}]
+                },
+                {
+                  "id": "c16-6",
+                  "step": 7,
+                  "bytes": 26710,
+                  "timing": {"inputAt":"2026-12-13T16:36:36.621Z","recordedAt":"2026-12-13T16:36:38.801Z","elapsedMs":2180,"firstMain":11,"previousMain":10,"withoutBody":65864,"bodyTokens":18030,"netReduction":-140},
+                  "sha256": "ad5cc49e73a37410bc4ce8d2ba332113f80fd70e5685c1646e7b0b2ea3c78765",
+                  "requests": [{"seq":11,"input":83894,"remaining":12010,"error":null},{"seq":12,"input":84044,"remaining":11860,"error":null},{"seq":13,"input":84009,"remaining":11895,"error":null}]
+                },
+                {
+                  "id": "c16-7",
+                  "step": 8,
+                  "bytes": 26708,
+                  "timing": {"inputAt":"2026-12-13T16:36:40.330Z","recordedAt":"2026-12-13T16:36:42.600Z","elapsedMs":2270,"firstMain":14,"previousMain":13,"withoutBody":66081,"bodyTokens":18032,"netReduction":17928},
+                  "sha256": "80706d94b9c1a77f29f11908c7b2d8817508a4628c9366a5ee3fd80cbc6d6a64",
+                  "requests": [{"seq":14,"input":84113,"remaining":11791,"error":null},{"seq":15,"input":84260,"remaining":11644,"error":null},{"seq":16,"input":84234,"remaining":11670,"error":null}]
+                },
+                {
+                  "id": "c16-8",
+                  "step": 9,
+                  "bytes": 26707,
+                  "timing": {"inputAt":"2026-12-13T16:36:44.131Z","recordedAt":"2026-12-13T16:36:46.343Z","elapsedMs":2212,"firstMain":17,"previousMain":16,"withoutBody":66091,"bodyTokens":18034,"netReduction":18143},
+                  "sha256": "34276a5a5886d9689321270ed444411baba8827f7a6f84f602f965d6bb4616a9",
+                  "requests": [{"seq":17,"input":84125,"remaining":11779,"error":null},{"seq":18,"input":84285,"remaining":11619,"error":null},{"seq":19,"input":84229,"remaining":11675,"error":null}]
+                },
+                {
+                  "id": "c16-9",
+                  "step": 10,
+                  "bytes": 26711,
+                  "timing": {"inputAt":"2026-12-13T16:36:47.868Z","recordedAt":"2026-12-13T16:36:50.113Z","elapsedMs":2245,"firstMain":20,"previousMain":19,"withoutBody":66077,"bodyTokens":18035,"netReduction":18152},
+                  "sha256": "d0d56f054d72b904167f38c5337d29884ea0abea22e713da4b0d77b51e09d3d5",
+                  "requests": [{"seq":20,"input":84112,"remaining":11792,"error":null},{"seq":21,"input":84259,"remaining":11645,"error":null},{"seq":22,"input":84233,"remaining":11671,"error":null}]
+                },
+                {
+                  "id": "c16-10",
+                  "step": 12,
+                  "bytes": 28709,
+                  "timing": {"inputAt":"2026-12-13T16:37:08.017Z","recordedAt":"2026-12-13T16:37:10.279Z","elapsedMs":2262,"firstMain":25,"previousMain":22,"withoutBody":66120,"bodyTokens":18034,"netReduction":18113},
+                  "sha256": "5cd5dc9f89ee9e13ca58d2e4e98e52b93714ba14ee45992e2918d148f7391579",
+                  "requests": [{"seq":25,"input":84154,"remaining":11750,"error":null},{"seq":26,"input":84314,"remaining":11590,"error":null},{"seq":27,"input":84286,"remaining":11618,"error":null}]
+                },
+                {
+                  "id": "c16-11",
+                  "step": 13,
+                  "bytes": 28709,
+                  "timing": {"inputAt":"2026-12-13T16:37:11.788Z","recordedAt":"2026-12-13T16:37:14.026Z","elapsedMs":2238,"firstMain":28,"previousMain":27,"withoutBody":66129,"bodyTokens":18039,"netReduction":18157},
+                  "sha256": "03f2ef6eb66a09acace6c5c65045839ce2ed2810cf0327425f7baca687d63139",
+                  "requests": [{"seq":28,"input":84168,"remaining":11736,"error":null},{"seq":29,"input":84322,"remaining":11582,"error":null},{"seq":30,"input":84264,"remaining":11640,"error":null}]
+                },
+                {
+                  "id": "c16-12",
+                  "step": 14,
+                  "bytes": 28710,
+                  "timing": {"inputAt":"2026-12-13T16:37:15.570Z","recordedAt":"2026-12-13T16:37:17.779Z","elapsedMs":2209,"firstMain":31,"previousMain":30,"withoutBody":66134,"bodyTokens":18029,"netReduction":18130},
+                  "sha256": "502d29592640ec7b0fd6ea6291519781295b837d2da913c178b1f36de07e831a",
+                  "requests": [{"seq":31,"input":84163,"remaining":11741,"error":null},{"seq":32,"input":84328,"remaining":11576,"error":null},{"seq":33,"input":84285,"remaining":11619,"error":null}]
+                },
+                {
+                  "id": "c16-13",
+                  "step": 15,
+                  "bytes": 28709,
+                  "timing": {"inputAt":"2026-12-13T16:37:19.382Z","recordedAt":"2026-12-13T16:37:21.650Z","elapsedMs":2268,"firstMain":34,"previousMain":33,"withoutBody":66135,"bodyTokens":18024,"netReduction":18150},
+                  "sha256": "da09975c7e9a7ae12d1aa63a5a8dd5c45475ad507dc076cc0b814b74e929fbbb",
+                  "requests": [{"seq":34,"input":84159,"remaining":11745,"error":null},{"seq":35,"input":84324,"remaining":11580,"error":null},{"seq":36,"input":84281,"remaining":11623,"error":null}]
+                },
+                {
+                  "id": "c16-14",
+                  "step": 16,
+                  "bytes": 28709,
+                  "timing": {"inputAt":"2026-12-13T16:37:23.222Z","recordedAt":"2026-12-13T16:37:25.472Z","elapsedMs":2250,"firstMain":37,"previousMain":36,"withoutBody":66130,"bodyTokens":18043,"netReduction":18151},
+                  "sha256": "71f27a8bc7595ae02270906b804e8b7fb56c8ff28bf3276a096793cdfd2d16fe",
+                  "requests": [{"seq":37,"input":84173,"remaining":11731,"error":null},{"seq":38,"input":84333,"remaining":11571,"error":null},{"seq":39,"input":84290,"remaining":11614,"error":null}]
+                }
+              ],
+              "wire": [
+                [1,2,"source","main","2026-12-13T16:36:18.458Z","2026-12-13T16:36:18.776Z",200,null,210713,47512,4096,51608,48392,null,"UNKNOWN",null,99163,35,109362,0,2,58,"c8287a10f15d99ad910d50bde68bbb364b9db25cbf0e6b17e7174fa656e5cd10"],
+                [2,2,"source","main","2026-12-13T16:36:18.824Z","2026-12-13T16:36:18.976Z",200,null,211125,47626,4096,51722,48278,null,"UNKNOWN",null,99163,35,109362,1,174,20,"0475e76449ac3f9093d51c5a1676109796f5a96d19efecff9e57c3e3067ec6f2"],
+                [3,3,"append","main","2026-12-13T16:36:22.423Z","2026-12-13T16:36:22.569Z",200,null,211744,47783,4096,51879,48121,null,"UNKNOWN",null,99163,35,109362,1,174,58,"de407646c8b254f2e2a08adcdbe4488c5da2ff75d254fbb1a4bd9938a6dfcf92"],
+                [4,3,"append","main","2026-12-13T16:36:22.607Z","2026-12-13T16:36:22.753Z",200,null,212156,47901,4096,51997,48003,null,"UNKNOWN",null,99163,35,109362,2,347,20,"8362ee46dc79739ee8bd88ccd4621651102d427660b9802fbad7c9993dfabc44"],
+                [5,4,"unchanged","main","2026-12-13T16:36:26.144Z","2026-12-13T16:36:26.287Z",200,null,212762,48065,4096,52161,47839,null,"UNKNOWN",null,99163,35,109362,2,347,58,"e8dbde98a9fe643b6acb8ad59cc3dadb5462fd6aa3fe0482c3fcf30d2d2e10b7"],
+                [6,4,"unchanged","main","2026-12-13T16:36:26.323Z","2026-12-13T16:36:26.469Z",200,null,213174,48173,4096,52269,47731,null,"UNKNOWN",null,99163,35,109362,3,520,20,"ac7a41701796b9c0923ffe5ff1c422ffd4c971351af25f7cfc2d60d754f8d37b"],
+                [7,5,"update","main","2026-12-13T16:36:29.805Z","2026-12-13T16:36:29.949Z",200,null,213793,48316,4096,52412,47588,null,"UNKNOWN",null,99163,35,109362,3,520,58,"0e56601533b9479d81c31255c3b3dd8467baf7fd953c7d7f40fd36f5953e5745"],
+                [8,5,"update","main","2026-12-13T16:36:29.978Z","2026-12-13T16:36:30.120Z",200,null,214205,48456,4096,52552,47448,null,"UNKNOWN",null,99163,35,109362,4,693,20,"fd41f66b33afd415fc4e9648e769be52d77d322c900daf94b7e933923d52b67a"],
+                [9,6,"pressure","main","2026-12-13T16:36:33.547Z","2026-12-13T16:36:33.716Z",200,null,242350,65609,4096,69705,30295,null,"UNKNOWN",null,99163,35,109362,4,693,58,"7e0d9f9db6f950778dcd39ee1e130455b89c30149fac490a31d6c7ae6b4f93ef"],
+                [10,6,"pressure","main","2026-12-13T16:36:33.772Z","2026-12-13T16:36:33.927Z",200,null,242762,65724,4096,69820,30180,null,"UNKNOWN",null,99163,35,109362,5,866,20,"d28bf75655f5242c681570485260cecf5654efe75df26a0e04bd2c9336d15ea7"],
+                [11,7,"pressure","main","2026-12-13T16:36:37.276Z","2026-12-13T16:36:37.453Z",200,null,272013,83894,4096,87990,12010,null,"UNKNOWN",null,99163,35,109362,5,866,58,"fdd269360b464e4da6347a563b50e476b8fea27830a2ce4b82f90fdd0026f49b"],
+                [12,7,"pressure","summary","2026-12-13T16:36:37.473Z","2026-12-13T16:36:37.662Z",200,null,272811,84044,4096,88140,11860,null,"UNKNOWN",null,99163,35,109362,5,866,21,"b0071461b42afcce8f711c49199c580cca6a1009d6250d4950c2b5563bdf4e13"],
+                [13,7,"pressure","main","2026-12-13T16:36:37.687Z","2026-12-13T16:36:37.868Z",200,null,272427,84009,4096,88105,11895,null,"UNKNOWN",null,99163,35,109362,6,1040,20,"3ae1f8f23f519c48fcbd75905c1ff4d99a8c640462bf2ac4d499807c1a80539e"],
+                [14,8,"pressure","main","2026-12-13T16:36:40.971Z","2026-12-13T16:36:41.145Z",200,null,270195,84113,4096,88209,11791,null,"UNKNOWN",null,99163,35,109362,1,175,58,"5ea02f70b950ff44eaf83501ba7955c6b225a91824c33ab2199d1d90f75d6c34"],
+                [15,8,"pressure","summary","2026-12-13T16:36:41.167Z","2026-12-13T16:36:41.357Z",200,null,270993,84260,4096,88356,11644,null,"UNKNOWN",null,99163,35,109362,1,175,21,"ee792001a9f5c2b1333476fbf3ccb1c375141a680bb2b8443be5f100887ce3d4"],
+                [16,8,"pressure","main","2026-12-13T16:36:41.380Z","2026-12-13T16:36:41.561Z",200,null,270609,84234,4096,88330,11670,null,"UNKNOWN",null,99163,35,109362,2,349,20,"453472fe383161aced49b68d14c1461c212184faaec1a53a7b5452d56e04924b"],
+                [17,9,"pressure","main","2026-12-13T16:36:44.803Z","2026-12-13T16:36:44.978Z",200,null,270192,84125,4096,88221,11779,null,"UNKNOWN",null,99163,35,109362,1,175,58,"3fc4bc8a15e508f98aed9e74c59f4905f61b74534d8c72726779b3b2584402b3"],
+                [18,9,"pressure","summary","2026-12-13T16:36:44.998Z","2026-12-13T16:36:45.177Z",200,null,270990,84285,4096,88381,11619,null,"UNKNOWN",null,99163,35,109362,1,175,21,"554fbb869033dd95a9572c37977884c0b29e56ae4910264ab73bb4670bd1ea39"],
+                [19,9,"pressure","main","2026-12-13T16:36:45.201Z","2026-12-13T16:36:45.377Z",200,null,270606,84229,4096,88325,11675,null,"UNKNOWN",null,99163,35,109362,2,349,20,"c135e3dde5d6f2a51706c8594e92e9efa03f54b28d61305351a5f427a7c4b8f2"],
+                [20,10,"pressure","main","2026-12-13T16:36:48.534Z","2026-12-13T16:36:48.724Z",200,null,270195,84112,4096,88208,11792,null,"UNKNOWN",null,99163,35,109362,1,175,58,"51b3875c8a25d5092510b721a889006ae99e6499e714c84e9cb4ebe9239e1988"],
+                [21,10,"pressure","summary","2026-12-13T16:36:48.744Z","2026-12-13T16:36:48.924Z",200,null,270993,84259,4096,88355,11645,null,"UNKNOWN",null,99163,35,109362,1,175,21,"804fe86d276785df9b24fd002997652771d2ae4dfac6986c7eba0871ee1edcd6"],
+                [22,10,"pressure","main","2026-12-13T16:36:48.946Z","2026-12-13T16:36:49.125Z",200,null,270609,84233,4096,88329,11671,null,"UNKNOWN",null,99163,35,109362,2,349,20,"bdc17f7b156fe777e0d2634e88b739fd064aafbd7a2bc2a465c5f763beae2b38"],
+                [23,11,"maintenance-1","extraction","2026-12-13T16:37:04.159Z","2026-12-13T16:37:04.247Z",200,null,50131,30819,4096,34915,65085,null,"UNKNOWN",null,1893,0,2,0,2,85,"4ec0c860df3baaf240c0cdcc5853eb4104244008945f284e51b086aabbb5678c"],
+                [24,11,"maintenance-1","verification","2026-12-13T16:37:04.267Z","2026-12-13T16:37:04.349Z",200,null,49027,30598,4096,34694,65306,null,"UNKNOWN",null,571,0,2,0,2,21,"6d3272080f5855ead42a558b3c4cba688decb39076c88dfdf5acc1bf80c135c7"],
+                [25,12,"pressure","main","2026-12-13T16:37:08.666Z","2026-12-13T16:37:08.836Z",200,null,272287,84154,4096,88250,11750,null,"UNKNOWN",null,99253,35,109362,1,175,58,"0d3bb93d33ee55bc08a42510821465eb23ce6766457d71efbfb545451eaf9ba1"],
+                [26,12,"pressure","summary","2026-12-13T16:37:08.857Z","2026-12-13T16:37:09.046Z",200,null,273085,84314,4096,88410,11590,null,"UNKNOWN",null,99253,35,109362,1,175,21,"b18cef2c4e03fc43eaf47a19f18f41fab6a0442a82ef0002f9826f34c30fc3fd"],
+                [27,12,"pressure","main","2026-12-13T16:37:09.072Z","2026-12-13T16:37:09.255Z",200,null,272701,84286,4096,88382,11618,null,"UNKNOWN",null,99253,35,109362,2,349,20,"6e0db3b1024fb502500fdef45214e2225b984262c5d28df180a7a31b2b3d397a"],
+                [28,13,"pressure","main","2026-12-13T16:37:12.472Z","2026-12-13T16:37:12.660Z",200,null,274286,84168,4096,88264,11736,null,"UNKNOWN",null,99253,35,109362,1,175,58,"c38882067d807f88d0fd45f48d62b18335e7f18dfe3c74a7a120ddc854e2f239"],
+                [29,13,"pressure","summary","2026-12-13T16:37:12.681Z","2026-12-13T16:37:12.867Z",200,null,275084,84322,4096,88418,11582,null,"UNKNOWN",null,99253,35,109362,1,175,21,"4b87416048a4c910336246a6c639bc6cf3ed8b054c8751f89be5b34ca5f268bc"],
+                [30,13,"pressure","main","2026-12-13T16:37:12.886Z","2026-12-13T16:37:13.055Z",200,null,274701,84264,4096,88360,11640,null,"UNKNOWN",null,99253,35,109362,2,350,20,"565e5835d78ab95ce03fb944d33808ad54090353157c2831d1d052eee6ac7fb6"],
+                [31,14,"pressure","main","2026-12-13T16:37:16.225Z","2026-12-13T16:37:16.402Z",200,null,274289,84163,4096,88259,11741,null,"UNKNOWN",null,99253,35,109362,1,176,58,"466135922a7b6bd6f6219c8290ea16e609e6147516756db8a86e015e7b3cb407"],
+                [32,14,"pressure","summary","2026-12-13T16:37:16.423Z","2026-12-13T16:37:16.611Z",200,null,275087,84328,4096,88424,11576,null,"UNKNOWN",null,99253,35,109362,1,176,21,"017e11356fe3b1856bd603a2857489f0bada2e7f5fb9abe2cd4d6d494400d148"],
+                [33,14,"pressure","main","2026-12-13T16:37:16.630Z","2026-12-13T16:37:16.802Z",200,null,274704,84285,4096,88381,11619,null,"UNKNOWN",null,99253,35,109362,2,351,20,"945ce1a4a469ea081a223016b6bffabfbc99d24974fb6657b7452e3a8502a9c8"],
+                [34,15,"pressure","main","2026-12-13T16:37:20.028Z","2026-12-13T16:37:20.195Z",200,null,274289,84159,4096,88255,11745,null,"UNKNOWN",null,99253,35,109362,1,176,58,"d0b4bdc6dbbc7ebf40e3a2f976161bec4d377d604dbabf917704c42fdfdbabed"],
+                [35,15,"pressure","summary","2026-12-13T16:37:20.216Z","2026-12-13T16:37:20.398Z",200,null,275087,84324,4096,88420,11580,null,"UNKNOWN",null,99253,35,109362,1,176,21,"2278c9c3db14ba35a180b0eac3669098e37789b4816d27184925bb8c45decff0"],
+                [36,15,"pressure","main","2026-12-13T16:37:20.418Z","2026-12-13T16:37:20.589Z",200,null,274704,84281,4096,88377,11623,null,"UNKNOWN",null,99253,35,109362,2,351,20,"559789c4ceb92c29f43fcef571d8e83f3d99edc3c9e919d58703aab3c7dfec62"],
+                [37,16,"pressure","main","2026-12-13T16:37:23.857Z","2026-12-13T16:37:24.043Z",200,null,274288,84173,4096,88269,11731,null,"UNKNOWN",null,99253,35,109362,1,176,58,"b2b8c0d88eb88193e2ca37aa311f63f1322727db1606c6f9485e075ff93a9e25"],
+                [38,16,"pressure","summary","2026-12-13T16:37:24.066Z","2026-12-13T16:37:24.253Z",200,null,275086,84333,4096,88429,11571,null,"UNKNOWN",null,99253,35,109362,1,176,21,"0d8961cfa07316e6de78d76bce7a28ba2a58578625f95d35b03c7fc057d70015"],
+                [39,16,"pressure","main","2026-12-13T16:37:24.275Z","2026-12-13T16:37:24.451Z",200,null,274703,84290,4096,88386,11614,null,"UNKNOWN",null,99253,35,109362,2,351,20,"10596d4e82704a270b4decddea03b9ae29ba9eb717cf76174c3a6d48bc4c3c11"],
+                [40,17,"maintenance-2","extraction","2026-12-13T16:37:39.468Z","2026-12-13T16:37:39.547Z",200,null,48807,28511,4096,32607,67393,null,"UNKNOWN",null,1893,0,2,0,2,82,"27db54ecc0dca82f92f2e671749bd54a118a4a00947b2b66d44f0ac1faebaef1"],
+                [41,17,"maintenance-2","verification","2026-12-13T16:37:39.568Z","2026-12-13T16:37:39.639Z",200,null,47704,28284,4096,32380,67620,null,"UNKNOWN",null,571,0,2,0,2,21,"b499a0eb896b1acb96dff5f44d159bfd3cd7f0a1300d350890abd00213b2a068"],
+                [42,18,"exit","main","2026-12-13T16:37:43.902Z","2026-12-13T16:37:44.062Z",200,null,243835,66177,4096,70273,29727,null,"UNKNOWN",null,99351,35,109362,1,176,58,"8ffe02602dea767f5dfd2b7b915f951da5537c38c9ff91b977f04b188bc899d7"],
+                [43,18,"exit","main","2026-12-13T16:37:44.106Z","2026-12-13T16:37:44.267Z",200,null,244250,66297,4096,70393,29607,null,"UNKNOWN",null,99351,35,109362,2,351,20,"4ae870592bdeac69581640f6d5e19bbfba3d8298eea0e165f009072b29d56db0"],
+                [44,20,"restart","main","2026-12-13T16:37:57.560Z","2026-12-13T16:37:57.730Z",200,null,244906,66456,4096,70552,29448,null,"UNKNOWN",null,99351,35,109362,2,351,58,"e1b0986338ffdcdae89a632a090944a94eafc4a83c9c1937ec5c6c6590bb52f4"],
+                [45,20,"restart","main","2026-12-13T16:37:57.770Z","2026-12-13T16:37:57.933Z",200,null,245321,66568,4096,70664,29336,null,"UNKNOWN",null,99351,35,109362,3,526,20,"67538d9fbfbe98a3c5c6e4c1ec97a37c94b98ebd4f0134dc4f796ca3bd90e079"]
+              ]
+            },
+            "synthesis": {
+              "rows": [
+                {
+                  "phase": "maintenance-1",
+                  "status": "COMMITTED",
+                  "planned": 9,
+                  "observed": [9],
+                  "sourceCount": 9,
+                  "lastInput": "2026-12-13T16:36:47.868Z",
+                  "lastEvidenceMs": 1797179808263,
+                  "firstRequest": "2026-12-13T16:37:04.159Z",
+                  "earliestDebounceMs": 1797179823263,
+                  "trigger": "UNOBSERVED",
+                  "debounceMs": 15958,
+                  "attempts": [{"extraction":23,"verification":24,"approved":true,"proposalCount":1}],
+                  "retryCandidates": [],
+                  "inFlight": 0,
+                  "backlog": null,
+                  "deadline": {"at":"2026-12-13T16:37:06.380Z","steps":13,"sinceInputMs":18511.87279200001,"elapsedMs":14668.270917000002},
+                  "check26": null,
+                  "reportedAt": "2026-12-13T16:37:04.416Z",
+                  "invocation": 1,
+                  "observedAt": "2026-12-13T16:37:05.825Z",
+                  "durationMs": 17956.606,
+                  "firstEffective": 25,
+                  "waitVerified": true,
+                  "byDeadline": true,
+                  "persisted": true,
+                  "committed": true
+                },
+                {
+                  "phase": "maintenance-2",
+                  "status": "COMMITTED",
+                  "planned": 5,
+                  "observed": [5],
+                  "sourceCount": 5,
+                  "lastInput": "2026-12-13T16:37:23.222Z",
+                  "lastEvidenceMs": 1797179843619,
+                  "firstRequest": "2026-12-13T16:37:39.468Z",
+                  "earliestDebounceMs": 1797179858619,
+                  "trigger": "UNOBSERVED",
+                  "debounceMs": 15910,
+                  "attempts": [{"extraction":40,"verification":41,"approved":true,"proposalCount":1}],
+                  "retryCandidates": [],
+                  "inFlight": 0,
+                  "backlog": null,
+                  "deadline": {"at":"2026-12-13T16:37:41.714Z","steps":13,"sinceInputMs":18492.202791999996,"elapsedMs":14682.796958000006},
+                  "check26": null,
+                  "reportedAt": "2026-12-13T16:37:39.705Z",
+                  "invocation": 2,
+                  "observedAt": "2026-12-13T16:37:41.143Z",
+                  "durationMs": 17921.43029199999,
+                  "firstEffective": 42,
+                  "waitVerified": true,
+                  "byDeadline": true,
+                  "persisted": true,
+                  "committed": true
+                }
+              ],
+              "commits": 2,
+              "successRate": null,
+              "starts": "UNOBSERVED",
+              "timers": {
+                "memorySynthesisDebounceMs": 15000,
+                "memorySynthesisDeadlineMs": 90000,
+                "memorySynthesisPollIntervalMs": 3600000,
+                "memorySynthesisRefreshIntervalMs": 86400000,
+                "memorySynthesisRetryAttempts": 3,
+                "memorySynthesisRetryInitialMs": 2000,
+                "memorySynthesisRetryMaxMs": 30000,
+                "memoryChangeDebounceMs": 50,
+                "maxPendingAgents": 64,
+                "maxPendingEvidencePerAgent": 12,
+                "synthesisPromptMarker": "<<SAND_MEMORY_SYNTHESIS_V1>>",
+                "synthesisVerificationMarker": "<<SAND_MEMORY_SYNTHESIS_VERIFICATION_V1>>"
+              },
+              "nextWaitSeconds": null,
+              "reports": [
+                {"ordinal":1,"outcome":"committed","generation":1,"invocation":1,"reportedAt":"2026-12-13T16:37:04.416Z","evidenceCount":9,"finishCount":1,"forwarded":true,"durationMs":195},
+                {"ordinal":2,"outcome":"committed","generation":1,"invocation":2,"reportedAt":"2026-12-13T16:37:39.705Z","evidenceCount":5,"finishCount":1,"forwarded":true,"durationMs":176}
+              ],
+              "unresolvedSources": []
+            },
+            "compression": {
+              "complete": true,
+              "count": 9,
+              "requested": 9,
+              "rows": [
+                {"id":"903e3e273699f41a2ebc0fd8a6c66257903e09747e48808a7f1e4bfb80e649d4","step":7,"sources":["c16-1","c16-2","c16-3","c16-4","c16-5"],"retained":["c16-6"],"request":12,"adopted":14,"windowTail":3,"valid":true},
+                {"id":"f5da1cba9c5a707a3a5c0875071cc6568f6ce6dc84a3aaf64bf786d4d67fa9fd","step":8,"sources":["c16-6"],"retained":["c16-7"],"request":15,"adopted":17,"windowTail":3,"valid":true},
+                {"id":"1e220c12856f4a2dbf569466ea2f78e1c738ce092fe2ae31f65476a20991c8db","step":9,"sources":["c16-7"],"retained":["c16-8"],"request":18,"adopted":20,"windowTail":3,"valid":true},
+                {"id":"aa16ae0b4eee835648c928fa041fc5d6e43696bc4e226d16398dcb3babd41398","step":10,"sources":["c16-8"],"retained":["c16-9"],"request":21,"adopted":25,"windowTail":3,"valid":true},
+                {"id":"42cf59ff1c7c9f858bda0c90fbbb46df636175c0ff2034a4f54a2982ff0cf02f","step":12,"sources":["c16-9"],"retained":["c16-10"],"request":26,"adopted":28,"windowTail":3,"valid":true},
+                {"id":"e9f1b88b717312379d1af7e875eb9437b12c887b1a6d61ccd2901e6ff951b765","step":13,"sources":["c16-10"],"retained":["c16-11"],"request":29,"adopted":31,"windowTail":3,"valid":true},
+                {"id":"fb065ebd55d9f19f1d8b80b344270ea78aac411f7adfed473a7fa8497f75cb09","step":14,"sources":["c16-11"],"retained":["c16-12"],"request":32,"adopted":34,"windowTail":3,"valid":true},
+                {"id":"efdbe8e3ac2ece6e43fe57766ed46d960d1f450e0f730be85361685c52173c2b","step":15,"sources":["c16-12"],"retained":["c16-13"],"request":35,"adopted":37,"windowTail":3,"valid":true},
+                {"id":"127559a2b2ef7d4fbc271f8c041096656e2396b63b9155833733925611fa6b5a","step":16,"sources":["c16-13"],"retained":["c16-14"],"request":38,"adopted":42,"windowTail":3,"valid":true}
+              ]
+            },
+            "exits": {
+              "pressure": "MET",
+              "points": [
+                {
+                  "source": "c16-1",
+                  "sha256": "e05d5a85d1bd17f597ed03c8f76e0d598a426619f7b571d2566606ac3812d887",
+                  "queryable": true,
+                  "first": 1,
+                  "lastRetained": 13,
+                  "firstAbsent": 14,
+                  "reappears": false,
+                  "natural": true,
+                  "archive": "903e3e273699f41a2ebc0fd8a6c66257903e09747e48808a7f1e4bfb80e649d4",
+                  "lagMs": 3309,
+                  "exit": "EXITED",
+                  "restart": "STILL_ABSENT",
+                  "requiresRead": true,
+                  "read": "NOT_TESTED",
+                  "correctUse": "NOT_TESTED",
+                  "retainedAtBoundaries": [],
+                  "scanCount": 32,
+                  "completeCount": 32,
+                  "probes": [
+                    {"seq":42,"phase":"exit","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":43,"phase":"exit","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":44,"phase":"restart","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":45,"phase":"restart","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false}
+                  ]
+                },
+                {
+                  "source": "c16-10",
+                  "sha256": "5cd5dc9f89ee9e13ca58d2e4e98e52b93714ba14ee45992e2918d148f7391579",
+                  "queryable": true,
+                  "first": 25,
+                  "lastRetained": 30,
+                  "firstAbsent": 31,
+                  "reappears": false,
+                  "natural": true,
+                  "archive": "e9f1b88b717312379d1af7e875eb9437b12c887b1a6d61ccd2901e6ff951b765",
+                  "lagMs": 3358,
+                  "exit": "EXITED",
+                  "restart": "STILL_ABSENT",
+                  "requiresRead": true,
+                  "read": "NOT_TESTED",
+                  "correctUse": "NOT_TESTED",
+                  "retainedAtBoundaries": [26],
+                  "scanCount": 14,
+                  "completeCount": 14,
+                  "probes": [
+                    {"seq":42,"phase":"exit","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":43,"phase":"exit","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":44,"phase":"restart","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false},
+                    {"seq":45,"phase":"restart","complete":true,"full":false,"fragments":0,"answer":false,"pointers":false,"locations":[],"protectedTail":"UNRESOLVED","raw":false}
+                  ]
+                }
+              ]
+            },
+            "blockers": ["X_REQUEST_UNRESOLVED"]
+          }
+        }
+      ],
+      "adoption": [
+        {"summary":12,"previous":13,"priorInput":84009,"adopted":14,"nextInput":84113,"nextPhase":"pressure","withoutBody":66081,"bodyTokens":18032,"netReduction":17928},
+        {"summary":15,"previous":16,"priorInput":84234,"adopted":17,"nextInput":84125,"nextPhase":"pressure","withoutBody":66091,"bodyTokens":18034,"netReduction":18143},
+        {"summary":18,"previous":19,"priorInput":84229,"adopted":20,"nextInput":84112,"nextPhase":"pressure","withoutBody":66077,"bodyTokens":18035,"netReduction":18152},
+        {"summary":21,"previous":22,"priorInput":84233,"adopted":25,"nextInput":84154,"nextPhase":"pressure","withoutBody":66120,"bodyTokens":18034,"netReduction":18113},
+        {"summary":26,"previous":27,"priorInput":84286,"adopted":28,"nextInput":84168,"nextPhase":"pressure","withoutBody":66129,"bodyTokens":18039,"netReduction":18157},
+        {"summary":29,"previous":30,"priorInput":84264,"adopted":31,"nextInput":84163,"nextPhase":"pressure","withoutBody":66134,"bodyTokens":18029,"netReduction":18130},
+        {"summary":32,"previous":33,"priorInput":84285,"adopted":34,"nextInput":84159,"nextPhase":"pressure","withoutBody":66135,"bodyTokens":18024,"netReduction":18150},
+        {"summary":35,"previous":36,"priorInput":84281,"adopted":37,"nextInput":84173,"nextPhase":"pressure","withoutBody":66130,"bodyTokens":18043,"netReduction":18151},
+        {"summary":38,"previous":39,"priorInput":84290,"adopted":42,"nextInput":66177,"nextPhase":"exit","withoutBody":66165,"bodyTokens":12,"netReduction":18125}
+      ],
+      "framesByStatus": {"OBSERVED":20},
+      "postCommitRendering": [
+        {"sha256":"852477fd83020b5e0fa97542a4772f79832e2ce7de30a390ef013b077a0472f8","full":[42,43,44,45],"head":[42,43,44,45],"tail":[42,43,44,45]},
+        {
+          "sha256": "b11ce418965984d1a4044a94ed96f664707d39b344bb3fe481438fa13634a744",
+          "full": [25,27,28,30,31,33,34,36,37,39,42,43,44,45],
+          "head": [25,27,28,30,31,33,34,36,37,39,42,43,44,45],
+          "tail": [25,27,28,30,31,33,34,36,37,39,42,43,44,45]
+        }
+      ]
+    }
+  ]
+}

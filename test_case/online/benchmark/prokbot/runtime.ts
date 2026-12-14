@@ -35,15 +35,22 @@ import {
   type ProkBotExecutorConfig,
 } from "./guest.ts";
 import { verifyProkBotRuntime, type ProkBotRuntimeVerification } from "./install.ts";
+import { validateBudgetOptions, verifyBudgetLaunch, type ProkBotVariant, type NativeBudgetReceipt, type RevisedVerification } from "./variant.ts";
 import type { NativeMemoryObservation } from "./maintenance-receipt.ts";
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DAEMON_SCRIPT_LOCAL = path.join(MODULE_DIR, "run_daemon.py");
 const OBSERVER_SCRIPT_LOCAL = path.join(MODULE_DIR, "native-memory-observer.mjs");
 
-export function prokBotMemoryObserverSourceDigests(shellGuard = false) {
+function observerSource(measurement: boolean) {
+  return fs.readFileSync(measurement
+    ? path.join(MODULE_DIR, "../measurement/native-memory-progress.mjs")
+    : OBSERVER_SCRIPT_LOCAL);
+}
+
+export function prokBotMemoryObserverSourceDigests(shellGuard = false, measurement = false) {
   return {
-    observerSha256: createHash("sha256").update(fs.readFileSync(OBSERVER_SCRIPT_LOCAL)).digest("hex"),
+    observerSha256: createHash("sha256").update(observerSource(measurement)).digest("hex"),
     overlayBaseSha256: "3915a8ab48e600a16a11df6f938bc8fd2e6ef92df70c2e088e3b9a5fb7b8502d" as const,
     overlaySha256: shellGuard ? "a5be868b71e00f3c91cdb28cc3c227f41136a99d5f2c812cd420104612830df8" : "62f9498691a8db64a95727b5a38848c1298d9830c90cc2bcbb5d83b68c1db115",
     librarySha256: "a859b8720fe655cb7fa5b493b974a577b7ff248792f1dce20136a96895818062" as const,
@@ -55,6 +62,10 @@ type MemoryObserverReadyReceipt = Pick<NativeMemoryObservation,
 
 export interface ProkBotStartOptions {
   measurement?: boolean;
+  observeCheckpoints?: boolean;
+  prokbotVariant?: ProkBotVariant;
+  maxOutputTokens?: number;
+  manifestSha256?: string;
   /** Opt-in native report observation; never changes default/v5 behavior. */
   observeMemoryCompletion?: boolean;
   guardMemoryShell?: boolean;
@@ -100,7 +111,8 @@ export interface ProkBotStartReceipt {
   project: string;
   ownerToken: string;
   routeMetadata: ProkBotRouteMetadata & { externalForwardedViaInternalGateway?: boolean };
-  runtime: ProkBotRuntimeVerification;
+  runtime: ProkBotRuntimeVerification | RevisedVerification;
+  nativeBudget?: NativeBudgetReceipt;
   hostContainer: {
     containerId: string;
     pid: number;
@@ -129,6 +141,7 @@ export interface ProkBotStartReceipt {
     summaryThresholdTokens: number;
     route: { profileId: string; effort: string; fallbacks: number; adaptiveClassifier: boolean };
     modelReload: string;
+    maxOutputTokens?: number;
     sandMultitask?: "0";
   };
   isolation: {
@@ -197,7 +210,9 @@ export interface ProkBotCompactionReceipt {
 export interface ProkBotRestartReceipt {
   memoryObserver?: MemoryObserverReadyReceipt;
   memoryObserverReadyLatencyMs?: number;
-  operatorContext?: { contextWindowTokens: number; summaryThresholdTokens: number; sandMultitask: string };
+  nativeBudget?: NativeBudgetReceipt;
+  stoppedHost?: { containerId: string; pid: 0; status: "exited"; previousPid: number; previousPidAlive: false; finishedAt: string; exitCode: number };
+  operatorContext?: { maxOutputTokens?: number; contextWindowTokens: number; summaryThresholdTokens: number; sandMultitask: string };
   restarted: true;
   restartCount: number;
   beforeHost: Record<string, any>;
@@ -370,6 +385,7 @@ export class ProkBotRuntimeSession {
   }
 
   async start(options: ProkBotStartOptions = {}): Promise<ProkBotStartReceipt> {
+    validateBudgetOptions(options);
     this.measurement = options.measurement === true;
     requireThat(options.observeMemoryCompletion === undefined || typeof options.observeMemoryCompletion === "boolean",
       "PROKBOT_INVALID_MEMORY_OBSERVER_OPTION");
@@ -388,7 +404,8 @@ export class ProkBotRuntimeSession {
       model: options.model ?? PROKBOT_DEFAULT_MODEL_ID,
       effort: options.effort ?? PROKBOT_DEFAULT_EFFORT,
     });
-    const runtime =
+    const revised = options.prokbotVariant === "native-budget-v1";
+    const runtime = revised ? verifyBudgetLaunch(this.executor, options.manifestSha256!) :
       options.preVerifiedRuntime ??
       verifyProkBotRuntime(this.executor, { cacheDir: this.executor.cacheDir });
 
@@ -398,10 +415,13 @@ export class ProkBotRuntimeSession {
         {
           project,
           measurement: this.measurement,
+          ...(options.observeCheckpoints ? { observeCheckpoints: true } : {}),
+          ...(revised ? { prokbotVariant: options.prokbotVariant, maxOutputTokens: options.maxOutputTokens,
+            manifestSha256: options.manifestSha256 } : {}),
           ...(options.observeMemoryCompletion ? {
             observeMemoryCompletion: true,
-            memoryObserverSourceBase64: fs.readFileSync(this.measurement ? path.join(MODULE_DIR,"../measurement/native-memory-progress.mjs") : OBSERVER_SCRIPT_LOCAL).toString("base64"),
-            memoryObserverSha256: this.measurement ? createHash("sha256").update(fs.readFileSync(path.join(MODULE_DIR,"../measurement/native-memory-progress.mjs"))).digest("hex") : prokBotMemoryObserverSourceDigests().observerSha256,
+            memoryObserverSourceBase64: observerSource(this.measurement).toString("base64"),
+            memoryObserverSha256: prokBotMemoryObserverSourceDigests(false, this.measurement).observerSha256,
           } : {}),
           ...(options.guardMemoryShell ? { shellGuardSources: Object.fromEntries([
             ["native-shell-guard.mjs", path.join(MODULE_DIR,"native-shell-guard.mjs")],

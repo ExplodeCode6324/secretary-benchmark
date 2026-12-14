@@ -38,6 +38,12 @@ export type Trajectory = {
   targets: Target[];
   /** Independent, ordered delivery groups whose coverage should advance in the long workload. */
   boundaries: string[][];
+  ultraEstimate?: {
+    template: string;
+    bytes: number[];
+    single: number[];
+    firstPair: number;
+  };
 };
 export type CoreFrame = {
   /** Unfiltered pages from a consistent v4 read. */
@@ -138,5 +144,10 @@ export type LifecycleFrame = {
   signals?: NativeSignal[];
   transitions?: Transition[];
   assessments?: Assessment[];
-  advance?: { startedAt: string; steps: number; quiescent?: boolean };
+  advance?: {
+    elapsedMs?: number;
+    startedAt: string;
+    steps: number;
+    quiescent?: boolean;
+  };
 };

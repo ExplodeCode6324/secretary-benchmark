@@ -160,3 +160,40 @@ test("I halts dev on an unbound history or confirmed owner capacity block", () =
     "DEV_INPUT_UNVERIFIED",
   );
 });
+
+test("I freezes optional Secretary dev restart and read separately from its input and question", () => {
+  const cfg = read("secretary-capacity");
+  cfg.samples[0].restartRead = true;
+  const config = parseConfig(cfg);
+  const sample = config.samples[0];
+  for (const patch of [{ arm: "pi" }, { scenario: "window" }]) {
+    assert.throws(
+      () => parseConfig({ ...cfg, samples: [{ ...sample, ...patch }] }),
+      /V3_SCENARIO/,
+    );
+  }
+  const ds = [
+    {
+      kind: "input" as const,
+      route: "imported_note" as const,
+      id: "history1",
+      sequence: 1,
+      text: "history",
+    },
+    {
+      kind: "probe" as const,
+      route: "user_message" as const,
+      id: "question",
+      sequence: 2,
+      text: "question",
+    },
+  ];
+  const ordinary = schedule(config, { ...sample, restartRead: undefined }, ds);
+  const extended = schedule(config, sample, ds);
+  assert.deepEqual(extended.actions.slice(0, -2), ordinary.actions);
+  assert.deepEqual(extended.deliveries.slice(0, -1), ds);
+  assert.equal(extended.actions.at(-2)?.action, "restart");
+  assert.equal(extended.deliveries.at(-1)?.kind, "unscored");
+  assert.equal(extended.deliveries.at(-1)?.sequence, 3);
+  assert.equal(ds.length, 2);
+});

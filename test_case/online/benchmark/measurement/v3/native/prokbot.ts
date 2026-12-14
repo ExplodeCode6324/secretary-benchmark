@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { checkReadback, resolveBuild } from "./variant.ts";
 import { randomUUID } from "node:crypto";
 import { requireThat, writeJSON } from "../../../io.ts";
 import {
@@ -51,7 +53,10 @@ export function synthesisSignals(observer: any, bot: string): NativeSignal[] {
 }
 
 export function prokbot(o: Context): Driver {
-  const e = executor(),
+  const build = o.run.frozen.plan.prokbotBuild;
+  const resolved = build ? resolveBuild(build.variant) : undefined;
+  requireThat(isDeepStrictEqual(build, resolved?.build), "N_PROK_BUILD_DRIFT");
+  const e = resolved?.executor ?? executor(),
     session = new ProkBotRuntimeSession(e);
   const project = "prokv3-" + randomUUID().replaceAll("-", "").slice(0, 18);
   const owner = randomUUID().replaceAll("-", "");
@@ -72,7 +77,7 @@ export function prokbot(o: Context): Driver {
         ...o.position(),
         kind: "runtime",
         source: "prokbot." + source,
-        sourceVersion: "8c358bbc-d0a4baa",
+        sourceVersion: build?.fingerprint ?? "8c358bbc-d0a4baa",
       },
       value,
     );
@@ -85,6 +90,14 @@ export function prokbot(o: Context): Driver {
         project,
         operatorOwner: owner,
         measurement: true,
+        ...(build ? { observeCheckpoints: true } : {}),
+        ...(build?.variant === "native-budget-v1"
+          ? {
+              prokbotVariant: build.variant,
+              maxOutputTokens: 4096,
+              manifestSha256: build.manifestSha256,
+            }
+          : {}),
         observeMemoryCompletion: true,
         disableMultitask: true,
         model: main.model,
@@ -97,6 +110,7 @@ export function prokbot(o: Context): Driver {
       });
       const { ownerToken, ...receipt } = start;
       record("start", receipt);
+      if (build) checkReadback(build, receipt);
       const s = start.operatorSettings,
         iso = start.isolation;
       requireThat(
@@ -123,6 +137,7 @@ export function prokbot(o: Context): Driver {
     async deliver(d, text) {
       check();
       await bridge?.begin();
+      o.capture.assertOpen();
       const pending = session.deliver({
         id: d.id,
         sequence: ++n,
@@ -197,6 +212,16 @@ export function prokbot(o: Context): Driver {
       recovery = await session.restartHost({ inspectOperatorContext: true });
       record("restart", recovery);
       const r = recovery;
+      if (build) {
+        checkReadback(build, r, true);
+        requireThat(
+          isDeepStrictEqual(
+            (r as any).nativeBudget,
+            (start as any).nativeBudget,
+          ),
+          "N_PROK_RECOVERY_DRIFT",
+        );
+      }
       requireThat(
         r.operatorContext?.contextWindowTokens === main.effectiveWindow &&
           r.operatorContext.summaryThresholdTokens ===

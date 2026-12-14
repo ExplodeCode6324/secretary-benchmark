@@ -305,6 +305,8 @@ export function maintenance(frozen: FrozenPlan, frames: LifecycleFrame[]) {
     );
   const opportunities = frozen.plan.opportunities.map((o) => {
     const selected = frames.filter((f) => f.phase === o.phase && f.advance);
+    if (frozen.plan.lifecyclePolicy)
+      requireThat(selected.length <= 1, "M_OPPORTUNITY_REPLAY");
     const start = selected[0]?.advance?.startedAt;
     const end = selected.at(-1)?.at;
     for (const f of selected) {
@@ -321,7 +323,10 @@ export function maintenance(frozen: FrozenPlan, frames: LifecycleFrame[]) {
     const status =
       elapsed === null
         ? "NOT_TESTED"
-        : steps > o.maxSteps || elapsed > o.maxDurationMs || end! > o.deadline
+        : steps > o.maxSteps ||
+            (selected[0]?.advance?.elapsedMs ?? 0) > o.maxDurationMs ||
+            elapsed > o.maxDurationMs ||
+            end! > o.deadline
           ? "EXCEEDED"
           : "WITHIN";
     const atEnd = end

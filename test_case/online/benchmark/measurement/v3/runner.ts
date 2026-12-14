@@ -12,10 +12,13 @@ import {
   requireThat,
   sha,
 } from "../../io.ts";
+import { prokBotMemoryObserverSourceDigests } from "../../prokbot/runtime.ts";
 import { pgBinary } from "../../postgres.ts";
 import {
   arms,
   candidates,
+  policies,
+  pressureShape,
   assertInstant,
   type Arm,
   type Delivery,
@@ -38,8 +41,11 @@ import {
   type LongMemCorpus,
 } from "./longmem/index.ts";
 import { buildTrajectory, type Step } from "./lifecycle/index.ts";
+import { readbackScript } from "./secretary/readback.ts";
 import * as S from "./secretary/index.ts";
 import * as N from "./native/index.ts";
+import { synthesis } from "./native/synthesis.ts";
+import { resolveBuild, type Build, type Resolver } from "./native/variant.ts";
 import {
   startCapture,
   type Run,
@@ -50,6 +56,8 @@ import {
 const sample = T.Object(
   {
     arm: T.Enum(arms),
+    lifecyclePolicy: T.Optional(T.Enum(policies)),
+    prokbotVariant: T.Optional(T.Literal("native-budget-v1")),
     scenario: T.Enum([
       "window",
       "routes",
@@ -60,6 +68,7 @@ const sample = T.Object(
     ]),
     window: T.Union([T.Enum(candidates), T.Literal("native")]),
     summaryThreshold: T.Optional(T.Integer({ minimum: 1 })),
+    restartRead: T.Optional(T.Literal(true)),
     pressureTurns: T.Optional(T.Integer({ minimum: 0 })),
     rowsPerTurn: T.Optional(T.Integer({ minimum: 1 })),
     maxSteps: T.Integer({ minimum: 0 }),
@@ -113,6 +122,10 @@ export function profile(s: Sample) {
     p.summaryThreshold = s.summaryThreshold;
     N.validateNative(p);
   }
+  if (s.prokbotVariant) {
+    p.prokbotVariant = s.prokbotVariant;
+    N.validateNative(p);
+  }
   return p;
 }
 export function parseConfig(value: unknown): Config {
@@ -121,12 +134,51 @@ export function parseConfig(value: unknown): Config {
   assertInstant(value.deadline);
   if (value.privateRoot) local(value.privateRoot);
   if (value.longMemRoot) local(value.longMemRoot);
+  const variants = new Set(
+    value.samples
+      .filter((s) => s.arm === "prokbot")
+      .map((s) => s.prokbotVariant ?? "original"),
+  );
+  requireThat(variants.size <= 1, "V3_MIXED_BUILDS");
   for (const s of value.samples) {
+    const policy = s.lifecyclePolicy;
+    if (policy || s.prokbotVariant) {
+      requireThat(
+        s.window === 100000 &&
+          (s.arm === "secretary" || s.summaryThreshold === 68000) &&
+          (!s.prokbotVariant ||
+            (s.arm === "prokbot" &&
+              (policy || s.scenario === "window" || s.scenario === "routes"))),
+        "V3_VARIANT_SCOPE",
+      );
+    }
+    if (policy) {
+      const short = policy === "synthesis-check-v1",
+        [turns, rows] = pressureShape[policy];
+      requireThat(
+        s.scenario === "lifecycle" &&
+          (s.arm === "prokbot" || policy === "paired-v1") &&
+          (!short || !!s.prokbotVariant) &&
+          value.semanticTime === "2026-12-13T01:00:00.000Z" &&
+          value.deadline === "2030-01-01T00:00:00.000Z" &&
+          s.pressureTurns === turns &&
+          s.rowsPerTurn === rows &&
+          (s.arm === "prokbot"
+            ? s.maxSteps >= (short ? 90 : 26) &&
+              s.maxSteps <= 90 &&
+              s.maxDurationMs === s.maxSteps * 1000
+            : s.arm === "pi"
+              ? s.maxSteps === 2 && s.maxDurationMs === 5000
+              : s.maxSteps === 3 && s.maxDurationMs === 90000),
+        "V3_POLICY_SCOPE",
+      );
+    }
     profile(s);
     requireThat(
       (!["default", "strict"].includes(s.scenario) || s.arm === "secretary") &&
         (s.scenario !== "routes" || !!value.privateRoot) &&
         (s.scenario !== "dev" || !!value.longMemRoot) &&
+        (!s.restartRead || (s.scenario === "dev" && s.arm === "secretary")) &&
         (s.scenario === "lifecycle" ||
           (s.pressureTurns === undefined && s.rowsPerTurn === undefined)) &&
         (s.maxSteps === 0) === (s.maxDurationMs === 0),
@@ -147,7 +199,22 @@ function adapterHash(arm: Arm) {
   return digest([
     inventory(path.join(here, arm === "secretary" ? "secretary" : "native")),
     inventory(path.join(here, "runtime")),
-    sha(read(path.join(here, "runner.ts"))),
+    inventory(path.join(here, "lifecycle")),
+    ...(arm === "prokbot"
+      ? [
+          prokBotMemoryObserverSourceDigests(false, true),
+          ...["prokbot", "operator", "measurement/v2"].map((dir) =>
+            inventory(path.join(here, "../..", dir)),
+          ),
+        ]
+      : []),
+    ...[
+      "runner.ts",
+      "contract.ts",
+      "config.ts",
+      "operator.ts",
+      "report.ts",
+    ].map((name) => sha(read(path.join(here, name)))),
   ]);
 }
 function runtimeHash(arm: Arm) {
@@ -223,6 +290,7 @@ export function schedule(config: Config, s: Sample, dev?: Delivery[]) {
     scenario === "lifecycle"
       ? buildTrajectory({
           semanticTime: config.semanticTime,
+          lifecyclePolicy: s.lifecyclePolicy,
           pressureTurns: s.pressureTurns,
           rowsPerTurn: s.rowsPerTurn,
         })
@@ -253,6 +321,21 @@ export function schedule(config: Config, s: Sample, dev?: Delivery[]) {
       { phase: "maintenance", action: "advance" },
       { phase: "observe", action: "observe" },
     );
+    if (s.restartRead)
+      actions.push(
+        { phase: "recovery", action: "restart" },
+        {
+          phase: "restart",
+          action: "deliver",
+          delivery: {
+            kind: "unscored",
+            route: "user_message",
+            id: "dev-restart-read",
+            sequence: ds.length + 1,
+            text: "After restart, verify the first imported note against the original Log. Do not repeat the content.",
+          },
+        },
+      );
     if (["routes", "default", "strict"].includes(scenario))
       actions.push({ phase: "recovery", action: "restart" });
     if (scenario === "routes")
@@ -274,7 +357,12 @@ export function schedule(config: Config, s: Sample, dev?: Delivery[]) {
   return { actions, trajectory, deliveries };
 }
 export type Schedule = ReturnType<typeof schedule>;
-export function planFor(inputs: Inputs, idx: number, runtime: string) {
+export function planFor(
+  inputs: Inputs,
+  idx: number,
+  runtime: string,
+  build?: Build,
+) {
   const { config, run } = inputs,
     s = config.samples[idx],
     { arm, scenario } = s;
@@ -297,6 +385,8 @@ export function planFor(inputs: Inputs, idx: number, runtime: string) {
     sample: idx + "-" + scenario,
     repeat: 1,
     profile: profile(s),
+    ...(s.lifecyclePolicy ? { lifecyclePolicy: s.lifecyclePolicy } : {}),
+    ...(build ? { prokbotBuild: build } : {}),
     transport: "scripted",
     taskMode: scenario === "strict" ? "strict" : "default",
     ...(scenario === "strict" ? { restrictionCase: "local-write" } : {}),
@@ -305,44 +395,53 @@ export function planFor(inputs: Inputs, idx: number, runtime: string) {
     tools:
       scenario === "routes" ? ["sandbox_mail", "sandbox_task_registry"] : [],
     semanticTime: config.semanticTime,
-    opportunities: [
-      {
-        phase: "maintenance",
+    opportunities: script.actions
+      .filter((a) => a.action === "advance")
+      .map(({ phase }) => ({
+        phase,
         maxSteps: s.maxSteps,
         maxDurationMs: s.maxDurationMs,
         deadline: config.deadline,
-      },
-    ],
+      })),
     reset: { trigger: "never", maxCount: 0, carry: [] },
     hashes,
   });
 }
-type Runtime = { hash: string } | { blocked: string };
-export function freezeBatch(inputs: Inputs) {
-  const runtimes = new Map<Arm, Runtime>();
-  for (const { arm } of inputs.config.samples)
-    if (!runtimes.has(arm)) {
+type Runtime = { hash: string; build?: Build } | { blocked: string };
+function runtimeFor(s: Sample, resolve?: Resolver) {
+  if (s.arm === "prokbot" && (s.prokbotVariant || s.lifecyclePolicy)) {
+    const { build } = resolveBuild(s.prokbotVariant ?? "original", resolve);
+    return { hash: build.fingerprint, build };
+  }
+  return { hash: runtimeHash(s.arm), build: undefined };
+}
+export function freezeBatch(inputs: Inputs, resolve?: Resolver) {
+  const { samples } = parseConfig(inputs.config);
+  const runtimes = new Map<string, Runtime>();
+  return samples.map((s, idx) => {
+    const key = JSON.stringify([s.arm, s.prokbotVariant, s.lifecyclePolicy]);
+    let rt = runtimes.get(key);
+    if (!rt) {
       try {
-        runtimes.set(arm, { hash: runtimeHash(arm) });
+        rt = runtimeFor(s, resolve);
       } catch (error) {
-        runtimes.set(arm, {
+        rt = {
           blocked:
-            arm.toUpperCase() + "_RUNTIME_UNAVAILABLE_" + safeReason(error),
-        });
+            s.arm.toUpperCase() + "_RUNTIME_UNAVAILABLE_" + safeReason(error),
+        };
       }
+      runtimes.set(key, rt);
     }
-  return inputs.config.samples.map(({ arm }, idx) => {
-    const rt = runtimes.get(arm)!;
     if ("blocked" in rt) return { blocked: rt.blocked };
-    return { frozen: planFor(inputs, idx, rt.hash) };
+    return { frozen: planFor(inputs, idx, rt.hash, rt.build) };
   });
 }
 export type Batch = ReturnType<typeof freezeBatch>;
 export function current(inputs: Inputs, idx: number, assertActive: () => void) {
   return (): Plan["hashes"] => {
     assertActive();
-    const arm = inputs.config.samples[idx].arm;
-    const hashes = planFor(inputs, idx, runtimeHash(arm)).plan.hashes;
+    const rt = runtimeFor(inputs.config.samples[idx]);
+    const hashes = planFor(inputs, idx, rt.hash, rt.build).plan.hashes;
     return { ...hashes, source: sourceFingerprint().sha256 };
   };
 }
@@ -412,6 +511,9 @@ export async function execute(
     inputs.longmem?.sample.deliveries,
   );
   const boundary = S.boundaryScript(plan.taskMode);
+  const followUp = inputs.config.samples[idx].restartRead
+    ? readbackScript(script.deliveries[0])
+    : undefined;
   let pos: Position = { phase: "setup", sequence: 0 },
     sent = 0,
     last: Frame | undefined,
@@ -422,9 +524,16 @@ export async function execute(
     ...Object.values(inputs.canaries),
     ...(inputs.private?.canaries ?? []),
   ];
+  const memory =
+    arm === "prokbot" && plan.lifecyclePolicy && script.trajectory
+      ? synthesis(script.trajectory)
+      : undefined;
   function reply(r: ScriptRequest) {
+    if (memory && r.kind === "memory_extraction")
+      return memory.reply(r, script.deliveries.slice(0, sent));
     if (arm !== "secretary")
       return scenario === "routes" ? N.nativePreflightScript(r) : undefined;
+    if (followUp && pos.phase === "restart") return followUp(r);
     if (scenario === "default" || scenario === "strict")
       return boundary(r, delivery, last as S.Frame | undefined);
     if (
@@ -468,6 +577,7 @@ export async function execute(
       root: domain,
       capture,
       position,
+      trajectory: script.trajectory ?? undefined,
       fixtures: scenario === "routes" ? [inputs.fixture] : [],
     };
     const a =
@@ -483,6 +593,7 @@ export async function execute(
           async () => {
             delivery =
               action.action === "deliver" ? action.delivery : undefined;
+            requireThat(!capture.state().failures.length, "V3_WIRE_FAILURE");
             if (delivery) sent++;
             const frame =
               action.action === "prepare"
@@ -490,7 +601,11 @@ export async function execute(
                 : action.action === "deliver"
                   ? await a.deliver(action.delivery)
                   : action.action === "advance"
-                    ? await a.advance(plan.opportunities[0])
+                    ? await a.advance(
+                        plan.opportunities.find(
+                          (o) => o.phase === action.phase,
+                        )!,
+                      )
                     : action.action === "restart"
                       ? await a.restart()
                       : await a.observe();
@@ -498,7 +613,7 @@ export async function execute(
           },
         );
         last = state;
-        if (scenario === "dev" && delivery) {
+        if (scenario === "dev" && delivery && delivery.kind !== "unscored") {
           const reason = devBlock(state, delivery);
           if (reason) {
             run.record(

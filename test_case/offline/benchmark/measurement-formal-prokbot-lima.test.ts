@@ -48,6 +48,7 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
       requested = false;
     const roles: Record<string, number> = {};
     const slow = process.env.BENCHMARK_FORMAL_LIMA_PROGRESS === "1";
+    const chunksSent = 28;
     let elapsed = 0;
     const server = http.createServer(async (req, res) => {
       try {
@@ -91,12 +92,12 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
         if (slow && kind === "summary" && roles.summary === 1) {
           const start = performance.now();
           res.writeHead(200, { "content-type": response.mediaType });
-          for (let i = 0; i < 12; i++) {
+          for (let i = 0; i < chunksSent; i++) {
             res.write(response.bytes.subarray(i, i + 1));
             await delay(1000);
           }
           elapsed = performance.now() - start;
-          res.end(response.bytes.subarray(12));
+          res.end(response.bytes.subarray(chunksSent));
           return;
         }
         res
@@ -124,7 +125,7 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
       maxSteps: 30,
       maxDurationMs: 36000,
       deadline: new Date(Date.now() + 86400000).toISOString(),
-      idleMs: slow ? 8000 : 120000,
+      idleMs: slow ? 22000 : 120000,
       backoffMs: 1000,
       route: {
         kind: "fixture",
@@ -198,7 +199,7 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
         });
       assert.ok(elapsed > config.idleMs);
       assert.ok(progress.every((n) => n > 0));
-      assert.ok(Math.max(...progress) >= 12);
+      assert.ok(Math.max(...progress) >= chunksSent);
       t.diagnostic(JSON.stringify({ elapsed, progress }));
     }
     assert.equal(v.owners.size, 0);

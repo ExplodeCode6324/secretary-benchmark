@@ -59,7 +59,9 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
 
 ### #125 的 100k 扩展
 
-[方案](fix/fix_20261213_issue125_prokbot.md) · [实测和首错](fix/evidence/issue125-calibration/X3.md) · [可提取配置与脱敏回执](fix/evidence/issue125-calibration/X3.json)
+[方案](fix/fix_20261213_issue125_prokbot.md) · [实测和首错](fix/evidence/issue125-calibration/X3.md) · [可提取配置与脱敏回执](fix/evidence/issue125-calibration/X3.json) · [H2 / K](fix/evidence/issue125-calibration/local-pr.md)
+
+H2 `af8a328` 固定 Secretary S2 `a0c0bb3`。停续、dev、配对 Secretary 与模式检查分别从 [K](fix/evidence/issue125-calibration/K.json) 逐批提取配置。历史重算用各自实测提交。100k 脚本共同窗口只适用于预算修订版对照。原版结果及配对、超长、连续输入证据分别保留。
 
 每批单独提取一个 `config` 到本检出新的私有文件。原版不填 `prokbotVariant`，修订版必须为 `native-budget-v1`。两者禁止混批。修订版要求在上述安装根有独立的 `prokbot/native-budget-v1/runtime.json`、缓存、镜像和清单，须经本地许可和 [X1 核验](fix/evidence/issue125-calibration/X1.md)。缺失或漂移时停止，不得复制原版描述或换标签。需要原版时使用原版清单和原检出。处理历史封存要按每批记录的提交恢复。
 

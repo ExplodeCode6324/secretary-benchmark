@@ -59,7 +59,9 @@ Scripted usage and control responses verify the measurement pipeline. The histor
 
 ### #125 extension at 100k
 
-[Plan](fix/fix_20261213_issue125_prokbot.en.md) · [Runs and initial failures](fix/evidence/issue125-calibration/X3.md) · [Extractable settings and sanitized receipts](fix/evidence/issue125-calibration/X3.json)
+[Plan](fix/fix_20261213_issue125_prokbot.en.md) · [Runs and initial failures](fix/evidence/issue125-calibration/X3.md) · [Extractable settings and sanitized receipts](fix/evidence/issue125-calibration/X3.json) · [H2 / K](fix/evidence/issue125-calibration/local-pr.md)
+
+H2 `af8a328` pins Secretary S2 `a0c0bb3`. Extract one run at a time from [K](fix/evidence/issue125-calibration/K.json) for recovery, dev, paired Secretary or modes. Use the original measured commit for archived replay. Only revised ProkBot qualified for the shared 100k scripted comparison. Keep stock, paired, ultra and continuous evidence separate.
 
 Extract one batch's `config` at a time to a new private file in the checkout. Omit `prokbotVariant` for the original. Select `native-budget-v1` explicitly for the revision. Never mix builds in a batch. The revision requires its own `prokbot/native-budget-v1/runtime.json`, cache, image and manifest under the installation described above. Verify local permission and [X1 provenance](fix/evidence/issue125-calibration/X1.md). Stop on unavailability or drift. Never copy the stock descriptor or substitute a tag. Roll back with the stock manifest and matching checkout. Use each historical bundle's recorded commit for replay.
 

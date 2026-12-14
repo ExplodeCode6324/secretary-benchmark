@@ -9,7 +9,7 @@ import {
 import { prokbot } from "../../v3/native/prokbot.ts";
 import type { Context, Driver } from "../../v3/native/types.ts";
 import { formalDigest } from "../contract.ts";
-import { executeFormal, type ExecutionOptions } from "../run.ts";
+import { executeFormal, host, type ExecutionOptions } from "../run.ts";
 import { startFormalCapture } from "../capture.ts";
 import { bindWorkload } from "../schedule/execute.ts";
 import { windowVersion } from "../schedule/window.ts";
@@ -154,6 +154,25 @@ async function execute(
         return { cursor: run.cursor(), total, paused: run.cursor() < total };
       } catch (e) {
         first = e;
+        // The rejected request records the cause before the driver observes
+        // closure. H2 already saved that secondary error in the UNKNOWN
+        // checkpoint. Surface the first refusal for exact host reconciliation.
+        if (
+          e instanceof Error &&
+          e.message === "FORMAL_CAPTURE_CLOSED" &&
+          spec.purpose === "window" &&
+          spec.plan.prokbotBuild?.variant === "original"
+        ) {
+          const { failure, wire } = host(run).h;
+          const { captures } = capture.state();
+          if (
+            failure?.reason === "FORMAL_CAP_UNKNOWN" &&
+            !wire.size &&
+            captures.length === 1 &&
+            captures[0].error === failure.reason
+          )
+            throw Error(failure.reason, { cause: e });
+        }
         throw e;
       } finally {
         const errors: unknown[] = [];

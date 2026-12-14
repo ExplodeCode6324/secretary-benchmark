@@ -178,6 +178,7 @@ async function fixture(
   t: TestContext,
   branch?: string,
   pace?: "flow" | "silence",
+  installed = settings,
 ) {
   const received: string[] = [];
   const server = http.createServer(async (req, res) => {
@@ -245,7 +246,7 @@ async function fixture(
       policy: h,
       evidence: h,
       arms: {
-        prokbot: settings,
+        prokbot: installed,
         secretary: { ...common, profile: pairProfile("secretary", 128000) },
       },
     },
@@ -506,6 +507,33 @@ test("H3N executes the ordered window dispatch, restart and sealed replay throug
   );
   assert.equal(v.owners.size, 0);
 });
+test("P7 propagates the original stock refusal and seals the secondary capture closure", async (t) => {
+  const original = settingsForBuild(
+    { ...settings.prokbotBuild!, variant: "original" },
+    128000,
+  );
+  const { options, schedule, received } = await fixture(
+    t,
+    undefined,
+    undefined,
+    original,
+  );
+  await assert.rejects(
+    fixtureProkbot(options, "run", schedule, factory("unknown")),
+    /FORMAL_CAP_UNKNOWN/,
+  );
+  const v = await sealFormal(options.id, options.freeze, { incomplete: true });
+  assert.equal(v.failure?.reason, "FORMAL_CAP_UNKNOWN");
+  assert.equal(v.wire.size, 0);
+  assert.equal(received.length, 0);
+  const last = v.checkpoints.at(-1)!;
+  assert.equal(last.dispatch, "UNKNOWN");
+  assert.deepEqual(v.json(last.state), {
+    reason: "FORMAL_CAPTURE_CLOSED",
+    digest: sha("FORMAL_CAPTURE_CLOSED"),
+  });
+});
+
 test("H3N quarantines the first missing cap and cannot replay a reserved delivery", async (t) => {
   const { options, schedule, received } = await fixture(t);
   await assert.rejects(

@@ -149,6 +149,28 @@ function stopped(dir: string, name: string, h: WindowHeader, variant: Variant) {
 function admission(h: WindowHeader, dir: string, stock: Schedule) {
   const [id] = ids(h.config.batch);
   const v = recorded(dir, id, stock);
+  const receipt = (name: string) => {
+    const ref = v.refs.findLast((r) => r.source === "prokbot." + name);
+    check(ref && "value" in ref.content, "FORMAL_STOCK_STOP");
+    return v.json(ref.content.value) as {
+      project: string;
+      stopped?: boolean;
+      counts?: { containers: number; networks: number };
+    };
+  };
+  const boot = receipt("start"),
+    shutdown = receipt("stop"),
+    closed = receipt("closed");
+  check(
+    boot.project &&
+      shutdown.project === boot.project &&
+      closed.project === boot.project &&
+      shutdown.stopped === true &&
+      closed.stopped === true &&
+      shutdown.counts?.containers === 0 &&
+      shutdown.counts.networks === 0,
+    "FORMAL_STOCK_STOP",
+  );
   const rejection = stockExclusion(v);
   const variant: Variant = rejection ? "native-budget-v1" : "original";
   const excluded = rejection

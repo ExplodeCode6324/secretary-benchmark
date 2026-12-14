@@ -72,6 +72,7 @@ function recovery(
         },
         undefined,
         domain,
+        "resource-pages-v2",
       );
       host.restore(ledger.value, ledger.pin.sha256);
       check(

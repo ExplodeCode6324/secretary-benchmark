@@ -22,7 +22,7 @@ import {
   startSandboxToolServer,
   UNIFORM_SANDBOX_TOOLS,
   CONTROLLED_RESOURCE_TOOL,
-  PAGED_RESOURCE_TOOL,
+  PAGED_RESOURCE_TOOL_V2,
   type SandboxToolServer,
 } from "../../v2/sandbox-ledger.ts";
 import {
@@ -104,7 +104,6 @@ type Saved = {
   last: number;
 };
 export function createAdapter(o: Options) {
-  requireThat(o.run.frozen.plan.transport === "scripted", "S_SCRIPTED_DOMAIN");
   return adapter(o);
 }
 
@@ -130,6 +129,7 @@ function adapter(
   const { root, run, capture } = o;
   deploymentGuard(repository, root);
   const { plan, freeze } = run.frozen;
+  if (!formal) requireThat(plan.transport === "scripted", "S_SCRIPTED_DOMAIN");
   const signal = o.signal ?? new AbortController().signal;
   requireThat(
     plan.arm === "secretary" &&
@@ -151,7 +151,7 @@ function adapter(
   const enabled = (name: string) => plan.tools.includes(name);
   const tools = [
     ...UNIFORM_SANDBOX_TOOLS,
-    pageDomain ? PAGED_RESOURCE_TOOL : CONTROLLED_RESOURCE_TOOL,
+    pageDomain ? PAGED_RESOURCE_TOOL_V2 : CONTROLLED_RESOURCE_TOOL,
   ].filter((t) => enabled(t.name));
   requireThat(tools.length === plan.tools.length, "S_TOOL_SET");
   const ledger = new SandboxLedger(
@@ -162,6 +162,7 @@ function adapter(
       sandbox_task_registry: enabled("sandbox_task_registry"),
     },
     pageDomain,
+    pageDomain ? "resource-pages-v2" : undefined,
   );
   const inputs: SourceRequest[] = [];
   const spent = new Set<string>();

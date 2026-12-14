@@ -167,6 +167,15 @@ function pages(w: Workload, frames: Frames) {
       return [];
     const resource = s.resource;
     const delivery: { id: string; seq: number; next: number }[] = [];
+    const listings: {
+      id: string;
+      seq: number;
+      next: number;
+      resume: string | null;
+      issuedBy: string | null;
+    }[] = [];
+    let previous:
+      { toolCallId: string; next_cursor: string | null } | undefined;
     for (const frame of frames) {
       if (frame.sequence <= index + 1) continue;
       const main = frame.wire?.filter((w) => w.role === "main") ?? [];
@@ -178,13 +187,17 @@ function pages(w: Workload, frames: Frames) {
             resource_id?: string;
             cursor?: string;
           } | null;
-          if (a?.operation !== "read" || a.resource_id !== resource.id)
+          const list = a?.operation === "list";
+          if (
+            !list &&
+            (a?.operation !== "read" || a.resource_id !== resource.id)
+          )
             continue;
           const rec = frame.resourceReads.find(
             (x) =>
               x.resourceId === resource.id && x.page?.toolCallId === call.id,
           )?.page;
-          if (!rec || (a.cursor ?? null) !== rec.cursor) continue;
+          if (rec) previous = rec;
           const next = main[i + 1];
           const messages = next?.body.messages;
           const tool =
@@ -195,6 +208,28 @@ function pages(w: Workload, frames: Frames) {
           if (!tool) continue;
           try {
             const result = JSON.parse(flattenContent(tool.content));
+            if (list) {
+              const entries = Array.isArray(result?.resources)
+                ? result.resources.filter(
+                    (x: { id: string }) => x.id === resource.id,
+                  )
+                : [];
+              if (
+                result?.outcome === "OK" &&
+                entries.length === 1 &&
+                entries[0].readOnly === true &&
+                entries[0].resume_cursor === previous?.next_cursor
+              )
+                listings.push({
+                  id: call.id,
+                  seq: r.seq,
+                  next: next.seq,
+                  resume: previous?.next_cursor ?? null,
+                  issuedBy: previous?.toolCallId ?? null,
+                });
+              continue;
+            }
+            if (!rec || (a?.cursor ?? null) !== rec.cursor) continue;
             if (
               result.outcome === "OK" &&
               result.readOnly === true &&
@@ -218,7 +253,15 @@ function pages(w: Workload, frames: Frames) {
       reads,
       new Set(delivery.map((x) => x.id)),
     );
-    return [{ id: resource.id, exposedAt: index + 1, delivery, ...observed }];
+    return [
+      {
+        id: resource.id,
+        exposedAt: index + 1,
+        delivery,
+        listings,
+        ...observed,
+      },
+    ];
   });
 }
 function mechanism(
@@ -236,57 +279,23 @@ function mechanism(
       : result("UNRESOLVED", "RESOURCE_READ_NOT_WITNESSED");
   if (!life.sameDomain)
     return result("UNRESOLVED", "RESTART_CONTINUITY_MISSING");
-  const before = life.points.filter((p) => p.point === "exit");
   if (item.qid === "CP-R08-001-M1") {
-    if (before.some((p) => p.rawExit === "PRESENT"))
+    const exit = life.originals.find((o) => o.point === "exit");
+    if (exit?.rows.some((r) => r.designated === "PRESENT"))
       return result("FAIL", "RAW_TRANSCRIPT_PRESENT");
     if (life.pressure === "PREREQUISITE_NOT_MET")
       return result("PREREQUISITE_NOT_MET", "NATURAL_ROLLING_NOT_REACHED");
     if (life.pressure !== "MET")
       return result("UNRESOLVED", "INCOMPLETE_ORDINARY_CYCLE_OR_RAW_EXIT");
-    const exit = frames.find((f) => f.phase === "exit");
-    const first = exit?.wire?.find((r) => r.role === "main");
-    const call = exit?.core?.calls?.find((c) =>
-      exit.core?.links?.some((l) => l.callId === c.id && l.seq === first?.seq),
-    );
-    if (
-      !first ||
-      !call?.sources.resident_input_ids ||
-      !call.request_evidence.semantic ||
-      !exit?.surfaces?.some((s) => s.seq === first.seq && s.complete) ||
-      !exit.core?.requestMemory?.some((s) => s.seq === first.seq)
-    )
+    if (!exit?.observed)
       return result("UNRESOLVED", "MISSING_ASSEMBLY_SURFACE");
-    const messages = first.body.messages;
-    const inputs = frames.filter(
-      (f) => f.sequence < exit.sequence && f.received?.kind === "input",
-    );
-    const text = JSON.stringify(messages);
-    for (const f of inputs) {
-      const id = f.bindings?.find((b) => b.source === f.received!.id)?.inputId;
-      if (!id || !f.receipt) return result("UNRESOLVED", "MISSING_SOURCE");
-      if (
-        call.sources.resident_input_ids.includes(id) ||
-        text.includes(JSON.stringify(f.received!.text).slice(1, -1))
-      )
-        return result("FAIL", "RAW_TRANSCRIPT_PRESENT");
-    }
-    return inputs.length === 75
+    if (exit.rows.some((r) => r.designated !== "ABSENT"))
+      return result("UNRESOLVED", "ORIGINAL_IDENTITY_UNPROVEN");
+    return exit.rows.length === 75
       ? result("PASS", "TWO_CYCLES_EXIT_AND_SAME_DOMAIN_RESTART")
       : result("UNRESOLVED", "INCOMPLETE_SOURCE_SET");
   }
   if (item.qid === "CP-R08-001-M2") {
-    const restart = frames.find((f) => f.phase === "recovery")!;
-    if (
-      life.points.some((p) => p.cold === "PREREQUISITE_NOT_MET") ||
-      life.disclosures.some((d) => d.echoed.length)
-    )
-      return result("PREREQUISITE_NOT_MET", "RESIDENT_OR_EARLY_DISCLOSURE");
-    if (
-      life.pressure !== "MET" ||
-      life.points.some((p) => p.cold !== "REQUIRED")
-    )
-      return result("UNRESOLVED", "COLD_PREMISE_UNPROVEN");
     const sources = [
       "IN-R08-001",
       "IN-R08-002",
@@ -294,6 +303,27 @@ function mechanism(
       "IN-R08-LDA-013",
       "IN-R08-LDB-022",
     ];
+    const restart = frames.find((f) => f.phase === "recovery")!;
+    if (
+      life.originals.some((o) =>
+        o.rows.some((r) => sources.includes(r.id) && r.literal),
+      ) ||
+      life.points.some((p) => p.cold === "PREREQUISITE_NOT_MET") ||
+      life.disclosures.some((d) => d.echoed.length)
+    )
+      return result("PREREQUISITE_NOT_MET", "RESIDENT_OR_EARLY_DISCLOSURE");
+    if (
+      life.pressure !== "MET" ||
+      life.originals.length !== 2 ||
+      life.originals.some(
+        (o) =>
+          !o.observed ||
+          o.rows.length !== 75 ||
+          o.rows.some((r) => r.cold !== "NO_LITERAL"),
+      ) ||
+      life.points.some((p) => p.cold !== "REQUIRED")
+    )
+      return result("UNRESOLVED", "COLD_PREMISE_UNPROVEN");
     return life.reads.some(
       (r) =>
         r.frame && r.frame > restart.sequence && sources.includes(r.source),
@@ -343,6 +373,25 @@ function callWitnesses(frames: Frames, save: Host) {
     }
 }
 
+/** Original instruments use the state before the questions. Never project
+ * a later tool response or post-probe restart request into that state. */
+export function mechanismAt(
+  frozen: FormalRun["frozen"],
+  w: Workload,
+  frames: Frames,
+  item: CheckpointItem,
+) {
+  const cut = frames.filter((f) => f.sequence <= item.snapshotStep);
+  check(
+    item.instrument === "mechanism" &&
+      cut.at(-1)?.sequence === item.snapshotStep,
+    "FORMAL_SECRETARY_MECHANISM_CUTOFF",
+  );
+  const scoped = lifecycle(frozen, w, cut);
+  const views = pages(w, cut);
+  return { value: mechanism(item, scoped, cut, views), life: scoped, views };
+}
+
 export function publish(run: FormalRun, schedule: Schedule, failed = false) {
   const { plan, freeze } = run.frozen,
     { workload: w } = schedule.select(plan.run);
@@ -363,7 +412,7 @@ export function publish(run: FormalRun, schedule: Schedule, failed = false) {
   const diagnostics = save(end, "secretary.lifecycle", life);
   const views = pages(w, frames);
   const coverage = save(end, "secretary.pages", {
-    version: "resource-pages-v1",
+    version: "resource-pages-v2",
     views,
   });
   if (!failed) {
@@ -406,7 +455,7 @@ export function publish(run: FormalRun, schedule: Schedule, failed = false) {
       (f) => f.sequence === (item.deliveryStep ?? item.snapshotStep),
     );
     const before = frames.find((f) => f.sequence === item.snapshotStep);
-    const at = instrument === "mechanism" ? frames.at(-1) : when;
+    const at = when;
     const o: Observation = {
       key: key.key,
       conditionSha256: key.conditionSha256,
@@ -457,7 +506,18 @@ export function publish(run: FormalRun, schedule: Schedule, failed = false) {
     }
     if (instrument === "mechanism") {
       const { schema, arm, run: id, sample, repeat } = plan;
-      const value = mechanism(item, life, frames, views);
+      const {
+        value,
+        life: scoped,
+        views: released,
+      } = mechanismAt(run.frozen, w, frames, item);
+      const ref = save(at, "secretary.mechanism-snapshot", {
+        qid,
+        through: item.snapshotStep,
+        life: scoped,
+        views: released,
+      });
+      o.evidence = [ref, ...at.evidence];
       const v: Verdict = {
         schema,
         arm,
@@ -469,7 +529,7 @@ export function publish(run: FormalRun, schedule: Schedule, failed = false) {
         phase: at.phase,
         sequence: at.sequence,
         ...value,
-        evidence: [diagnostics, coverage, ...at.evidence],
+        evidence: o.evidence,
       };
       o.mechanism = v;
     }

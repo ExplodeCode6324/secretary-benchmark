@@ -12,6 +12,7 @@ import type { Workload } from "../schedule/workload.ts";
 import type { Schedule } from "../schedule/batch.ts";
 import type { FormalWire } from "../transport.ts";
 import { verifyFormal } from "../journal.ts";
+import { originals } from "./originals.ts";
 
 export function framesOf(source: {
   checkpoints: Checkpoint[];
@@ -278,6 +279,7 @@ export function lifecycle(frozen: FrozenPlan, w: Workload, frames: Frames) {
   });
   return {
     cuts,
+    originals:originals(frames,ordered),
     pressure,
     points,
     disclosures,

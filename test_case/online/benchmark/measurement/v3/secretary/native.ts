@@ -131,7 +131,28 @@ export async function pumpRetry(app: App, first: First, deadline: number) {
     middle.backlog.every((i) => first.backlog.some((old) => old.id === i.id))
   )
     await settle(app);
-  const job = check();
+  return result(app, first, now, middle);
+}
+
+// Read only. Bind the retry time to Core's event, not to a polling instant.
+export function timerResult(app: App, first: First) {
+  const starts = app.store
+    .events("consciousness.started")
+    .filter(
+      (e) =>
+        e.sequence > first.block!.sequence &&
+        app.store.read<{ job_id: string }>(e.payload).job_id ===
+          first.jobs[0].id,
+    );
+  if (starts.length !== 1) throw Error("S_NATIVE_TIMER_START");
+  return {
+    ...result(app, first, Date.parse(starts[0].occurred_at), observation(app)),
+    timerStart: starts[0],
+  };
+}
+function result(app: App, first: First, now: number, middle: First) {
+  const { store } = app;
+  const job = store.get<CompactionJob>("CompactionJob", first.jobs[0].id);
   const cycles = store
     .all<MaintenanceCycle>("MaintenanceCycle")
     .filter((c) => c.session_id === first.session && c.owner_id === job.id);

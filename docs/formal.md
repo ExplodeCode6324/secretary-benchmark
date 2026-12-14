@@ -24,9 +24,9 @@ BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal window-report --run "$BAT
 - 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。只有原版确实缺少上限、在预留前拒绝且有原始请求和停域封存时，才另冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
 - 128000 是新测起点。仅在维护、采用正常且必要请求仍超窗并有证据时，可追加一个最小支持档并重做 cold、配置锁和受影响整链。压力不足时最多同步增加一次双臂非评分中性负载。换臂、重冻均不重置次数。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01/W02 永久只读。
 - `status` 在另一终端查看游标、首错、进程所有者、未决动作、请求状态和摘要。只在活动臂使用 `stop`，等动作结束、域已停、状态 PAUSED 才 `resume`。续跑前核原件和宿主效果。断电、未决预留或未证实停域时保留全部目录，双禁下用 H2 的 `formalPrefix` 对账，禁止直接重发。完整或失败的域均不重开。
-- 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、两个来源上界、真实工具、角色、窗口、重启及后续请求。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域卷，原件和许可材料不得提交。
+- 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、两个来源上界、真实工具、角色、窗口、重启及后续请求。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域后留存的卷。ProkBot 成功停止时先导出再释放本域临时卷，异常域留卷待核。原件和许可材料不得提交。
 
-优先按日常服务定时机制实测。Secretary 受控 worker 在 `7814e1e` 使用 `pump:false`，退避后由驱动调用 settle。单列该试验与自主定时触发的差异。需要特殊干预时先留证并交 Master 决定。
+Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。W03 按上述非评分流程另冻，禁止从夹具复用决定。需要特殊干预时先留证并交 Master 决定。
 
 ## W 向 R-Core、F 的交接
 

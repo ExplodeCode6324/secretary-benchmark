@@ -1270,6 +1270,33 @@ class SseTracker:
         self.thread.join(timeout=3)
 
 
+class FormalDeliveryProgress:
+    """A single outstanding deliver RPC. Never persists across turns or resume."""
+    def __init__(self, domain, delivery, sequence, idle_s):
+        self.scope = (domain, delivery, sequence)
+        self.idle_s = idle_s
+        self.ordinal = 0
+        self.lock = threading.Lock()
+        self.deadline = time.monotonic() + idle_s
+
+    def observed(self):
+        with self.lock:
+            now = time.monotonic()
+            if now < self.deadline:
+                self.deadline = now + self.idle_s
+
+    def accept(self, data):
+        if (not isinstance(data, dict) or type(data.get("ordinal")) is not int
+                or type(data.get("sequence")) is not int
+                or (data.get("domain"), data.get("delivery"), data["sequence"]) != self.scope):
+            return
+        with self.lock:
+            now = time.monotonic()
+            if now < self.deadline and data["ordinal"] == self.ordinal + 1:
+                self.ordinal += 1
+                self.deadline = now + self.idle_s
+
+
 class ProkBotRunController:
     def __init__(self):
         self.started = False
@@ -2600,7 +2627,7 @@ class ProkBotRunController:
         if self.terminal_failure:
             raise RuntimeError(f"PROKBOT_RUN_FAILED_CLOSED: {self.terminal_failure['code']} ({self.terminal_failure['reason']})")
 
-    def handle_deliver(self, data):
+    def handle_deliver(self, data, activity=None):
         self._assert_admissible()
         seq = data.get("sequence")
         text = data.get("text")
@@ -2626,10 +2653,12 @@ class ProkBotRunController:
         self._api_call("sendPrompt", {"agentId": self.agent_id, "prompt": text})
 
         deadline = time.monotonic() + timeout_s
+        if activity:
+            activity.observed()
         saw_running = False
         idle = False
         progress = None
-        while time.monotonic() < deadline and not self.measurement_cancelled:
+        while time.monotonic() < (activity.deadline if activity else deadline) and not self.measurement_cancelled:
             if self.shell_guard:
                 self._shell_guard_observe()
             agents = self._api_call_read_only("listAgents", {}) or []
@@ -2642,9 +2671,13 @@ class ProkBotRunController:
                 observer = self._read_memory_observer()
                 signature = sha256_text(json.dumps([cur_tr, observer.get("completedInvocations"), observer.get("activeInvocations")], sort_keys=True))
                 health = self._admin_get_read_only("/health")
+                if activity and time.monotonic() >= activity.deadline:
+                    break  # An overdue read cannot revive a silently expired turn.
                 if signature != progress or (not self.formal_domain and health.get("busyOnlyAwaitingApproval")):
                     progress = signature
                     deadline = time.monotonic() + timeout_s
+                    if activity:
+                        activity.observed()
             has_new_reply = any(
                 isinstance(item, dict)
                 and item.get("id") not in pre_ids
@@ -2694,6 +2727,7 @@ class ProkBotRunController:
             self.measurement_seen_ids = {item.get("id") for item in post_transcript if isinstance(item, dict)}
         obs = {
             **({"unattributed": unattributed} if self.measurement else {}),
+            **({"formalProgress": activity.ordinal} if activity else {}),
             "id": event_id,
             "sequence": seq,
             "inputId": f"prokbot-{self.agent_id}-seq-{seq}",
@@ -3143,6 +3177,7 @@ def main():
     ctrl = ProkBotRunController()
     writer = threading.Lock()
     active = None
+    activity = None
 
     mutating_done = threading.Event()
     def reply(message):
@@ -3152,7 +3187,7 @@ def main():
             sys.stdout.write(json.dumps(message) + "\n")
             sys.stdout.flush()
 
-    def dispatch(req_id, cmd, data):
+    def dispatch(req_id, cmd, data, progress=None):
         try:
             if cmd == "capabilities":
                 result = {
@@ -3172,7 +3207,7 @@ def main():
             elif cmd == "formal_resume":
                 result = ctrl.handle_formal_resume(data)
             elif cmd == "deliver":
-                result = ctrl.handle_deliver(data)
+                result = ctrl.handle_deliver(data, progress)
             elif cmd == "wait_memory":
                 result = ctrl.handle_wait_memory(data)
             elif cmd == "compact":
@@ -3243,6 +3278,12 @@ def main():
         except (ValueError, TypeError, KeyError):
             reply({"id": None, "protocol": 1, "error": "INVALID_JSON"})
             continue
+        if cmd == "formal_progress":
+            # No request or reply. The owning RPC alone may settle the delivery.
+            if (req.get("protocol") == 1 and req_id is None and activity and
+                    not mutating_done.is_set() and not ctrl.measurement_cancelled):
+                activity.accept(data)
+            continue
         if ctrl.measurement and cmd == "stop":
             ctrl.measurement_cancelled = True
         if active is not None and not mutating_done.is_set() and not (ctrl.measurement and cmd == "stop") and cmd not in ("operator_evidence", "shell_guard", "measurement_state", "formal_guard") and not (ctrl.measurement and cmd == "export") and not (cmd == "guarded_stop" and ctrl.shell_guard):
@@ -3250,7 +3291,10 @@ def main():
             continue
         if cmd in ("deliver", "compact") and data.get("observeWhileRunning") is True:
             mutating_done.clear()
-            active = threading.Thread(target=dispatch, args=(req_id, cmd, data), daemon=True)
+            activity = None
+            if cmd == "deliver" and ctrl.measurement and ctrl.formal_domain:
+                activity = FormalDeliveryProgress(ctrl.formal_domain, req_id, data.get("sequence"), ctrl.formal_idle_s)
+            active = threading.Thread(target=dispatch, args=(req_id, cmd, data, activity), daemon=True)
             active.start()
             continue
         dispatch(req_id, cmd, data)

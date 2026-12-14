@@ -302,6 +302,7 @@ export class ProkBotRuntimeSession {
   private readonly executor: ProkBotExecutorConfig;
   private proc: ChildProcess | undefined;
   private measurement = false;
+  private delivery?: { id: string; sequence: number; last: number; ordinal: number };
   private detachStdout: (() => void) | undefined;
   private stderrBuf = "";
   private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
@@ -392,6 +393,8 @@ export class ProkBotRuntimeSession {
           reject(err);
         },
       });
+      if (command === "deliver" && this.measurement && data.observeWhileRunning === true)
+        this.delivery = { id, sequence: Number(data.sequence), last: -Infinity, ordinal: 0 };
       this.proc!.stdin!.write(JSON.stringify({ protocol: 1, id, command, data }) + "\n");
     });
   }
@@ -548,6 +551,19 @@ export class ProkBotRuntimeSession {
       { startupTimeoutSec, inspectOperatorContext: params.inspectOperatorContext },
       (startupTimeoutSec + 45) * 1000,
     );
+  }
+
+  /** One-way activity only. A null envelope ID cannot settle a pending RPC.
+   * Coalesce bursts without scheduling any future heartbeat. */
+  formalProgress(domain: string, idleMs: number) {
+    const d = this.delivery;
+    const input = this.proc?.stdin;
+    if (!d || !this.pending.has(d.id) || !input?.writable || input.writableNeedDrain) return;
+    const now = performance.now();
+    if (now - d.last < Math.min(100, idleMs / 20)) return;
+    d.last = now;
+    const data = { domain, delivery: d.id, sequence: d.sequence, ordinal: ++d.ordinal };
+    input.write(JSON.stringify({ protocol: 1, id: null, command: "formal_progress", data }) + "\n");
   }
 
   async formalGuard(domain:string) {

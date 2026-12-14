@@ -80,6 +80,8 @@ export function session(
     "resource-pages-v2",
   );
   let driver: FormalDriver | undefined;
+  let delivering: number | undefined;
+  let latestCall = 0;
   let release: (() => void) | undefined;
   let last = run.refs.filter((r) => r.source === "capture.receipt").length;
   let stopped = false,
@@ -254,6 +256,22 @@ export function session(
     }
   }
   return {
+    progress(active: { sequence: number; seq: number; kind?: string }) {
+      if (
+        stopped ||
+        signal.aborted ||
+        delivering !== active.sequence ||
+        active.seq <= last ||
+        active.seq < latestCall ||
+        !["main_chat", "compaction_summary", "auto_review"].includes(
+          active.kind ?? "",
+        )
+      )
+        return;
+      // Background extraction and late events from older calls are not turn progress.
+      latestCall = active.seq;
+      driver?.progress?.();
+    },
     async guard() {
       check(driver && !stopped, "FORMAL_PROK_DOMAIN");
       await driver.guard?.();
@@ -371,8 +389,13 @@ export function session(
         channel: route.channel,
         producer: route.producer,
       });
-      const response = await driver.deliver(d, route.text);
-      return await observe({ d, ...response });
+      delivering = h.position().sequence;
+      try {
+        const response = await driver.deliver(d, route.text);
+        return observe({ d, ...response });
+      } finally {
+        delivering = undefined;
+      }
     },
     async advance(op: Opportunity) {
       const startedAt = now(),

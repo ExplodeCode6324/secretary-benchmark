@@ -240,7 +240,6 @@ export function checkSettings(
 // the memory header and turn context come from the DTO, never from a text guess.
 export function segmentHashes(body: WireCapture["body"]) {
   const parts: {
-    omitted?: string;
     sha256: string;
     bytes: number;
     kind: string;
@@ -256,6 +255,9 @@ export function segmentHashes(body: WireCapture["body"]) {
     });
   }
   for (const [key, value] of Object.entries(body)) {
+    // Pi can leave unset properties on a pre-serialization object.
+    // Only JSON properties present on the wire occupy a Core block.
+    if (value === undefined) continue;
     if (key === "tools") add(value, "tool_definitions");
     else if (key === "instructions") add(value, "system_static");
     else if ((key === "messages" || key === "input") && Array.isArray(value)) {
@@ -278,15 +280,6 @@ export function segmentHashes(body: WireCapture["body"]) {
         } else add(m, "message", index);
       }
     } else add({ [key]: value }, "model_configuration");
-    // pi-ai 0.87 buildParams creates these properties with value undefined.
-    // JSON.stringify omits them on the wire, but Core hashes each as {}.
-    if (key === "stream")
-      for (const omitted of ["prompt_cache_key", "prompt_cache_retention"]) {
-        if (!(omitted in body)) {
-          add({}, "model_configuration");
-          parts.at(-1)!.omitted = omitted;
-        }
-      }
   }
   return parts;
 }

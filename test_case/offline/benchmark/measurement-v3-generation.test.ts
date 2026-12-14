@@ -355,6 +355,47 @@ function pair(
   return { call, wire };
 }
 
+test("wire segments count serialized cache options only and reject phantom blocks", () => {
+  const base = { stream: true, max_tokens: 8192 };
+  const options = { prompt_cache_key: "key", prompt_cache_retention: "24h" };
+  for (const body of [
+    base,
+    { ...base, prompt_cache_key: undefined, prompt_cache_retention: undefined },
+    { ...base, prompt_cache_key: options.prompt_cache_key },
+    { ...base, ...options },
+  ]) {
+    const expected = Object.entries(JSON.parse(JSON.stringify(body))).map(
+      ([key, value]) => {
+        const raw = JSON.stringify({ [key]: value });
+        return {
+          sha256: sha(raw),
+          bytes: Buffer.byteLength(raw),
+          kind: "model_configuration",
+          message: null,
+        };
+      },
+    );
+    assert.deepEqual(segmentHashes(body), expected);
+  }
+  const p = profile();
+  const { call, wire } = pair(p.roles[0], false, { stream: true });
+  const blocks = call.request_evidence.semantic.blocks;
+  const link = () =>
+    linkRequests(
+      p,
+      [call] as unknown as Parameters<typeof linkRequests>[1],
+      [wire] as unknown as Parameters<typeof linkRequests>[2],
+    );
+  assert.deepEqual(link().missing, []);
+  blocks.push({
+    index: blocks.length,
+    kind: "model_configuration",
+    sha256: sha("{}"),
+    bytes: 2,
+  });
+  assert.throws(link, /S_WIRE_SEGMENT/);
+});
+
 test("script cap, policy, final body and wire diagnostics bind each of seven role/tier combinations", () => {
   const p = profile();
   const link = ({ call, wire }: ReturnType<typeof pair>) =>

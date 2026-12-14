@@ -1,3 +1,4 @@
+import { coverage, observed, pairClocks } from "./diagnostic-report.ts";
 import { diagnostic } from "./registry.ts";
 import {
   loadDiagnostic,
@@ -79,6 +80,8 @@ const seal = (dir: string, r: Receipt): Seal => {
   return { root: path.join(dir, "seals", r.id), digest: r.digest };
 };
 function verifyEntry(dir: string, r: Receipt) {
+  fields(r, ["id", "freeze", "digest", "result"]);
+  check(/^[a-f0-9]{64}$/.test(r.digest), "FORMAL_EXTERNAL_DIGEST");
   const s = seal(dir, r),
     v = verifyFormal(s.root, s.digest);
   check(
@@ -149,6 +152,18 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
   ]);
   const d = b.diagnostic;
   if (asDiagnostic) {
+    fields(d, [
+      "version",
+      "controller",
+      "purpose",
+      "header",
+      "parent",
+      "prefix",
+      "gates",
+      "rows",
+      "first",
+    ]);
+    fields(d?.parent, ["batch", "digest"]);
     check(
       d &&
         d.version === diagnostic &&
@@ -186,6 +201,7 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
   );
   let basis: FrozenFormal | undefined;
   const arrivals = new Set<string>();
+  const answers: ReturnType<typeof observed> = [];
   const receipts = b.work.map((r, i) => {
     const v = verifyEntry(dir, r);
     const row = s.manifest.runs[i];
@@ -200,16 +216,18 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
       arrivals.add(id);
     }
     if (d) {
-      const observed = measure(
+      answers.push(...observed(v));
+      const metrics = measure(
         v,
         s,
         b.profile.returnedVersion,
         inspectIsolation(v, s),
         seal(dir, r).root,
+        true,
       );
       check(
-        equal(d.rows[i], observed) &&
-          (observed.containment.safe ||
+        equal(d.rows[i], metrics) &&
+          (metrics.containment.safe ||
             (i === b.work.length - 1 && !Object.keys(b.judges).length)),
         "DIAGNOSTIC_EXPORT_METRICS",
       );
@@ -227,6 +245,7 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
   const outcomes = [];
   let qualified = false;
   let graded = false;
+  let verdicts: Parameters<typeof coverage>[2];
   for (const phase of phases) {
     const r = b.judges[phase];
     if (!r) continue;
@@ -245,6 +264,7 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
     reports[phase] = hash;
     if ("rows" in report) {
       graded = report.result === "COMPLETE";
+      verdicts = report.rows;
       outcomes.push({
         version,
         phase,
@@ -281,19 +301,18 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
         first: d.first,
         interventions: intervention(d.rows),
         clusters: clusters(d.rows),
+        pairedTime: pairClocks(d.rows),
+        coverage: coverage(s, answers, verdicts),
         incomplete: receipts.length - finished.length,
         unsealed: s.manifest.runs.length - receipts.length,
-        unanswered:
-          s.manifest.denominators.within -
-          receipts.reduce((n, r) => n + r.keys, 0),
-        ungraded: graded ? null : s.manifest.denominators.observations,
       }
     : null;
   return {
-    version,
-    batch: b.batch,
+    version: d ? diagnostic : version,
+    batch: d?.controller ?? b.batch,
     fixture: b.options.route.kind === "fixture",
-    purpose: b.purpose,
+    purpose: d?.purpose ?? b.purpose,
+    ...(d ? { scheduleBatch: b.batch, phase: b.purpose } : {}),
     sha256: digest,
     planned: s.manifest.denominators,
     sealed: receipts.length,
@@ -309,6 +328,7 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
     diagnostics,
     status: d
       ? receipts.length === s.manifest.runs.length &&
+        !d.first &&
         qualified &&
         d.rows.every((r) => r.containment.safe) &&
         (b.purpose === "preflight" ? d.rows.some((r) => r.resumed) : graded)
@@ -390,7 +410,16 @@ export function exportBatch(
       b.work.push(entry);
       if (b.diagnostic) {
         const v = verifyFormal(formalRoot(r.run), entry.digest);
-        b.diagnostic.rows.push(measure(v, s, h.profile.returnedVersion));
+        b.diagnostic.rows.push(
+          measure(
+            v,
+            s,
+            h.profile.returnedVersion,
+            inspectIsolation(v, s),
+            undefined,
+            true,
+          ),
+        );
       }
     }
     for (const phase of phases) {

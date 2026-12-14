@@ -31,6 +31,7 @@ type Result = {
   position: string;
   rolling: string;
   capabilities: string[];
+  taskMode?: "default" | "strict";
   family: string;
   status: Status;
   executed: boolean;
@@ -223,6 +224,12 @@ export function aggregate(rows: Result[], run: string) {
     "family/" + r.family,
     "order/" + r.order,
     "repeat/" + r.repeat,
+    "branch/" + r.branch,
+    "version/" + r.returnedVersion,
+    "mode/" + (r.taskMode ?? "default"),
+    ...r.capabilities.flatMap((c) =>
+      /^(M[1-6]|C16)-/.test(c) ? ["module/" + c.split("-")[0]] : [],
+    ),
     ...(r.branch === "cross"
       ? []
       : r.capabilities.map((c) => "capability/" + c)),
@@ -474,6 +481,23 @@ export function analyze(
       family: q.family,
       instrument: q.instrument,
       capabilities: q.capabilities,
+      taskMode: origin?.frozen.spec.plan.taskMode ?? "default",
+      attribution: gradingMissing
+        ? "benchmark"
+        : interruption === "PROVIDER"
+          ? "upstream"
+          : !decision.executed || !decision.observable
+            ? "unknown"
+            : arm,
+      finding: gradingMissing
+        ? "GRADING_FAILURE"
+        : !decision.executed
+          ? "NOT_REACHED"
+          : !decision.observable
+            ? "UNOBSERVED"
+            : decision.status === "FAIL"
+              ? "OBSERVED_FAILURE"
+              : "OBSERVATION",
       definition: row.definition,
       batchIdentity,
       returnedVersion: profile.returnedVersion,

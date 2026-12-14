@@ -1,10 +1,12 @@
 # #8 双臂私题运行手册
 
-[English](formal.en.md) · [P4 计划](fix/fix_20261214_issue8_formal.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
+[English](formal.en.md) · [P5 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
 
 ## W4 选窗
 
-由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [P4](fix/evidence/issue8-formal/P4.md) 的 S、候选清单和每档 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
+**W04 范围。** 本轮只授权非评分校准至 W04 验收或封停，下文后续阶段需另行授权。`coreRoot` 必须指向 `codex/benchmark8-p5-summary` 分支的干净检出 `bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81`。内嵌 SUT 只读该外部检出的 `s125-p5-cold`，按 B1 核 closed、配置及报告摘要。不可代用旧封存、中性负载或分离头。
+
+由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [P5 B1](fix/evidence/issue8-formal/P5-B1.md) 的 S、候选清单和 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
 
 在本检出的 `.local/benchmark/` 下新建 0700 目录，将模板复制为 0600 普通文件。把 `batch` 换成从未使用过的 1–38 位小写字母、数字和连字符，首位不能为连字符。把 `coreRoot` 换成拥有当前候选档封存的干净 S 检出的规范绝对路径。保留时点和截止，实际等待最多 180 步、180 秒。出站无进展 120 秒停止，明确未连接时退避 1 秒。两臂配置、材料和处理机会由程序生成并冻结。运行中保持代码、安装、配置和身份引用不变。
 
@@ -22,11 +24,11 @@ BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal window-report --run "$BAT
 ```
 
 - 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。只有原版确实缺少上限、在预留前拒绝且有原始请求和停域封存时，才另冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
-- 128000 是新测起点。仅在维护、采用正常且必要请求仍超窗并有证据时，可追加一个最小支持档并重做 cold、配置锁和受影响整链。压力不足时最多同步增加一次双臂非评分中性负载。换臂、重冻均不重置次数。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01/W02 永久只读。
+- 128000 是新测起点。仅在维护、采用正常且必要请求仍超窗并有证据时，可追加一个最小支持档并重做 cold、配置锁和受影响整链。压力不足时最多同步增加一次双臂非评分中性负载。换臂、重冻均不重置次数。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01–W03 永久只读，W03 回到原 P4 提交双禁复算。
 - `status` 在另一终端查看游标、首错、进程所有者、未决动作、请求状态和摘要。只在活动臂使用 `stop`，等动作结束、域已停、状态 PAUSED 才 `resume`。续跑前核原件和宿主效果。断电、未决预留或未证实停域时保留全部目录，双禁下用 H2 的 `formalPrefix` 对账，禁止直接重发。完整或失败的域均不重开。
 - 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、两个来源上界、真实工具、角色、窗口、重启及后续请求。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域后留存的卷。ProkBot 成功停止时先导出再释放本域临时卷，异常域留卷待核。原件和许可材料不得提交。
 
-Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。W03 按上述非评分流程另冻，禁止从夹具复用决定。需要特殊干预时先留证并交 Master 决定。
+Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。W04 在 B2 验收后另冻新域、新种子和新台账，禁止复用夹具决定或历史批号。每个受阻动作及其唯一合格作业只允许一次原生到期机会，5 秒只约束启动。再次失败、停滞、待人工裁决或发送与效果不明即停相关链，保留首帧与错误。待人工裁决单列。需要特殊干预时先留证并交 Master 决定。
 
 ## W 向 R-Core、F 的交接
 

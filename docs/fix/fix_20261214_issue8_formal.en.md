@@ -2,7 +2,7 @@
 
 [中文](fix_20261214_issue8_formal.md) · [Index](README.md) · [Acceptance criteria](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [Queue](https://github.com/ExplodeCode6324/Secretary/issues/119) · [Latest #125 handoff](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-15, `secretary-benchmark`, `codex/issue8-p6-host` → `main`. P5 `3bb61ad8ffea79672cf9787ac034735d147d6d2a` includes local and remote main `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf` without drift. **P6 is a plan revised after R8b and awaiting independent re-review.**
+2026-12-15, `secretary-benchmark`, `codex/issue8-p6-host` → `main`. P5 `3bb61ad8ffea79672cf9787ac034735d147d6d2a` includes local and remote main `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf` without drift. **P6 plan review R9 passed with candidate CI pending.**
 
 ## P6 · Complete host verification within the native launch deadline
 
@@ -33,7 +33,11 @@ These figures predate this plan. Replay the P5 seal with both lanes disabled usi
 
 **Plan review R8 / R8b · CHANGES_REQUIRED.** Independent local Claude Code reviewed `aa9c24db5ea6bde3781f15e902e11bb4a2ca4820`. R8 echoed invocation syntax only and gave no valid decision. Original SHA-256 `d224ad97de1ba178f22895788817999802828620f79eeb5c0d36a28b7e38dbbc`. R8b inspected scheduler-supplied P6 in both languages, index row diff and background on P5, R6/R7 and review procedure. No direct repository, source, seal or CI access and no commands. Original SHA-256 `af57a087b55bd1add85e6954ec78fb394a588f03f9ddf6886ee965a211dcc9c8`.
 
-Accepted both blockers. Steps 2–5 quantify sampling and native launch margin. Step 1 checks alternative drift and reproduces refusal at the same stage. Adopted all five suggestions covering receipts, file rationale, thread protection limits, whole-host timing breakdown and separate margins. Only revisions await re-review.
+Accepted both blockers. Steps 2–5 quantify sampling and native launch margin. Step 1 checks alternative drift and reproduces refusal at the same stage. Adopted all five suggestions covering receipts, file rationale, thread protection limits, whole-host timing breakdown and separate margins. R8b requested re-review of revisions only.
+
+**Plan re-review R9 · PASS_PENDING_CI.** Independent local Claude Code checked the original R8b review against the scheduler-supplied bilingual P6 and index row changes from `aa9c24db5ea6bde3781f15e902e11bb4a2ca4820` to `8d598e0bf5c110ef4407c10ce8cb0f6068a45d91`. Both plan blockers closed and all five suggestions were addressed. No new blockers. The reviewer had no direct repository, source, seal, W04 or CI access and ran no commands or tools. Original SHA-256 `e5a92c75499f31f5d381d0e3f89dbd86d5bd1965ceb8421d51a014d7312afc8b`.
+
+Accepted both nonblocking notes. The 5044 ms interval includes 3.661 ms of command monitoring. If the normal step 5 rehearsal has no native retry, the implementation receipt will record the 250 ms margin as applicable only to the positive runs in step 3. Independent review of the exact implementation HEAD and candidate CI remain pending.
 
 ## P5 · Correct ordinary summaries and freeze new candidates, R7 plan passed with candidate CI pending
 

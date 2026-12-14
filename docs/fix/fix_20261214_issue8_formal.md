@@ -2,7 +2,7 @@
 
 [English](fix_20261214_issue8_formal.en.md) · [索引](README.md) · [验收原文](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [总排期](https://github.com/ExplodeCode6324/Secretary/issues/119) · [#125 最新移交](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-15，`secretary-benchmark`，`codex/issue8-p6-host` → `main`。从 P5 `3bb61ad8ffea79672cf9787ac034735d147d6d2a` 建树，包含本地及远端 main `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`，无漂移。**P6 仅计划，R8b 修订待独立回审。**
+2026-12-15，`secretary-benchmark`，`codex/issue8-p6-host` → `main`。从 P5 `3bb61ad8ffea79672cf9787ac034735d147d6d2a` 建树，包含本地及远端 main `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`，无漂移。**P6 计划回审 R9 通过，候选 CI 待办。**
 
 ## P6 · 在原生启动时限内完成宿主复核
 
@@ -10,7 +10,7 @@
 
 **W04 已封停。** 原版 P 缺 cap，预留前拒绝，零发送。S 完成 14/34 动作，接收 13/29、绑定处理 12/29，58/58 HTTP 200。普通摘要候选 4122 字节超过 4096，随后 Main 本地估计 110040 超过 109312，未发。第 15 动作 UNKNOWN。原定 300 秒退避还需实等约 253.397 秒，到期后 3 ms 返回。回执持久化、重验与调度合计约 5040 ms，倒推宿主约在到期后 5066 ms 开始监视重试。worker 在 settle 前拒绝 `S_NATIVE_DRIFT`。末帧重建支持迟启，缺 worker 取时和分项耗时，无法认定单项原因。纠错未发，修订 P 未启动。完整链 0/2，`INCOMPLETE`、不可续，无选窗。W01–W04 永久只读，按各自原头双禁复算，W04 用上述 P5 和失败 S 封存，禁止重开、补写或重发。
 
-上述数字来自计划前的封存及只读调查。以 P5 原头的 `npm run benchmark -- formal window-report --run "$BATCH" --sha256 "$FAILED_SEAL"` 双禁复算，预期退出 1。时间依据为 backoff 事件时间至 wait 引用时间相隔 5044 ms，扣命令监视 3.661 ms。另在同头双禁执行 `node --experimental-transform-types "$PRIVATE_INVENTORY_PROBE"`，五对依赖清单与来源指纹串行中位 1203 ms、并行 755 ms，逐对节省 413–547 ms，摘要相同。未含完整宿主，不能推算实测结果。原始脚本、命令参数与输出摘要仅在私有 W04 和计时交接索引中保存。
+上述数字来自计划前的封存及只读调查。以 P5 原头的 `npm run benchmark -- formal window-report --run "$BATCH" --sha256 "$FAILED_SEAL"` 双禁复算，预期退出 1。时间依据为 backoff 事件时间至 wait 引用时间相隔 5044 ms，含命令监视 3.661 ms。另在同头双禁执行 `node --experimental-transform-types "$PRIVATE_INVENTORY_PROBE"`，五对依赖清单与来源指纹串行中位 1203 ms、并行 755 ms，逐对节省 413–547 ms，摘要相同。未含完整宿主，不能推算实测结果。原始脚本、命令参数与输出摘要仅在私有 W04 和计时交接索引中保存。
 
 **范围和顺序。** 本节仅接续 P5 封停后的兼容排障与非评分联调。固定 Core `codex/benchmark8-p5-summary` 的 `bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81`、同版 cold、两版 P、依赖与全部实测设置。核对 [B1](evidence/issue8-formal/P5-B1.md)、[B2](evidence/issue8-formal/P5-B2.md) 的摘要和缺口，复用未变的 Core 对照及历史轨迹。只读核对和隔离依赖准备可并行。先由本机独立 Claude Code 审准确提交的双语计划、索引与相关合同，记录意见、处置及回审。通过且在授权内，按宿主修复 → 隔离验收 → 有条件 W05 分会话执行，调度逐项验收。集成提交、共享设施、锁及派发跨检出串行。计划提交不构建、不测试、不派发。
 
@@ -33,7 +33,11 @@
 
 **计划复核 R8 / R8b · CHANGES_REQUIRED。** 本机独立 Claude Code 审查头 `aa9c24db5ea6bde3781f15e902e11bb4a2ca4820`。首次 R8 仅回显调用格式，无有效结论，原文 SHA-256 `d224ad97de1ba178f22895788817999802828620f79eeb5c0d36a28b7e38dbbc`。R8b 审调度提供的中英文 P6、索引行差异及 P5、R6/R7 和复核流程背景，未直接查看仓库、源码、封存或 CI，未执行命令。原文 SHA-256 `af57a087b55bd1add85e6954ec78fb394a588f03f9ddf6886ee965a211dcc9c8`。
 
-采纳两项阻断意见。第 2–5 步量化样本及原生启动余量，第 1 步核查其他漂移并复现同阶段拒绝。采纳五项建议，补回执、文件理由、线程防护边界、完整耗时分解与分列余量。仅修订部分待回审。
+采纳两项阻断意见。第 2–5 步量化样本及原生启动余量，第 1 步核查其他漂移并复现同阶段拒绝。采纳五项建议，补回执、文件理由、线程防护边界、完整耗时分解与分列余量。R8b 要求仅回审修订部分。
+
+**计划回审 R9 · PASS_PENDING_CI。** 本机独立 Claude Code 对照 R8b 原文，仅回审调度提供的 `aa9c24db5ea6bde3781f15e902e11bb4a2ca4820` 至 `8d598e0bf5c110ef4407c10ce8cb0f6068a45d91` 双语 P6 与索引行差异。两项计划阻断已解决，五项建议已落实，无新增阻断。复核者未直接访问仓库、源码、封存、W04 原件或 CI，未执行命令或工具。原文 SHA-256 `e5a92c75499f31f5d381d0e3f89dbd86d5bd1965ceb8421d51a014d7312afc8b`。
+
+采纳两项非阻断建议。5044 ms 间隔含命令监视 3.661 ms。若第 5 步正常回环未触发原生重试，实施回执须注明 250 ms 余量门槛仅适用于第 3 步正例。实施后准确 HEAD 独立复核与候选 CI 仍待办。
 
 ## P5 · 普通摘要纠错与重新冻结（R7 计划通过，候选 CI 待办）
 

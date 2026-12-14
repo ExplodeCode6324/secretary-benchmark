@@ -1,3 +1,13 @@
+import {
+  loadDiagnostic,
+  savedDiagnostic,
+  location,
+  proofDiagnostic,
+  admission,
+  type Diagnostic,
+} from "./diagnostic-campaign.ts";
+import { diagnostic, openBatch } from "./registry.ts";
+import { freshDeadline } from "./diagnostic-window.ts";
 import fs from "node:fs";
 import { isDeepStrictEqual as equal } from "node:util";
 import { assertLease, lease, requireThat as check } from "../../../io.ts";
@@ -34,16 +44,24 @@ export function ref(dir: string, phase: Phase) {
   const r = readPin<Receipt>(dir, prefix(phase) + "-seal");
   return { root: formalRoot(r.id), digest: r.digest };
 }
-export function task(h: Header, phase: Phase): Task {
+export function task(h: Header | Diagnostic, phase: Phase): Task {
   const dir = folder(h.config.batch);
-  const schedule = savedWork(h);
+  const schedule = "input" in h ? savedDiagnostic(h) : savedWork(h);
   const { manifest } = schedule;
-  const basis = readPin<FrozenFormal>(dir, manifest.runs[0].run + "-freeze");
+  const basis = readPin<FrozenFormal>(
+    location(h, schedule, manifest.runs[0].run),
+    manifest.runs[0].run + "-freeze",
+  );
   check(
     equal(basis.spec, schedule.select(manifest.runs[0].run).spec),
     "FORMAL_JUDGE_BASIS",
   );
-  const common = { root: h.root, profile: h.profile, basis };
+  const common = {
+    root: h.root,
+    profile: h.profile,
+    basis,
+    ...("input" in h ? { diagnostic: formalDigest(h) } : {}),
+  };
   const calibration = () => ref(dir, "controls");
   if (phase === "controls" || phase === "control-review")
     return {
@@ -53,7 +71,10 @@ export function task(h: Header, phase: Phase): Task {
     };
   check(h.config.purpose === "formal", "FORMAL_JUDGE_PHASE");
   const work = manifest.runs.map(({ run }) => {
-    const { id, digest } = readPin<Receipt>(dir, run + "-seal");
+    const { id, digest } = readPin<Receipt>(
+      location(h, schedule, run),
+      run + "-seal",
+    );
     check(id === run, "FORMAL_JUDGE_WORK_ORDER");
     return { root: formalRoot(run), digest };
   });
@@ -88,7 +109,12 @@ export function confirmReadiness(h: Header) {
   );
   return qualify(h, report.admission, seal.digest);
 }
-export function grade(batch: string, phase: Phase, resume?: string) {
+export function grade(
+  batch: string,
+  phase: Phase,
+  resume?: string,
+  asDiagnostic = false,
+) {
   check(
     phases.includes(phase) &&
       process.env.BENCHMARK_DISABLE_TARGET === "1" &&
@@ -96,28 +122,68 @@ export function grade(batch: string, phase: Phase, resume?: string) {
     "FORMAL_JUDGE_LANE",
   );
   return lease(area, async (owner) => {
-    const h = loadBatch(batch),
+    openBatch(batch);
+    const load = () =>
+      asDiagnostic ? loadDiagnostic(batch) : loadBatch(batch);
+    const h = load(),
       dir = folder(batch),
       name = prefix(phase);
     check(
       exists(dir, "terminal") && !exists(dir, name + "-report"),
       "FORMAL_JUDGE_SEALED",
     );
-    const terminal = offline(() => proof(h, savedWork(h)));
+    const schedule = "input" in h ? savedDiagnostic(h) : savedWork(h);
+    const terminal = offline(() =>
+      "input" in h ? proofDiagnostic(h) : proof(h, schedule),
+    );
     check(equal(terminal, readPin(dir, "terminal")), "FORMAL_WORK_DRIFT");
-    if (h.config.purpose === "preflight") preflightWork(terminal);
+    if (h.config.purpose === "preflight") {
+      check(
+        phase === "controls" || phase === "control-review",
+        "FORMAL_JUDGE_PHASE",
+      );
+      if ("input" in h)
+        check(
+          terminal.runs.some((r) => r.resumed),
+          "DIAGNOSTIC_NO_RESUME",
+        );
+      else {
+        check("purpose" in terminal, "FORMAL_PREFLIGHT_REQUIRED");
+        preflightWork(terminal);
+      }
+    }
+    if (phase === "grade" || phase === "regrade") {
+      const controls = exists(dir, prefix("control-review") + "-seal")
+        ? "control-review"
+        : "controls";
+      const witness = offline(() =>
+        rebuildGrading(task(h, controls), ref(dir, controls)),
+      );
+      check(
+        witness.purpose === "calibration" &&
+          witness.admission.admitted &&
+          witness.admission.total === 36 &&
+          witness.admission.passedItems === 42 &&
+          equal(
+            readPin(dir, prefix(controls) + "-report"),
+            JSON.parse(JSON.stringify(witness)),
+          ),
+        "FORMAL_CONTROL_FAILURE",
+      );
+    }
     const current = () => {
       assertLease(owner, area);
+      freshDeadline(h.gate.deadline);
       check(
-        equal(h, loadBatch(batch)) && equal(terminal, readPin(dir, "terminal")),
+        equal(h, load()) && equal(terminal, readPin(dir, "terminal")),
         "FORMAL_JUDGE_INPUT",
       );
       return task(h, phase);
     };
-    const options = {
-      credential: h.config.judge.credential,
-      paths: h.config.judge.paths,
-    };
+    const judge = "input" in h ? h.gate.judge : h.config.judge;
+    const options = judge
+      ? { credential: judge.credential, paths: judge.paths }
+      : {};
     const pinned = exists(dir, name + "-freeze");
     const prefixId =
       phase === "controls"
@@ -125,13 +191,14 @@ export function grade(batch: string, phase: Phase, resume?: string) {
         : phase === "control-review"
           ? "controls-regrade"
           : phase;
-    const expected = "h5-" + prefixId + "-" + savedWork(h).batch;
+    const expected = "h5-" + prefixId + "-" + schedule.batch;
     const interrupted = !pinned && fs.existsSync(formalRoot(expected));
     check(
       (pinned || interrupted) === (resume !== undefined) &&
         (!resume || resume === expected),
       "FORMAL_JUDGE_MODE",
     );
+    check(!interrupted, "FORMAL_DANGLING_SLOT");
     const f = pinned
       ? readPin<FrozenFormal>(dir, name + "-freeze")
       : interrupted
@@ -143,6 +210,13 @@ export function grade(batch: string, phase: Phase, resume?: string) {
     const root = formalRoot(id),
       first = replay(root);
     check(equal(first.frozen, f), "FORMAL_JUDGE_FREEZE");
+    check(
+      !pinned ||
+        first.state === "PAUSED" ||
+        first.state === "FINISHED" ||
+        first.state === "FAILED",
+      "FORMAL_SLOT_UNCERTAIN",
+    );
     if (
       first.state === "READY" ||
       first.state === "PAUSED" ||
@@ -232,9 +306,15 @@ export function grade(batch: string, phase: Phase, resume?: string) {
           )
         : null;
     const ready =
-      h.config.purpose === "preflight" && admitted
+      !("input" in h) && h.config.purpose === "preflight" && admitted
         ? offline(() => qualify(h, report.admission, v.digest))
         : null;
+    let receipt = null;
+    if ("input" in h && h.config.purpose === "preflight" && admitted) {
+      const value = offline(() => admission(h));
+      pin(dir, "diagnostic-receipt", value);
+      receipt = formalDigest(value);
+    }
     return {
       batch,
       id,
@@ -247,7 +327,7 @@ export function grade(batch: string, phase: Phase, resume?: string) {
       passed: report.admission.passedItems,
       seal: v.digest,
       report: hash,
-      ready,
+      ...("input" in h ? { version: diagnostic, receipt } : { ready }),
     };
   });
 }

@@ -1,3 +1,8 @@
+import { reply } from "../secretary/witness.ts";
+import { framesOf } from "../secretary/lifecycle.ts";
+import { link, openBatch } from "./registry.ts";
+import { inspectIsolation } from "./isolation.ts";
+import { contained, reconcile } from "./continuation.ts";
 /** Private work lanes. The W entry point never imports this module. */
 import fs from "node:fs";
 import path from "node:path";
@@ -62,7 +67,7 @@ import {
 } from "./work.ts";
 import { wireAudit, requestPressures } from "./audit.ts";
 
-type Config = {
+export type Config = {
   version: typeof version;
   purpose: "preflight" | "formal";
   batch: string;
@@ -145,6 +150,12 @@ export function loadBatch(batch: string) {
       equal(h.config, config(h.file)),
     "FORMAL_PRIVATE_CHANGE",
   );
+  link(
+    h.config.preflight?.batch ?? h.config.prior.window.batch,
+    batch,
+    "strict",
+    h,
+  );
   return h;
 }
 function fresh(h: Header) {
@@ -172,7 +183,7 @@ function fresh(h: Header) {
   );
   check(equal(h.profile, profile), "FORMAL_READER_CHANGED");
 }
-function options(h: Header, readArms?: ReadArms): PrivateOptions {
+export function options(h: Header, readArms?: ReadArms): PrivateOptions {
   const { config: c, gate, seed, root, profile } = h;
   const conditionsNow = conditions(
     gate.source.sha256,
@@ -205,6 +216,7 @@ export function savedWork(h: Header) {
   check(
     s.schedule === p.schedule &&
       equal(s.manifest, p.manifest) &&
+      !p.options.diagnostic &&
       p.options.root === h.root &&
       p.options.purpose === h.config.purpose &&
       p.options.batch === h.config.batch &&
@@ -223,6 +235,7 @@ export function checkKeys(
   allowPartial = false,
 ) {
   const { run } = v.frozen.spec.plan;
+  const w = s.select(run).workload;
   const planned = s.manifest.observations.filter((o) => o.run === run);
   const refs = v.refs.filter((r) => r.source === "formal.observation");
   const keys = new Map(planned.map((o) => [o.key, o.conditionSha256]));
@@ -261,7 +274,72 @@ export function checkKeys(
               : row.executed && row.observable),
           "FORMAL_PRIVATE_OBSERVATION",
         );
-        if (row.answer !== undefined)
+        if (row.answer !== undefined) {
+          const k = planned.find((k) => k.key === row.key);
+          const step = w.items.find(
+            (item) => item.qid === k?.qid,
+          )?.deliveryStep;
+          const checkpoint = v.checkpoints.find(
+            (c) => c.sequence === step && c.dispatch === "COMPLETED",
+          );
+          const d = step ? w.steps[step - 1] : null;
+          check(
+            checkpoint &&
+              d?.action === "deliver" &&
+              d.delivery.kind === "probe",
+            "FORMAL_PRIVATE_ANSWER_STEP",
+          );
+          const arm = v.frozen.spec.plan.arm;
+          const answers = row.evidence.filter(
+            (e) => e.source === arm + ".answer",
+          );
+          const a = answers[0];
+          check(
+            answers.length === 1 &&
+              a &&
+              "value" in a.content &&
+              a.kind === "host",
+            "FORMAL_PRIVATE_ANSWER_ORIGIN",
+          );
+          const value = v.json(a.content.value) as {
+            answer: string;
+            delivery?: unknown;
+            messages?: { text: string }[];
+          };
+          if (arm === "secretary") {
+            const frame = framesOf(v).find((f) => f.sequence === step);
+            check(
+              frame &&
+                equal(frame.received, d.delivery) &&
+                equal(reply(v, frame), value),
+              "FORMAL_PRIVATE_ANSWER_ORIGIN",
+            );
+          } else {
+            const frame = v.json(checkpoint.state) as {
+              messages: { text: string }[];
+            };
+            const ack = v.refs.filter(
+              (e) => e.source === "prokbot.delivery" && e.sequence === step,
+            );
+            const e = ack[0];
+            check(
+              ack.length === 1 &&
+                "value" in e.content &&
+                equal(e, value.delivery) &&
+                equal(
+                  (v.json(e.content.value) as { ack: { messages: unknown } })
+                    .ack.messages,
+                  value.messages,
+                ) &&
+                equal(
+                  frame.messages.map((m) => m.text),
+                  value.messages?.map((m) => m.text),
+                ) &&
+                value.answer === frame.messages.map((m) => m.text).join("\n"),
+              "FORMAL_PRIVATE_ANSWER_ORIGIN",
+            );
+          }
+          check(value.answer === row.answer, "FORMAL_PRIVATE_ANSWER_ORIGIN");
           check(
             typeof row.answer === "string" &&
               row.executed &&
@@ -278,6 +356,7 @@ export function checkKeys(
               }),
             "FORMAL_PRIVATE_ANSWER_ORIGIN",
           );
+        }
         return (
           ref.kind === "host" &&
           ref.sourceVersion === version &&
@@ -289,10 +368,12 @@ export function checkKeys(
   );
   return refs.length;
 }
-function measure(
+export function measure(
   v: ReturnType<typeof verifyFormal>,
   s: Schedule,
   served: string,
+  isolation = inspectIsolation(v, s),
+  root?: string,
 ) {
   checkKeys(v, s);
   const { arm, run } = v.frozen.spec.plan;
@@ -314,7 +395,9 @@ function measure(
     );
   const audit = v.seal.result === "COMPLETE" ? wireAudit(v) : null;
   if (audit) check(audit.returned === served, "FORMAL_SERVICE_VERSION_DRIFT");
-  const calls = audit?.calls ?? [];
+  const { calls, ...containment } = isolation;
+  if (isolation.returned !== null)
+    check(isolation.returned === served, "FORMAL_SERVICE_VERSION_DRIFT");
   const capacity = audit
     ? requestPressures(v, s.select(run).workload, calls)
     : null;
@@ -352,20 +435,26 @@ function measure(
     run,
     arm,
     planned,
-    bound,
+    bound: audit ? bound : isolation.bound,
+    containment,
     phases,
     actions: v.cursor,
     keys: s.select(run).row.keys.length,
     digest: v.digest,
     result: v.seal.result,
     validWaits,
-    ...runClock(v),
+    ...runClock(v, root),
     calls: calls.length,
-    roles: audit?.roles ?? [],
+    roles:
+      audit?.roles ??
+      v.frozen.spec.plan.profile.roles.map(({ role }) => ({
+        role,
+        calls: calls.filter((c) => c.role === role).length,
+      })),
     minimumHeadroom:
       capacity && !capacity.missing.length ? capacity.peak.headroom : null,
     capacity,
-    approvals: audit?.approvals ?? [],
+    approvals: audit?.approvals ?? calls.filter((c) => c.kind === "approval"),
     tools: calls.reduce((n, c) => n + c.tools.length, 0),
     maintenance: calls.filter((c) =>
       ["summary", "extraction", "alignment"].includes(c.role),
@@ -432,16 +521,13 @@ export function proof(h: Header, s: Schedule) {
   const identity = readPin<{ auth: FrozenFormal["auth"] }>(dir, "work-account");
   const arrivals = new Set<string>();
   const runs = s.manifest.runs.map((r) => {
-    const v = recorded(dir, r.run, s);
+    const { v, audit } = reconcile(dir, r.run, s, h.gate.auth, arrivals);
+    contained(audit);
     check(
       equal(v.frozen.auth, h.gate.auth) && equal(v.frozen.auth, identity.auth),
       "FORMAL_PRIVATE_ACCOUNT",
     );
-    for (const id of v.ids) {
-      check(!arrivals.has(id), "FORMAL_PRIVATE_RESPONSE_REPLAY");
-      arrivals.add(id);
-    }
-    return measure(v, s, h.gate.served);
+    return measure(v, s, h.gate.served, audit);
   });
   const keys = runs.reduce((n, r) => n + r.keys, 0);
   check(keys === s.manifest.denominators.within, "FORMAL_PRIVATE_TERMINALS");
@@ -572,6 +658,7 @@ async function begin(file: string, purpose: Config["purpose"]) {
     );
   }
   const dir = create(c.batch);
+  link(c.preflight?.batch ?? c.prior.window.batch, c.batch, "strict", h, true);
   pin(dir, "campaign", h);
   pin(dir, "work-version", { returned: gate.served });
   return h;
@@ -612,22 +699,24 @@ async function execute(
         !fs.existsSync(formalRoot(s.manifest.runs[0].run)),
       "FORMAL_USE_RESUME",
     );
+  const arrivals = new Set<string>();
   for (const r of s.manifest.runs) {
-    const prior = exists(dir, r.run + "-seal");
-    const v = await work(context, st, r.run, command === "resume");
+    const v = await work(
+      {
+        ...context,
+        pausePreflight: c.purpose === "preflight" && r === s.manifest.runs[0],
+      },
+      st,
+      r.run,
+      command === "resume",
+    );
     if (!v) return { batch: c.batch, status: "PAUSED", id: r.run };
-    const row = measure(v, s, h.gate.served);
+    const { audit } = reconcile(dir, r.run, s, h.gate.auth, arrivals);
+    const row = measure(v, s, h.gate.served, audit);
     pin(dir, r.run + "-metrics", row);
-    if (
-      row.result !== "COMPLETE" &&
-      (!prior ||
-        c.purpose === "preflight" ||
-        row.unknown.length ||
-        /SERVICE|MODEL|HTTP|CREDENTIAL|NETWORK|DRIFT|QUOTA|EXPIRED|THINKING|APPROVAL/.test(
-          row.failure?.reason ?? "",
-        ))
-    )
+    if (row.result !== "COMPLETE" || !audit.safe)
       return { batch: c.batch, status: "INCOMPLETE", ...summary(r.run) };
+    contained(audit);
   }
   const terminal = offline(() => proof(h, s));
   if (c.purpose === "preflight") preflightWork(terminal);
@@ -657,6 +746,8 @@ export function campaign(
         ? await begin(input, command === "preflight" ? "preflight" : "formal")
         : loadBatch(input);
     const dir = folder(h.config.batch);
+    openBatch(h.config.batch);
+    check(!exists(dir, "first-error"), "FORMAL_WORK_CLOSED");
     check(!exists(dir, "terminal"), "FORMAL_WORK_CLOSED");
     try {
       return await execute(h, owner, command);
@@ -705,6 +796,12 @@ export function campaignStatus(batch: string, requestStop = false) {
     batch,
     judges,
     purpose: saved.manifest.purpose,
+    schedule: formalDigest(saved.manifest),
+    prefix: saved.manifest.runs.flatMap(({ run }) =>
+      exists(dir, run + "-seal")
+        ? [readPin<{ digest: string }>(dir, run + "-seal").digest]
+        : [],
+    ),
     planned: saved.manifest.denominators,
     sealed: domains.filter((id) => exists(dir, id + "-seal")).length,
     terminal: exists(dir, "terminal"),

@@ -1,3 +1,15 @@
+import { diagnostic } from "./registry.ts";
+import {
+  loadDiagnostic,
+  savedDiagnostic,
+  location,
+  intervention,
+  clusters,
+  type Diagnostic,
+} from "./diagnostic-campaign.ts";
+import { measure } from "./campaign.ts";
+import { inspectIsolation } from "./isolation.ts";
+import { fields } from "./store.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -32,7 +44,19 @@ import { readPin, exists, type Receipt } from "./work.ts";
 import { checkKeys, loadBatch, savedWork } from "./campaign.ts";
 import { prefix, phases, type Phase } from "./judge.ts";
 
+type Evidence = {
+  version: typeof diagnostic;
+  controller: string;
+  purpose: Diagnostic["input"]["purpose"];
+  header: string;
+  parent: Diagnostic["input"]["parent"];
+  prefix: string[];
+  gates: Diagnostic["gate"]["gates"];
+  rows: ReturnType<typeof measure>[];
+  first: unknown;
+};
 type Bundle = {
+  diagnostic?: Evidence;
   version: typeof version;
   batch: string;
   purpose: "preflight" | "formal";
@@ -66,7 +90,12 @@ function verifyEntry(dir: string, r: Receipt) {
   return v;
 }
 function task(b: Bundle, dir: string, phase: Phase, basis: FrozenFormal): Task {
-  const common = { basis, profile: b.profile, root: path.join(dir, "G") };
+  const common = {
+    basis,
+    profile: b.profile,
+    root: path.join(dir, "G"),
+    ...(b.diagnostic ? { diagnostic: b.diagnostic.header } : {}),
+  };
   const ref = (p: Phase) => seal(dir, b.judges[p]!);
   if (phase === "controls" || phase === "control-review")
     return {
@@ -87,7 +116,7 @@ function task(b: Bundle, dir: string, phase: Phase, basis: FrozenFormal): Task {
       : { purpose: "regrade" as const, original: ref("grade") }),
   };
 }
-function rebuild(dir: string, digest: string) {
+function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
   disabled();
   deploymentGuard(repository, dir);
   owned(dir, true);
@@ -102,6 +131,47 @@ function rebuild(dir: string, digest: string) {
       b.purpose === b.options.purpose,
     "FORMAL_BUNDLE_PIN",
   );
+  fields(b, [
+    "version",
+    "batch",
+    "purpose",
+    "options",
+    "schedule",
+    "manifest",
+    "profile",
+    "work",
+    "judges",
+    "source",
+    "w",
+    "rCore",
+    "report",
+    ...(asDiagnostic ? ["diagnostic"] : []),
+  ]);
+  const d = b.diagnostic;
+  if (asDiagnostic) {
+    check(
+      d &&
+        d.version === diagnostic &&
+        d.rows.length === b.work.length &&
+        d.prefix.length <= b.work.length &&
+        d.prefix.every((h, i) => h === b.work[i].digest) &&
+        (d.purpose === "diagnostic-transfer"
+          ? d.controller !== b.batch &&
+            !b.options.diagnostic &&
+            d.prefix.length > 0 &&
+            d.parent.batch === b.batch &&
+            d.parent.digest === b.schedule
+          : d.controller === b.batch &&
+            b.options.diagnostic === diagnostic &&
+            d.prefix.length === 0 &&
+            d.purpose === "diagnostic-" + b.purpose) &&
+        d.controller !== d.parent.batch &&
+        d.parent.digest === b.w &&
+        formalDigest(d.gates) === b.rCore &&
+        /^[a-f0-9]{64}$/.test(d.header),
+      "DIAGNOSTIC_EXPORT_SCOPE",
+    );
+  } else check(!b.options.diagnostic, "FORMAL_BUNDLE_TRACK");
   const s = compileSchedule({ ...b.options, root: path.join(dir, "G") });
   check(
     s.schedule === b.schedule &&
@@ -115,6 +185,7 @@ function rebuild(dir: string, digest: string) {
     "FORMAL_BUNDLE_SCHEDULE",
   );
   let basis: FrozenFormal | undefined;
+  const arrivals = new Set<string>();
   const receipts = b.work.map((r, i) => {
     const v = verifyEntry(dir, r);
     const row = s.manifest.runs[i];
@@ -123,6 +194,26 @@ function rebuild(dir: string, digest: string) {
       "FORMAL_BUNDLE_ORDER",
     );
     basis ??= v.frozen;
+    check(equal(v.frozen.auth, basis.auth), "FORMAL_BUNDLE_ACCOUNT");
+    for (const id of v.ids) {
+      check(!arrivals.has(id), "FORMAL_PRIVATE_RESPONSE_REPLAY");
+      arrivals.add(id);
+    }
+    if (d) {
+      const observed = measure(
+        v,
+        s,
+        b.profile.returnedVersion,
+        inspectIsolation(v, s),
+        seal(dir, r).root,
+      );
+      check(
+        equal(d.rows[i], observed) &&
+          (observed.containment.safe ||
+            (i === b.work.length - 1 && !Object.keys(b.judges).length)),
+        "DIAGNOSTIC_EXPORT_METRICS",
+      );
+    }
     return {
       version,
       id: r.id,
@@ -160,6 +251,7 @@ function rebuild(dir: string, digest: string) {
         run: r.id,
         result: report.result,
         first: report.firstFailure,
+        ...(d ? { analysis: report.analysis } : {}),
         absolute: report.analysis.absolute.map((a) => a.strata[0]),
         paired: report.analysis.paired[0],
         confirmed: report.analysis.versionConfirmed[0],
@@ -179,6 +271,24 @@ function rebuild(dir: string, digest: string) {
     }
   }
   const finished = receipts.filter((r) => r.result === "COMPLETE");
+  const diagnostics = d
+    ? {
+        version: diagnostic,
+        controller: d.controller,
+        purpose: d.purpose,
+        parent: d.parent,
+        gates: d.gates,
+        first: d.first,
+        interventions: intervention(d.rows),
+        clusters: clusters(d.rows),
+        incomplete: receipts.length - finished.length,
+        unsealed: s.manifest.runs.length - receipts.length,
+        unanswered:
+          s.manifest.denominators.within -
+          receipts.reduce((n, r) => n + r.keys, 0),
+        ungraded: graded ? null : s.manifest.denominators.observations,
+      }
+    : null;
   return {
     version,
     batch: b.batch,
@@ -196,24 +306,40 @@ function rebuild(dir: string, digest: string) {
     w: b.w,
     rCore: b.rCore,
     deferred: ["pi-hermes", "LongMemEval"],
-    status:
-      finished.length === s.manifest.runs.length &&
-      qualified &&
-      (b.purpose === "preflight" || graded)
+    diagnostics,
+    status: d
+      ? receipts.length === s.manifest.runs.length &&
+        qualified &&
+        d.rows.every((r) => r.containment.safe) &&
+        (b.purpose === "preflight" ? d.rows.some((r) => r.resumed) : graded)
+        ? "DIAGNOSTIC_ONLY"
+        : "INCOMPLETE"
+      : finished.length === s.manifest.runs.length &&
+          qualified &&
+          (b.purpose === "preflight" || graded)
         ? "REBUILT"
         : "INCOMPLETE",
   };
 }
-export function bundleReport(dir: string, digest: string) {
+export function bundleReport(
+  dir: string,
+  digest: string,
+  asDiagnostic = false,
+) {
   disabled();
-  return lease(area, async () => rebuild(dir, digest));
+  return lease(area, async () => rebuild(dir, digest, asDiagnostic));
 }
-export function exportBatch(batch: string, out: string, grade?: string) {
+export function exportBatch(
+  batch: string,
+  out: string,
+  grade?: string,
+  asDiagnostic = false,
+) {
   disabled();
   return lease(area, async () => {
-    const h = loadBatch(batch),
+    const h = asDiagnostic ? loadDiagnostic(batch) : loadBatch(batch),
       dir = folder(batch),
-      s = savedWork(h);
+      s = "input" in h ? savedDiagnostic(h) : savedWork(h);
     deploymentGuard(repository, out);
     check(
       !fs.existsSync(out) &&
@@ -226,26 +352,51 @@ export function exportBatch(batch: string, out: string, grade?: string) {
     ).options;
     const b: Bundle = {
       version,
-      batch,
+      batch: s.manifest.batch,
+      ...("input" in h
+        ? {
+            diagnostic: {
+              version: diagnostic,
+              controller: batch,
+              purpose: h.input.purpose,
+              header: formalDigest(h),
+              parent: h.input.parent,
+              prefix:
+                h.input.purpose === "diagnostic-transfer" ? h.input.prefix : [],
+              gates: h.gate.gates,
+              rows: [],
+              first: exists(dir, "first-error")
+                ? readPin(dir, "first-error")
+                : null,
+            },
+          }
+        : {}),
       purpose: h.config.purpose,
       options,
       manifest: s.manifest,
       schedule: s.schedule,
       profile: h.profile,
       source: h.gate.source.benchmark,
-      w: h.gate.decision,
-      rCore: h.gate.matrix,
+      w: "input" in h ? h.input.parent.digest : h.gate.decision,
+      rCore: "input" in h ? formalDigest(h.gate.gates) : h.gate.matrix,
       work: [],
       judges: {},
       report: {},
     };
     for (const r of s.manifest.runs) {
-      if (!exists(dir, r.run + "-seal")) break;
-      b.work.push(readPin(dir, r.run + "-seal"));
+      const from = location(h, s, r.run);
+      if (!exists(from, r.run + "-seal")) break;
+      const entry = readPin<Receipt>(from, r.run + "-seal");
+      b.work.push(entry);
+      if (b.diagnostic) {
+        const v = verifyFormal(formalRoot(r.run), entry.digest);
+        b.diagnostic.rows.push(measure(v, s, h.profile.returnedVersion));
+      }
     }
     for (const phase of phases) {
       const name = prefix(phase);
-      if (!exists(dir, name + "-seal")) continue;
+      if (!exists(dir, name + "-seal") || !exists(dir, name + "-report"))
+        continue;
       const r = readPin<Receipt>(dir, name + "-seal");
       b.judges[phase] = r;
       b.report[phase] = sha(read(path.join(dir, name + "-report.json")));
@@ -265,6 +416,6 @@ export function exportBatch(batch: string, out: string, grade?: string) {
           readPin(dir, prefix(phase) + "-report"),
         );
     writeJSON(path.join(out, "bundle.json"), b);
-    return rebuild(out, sha(read(path.join(out, "bundle.json"))));
+    return rebuild(out, sha(read(path.join(out, "bundle.json"))), asDiagnostic);
   });
 }

@@ -59,7 +59,12 @@ export type {
 export type { CallWitness } from "./wire.ts";
 export { aggregate } from "./analysis.ts";
 
-type Base = { root: string; profile: JudgeProfile; basis: FrozenFormal };
+type Base = {
+  diagnostic?: string;
+  root: string;
+  profile: JudgeProfile;
+  basis: FrozenFormal;
+};
 export type Calibration = Base & { purpose: "calibration"; recheck?: Seal };
 export type Grading = Base &
   GradeSource & { calibration: Seal; controlReview?: Seal } & (
@@ -120,6 +125,7 @@ function descriptor(
     version,
     phase,
     basis: basis.freeze,
+    ...(task.diagnostic ? { diagnostic: task.diagnostic } : {}),
     parents,
     policy,
   });

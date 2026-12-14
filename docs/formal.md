@@ -1,10 +1,10 @@
 # #8 双臂私题运行手册
 
-[English](formal.en.md) · [P6 验收](fix/evidence/issue8-formal/P6-isolated.md) · [P6 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P5 回环](fix/evidence/issue8-formal/P5-B2.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
+[English](formal.en.md) · [P6 验收](fix/evidence/issue8-formal/P6-isolated.md) · [P7 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P5 回环](fix/evidence/issue8-formal/P5-B2.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
 
 ## W4 选窗
 
-**W05 范围。** 先在干净候选完成下述 P6 隔离验收。调度验收通过后才可另冻 W05。本轮只授权非评分校准至 W05 验收或封停，下文后续阶段需另行授权。`coreRoot` 必须指向 `codex/benchmark8-p5-summary` 分支的干净检出 `bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81`。内嵌 SUT 只读该外部检出的 `s125-p5-cold`，按 B1 核 closed、配置及报告摘要。不可代用旧封存、中性负载或分离头。
+**P7 范围。** W01–06 已永久封停。仅获授权的新 W 可使用本入口。B7 离线开发沿用旧 Core 锁，实发重冻前须由 I7 绑定获验收的 S 提交、干净分支、七档和同版模拟 cold。`coreRoot` 使用 I7 交接指定的封存检出规范路径。此手册不授权任何实发。
 
 由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [P5 B1](fix/evidence/issue8-formal/P5-B1.md) 的 S、候选清单和 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
 
@@ -23,12 +23,12 @@ npm run benchmark -- formal resume --run "$BATCH"
 BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal window-report --run "$BATCH" --sha256 "$DECISION"
 ```
 
-- 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。只有原版确实缺少上限、在预留前拒绝且有原始请求和停域封存时，才另冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
-- 128000 是新测起点。仅在维护、采用正常且必要请求仍超窗并有证据时，可追加一个最小支持档并重做 cold、配置锁和受影响整链。压力不足时最多同步增加一次双臂非评分中性负载。换臂、重冻均不重置次数。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01–W04 永久只读，W03、W04 分别回到原 P4、P5 提交双禁复算。
+- 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。先将两版构建、配置、镜像和切换规则写入 window.json 的 choices，核对 status 的 switchDigest。仅当原版确实缺少上限、在预留前拒绝、全臂零发送且有原始请求和停域封存时，才切换至已冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
+- P7 保持 128000 和原负载。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01–W06 永久只读，W03、W04 分别回到原 P4、P5 提交双禁复算。
 - `status` 在另一终端查看游标、首错、进程所有者、未决动作、请求状态和摘要。只在活动臂使用 `stop`，等动作结束、域已停、状态 PAUSED 才 `resume`。续跑前核原件和宿主效果。断电、未决预留或未证实停域时保留全部目录，双禁下用 H2 的 `formalPrefix` 对账，禁止直接重发。完整或失败的域均不重开。
 - 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、两个来源上界、真实工具、角色、窗口、重启及后续请求。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域后留存的卷。ProkBot 成功停止时先导出再释放本域临时卷，异常域留卷待核。原件和许可材料不得提交。
 
-Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。W05 在 P6 验收后另冻新域、新种子和新台账，禁止复用夹具决定或历史批号。每个受阻动作及其唯一合格作业只允许一次原生到期机会，5 秒只约束启动。再次失败、停滞、待人工裁决或发送与效果不明即停相关链，保留首帧与错误。待人工裁决单列。需要特殊干预时先留证并交 Master 决定。
+Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。新 W 在 I7 验收后另冻新域、新种子和新台账，禁止复用夹具决定或历史批号。每个受阻动作及其唯一合格作业只允许一次原生到期机会，5 秒只约束启动。再次失败、停滞、待人工裁决或发送与效果不明即停相关链，保留首帧与错误。待人工裁决单列。需要特殊干预时先留证并交 Master 决定。
 
 ### P6 宿主重验及隔离验收
 
@@ -68,7 +68,7 @@ W 已结束且双禁复算为 SELECTED 后，调度者核实工作 S、原始 be
 
 - 指定干净的 Hermes `97a9ae8ee55d31bebce49f1fb6b5ef775323976a` 检出与绝对 Python 解释器路径。双禁 `reader-check` 用空 HOME 和内置回复观察实际请求，输出 READER_ONLY。macOS 读者子进程另禁网络。将完整 defaults 原样写回两份配置。示例使用本次离线实测的 ultra → max 映射。实测仍由独立 H5 检查。配置准备后不可修改。
 - 预检和正式使用不同的新编号，相同的时间、凭据引用、reader、W 与 R-Core 交接。每次运行或恢复复验条件，每次发送用当前来源重编。PG18 与两版专用运行库须可核验。滚动压力、工具效果、角色和恢复另核验同候选受控长链。仅在调度验收 W、R-Core、R-B 和安排独占后开始。
-- 预检为 12 臂次、56 观察。首个工作臂完成至少一个动作且尚有剩余动作时，在另一终端执行一次 stop，等 PAUSED 后 resume 原批。用 status 核查。只在全部工作封存后启动控制。H5 独立运行 36 控制，42 项全过、实际路由、预算、机会和停续通过才出 ready。控制仅格式错误时允许显式追加一次 control-review。其余失败保留首错另行处理。
+- 预检为 12 臂次、56 观察。首个工作臂完成前两个动作后自动提交 stop，等 PAUSED 后 resume 原批。用 status 核查。只在全部工作封存后启动控制。H5 独立运行 36 控制，42 项全过、实际路由、预算、机会和停续通过才出 ready。控制仅格式错误时允许显式追加一次 control-review。其余失败保留首错另行处理。
 - 复制预检编号和 ready 至正式配置的 preflight.batch 和 preflight.digest。prepare 独立重放控制与资格后冻结工作清单。run 按 SP、PS、SP 串行执行 216 臂次，每次新域。798 个分支内键都须有封存终态，再由 H5 加 12 个跨项。预检和正式不得共用控制或成绩。windowTimes 列 W 原版核查和双臂实测耗时。分臂时长和动作统计采用第 50、90 百分位。按每臂 108 次外推，含 H2 启动到停域及已观测暂停，缺测用 null。它们是更新排期的估计，不是运行上限。
 
 ```sh
@@ -76,7 +76,6 @@ umask 077
 BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal reader-check --config "$CHECK"
 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal preflight --config "$CHECK"
 npm run benchmark -- formal status --run "$CHECK_BATCH"
-npm run benchmark -- formal stop --run "$CHECK_BATCH"
 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal resume --run "$CHECK_BATCH"
 BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal grade --run "$CHECK_BATCH" --phase controls
 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal prepare --config "$FORMAL"
@@ -96,6 +95,35 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 - BUNDLE 在 `.local/benchmark/exports/` 下使用全新目录名。GRADE 为最后的实际原评或复评编号，可省略，未完成导出时省略。另存输出 sha256，指向 bundle.json 原始字节。包包含私有 G、条件、计划、已封存的连续工作前缀、裁判封存和原评/复评表。双禁 report 不依赖凭据、产品或服务。重编计划、核验原字节和 H2 封存，再逐表重算。未封存的当前域必须另保留原目录、首错和对账摘要。
 - INCOMPLETE 保留实际分母和首错。REBUILT 表示已复算，仍按行区分执行缺失、评分缺失和能力失败。逐臂列计划、已执行、可判及通过数，分列同批可比交集和已证同版交集。交集为空不排名。缺版本 UNKNOWN。注意 SP 先行 72 次、PS 先行 36 次，顺序与重复相关。披露同模型、开发可见控制与题面线索的限制。pi-hermes 和 LongMemEval 均为 DEFERRED。本次只交阶段结论。只发布脱敏汇总。
+
+## P7 诊断续跑
+
+严格失败先保存原 status 与双禁报告。失败臂用 H2 封存摘要复算；两臂都完成时用 decision 摘要。正式 W 后 R-Core 存在缺口时，引用原决定和两份完成封存。诊断保留原始缺口，不签发选窗、九项验收、live cold 或 ready。工作与裁判共享唯一后继约束，保留宿主台账、next- 与 slot- 文件和所有 H2 目录。冲突、缺封、响应不明、外效未决、身份漂移、过期或停域不明即停。仅可证明已交付且内部影响被隔离的动作保留 UNKNOWN。禁止修补失败域或将缺答记通过。
+
+私有复制[W 交接](../examples/formal/diagnostic-window.json)、[E1](../examples/formal/diagnostic-preflight.json)、[E2](../examples/formal/diagnostic-formal.json) 模板。DW、DE1、DE2 为配置路径，D、D1、D2 为互异的新编号。填入严格 status 的 header、原版封存、SP 顺序的一或两份工作臂封存与独立 verdict 摘要。P 缺席须证零交付、无预留和无原域，后继仅按原材料在独立新域执行该槽一次。两臂都试过时新增 W 为零。继承路由、工作凭据、cold、时间和版本。E1 使用独立保存的 D 摘要，E2 使用诊断 E1 控制回执。保留独立裁判引用和准确 reader 默认值。仅本机回环 W 可接 judge 为 null 的回环 E1，合成 reader 省略 reader-check。
+
+```sh
+umask 077
+unset BENCHMARK_DISABLE_TARGET BENCHMARK_DISABLE_JUDGE
+BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic window --config "$DW"
+npm run benchmark -- formal diagnostic status --run "$D"
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic window-report --run "$D" --sha256 "$D_DIGEST"
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic reader-check --config "$DE1"
+BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic preflight --config "$DE1"
+npm run benchmark -- formal diagnostic status --run "$D1"
+BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic resume --run "$D1"
+BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal diagnostic grade --run "$D1" --phase controls
+BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic prepare --config "$DE2"
+BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic run --run "$D2"
+BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal diagnostic grade --run "$D2" --phase controls
+BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal diagnostic grade --run "$D2"
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic export --run "$D2" --out "$BUNDLE"
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic report --bundle "$BUNDLE" --sha256 "$SHA"
+```
+
+逐条核回执再推进。PAUSED 后禁裁判执行 `formal diagnostic resume --run "$D"` 或对应的 E 编号。活动域可另终端 `formal diagnostic stop --run "$D1"`。E1 自动停续必须实停、对账和恢复，受干预对耗时单列。两批 H5 各自验证 36 控制、42 项。`--phase control-review`、`--resume-grade` 和 `--regrades eligible` 仍按 G 的限制。不得以正式 ready 替代诊断回执。
+
+严格 E1/E2 已启动且有可隔离失败时，用 `BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic transfer --config "$TRANSFER"` 代替对应阶段的诊断启动。[接管模板](../examples/formal/diagnostic-transfer.json) 填入新控制器编号和严格 status 的批号、schedule 摘要与完整有序 prefix 封存。沿用原日程和键，已封存槽位保留原址，只能继续未发的独立槽位。PAUSED_FOR_REVIEW 时保留连续失败组并报 Master，复核后使用该组准确摘要随 resume 加 `--ack "$SHA256"`。确认不能解锁不安全的域。阻断时只能双禁 export/report 已封存前缀。DIAGNOSTIC_ONLY 保留失败项，无正式资格。
 
 ## W01 后续诊断
 

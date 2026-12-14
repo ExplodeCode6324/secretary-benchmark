@@ -1,3 +1,4 @@
+import { compareWSource } from "./lineage.ts";
 import fs from "node:fs";
 import { formalRoot, replay, verifyFormal } from "../journal.ts";
 import type { FrozenFormal } from "../contract.ts";
@@ -199,12 +200,21 @@ function snapshot<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
 /** Both fake and live runs use this reader. The fixture has no selection output. */
-export function windowReport(batch: string, expected?: string) {
+export function windowReport(
+  batch: string,
+  expected?: string,
+  historical = false,
+) {
   disabled();
   const dir = folder(batch),
     h = load(batch);
+  const sourceNow = sourceFingerprint();
+  if (historical) {
+    check(expected, "FORMAL_W_PIN");
+    compareWSource(h.source, sourceNow);
+  }
   check(
-    equal(sourceFingerprint(), h.source) &&
+    (historical || equal(sourceNow, h.source)) &&
       equal(capacities(h.config.coreRoot), h.capacity),
     "FORMAL_W_SOURCE",
   );
@@ -414,7 +424,7 @@ export function readWindow(batch: string, expected: string) {
       host: exists(dir, "first-error") ? readPin(dir, "first-error") : null,
     };
   }
-  return windowReport(batch, expected);
+  return windowReport(batch, expected, true);
 }
 export function windowStatus(batch: string, requestStop = false) {
   const h = load(batch),

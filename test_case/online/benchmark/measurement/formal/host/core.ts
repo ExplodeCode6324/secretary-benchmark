@@ -101,3 +101,34 @@ console.log(JSON.stringify(digest(payload.selection)));
   check(digest === sha(JSON.stringify(selection)), "FORMAL_SELECTION_HASH");
   return digest as string;
 }
+
+export function liveCold(
+  root: string,
+  label: string,
+  closed: string,
+  selectionHash: string,
+  windowRun: string,
+  variant: string,
+) {
+  check(
+    /^[a-z0-9][a-z0-9-]{0,48}$/.test(label) && /^[a-f0-9]{64}$/.test(closed),
+    "FORMAL_R_CORE_LABEL",
+  );
+  const location = path.join(root, ".local/issue125-v2", label);
+  deploymentGuard(root);
+  noLinks(location);
+  return stoppedReader(
+    `
+import {report} from "./test_case/online/issue125/report.ts";
+import {matrix} from "./test_case/online/issue125/plan.ts";
+import {digest} from "./test_case/online/issue145/common.ts";
+import assert from "node:assert/strict";
+const v=report(payload.location,payload.closed);
+assert(v.status==="REVIEW_REQUIRED"&&v.live===true&&v.head===payload.core&&v.scenario==="cold"&&
+  v.windowReceipt===payload.selectionHash&&v.windowRun===payload.windowRun&&v.variant===payload.variant&&v.window===100000&&
+  v.configuration===digest(matrix(100000))&&v.starts.length>=2&&v.projection.actualBoundaries.length>=2);
+console.log(JSON.stringify({report:digest(v),roles:v.roleTotals,windowReceipt:v.windowReceipt}));
+`,
+    { location, closed, selectionHash, windowRun, variant, core },
+  );
+}

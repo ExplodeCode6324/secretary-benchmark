@@ -1,6 +1,7 @@
 /** Read-only supplement for text-only, completed maintenance. The original
  * lifecycle and diagnostic slices stay unchanged. Never use later evidence to
- * decide an earlier cut, or infer a source from a processed count. */
+ * decide an earlier cut, or infer a source from a processed count. Only
+ * a single closed host run is accepted. In-run Core restarts are allowed. */
 import { isDeepStrictEqual as equal } from "node:util";
 import { join } from "node:path";
 import {
@@ -130,7 +131,9 @@ export function fullCutSources(run: string, digest: string) {
     );
     const at = journal.slice(0, cursor.sequence);
     const events: Row[] = at.flatMap((t) =>
-      t.log_records.filter((e: Row) => e.scope.session_id === session),
+      t.log_records
+        .filter((e: Row) => e.scope.session_id === session)
+        .map((e: Row) => ({ ...e, transaction: t.sequence })),
     );
     const byType = (kind: string) =>
       events
@@ -203,6 +206,11 @@ export function fullCutSources(run: string, digest: string) {
           cycle.summary_state === "COMMITTED",
         "SOURCE_OWNER",
       );
+      // Source boundaries count events. Completion and cursors count transactions.
+      const endEvent = sole(
+        events.filter((e) => e.sequence === manifest.end),
+        "SOURCE_END_EVENT",
+      );
       check(
         [owner, cycle].every(
           (x) =>
@@ -212,7 +220,7 @@ export function fullCutSources(run: string, digest: string) {
           manifest.start === c.source_boundary.start_sequence &&
           manifest.end === c.source_boundary.end_sequence &&
           manifest.start < manifest.end &&
-          manifest.end < k,
+          endEvent.transaction < k,
         "SOURCE_RANGE",
       );
       const ids = manifest.sources.map((s: Row) => s.id);
@@ -271,6 +279,7 @@ export function fullCutSources(run: string, digest: string) {
         check(
           e.sequence > manifest.start &&
             e.sequence <= manifest.end &&
+            e.transaction <= endEvent.transaction &&
             equal(e.payload, s.message_ref),
           "SOURCE_EVENT_REF",
         );
@@ -306,6 +315,7 @@ export function fullCutSources(run: string, digest: string) {
           cycle: c.id,
           owner: owner.id,
           end: manifest.end,
+          transaction: endEvent.transaction,
           extraction: s.extraction_key,
           proof: c.proof.reference.content_version,
         });
@@ -412,7 +422,8 @@ export function fullCutSources(run: string, digest: string) {
       check(
         witness &&
           (!s.cycle || s.cycle === witness.cycle) &&
-          h.e.sequence <= witness.end,
+          h.e.sequence <= witness.end &&
+          h.e.transaction <= witness.transaction,
         "SOURCE_WITNESS",
       );
       return { source: s.source, input: i.id, event: m.e.event_id, ...witness };
@@ -436,6 +447,7 @@ export function fullCutSources(run: string, digest: string) {
       covered: covered.length,
       withExtractionKey: covered.filter((r: Row) => r.extraction).length,
       upper: covered.at(-1).end,
+      upperTransaction: covered.at(-1).transaction,
       proof: sha(JSON.stringify(covered)),
     };
   });

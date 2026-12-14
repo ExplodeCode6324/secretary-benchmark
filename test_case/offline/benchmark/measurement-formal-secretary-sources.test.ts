@@ -16,7 +16,7 @@ test(
           cut.total > 0 &&
             cut.covered === cut.total &&
             cut.original <= cut.covered &&
-            cut.upper <= cut.watermark,
+            cut.upperTransaction <= cut.watermark,
         );
         t.diagnostic(JSON.stringify({ run, ...cut }));
       }

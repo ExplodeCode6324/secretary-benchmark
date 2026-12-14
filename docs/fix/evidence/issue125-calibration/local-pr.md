@@ -41,3 +41,14 @@ H2 verified the paired delivery and trajectory hashes across all four X3 seals a
 正式跑批前由 #8 确认系统选择、原版或修订版及许可、实际模型和窗口、各角色上限、权限、诊断、停止与处理机会，再独立冻结题包和评分。旧臂缺限、单批超窗、事实未呈现和不同策略需分别报告。不能以脚本推算真实模型成绩或成功率。独立实施复核、CI、发布与合并另记。
 
 Before a formal run, #8 must confirm the selected systems, permitted build, real model and window, per-role limits, permissions, diagnostics and opportunities including stop behavior. Freeze suites and grading separately. Preserve missing caps, single-batch overflow, visibility gaps and policy differences. Scripted evidence cannot establish model quality or success rates. Implementation review, CI, publication and merge remain separate.
+
+## 实施复核 R1 / Implementation review R1
+
+2026-12-14 · Claude Code · `d9ef1451b2c1bf7016f37f5855a2a5d47725ec06` vs `8e2acce` · **PASS_PENDING_CI**。只读复核，未运行测试。覆盖 E/X1/X2/X3/V/K，v3 配置、运行、报告、生命周期、原生观察和恢复、脚本捕获与预算、Secretary 回读、ProkBot 启动和指纹、相关夹具、手册、索引和回执。确认构建隔离、首错锁定、中断前缀限制、重启与退出判据、未知值及报告分层。未独立验证 Core S2–S5 源树一致性或远端可达性。
+
+Read-only review covered configuration, execution, reporting, lifecycle, native observation and recovery, script capture, budgets, Secretary readback, ProkBot startup and fingerprints, related tests, manuals, index and receipts. No tests run by the reviewer. Build separation, first-failure lock, prefix restrictions, restart and exit criteria, unavailable observations and report grouping were accepted. The reviewer could not independently verify Core tree equivalence or remote availability.
+
+- **合并条件 / Merge conditions.** 接受两项。先由 Core 以合并提交保留 S2，再从批准远端核实可取该 gitlink。仍须本仓必需 CI 通过。当前仅本地，未验证远端。 / Preserve S2 in Core history using a merge commit and verify the pin is fetchable from the approved remote before dependent publication. Required CI remains pending.
+- **文档 / Documentation.** 已区分 E 历史与 H2，并记录本次结论。[package.json](../../../../package.json) 未定义 `docs:check`，[CI](../../../../.github/workflows/verify.yml) 亦未调用。改用受影响 Markdown 相对文件链接、双语计划/手册与索引回链、四组 JSON 状态与 K 计数、gitlink、`git diff --check` 核验。Core 自身另跑文档检查。 / Marked E as historical and recorded R1. This repository has no docs:check script. Checked local file links, bilingual cross-links, receipt status counts, K totals, the pin and whitespace separately. Core retains its own documentation check.
+- **建议 / Follow-up.** 当前生命周期拒绝审批，ProkBot 必需角色无 helper。未来启用前统一配置的 helper 和预算的 approval 16,000 判据。保留每次运行时校验，耗时优化另议。 / Align helper and approval cap handling before enabling lifecycle approval. Keep full runtime validation despite its cost.
+- **归属 / Ownership.** #8 按上节独立冻结。#126 保留提示检索、缺诊断、对齐未观察及测试驱动范围。文档追加后的准确 HEAD 另审。 / #8 owns the formal freeze. Carry hinted search, missing diagnostics, unobserved alignment and live-driver limits into #126. Review the amended HEAD separately.

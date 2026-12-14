@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import { fileURLToPath } from "node:url";
 import { read, requireThat as check, sha } from "../../../io.ts";
-import { pairProfile } from "../../v3/pair.ts";
+import { firstWindow, pairProfile } from "../../v3/pair.ts";
 import { validateNative } from "../../v3/native/profile.ts";
 import { resolveBuild, type Build } from "../../v3/native/variant.ts";
 import { formalDigest, type FormalSpec } from "../contract.ts";
@@ -87,7 +87,10 @@ export function settingsForBuild(
   };
 }
 /** Use on preparation and in current(), including every outbound verification. */
-export function prokbotSettings(variant: Build["variant"], window: number) {
+export function prokbotSettings(
+  variant: Build["variant"] = "original",
+  window: number = firstWindow,
+) {
   return settingsForBuild(resolveBuild(variant).build, window);
 }
 export function verifySettings(s: FormalSpec) {

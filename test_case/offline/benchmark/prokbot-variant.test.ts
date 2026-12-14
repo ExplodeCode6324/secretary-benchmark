@@ -305,3 +305,54 @@ test(
     }
   },
 );
+
+test(
+  "P4 native defaults verify both installed images and preserve explicit historical settings",
+  {
+    skip: process.env.BENCHMARK_PROKBOT_P4_ROUTES !== "1",
+  },
+  async () => {
+    const { prokbotSettings } =
+      await import("../../online/benchmark/measurement/formal/prokbot/settings.ts");
+    const { workEffort } =
+      await import("../../online/benchmark/measurement/v3/native/variant.ts");
+    const stock = prokbotSettings();
+    assert.equal(stock.prokbotBuild?.variant, "original");
+    assert.equal(
+      stock.prokbotBuild?.manifestSha256,
+      "83daf9024a6d5b8a655554f50ed6d82bcd2269ab42f3f40bd56d2b27dd89a3a9",
+    );
+    assert.equal(
+      stock.prokbotBuild?.hostImageId,
+      "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+    );
+    const revised = prokbotSettings("native-budget-v1");
+    assert.equal(revised.prokbotBuild?.variant, "native-budget-v1");
+    assert.equal(
+      revised.prokbotBuild?.manifestSha256,
+      "934bec070dcfd2d62ef5eee09914f812386067b7ffeef927bf633d1000904f6a",
+    );
+    assert.equal(
+      revised.prokbotBuild?.hostImageId,
+      "sha256:2e0c06e342fb7a23991f16c48df0a71569cd9ec5812b7253924655aad452cbcd",
+    );
+    for (const { profile } of [stock, revised]) {
+      assert.equal(profile.workPolicy, "off-v1");
+      assert.equal(workEffort(profile), "none");
+      assert.equal(profile.summaryThreshold, 87040);
+      assert.deepEqual(
+        profile.roles.map((r) => [r.role, r.effectiveWindow, r.outputTokens]),
+        [
+          ["main", 128000, 4096],
+          ["summary", 128000, 4096],
+          ["extraction", 128000, 4096],
+          ["helper", 128000, 16000],
+        ],
+      );
+    }
+    const old = prokbotSettings("native-budget-v1", 100000);
+    assert.equal(old.profile.summaryThreshold, 68000);
+    assert.equal(old.profile.workPolicy, undefined);
+    assert.equal(workEffort(old.profile), "low");
+  },
+);

@@ -15,12 +15,13 @@
 | 模拟用量修复 / Scripted usage fix | `d4c909ab8fb887badfbe2d0a8867474a8baa2a02` |
 | Core K2 | `ec24400a5b174a86322038fa36574f47fb9fa2eb` |
 | K2 本地四处换版 / Local K2 pin | `d6dd004984d8c33e63366e64ef9955730123ec2e` |
+| 整合 #13 / Integration with #13 | `8b6313e7eb96275926f2ae4dedc5ce4c442dec7f` |
 | 原受测 Core / Original measurement v3 target | `ecea5c2df5606db218452c4815b251ae09a31b8a` |
 | [#13](https://github.com/ExplodeCode6324/secretary-benchmark/pull/13) 只读归档 / Read-only archive | `0680062cf065aa0694ef313f9d6ff07f402ac8ab` |
 
-**现状 / Status.** 依 Master 后续决定，现役只读新配置。本地 v3 已固定 K2，默认 F 等定向检查 21/21，隔离 worker 选测 4/4。远端可取性、独立复核、CI 与发布待办。按原代码和原冻结复查历史证据。
+**现状 / Status.** 已按 Master 的决定只读新配置。X 已整合 #13，固定 K2，通过递归取回、默认 F 等 21/21、隔离 worker 选测 4/4 和本地 verify。待最终复核与 CI。历史记录按原冻结复核。
 
-Master subsequently selected the new configuration only. The local v3 reader now pins K2. All 21 focused checks including default F and four selected isolated worker checks passed. Remote availability, independent review, CI and publication remain pending. Use original code and settings for historical evidence.
+Master selected the new configuration only. X now includes #13 and pins K2. Recursive retrieval, 21/21 focused checks including default F, 4/4 selected isolated worker tests and local verify passed. Final review and CI are pending. Replay historical evidence with the original freeze.
 
 ## 范围与首错 / Scope and first failures
 
@@ -176,6 +177,8 @@ With K1 locally available the X `d4c909a` and #13 trial fast-forwards the gitlin
 
 ## K2 本地换版 / Local K2 pin
 
+本节记录整合前的状态。远端与 #13 的后续验证见下一节。 / This section predates integration. See the next section for subsequent remote and #13 checks.
+
 Core 在 K1 复核后补入未决发送恢复（F1）。以下均为 K2 独立结果。K1 的封存、失败和试合成结果单独保留。
 
 Core added recovery for unresolved sends after the K1 review (F1). All results below come from K2. K1 archives, failures and trial merges remain separate.
@@ -197,3 +200,17 @@ K2 was imported by full SHA over local Git file transport only. Commit `d6dd004`
 **发布前 / Before publication.** 建议 #13 先入 main，再整合 X。本地 `merge-tree` 比对 `d6dd004` 与 #13 `0680062`，gitlink 可快进至 K2，v3 锁、来源常量和 F 断言冲突。整合时四处一致保留 K2，保留 #13 功能与历史证据。K2 远端可取性未查，须确保远端保留 K2，再用全新递归检出验证。实际合成提交须重跑默认路径、隔离 worker、完整 verify，完成独立复核和 CI。本轮未合入 #13，未外发、运行 #8 或全套 benchmark。
 
 Prefer landing #13 first, then integrating X on main. A local `merge-tree` comparison of `d6dd004` and #13 `0680062` fast-forwarded the gitlink to K2 and reported conflicts in the v3 lock, source constant and F assertion. Keep K2 in all four places and preserve #13 features and historical records. Remote availability of K2 is untested. Retain K2 upstream and verify a fresh recursive checkout. Rerun default tests, isolated workers and full verify on the actual integration commit. Independent review and CI remain pending. This round left #13 separate and made no external calls, #8 runs or full benchmark runs.
+
+## 整合 #13 / Integration with #13
+
+在 X `2964912` 上合并 main `fa23d956fe3ef32129b87375ba844153df29bcbd`，得到 `8b6313e`。在 v3 锁、来源常量和 F 断言中，#13 分别只改了旧 SHA。三处保留 K2，gitlink 从其祖先 S2 快进。双方共同修改的另外六个文件逐项比对了增删行，保留了 #13 的校准、生命周期、原生变体和脚本接口，也保留了 X 的新角色配置与用量边界。未改历史校准证据。
+
+X `2964912` merged main `fa23d95` in `8b6313e`. In each of the v3 lock, source constant and F assertion, #13 changed only the old SHA. All three retain K2. The gitlink fast-forwarded from S2. Line comparisons across the other six shared files confirmed both sets of changes, including #13 calibration, lifecycle, native variants and script interfaces alongside the new role and usage checks. Historical calibration evidence is unchanged.
+
+**取回 / Retrieval.** 首次 fetch main 遇 HTTP/2 帧错误，随后遇 TLS 错误，重试成功。首次全新递归下载遇到超时和 TLS 错误。另从本地整合提交新建空子模块检出，按每层 gitlink 从官方 HTTPS 远端独立浅取两个 Core 和两份 Pi 对象，未借用本地对象库。再执行 `git submodule update --init --recursive`，复用已安装且已核对锁的本地 npm 依赖，核对源码树与工作区。两处来源指纹均为 `7184b9d9c805d79a0234418d22129b37342b79c51c5290786e1749e4ce00e602`。类型检查通过后停止原下载重试。新检出另测默认 F 7/7。
+
+The initial main fetch hit an HTTP/2 framing error and a TLS failure before succeeding. The first fresh recursive download encountered a timeout and a TLS error. In a separate checkout of the local merge, each empty submodule fetched its exact gitlink from the official HTTPS remote at depth one, including both Pi copies. The submodules used no local object stores. After recursive update, the fresh checkout reused installed npm dependencies checked against the lock. Tree and clean checkout checks passed. Both source fingerprints matched the digest above. After type checks passed, the redundant initial retry was stopped. Default F in the fresh checkout passed 7/7.
+
+**本地验证 / Local checks.** 在干净整合提交清除两个 Core 覆盖变量，使用上文定向与 worker 命令。默认 F 等 21/21，隔离 worker 4/4，四个独立 PG 均已停机。`npm run verify` 总数、通过、跳过依次为 828/791/37，失败、取消、待办均为零。既有 C12b 故障夹具按预期写出 `stage-c-target-failure.json`，核对第 776 项后移入私有证据。定向测试与 verify 有重叠，各组分列。未实跑模型、#8 或重测 #125 历史校准。
+
+The clean merge used the focused and worker commands above with both Core overrides unset. The focused checks passed 21/21 and the isolated worker tests passed 4/4. All four private databases stopped. The total, passed and skipped counts for `npm run verify` were 828/791/37, with zero failed, cancelled or pending. Test 776 intentionally generated a C12b failure receipt. It was moved to private evidence. The test groups overlap and are reported separately. No live models, #8 runs or historical #125 recalibration were performed.

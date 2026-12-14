@@ -370,6 +370,49 @@ export function assertNativePaging(
   };
 }
 
+/** Only consume the response to the exact outstanding tool call. Native
+ * compaction can evict the user turn while leaving this pair intact. */
+export function pendingPage(messages: Record<string, unknown>[], id: string) {
+  const bound = messages.filter(
+    (m) => m.role === "tool" && m.tool_call_id === id,
+  );
+  assert.equal(bound.length, 1, "Missing or repeated native page result");
+  const text = flattenContent(bound[0].content);
+  const start = text.indexOf("{"),
+    end = text.lastIndexOf("}");
+  assert.ok(start >= 0 && end > start);
+  const result = JSON.parse(text.slice(start, end + 1));
+  assert.equal(result?.outcome, "OK");
+  return result;
+}
+
+test("P4 scan follows the outstanding ID after compaction and ignores unrelated tools", () => {
+  const result = {
+    version: "resource-pages-v2",
+    outcome: "OK",
+    offset: 18432,
+    next_cursor: "a".repeat(64),
+  };
+  const page = {
+    role: "tool",
+    tool_call_id: "call_v3_40_0",
+    content: "<result>\n" + JSON.stringify(result) + "\n</result>",
+  };
+  const messages = [
+    { role: "assistant", content: "Summary" },
+    page,
+    { ...page, tool_call_id: "other", content: "irrelevant" },
+  ];
+  assert.deepEqual(pendingPage(messages, page.tool_call_id), result);
+  for (const input of [
+    messages.slice(2),
+    [...messages, page],
+    [{ ...page, content: "truncated" }],
+  ]) {
+    assert.throws(() => pendingPage(input, page.tool_call_id));
+  }
+});
+
 // Opt in to two reads across a pause or a separate five-turn scan.
 if (
   (process.env.BENCHMARK_FORMAL_LIMA_PAGES === "1" ||
@@ -397,6 +440,7 @@ if (
         sent = 0;
       let args: Record<string, unknown> = { operation: "list" };
       let template: Record<string, any> | undefined;
+      let pending: string | undefined;
       const seen = new Set<string>();
       let turns: string[] = [];
       const server = http.createServer(async (req, res) => {
@@ -443,8 +487,13 @@ if (
                 m.role === "user" &&
                 turns.some((text) => flattenContent(m.content).includes(text)),
             );
-            const index =
-              anchor < 0
+            const result = pending
+              ? pendingPage(r.messages, pending)
+              : undefined;
+            pending = undefined;
+            const index = result
+              ? active
+              : anchor < 0
                 ? -1
                 : turns.findIndex((text) =>
                     flattenContent(r.messages[anchor].content).includes(text),
@@ -466,9 +515,12 @@ if (
               index >= 0 &&
               index < (scan ? 5 : 2) &&
               index === active &&
-              called.includes("SendToUser")
+              (result || called.includes("SendToUser"))
             ) {
-              reply = defaultReply({ ...r, turn });
+              // The visible acknowledgement was already sent before listing.
+              reply = result
+                ? { text: "Scripted acknowledgement." }
+                : defaultReply({ ...r, turn });
               if (!template) {
                 const original = pairReply(r, "tool", trigger)?.calls?.[0];
                 if (original?.name === "GetMcpTools")
@@ -476,38 +528,30 @@ if (
                 if (original?.name === "CallMcpTool") template = original.args;
               }
               if (template) {
-                const last = turn.findLast((m) => m.role === "tool");
-                const text = flattenContent(last?.content).replaceAll(
-                  '\\"',
-                  '"',
-                );
-                const resourceId =
-                  /"resources"\s*:\s*\[\s*\{\s*"id"\s*:\s*"([^"]+)"/.exec(
-                    text,
-                  )?.[1];
-                if (resourceId) {
-                  const cursor = /"resume_cursor"\s*:\s*"([a-f0-9]{64})"/.exec(
-                    text,
-                  )?.[1];
-                  if (!pagesRead || cursor)
-                    args = {
-                      operation: "read",
-                      resource_id: resourceId,
-                      ...(cursor ? { cursor } : {}),
-                    };
-                } else if (text.includes("resource-pages-v2")) {
-                  const offset = Number(/"offset"\s*:\s*(\d+)/.exec(text)?.[1]);
-                  if (offset === pagesRead * 2048) {
-                    pagesRead++;
-                    if (!scan && index === 0 && !pause) {
-                      stopFormal(id);
-                      pause = true;
-                    }
-                    const cursor = /"next_cursor"\s*:\s*"([a-f0-9]{64})"/.exec(
-                      text,
-                    )?.[1];
-                    if (scan && cursor && pagesRead % 10 !== 0)
-                      args = { ...args, cursor };
+                if (result && args.operation === "list") {
+                  assert.equal(result.resources.length, 1);
+                  const resource = result.resources[0];
+                  assert.ok(typeof resource.id === "string" && resource.id);
+                  const cursor = resource.resume_cursor;
+                  if (pagesRead) assert.match(cursor, /^[a-f0-9]{64}$/);
+                  args = {
+                    operation: "read",
+                    resource_id: resource.id,
+                    ...(cursor ? { cursor } : {}),
+                  };
+                } else if (result) {
+                  assert.equal(result.version, "resource-pages-v2");
+                  assert.equal(result.resource_id, args.resource_id);
+                  assert.equal(result.offset, pagesRead * pageSize);
+                  assert.equal(Array.from(result.body).length, result.length);
+                  pagesRead++;
+                  if (!scan && index === 0 && !pause) {
+                    stopFormal(id);
+                    pause = true;
+                  }
+                  if (scan && result.next_cursor && pagesRead % 10 !== 0) {
+                    assert.match(result.next_cursor, /^[a-f0-9]{64}$/);
+                    args = { ...args, cursor: result.next_cursor };
                   }
                 }
                 const key = JSON.stringify(args);
@@ -524,7 +568,10 @@ if (
                   p[k] = typeof p[k] === "string" ? key : args;
                   seen.add(key);
                   sent++;
-                  reply = { calls: [{ name: "CallMcpTool", args: p }] };
+                  pending = "call_v3_" + r.seq + "_0";
+                  reply = {
+                    calls: [{ id: pending, name: "CallMcpTool", args: p }],
+                  };
                 }
               }
             }
@@ -666,6 +713,7 @@ if (
           total: pages[0].pages,
         }),
       );
+      assert.equal(pending, undefined);
       assert.equal(pause, !scan);
       assert.equal(sent, scan ? 55 : 4);
       assert.equal(pagesRead, scan ? 50 : 2);

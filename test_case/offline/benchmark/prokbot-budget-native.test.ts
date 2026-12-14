@@ -26,6 +26,7 @@ import {
   windowVersion,
 } from "../../online/benchmark/measurement/v3/pair.ts";
 import { checkReadback } from "../../online/benchmark/measurement/v3/native/variant.ts";
+import { preSend } from "../../online/benchmark/measurement/formal/prokbot/evidence.ts";
 import { category } from "../../online/benchmark/measurement/v3/runtime/reserve.ts";
 import { inspectRequest } from "../../online/benchmark/measurement/v3/runtime/script.ts";
 
@@ -394,7 +395,20 @@ function loadingTest(variant: (typeof variants)[number]) {
       }
     });
     const sealed = await seal(root);
-    verify(root, sealed.digest);
+    const replay = verify(root, sealed.digest);
+    if (p4) {
+      const requests = replay.refs.filter((r) => r.source === "capture.request");
+      assert.ok(requests.length);
+      if (!revised) assert.equal(requests.length, 1);
+      for (const [i, ref] of requests.entries()) {
+        assert.ok("value" in ref.content);
+        const raw = replay.load(ref.content.value).toString();
+        const request = inspectRequest("prokbot", i + 1, JSON.parse(raw));
+        const check = () => preSend(replay.frozen.plan.profile, request, raw);
+        if (revised) assert.equal(check().budget.cap, 4096);
+        else assert.throws(check, /FORMAL_PROK_RESERVE/);
+      }
+    }
     t.diagnostic("seal " + sealed.digest);
   };
 }

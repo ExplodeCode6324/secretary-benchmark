@@ -304,7 +304,7 @@ function visit(root: string, h: History, e: Entry) {
     h.members.add(blobName(ref));
   }
 }
-export function replay(root: string, allowTail = false) {
+export function replay(root: string, allowTail = false, timeline?: Block[]) {
   deploymentGuard(repository, root);
   privatePath(root, true);
   const raw = bytes(root, mainFiles[0]);
@@ -330,6 +330,7 @@ export function replay(root: string, allowTail = false) {
     requireThat(isDeepStrictEqual(b.parent, h.head), "FORMAL_CHAIN");
     apply(h, b.entry);
     visit(root, h, b.entry);
+    timeline?.push(b);
     h.members.add(name);
     h.head = { ...h.head, count: i, digest: sha(data) };
   }
@@ -445,7 +446,8 @@ function manifest(root: string, h: History, recovery: Recovery | null) {
   };
 }
 export function verifyFormal(root: string, expectedDigest?: string) {
-  const h = replay(root);
+  const timeline: Block[] = [];
+  const h = replay(root, false, timeline);
   const data = bytes(root, sealName),
     digest = sha(data);
   requireThat(
@@ -457,6 +459,7 @@ export function verifyFormal(root: string, expectedDigest?: string) {
   requireThat(isDeepStrictEqual(seal, recorded), "FORMAL_SEAL_CHANGED");
   return {
     ...h,
+    timeline,
     seal,
     digest,
     load: (ref: ContentRef) => load(root, ref),

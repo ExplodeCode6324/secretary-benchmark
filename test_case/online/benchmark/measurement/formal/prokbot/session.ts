@@ -291,6 +291,7 @@ export function session(
       }
       release!();
       record("prokbot.closed", result);
+      record("prokbot.final-ledger", ledger.archive());
       capture.assertOpen();
       check(!capture.capturesSince(last).length, "FORMAL_PROK_SHUTDOWN_CALL");
       if (w.steps[run.cursor()]?.action === "close")

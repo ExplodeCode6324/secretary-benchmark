@@ -151,6 +151,31 @@ export async function startFormalCapture(options: FormalCaptureOptions) {
         !server.listening && !tunnel?.alive(),
         "FORMAL_STOP_UNCONFIRMED",
       );
+      // The endpoint can outlive the last action or close during an error.
+      // Seal what actually stopped, even when the target is quarantined.
+      const action =
+        run.spec.actions[Math.min(run.cursor(), run.spec.actions.length - 1)];
+      run.record(
+        {
+          phase: action.phase,
+          sequence: action.sequence,
+          source: "formal.endpoint-stopped",
+          sourceVersion: "formal-v1",
+          kind: "host",
+        },
+        {
+          domain: run.spec.bindings.domain,
+          epoch: service.h.starts,
+          listening: server.listening,
+          active: active.size,
+          tunnel: tunnel ? (tunnel.alive() ? "ACTIVE" : "STOPPED") : "ABSENT",
+          calls: records.map(({ id, complete, error }) => ({
+            id,
+            complete,
+            error,
+          })),
+        },
+      );
       release();
     })());
   signal?.addEventListener("abort", abort, { once: true });

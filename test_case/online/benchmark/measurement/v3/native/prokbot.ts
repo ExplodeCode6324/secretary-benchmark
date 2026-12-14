@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { checkReadback, resolveBuild, workEffort } from "./variant.ts";
 import { randomUUID } from "node:crypto";
-import { requireThat, writeJSON, readJSON } from "../../../io.ts";
+import { requireThat, writeJSON, readJSON, sha } from "../../../io.ts";
 import {
   inspectProkBotResources,
   ProkBotRuntimeSession,
@@ -136,6 +136,14 @@ export function prokbot(o: Context): FormalDriver {
       });
       const { ownerToken, ...receipt } = start;
       record("start", receipt);
+      if (formal)
+        record("binding", {
+          domain: formal.bindings.domain,
+          project,
+          owner: sha(owner),
+          generation,
+          host: receipt.hostContainer,
+        });
       if (build) checkReadback(build, receipt, false, profile);
       const s = start.operatorSettings,
         iso = start.isolation;
@@ -408,6 +416,13 @@ export function prokbot(o: Context): FormalDriver {
           project,
           stopped: stopped.stopped,
           cleanup: stopped.cleanup,
+          domain: formal.bindings.domain,
+          owner: sha(owner),
+          generation,
+          bridgeClosed,
+          locked: Boolean(inv.projectLocks[project]),
+          retained: Boolean(retain),
+          runDirRemoved: stopped.runDirRemoved,
           counts: {
             containers: inv.containers.length,
             networks: inv.networks.length,

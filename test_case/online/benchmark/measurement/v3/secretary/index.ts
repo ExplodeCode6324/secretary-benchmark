@@ -169,7 +169,16 @@ function adapter(
     pageDomain ? PAGED_RESOURCE_TOOL_V2 : CONTROLLED_RESOURCE_TOOL,
   ].filter((t) => enabled(t.name));
   requireThat(tools.length === plan.tools.length, "S_TOOL_SET");
-  const ledger = new SandboxLedger(
+  // Keep exact bridge results, including reads, rejections and timeout-after-
+  // write. A final snapshot alone cannot identify calls without mutations.
+  class ObservedLedger extends SandboxLedger {
+    override execute(tool: string, args: unknown, toolCallId: string) {
+      const result = super.execute(tool, args, toolCallId);
+      if (formal) record("tool", { tool, args, toolCallId, result }, "host");
+      return result;
+    }
+  }
+  const ledger = new ObservedLedger(
     structuredClone(o.fixtures ?? []),
     o.recordOwnWrite ?? (() => {}),
     {
@@ -408,6 +417,25 @@ function adapter(
   }
   async function finishStop() {
     stopped = true;
+    // Re-read the native owner immediately before teardown. A delayed
+    // operation after the last observer snapshot invalidates isolation.
+    // A failed read may never prevent teardown or mask the first error.
+    if (formal && prepared && child && !child.interrupted && cursor && owner) {
+      try {
+        const native = await child.call(
+          "blocked",
+          {},
+          AbortSignal.timeout(15000),
+        );
+        record(
+          "final-native",
+          { generation, owner, domain: pageDomain, native },
+          "diagnostic",
+        );
+      } catch {
+        // Missing final-native is a hard stop for new-domain continuation.
+      }
+    }
     const tools = bridge,
       database = db;
     const report = await stopDomain(
@@ -431,6 +459,9 @@ function adapter(
     if (!release) return;
     try {
       if (!report.graceful && !quarantined) throw Error("S_STOP_NOT_GRACEFUL");
+      // Never mint a PAUSED / resume witness for a failed run.
+      if (formal && quarantined && prepared && owner && session && cursor && db)
+        record("final-ledger", ledger.archive(), "host");
       if (!quarantined && prepared && owner && session && cursor && db) {
         const saved: Saved = {
           owner,

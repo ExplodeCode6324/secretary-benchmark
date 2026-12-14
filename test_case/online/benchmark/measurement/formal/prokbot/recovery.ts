@@ -67,13 +67,30 @@ export function verifyPause(
       );
     };
     let evidenceSha256 = formalDigest({ cursor, empty: true });
+    const endpoint = refs.at(-1);
+    const closed = endpoint?.source === "formal.endpoint-stopped";
+    check(closed, "FORMAL_PROK_PAUSE_CAPTURE");
+    if (closed) {
+      const stopped = read(endpoint);
+      check(
+        stopped.domain === domain &&
+          stopped.listening === false &&
+          stopped.active === 0 &&
+          stopped.calls.every(
+            (c: { complete: boolean; error?: string }) =>
+              c.complete && !c.error,
+          ) &&
+          stopped.tunnel === (cursor && !fixture ? "STOPPED" : "ABSENT"),
+        "FORMAL_PROK_PAUSE_CAPTURE",
+      );
+    }
     if (!cursor)
       check(
-        !refs.length && !checkpoints.length && !fs.existsSync(root),
+        refs.length === 1 && !checkpoints.length && !fs.existsSync(root),
         "FORMAL_PROK_RECOVERY_REQUIRED",
       );
     else {
-      const last = refs.at(-1);
+      const last = refs.at(-2);
       check(
         last?.source === "prokbot.pause" && last.sequence === cursor + 1,
         "FORMAL_PROK_PAUSE_REQUIRED",

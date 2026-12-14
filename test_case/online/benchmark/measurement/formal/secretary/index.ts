@@ -45,8 +45,28 @@ function recovery(
       const ledger = evidence("secretary.ledger");
       const boot = evidence("secretary.boot");
       const closed = evidence("secretary.termination").value;
+      const endpoint = evidence("formal.endpoint-stopped").value;
+      const final = evidence("secretary.final-native").value;
+      const last = evidence("secretary.snapshot").value;
       check(
-        closed.confirmed === true &&
+        refs.at(-1)?.source === "formal.endpoint-stopped" &&
+          endpoint.domain === domain &&
+          endpoint.listening === false &&
+          endpoint.active === 0 &&
+          endpoint.tunnel === "ABSENT" &&
+          endpoint.calls.every(
+            (c: { complete: boolean; error?: string }) =>
+              c.complete && !c.error,
+          ) &&
+          final.domain === domain &&
+          final.generation === closed.generation &&
+          final.owner === closed.owner &&
+          final.native.session === stop.value.session &&
+          final.native.sequence === last.cursor.sequence &&
+          final.native.digest === last.cursor.digest &&
+          !final.native.active.length &&
+          !final.native.unresolved.length &&
+          closed.confirmed === true &&
           closed.graceful === true &&
           closed.quarantined === false &&
           closed.owner === boot.value.owner &&

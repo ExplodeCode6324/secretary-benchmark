@@ -22,7 +22,7 @@ import type { Schedule } from "../schedule/batch.ts";
 import { serviceVersion } from "./work.ts";
 
 type Verified = ReturnType<typeof verifyFormal>;
-function evidence(v: Verified) {
+export function evidence(v: Verified) {
   const members = new Set(v.refs.map(formalDigest));
   const bytes = (ref: EvidenceRef) => {
     check(
@@ -63,8 +63,23 @@ export function stockExclusion(v: Verified) {
       r.request &&
       v.state === "FAILED" &&
       !v.owners.size &&
-      v.wire.size === receipts.length - 1 &&
-      [...v.wire.values()].every((w) => w.status === "COMPLETED"),
+      v.wire.size === 0 &&
+      receipts.length === 1 &&
+      r.seq === 1 &&
+      r.id === "wire-1" &&
+      r.request.source === "capture.request" &&
+      "value" in r.request.call &&
+      r.request.call.value === r.id &&
+      v.refs.filter((ref) => ref.source === "capture.request").length === 1 &&
+      !v.refs.some((ref) =>
+        [
+          "capture.response",
+          "capture.partial-response",
+          "capture.http-error",
+          "capture.interrupted",
+          "capture.unsent",
+        ].includes(ref.source),
+      ),
     "FORMAL_STOCK_UNRESOLVED",
   );
   const raw = bytes(r.request);
@@ -82,6 +97,7 @@ export function stockExclusion(v: Verified) {
   }
   check(
     outputCap(body) === null &&
+      !("max_output_tokens" in body) &&
       ![...v.wire.values()].some((w) => w.request === sha(raw)) &&
       r.jsonSha256 === sha(JSON.stringify(body)) &&
       r.requestedModel === go.model &&
@@ -98,6 +114,106 @@ export function stockExclusion(v: Verified) {
     sent: v.wire.size,
   };
 }
+/** A bad final request does not erase earlier completed reservations. */
+export function auditCall(
+  v: Verified,
+  w: FormalWire,
+  i: number,
+  bytes = evidence(v).bytes,
+) {
+  const { spec } = v.frozen,
+    { plan, route } = spec;
+  check(
+    w.seq === i + 1 &&
+      w.id === "wire-" + w.seq &&
+      w.request &&
+      w.response &&
+      w.complete &&
+      !w.error &&
+      w.http === 200 &&
+      w.announced === go.announced &&
+      w.channel === "target" &&
+      w.endpoint === (route.kind === "go" ? go.endpoint : route.endpoint) &&
+      w.requestedModel === go.model &&
+      w.servedModel === go.served &&
+      w.requestKey &&
+      w.request.source === "capture.request" &&
+      w.response.source === "capture.response" &&
+      [w.request, w.response].every(
+        (r) =>
+          "value" in r.call &&
+          r.call.value === w.id &&
+          r.kind === "wire" &&
+          r.phase === w.request!.phase &&
+          r.sequence === w.request!.sequence,
+      ),
+    "FORMAL_HOST_WIRE",
+  );
+  const raw = bytes(w.request),
+    response = bytes(w.response).toString();
+  const body = parseObject(raw.toString());
+  checkCommon(body);
+  const { request, budget } = workload(spec, w.seq, body);
+  const result = parseResponse(
+    response,
+    request.stream,
+    request.role === "alignment" ||
+      (request.kind !== "auto_review" && plan.profile.workPolicy === "off-v1"),
+  );
+  const event = v.wire.get(w.requestKey);
+  const toolCalls = extractAssistantToolCallsFromResponseText(response, w.seq);
+  const expectedStatus =
+    route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE";
+  const p = result.usage?.prompt_tokens,
+    c = result.usage?.completion_tokens;
+  check(
+    w.stream === request.stream &&
+      w.maxTokens === budget.cap &&
+      w.role === request.role &&
+      w.kind === request.kind &&
+      equal(w.tools, JSON.parse(JSON.stringify(request.tools))) &&
+      w.jsonBytes === Buffer.byteLength(JSON.stringify(body)) &&
+      Number.isSafeInteger(p) &&
+      p > 0 &&
+      p <= budget.usable &&
+      Number.isSafeInteger(c) &&
+      c >= 0 &&
+      c <= budget.cap &&
+      equal(w.liveBudget, { ...budget, status: expectedStatus }) &&
+      event?.status === "COMPLETED" &&
+      event.request === sha(raw) &&
+      event.action === spec.actions[w.request.sequence - 1]?.key &&
+      equal(event.ids, result.ids) &&
+      equal(w.usage, result.usage) &&
+      equal(w.responseIDs, result.ids) &&
+      equal(w.assistantToolCalls, toolCalls) &&
+      w.finish === result.finish &&
+      w.jsonSha256 === sha(JSON.stringify(body)),
+    "FORMAL_HOST_RESERVATION",
+  );
+  return {
+    seq: w.seq,
+    role: w.role,
+    kind: budget.kind,
+    phase: w.request.phase,
+    step: w.request.sequence,
+    request: sha(raw),
+    response: sha(response),
+    model: result.model,
+    version: serviceVersion(response, request.stream),
+    endpoint: w.endpoint,
+    announced: w.announced,
+    at: w.startedAt,
+    finished: w.finishedAt,
+    firstByte: w.firstByteAt,
+    finish: w.finish,
+    budget: { ...budget, status: expectedStatus },
+    usage: result.usage!,
+    remaining: budget.usable - Math.max(p, budget.estimateTokens),
+    tools: toolCalls.map((t) => ({ id: t.id, name: t.name })),
+  };
+}
+
 /** Always replay request, response, reservation and arrival evidence from the sealed bytes. */
 export function wireAudit(v: Verified) {
   const { bytes, rows } = evidence(v);
@@ -115,92 +231,7 @@ export function wireAudit(v: Verified) {
         v.refs.filter((r) => r.source === "capture.response").length,
     "FORMAL_HOST_CALLS",
   );
-  const calls = receipts.map((w, i) => {
-    check(
-      w.seq === i + 1 &&
-        w.id === "wire-" + w.seq &&
-        w.request &&
-        w.response &&
-        w.complete &&
-        !w.error &&
-        w.http === 200 &&
-        w.announced === go.announced &&
-        w.channel === "target" &&
-        w.endpoint === (route.kind === "go" ? go.endpoint : route.endpoint) &&
-        w.requestedModel === go.model &&
-        w.servedModel === go.served &&
-        w.requestKey &&
-        [w.request, w.response].every(
-          (r) => "value" in r.call && r.call.value === w.id,
-        ),
-      "FORMAL_HOST_WIRE",
-    );
-    const raw = bytes(w.request),
-      response = bytes(w.response).toString();
-    const body = parseObject(raw.toString());
-    checkCommon(body);
-    const { request, budget } = workload(spec, w.seq, body);
-    const result = parseResponse(
-      response,
-      request.stream,
-      request.role === "alignment" ||
-        (request.kind !== "auto_review" &&
-          plan.profile.workPolicy === "off-v1"),
-    );
-    const event = v.wire.get(w.requestKey);
-    const toolCalls = extractAssistantToolCallsFromResponseText(
-      response,
-      w.seq,
-    );
-    const expectedStatus =
-      route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE";
-    const p = result.usage?.prompt_tokens,
-      c = result.usage?.completion_tokens;
-    check(
-      w.stream === request.stream &&
-        w.maxTokens === budget.cap &&
-        w.role === request.role &&
-        w.kind === request.kind &&
-        Number.isSafeInteger(p) &&
-        p > 0 &&
-        p <= budget.usable &&
-        Number.isSafeInteger(c) &&
-        c >= 0 &&
-        c <= budget.cap &&
-        equal(w.liveBudget, { ...budget, status: expectedStatus }) &&
-        event?.status === "COMPLETED" &&
-        event.request === sha(raw) &&
-        event.action === spec.actions[w.request.sequence - 1]?.key &&
-        equal(event.ids, result.ids) &&
-        equal(w.usage, result.usage) &&
-        equal(w.responseIDs, result.ids) &&
-        equal(w.assistantToolCalls, toolCalls) &&
-        w.finish === result.finish &&
-        w.jsonSha256 === sha(JSON.stringify(body)),
-      "FORMAL_HOST_RESERVATION",
-    );
-    return {
-      seq: w.seq,
-      role: w.role,
-      kind: budget.kind,
-      phase: w.request.phase,
-      step: w.request.sequence,
-      request: sha(raw),
-      response: sha(response),
-      model: result.model,
-      version: serviceVersion(response, request.stream),
-      endpoint: w.endpoint,
-      announced: w.announced,
-      at: w.startedAt,
-      finished: w.finishedAt,
-      firstByte: w.firstByteAt,
-      finish: w.finish,
-      budget: { ...budget, status: expectedStatus },
-      usage: result.usage!,
-      remaining: budget.usable - Math.max(p, budget.estimateTokens),
-      tools: toolCalls.map((t) => ({ id: t.id, name: t.name })),
-    };
-  });
+  const calls = receipts.map((w, i) => auditCall(v, w, i, bytes));
   const roles = plan.profile.roles.map((b) => ({
     role: b.role,
     calls: calls.filter((c) => c.role === b.role).length,

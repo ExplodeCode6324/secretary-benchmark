@@ -19,4 +19,4 @@ Link each round in `evidence/issue7-measurement/` back to its plan and add the r
 
 ## Core #189 · 角色预算读取 / Role-budget reader
 
-[独立 X 回执 / X receipt](evidence/issue189-reader.md) · [Core #189](https://github.com/ExplodeCode6324/Secretary/issues/189) · 现役仅读新配置。旧受测版本阻塞正向联调，待 K 验证与更新指针。 / Only new settings are accepted. Positive integration is blocked on the old pin pending K verification and repinning.
+[独立 X 回执 / X receipt](evidence/issue189-reader.md) · [Core #189](https://github.com/ExplodeCode6324/Secretary/issues/189) · 现役仅读新配置。开发树联验已修复分段，待 K 验证与更新指针。 / Only new settings are accepted. Development integration corrected segment matching. K verification and repinning remain pending.

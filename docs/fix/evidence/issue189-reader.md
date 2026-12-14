@@ -8,13 +8,14 @@
 | --- | --- |
 | [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) 基线 / Base | `8e2acce86a8a8f69f33aa685336dab30d91c3a92` |
 | X 初版（已替换） / Superseded X | `0877aa6e53105bd0c548e671d523fe49c623c922` |
-| 单轨代码与现行文档 / Current code and docs | `03b1db26815c5ba5aea878db1d0b593b1d458e02` |
+| 单轨代码与现行文档 / Single-policy change | `03b1db26815c5ba5aea878db1d0b593b1d458e02` |
+| I-X 请求分段修复 / I-X request segment fix | `e5c91d9a4440785828e56a6c87d78e2093326fca` |
 | 原受测 Core / Original measurement v3 target | `ecea5c2df5606db218452c4815b251ae09a31b8a` |
 | [#13](https://github.com/ExplodeCode6324/secretary-benchmark/pull/13) 只读归档 / Read-only archive | `0680062cf065aa0694ef313f9d6ff07f402ac8ab` |
 
-**现状 / Status.** 依 Master 后续决定，现役只读新配置。定向 15/16，旧指针阻塞正例，K 联验及发布换版待办。按原代码和原冻结复查历史证据。
+**现状 / Status.** 依 Master 后续决定，现役只读新配置。原单轨版定向 15/16，旧指针阻塞正例。I-X 准备期修复分段后，开发树 19/19 精确关联，K 联验及发布换版待办。按原代码和原冻结复查历史证据。
 
-Master subsequently selected the new configuration only. Focused checks passed 15/16. The old pin blocks positive integration. K verification and a release pin update remain pending. Use original code and settings for historical evidence.
+Master subsequently selected the new configuration only. The initial single-policy checks passed 15/16. The old pin blocks the positive check. After the segment fix, I-X linked 19/19 requests exactly on the development tree. K verification and a release pin update remain pending. Use original code and settings for historical evidence.
 
 ## 范围与首错 / Scope and first failures
 
@@ -78,9 +79,9 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
 
 ## K 联验与正式更新 / K checks and release update
 
-仅 F 离线测试可指定独立非部署 Core。使用已核准的绝对路径和 40 位提交，安装锁定依赖，初始化 Pi，保持检出干净。分别核验 32768 与 100000 两个窗的实际配置、两档结果和两组空输入。此入口不改变 worker、schema 或受测指针。
+常规测试中仅 F 离线测试可指定独立非部署 Core。使用已核准的绝对路径和 40 位提交，安装锁定依赖，初始化 Pi，保持检出干净。分别核验 32768 与 100000 两个窗的实际配置、两档结果和两组空输入。此入口不改变 worker、schema 或受测指针。
 
-Only offline F accepts a separate non-deployment checkout. Supply its approved absolute path and full commit, install locked dependencies and initialize Pi. Keep the checkout clean. This tests actual role settings, retry pairs and two empty computations per role at both windows. The runtime, schema and pins are unchanged.
+Among the regular tests only offline F accepts a separate non-deployment checkout. Supply its approved absolute path and full commit, install locked dependencies and initialize Pi. Keep the checkout clean. This tests actual role settings, retry pairs and two empty computations per role at both windows. The runtime, schema and pins are unchanged.
 
 ```sh
 BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
@@ -95,4 +96,38 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
 1. I uses the explicit 100k profile and generated environment for the reader fixture. Validate actual v4 data against K's schema. Pass all five readbacks and the actual overview to `checkSettings`, recording each equality. Bind calls and captured payloads with `linkRequests`, recording missing links.
 2. Once K is remotely fetchable and repinning approved, update the four references above together. If #13 has landed, start from the merged revision. Verify Pi, manifests and the normalized lock. Keep v2 pinned. Unset both test overrides and verify default F, types, scripted isolated S integration and required CI. Roll back code, lock and gitlink together.
 
-X 未运行 worker 沙箱、PG、真实请求、#8、评分、全套测试或 CI。 / No worker sandbox, PG, live requests, #8, scoring, full suite or CI in X.
+最初 X 未运行 worker 沙箱、PG、真实请求、#8、评分、全套测试或 CI。 / Initial X ran no worker sandbox, PG, live requests, #8, scoring, full suite or CI.
+
+## I-X 开发树预联验 / Development integration before K
+
+本节是准备期验证。Core 起始 HEAD `bcfb85ef3d439bd75e599d32896f151be256792a` 另有进行中的 I 变更。K 须以干净检出重新验证。X 代码为上表 `e5c91d9`。本机 Node 22.22.0、npm 10.9.4、PostgreSQL 18.6、Pi 0.87.0。私有回执含脚本和首错。独立 Unix socket、专用数据库、隔离 HOME 和临时目录，禁用全局 fetch，由内存 SSE 响应 Pi。各次都核对 PG 已停。未向模型服务发请求，未改受测指针。
+
+This is a preparation run. Core started at the HEAD above with integration changes in progress. Repeat against a clean K. The reader used `e5c91d9` and the versions above. The private receipt preserves scripts and failures. Each run isolated its Unix socket, database, home and temporary files. Pi received in-memory SSE with global fetch disabled. PostgreSQL shutdown was verified after each run. No upstream model request or pin change.
+
+1. 仅导出 X 的 `test_case/online/benchmark` 和包描述，在临时读取器的 v3 schema 位置放入 Core 的 `docs/api/v1/schema.json`。用 `secretaryProfile(100000)` 经 `secretaryBudgetEnv`、`workerEnvironment` 生成 32 键，给 Core 的 `test_case/offline/issue189/integration/roles.ts` 中 `withRoleEvidence` 注入该环境与 `deepseek/deepseek-flash` 的本地模拟地址。检查真实 App 概览和五个空预算，再由 `ApplicationService.query` 经 JSON 往返送入 `observeCore`，每页两项，读前后序列一致，零次重扫。新 schema 拒绝额外字段，能力版本漂移也被拒绝。
+2. 独立读取 Core 的 `test_case/online/issue125/plan.ts`。五角色七档的请求、限制、推理及有效容量一致。X 显式 100000 输入、5000 安全，#189 实测计划采用未设输入、5% 安全及 `opencode-go/deepseek-v4.1-flash`。策略 ID 分开核对，计量器也不同。重试档只做预算试算。
+3. 将截获的最终 JSON、模拟服务的用量和返回模型送入 `inspectRequest`、`budgetCheck`、`linkRequests`、`cacheReport`。对每角色另篡改概览的策略 ID 和诊断终发值，均被拒绝。
+
+1. Export X's online benchmark code and package manifest to a private directory. Copy the candidate API schema into the exported reader's v3 schema location. Pass the 32 worker-validated settings and loopback catalog model above to Core's `withRoleEvidence`. Check five empty budgets against the live App overview. Feed JSON-round-tripped service queries through `observeCore` with two items per page. The sequence held steady without rescans. Invalid schema properties and a capability downgrade failed.
+2. Resolve both environments independently against the role settings in Core's #125 driver. All seven tiers matched in requested and effective limits, reasoning and usable capacity. X uses explicit input and safety values. The live plan leaves input unset, uses 5% safety and has a different provider, estimator and policy ID. Retry tiers were budget calculations only.
+3. Run the captured final JSON, scripted usage and served model through the four reader functions above. Altering the overview policy ID or final output diagnostic for any role failed.
+
+| 检查 / Check | 开发树结果 / Development result |
+| --- | --- |
+| 调用 / Calls | Main 9, Task 1, Summary 7, Extraction 1, Alignment 1 |
+| 原始字节及分段 / Exact bytes and blocks | 19/19, 260 semantic blocks, 251 wire chunks, 0 missing |
+| Main | 9/9 unique Working Memory before a unique turn context |
+| 脚本用量 / Scripted usage | 19/19, 18500 prompt including 52 cached, 40 output including 0 reasoning on Alignment and 3 elsewhere |
+| 配置、脚本与 schema SHA-256 / Environment, script and schema hashes | `d07e69daaed4ea68b1bd8293f993ec55c18195c3314260b9456e9cbdc7e16cae` · `ecedc8a89760699477bfa4cd278b58e52eb11e102022f15b073f2fbf893dfa91` · `2dce281778400fa33966e467aa1baf09b59f87a65ea3e57fc101c976b995f693` |
+
+**差异和首错 / Differences and failures**
+
+- PG 首次启动因区域设置失败，设 `LC_ALL=C` 后恢复。最初的共享 helper 强制要求两种维护压力。X 用本地分词，没有触发压力，两种压力与退出仍由 Core M1 的专门测试断言。首次比较实测配置时，对照也使用了实测环境，导致输入上限读成 null，修正为逐套解析。
+- 首次完整关联报 `S_WIRE_SEGMENT`。19 条均被多算两个空块。Core 已跳过未序列化的 `prompt_cache_key` 和 `prompt_cache_retention`，X 仍假定存在。[新增独立反例](../../../test_case/offline/benchmark/measurement-v3-generation.test.ts) 首次 0/1。修复后按 JSON 实际属性顺序计数，六项通过，未给旧版空块开例外。类型、格式及差异检查通过。与 #13 只读合成树 `0efebade82f8f842ca03de5348039abf596fb602` 无冲突，generation/F/M/R 选测 12/12，不含 F 版本正例。
+- 保留四条观察提示。Alignment 不记录 resident input，列表和详情各报一次 `sources.status=unavailable`。两个 COMPLETE 周期没有 reason 和 first_error，维护视图报一次。工具 `memory_read` 只取 12891 个字符中的 `[3,43)`，owners 与 observations 的 `metadata.truncated=true` 合为一条。分页与请求证据完整，不据此推断完整回源或正常压力退出。
+
+The first PG launch required an explicit locale. The helper originally asserted two pressure bands for every model. X's tokenizer reached neither. Core's separate M1 test retains both pressure and exit assertions. The first comparison incorrectly applied the live environment to both sides and read null on the X side. The corrected script isolates each calculation.
+
+The first full link failed for every call. The reader added two empty blocks for absent Pi cache options. Core already skipped them. An independent failing test reproduced the drift. Counting serialized properties only passed all six generation checks and rejects added empty blocks. Type, formatting and whitespace checks passed. The read-only #13 trial merge above had no conflicts and passed 12 selected generation/F/M/R checks, excluding F's positive target test.
+
+Four warnings remain visible. Alignment omits resident input IDs, reported in list and detail. Two COMPLETE cycles have no reason or first error. The partial memory read above sets the same truncation flag on owner and observation views. These warnings did not remove request evidence or pages. This fixture establishes neither full source retrieval nor pressure-driven exit.

@@ -24,8 +24,18 @@ import {
   type Delivery,
   type Plan,
 } from "./contract.ts";
-import { windowVersion, windowVersionV2 } from "../formal/schedule/window.ts";
-import { pairProfile, pairPolicy } from "./pair.ts";
+import {
+  windowVersion,
+  windowVersionV2,
+  windowVersionV3,
+} from "../formal/schedule/window.ts";
+import {
+  pairProfile,
+  pairPolicy,
+  priorPairPolicy,
+  isP4Window,
+  firstWindow,
+} from "./pair.ts";
 import { pairReply, pairWorkload } from "./pair-workload.ts";
 import { freezePlan } from "./config.ts";
 import { sourceFingerprint } from "./source.ts";
@@ -70,7 +80,11 @@ const sample = T.Object(
       "dev",
       "lifecycle",
     ]),
-    window: T.Union([T.Enum(candidates), T.Literal("native")]),
+    window: T.Union([
+      T.Enum(candidates),
+      T.Integer({ minimum: firstWindow, maximum: 1000000 }),
+      T.Literal("native"),
+    ]),
     summaryThreshold: T.Optional(T.Integer({ minimum: 1 })),
     restartRead: T.Optional(T.Literal(true)),
     pressureTurns: T.Optional(T.Integer({ minimum: 0 })),
@@ -88,7 +102,11 @@ const schema = T.Object(
     semanticTime: T.String(),
     deadline: T.String(),
     windowVersion: T.Optional(
-      T.Union([T.Literal(windowVersionV2), T.Literal(windowVersion)]),
+      T.Union([
+        T.Literal(windowVersionV2),
+        T.Literal(windowVersionV3),
+        T.Literal(windowVersion),
+      ]),
     ),
     pairSeed: T.Optional(T.String({ pattern: "^[a-f0-9]{64}$" })),
     privateRoot: T.Optional(T.String()),
@@ -167,6 +185,8 @@ export function parseConfig(value: unknown): Config {
             s.scenario === "pair" &&
             s.window !== "native" &&
             s.window === first.window &&
+            isP4Window(s.window) === (value.windowVersion === windowVersion) &&
+            (!isP4Window(s.window) || s.maxSteps === 180) &&
             s.maxSteps === first.maxSteps &&
             s.maxSteps >= 26 &&
             s.maxDurationMs === s.maxSteps * 1000 &&
@@ -183,6 +203,10 @@ export function parseConfig(value: unknown): Config {
     return value;
   }
   for (const s of value.samples) {
+    requireThat(
+      s.window === "native" || !isP4Window(s.window),
+      "V3_WINDOW_CANDIDATE",
+    );
     const policy = s.lifecyclePolicy;
     if (policy || s.prokbotVariant) {
       requireThat(
@@ -336,7 +360,11 @@ export function compileInputs(config: Config, run: string) {
 export type Inputs = ReturnType<typeof compileInputs>["inputs"];
 export type Action = Step | { action: "prepare" | "observe"; phase: string };
 export function policyFor(s: Sample) {
-  return s.scenario === "pair" ? pairPolicy : s.lifecyclePolicy;
+  return s.scenario === "pair"
+    ? s.window !== "native" && isP4Window(s.window)
+      ? pairPolicy
+      : priorPairPolicy
+    : s.lifecyclePolicy;
 }
 export function workload(config: Config, s: Sample) {
   requireThat(s.scenario === "pair" && config.pairSeed, "RB_CONFIG");

@@ -8,7 +8,8 @@ import { pinnedJudgeRevision } from "../../v2/judge.ts";
 import { go, formalDigest, immutable, type FormalSpec } from "../contract.ts";
 import { checkCommon, checkJudge, parseObject } from "../wire.ts";
 
-export const version = "issue8-private-pair-v1";
+import { pairPolicy } from "../../v3/pair.ts";
+export const version = pairPolicy;
 export const reader = fileURLToPath(
   new URL("../../v2/reader.py", import.meta.url),
 );

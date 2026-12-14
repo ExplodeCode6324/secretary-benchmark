@@ -9,7 +9,8 @@ import {
 import { checkRoutes } from "../../v3/grading/routes.ts";
 import { formalDigest, immutable, type FormalAction } from "../contract.ts";
 
-export const version = "issue8-private-pair-v1";
+import { pairPolicy, priorPairPolicy } from "../../v3/pair.ts";
+export const version = pairPolicy;
 export const pressureVersion = "inventory-pair-8x2-v1";
 export type Timing = Omit<Opportunity, "phase">;
 export type WindowInput = Timing & { semanticTime: string; seed: string };
@@ -63,6 +64,7 @@ export function finish(options: {
   fixtures: Fixture[];
   items: CheckpointItem[];
   targets?: [string, string];
+  historical?: boolean;
 }) {
   const { steps, semanticTime, fixtures, items, targets } = options;
   assertInstant(semanticTime);
@@ -123,7 +125,7 @@ export function finish(options: {
     );
   }
   const data = {
-    version,
+    version: options.historical ? priorPairPolicy : version,
     semanticTime,
     steps,
     actions,

@@ -21,7 +21,8 @@ export type FormalOptions = {
 };
 
 // Mirrors Secretary issue125/control.ts. The host retains private filenames, account
-// fields and key bytes. A changed key, billing statement or reference requires a new freeze.
+// fields and key bytes. Keep the private reference spelling for compatibility.
+// The P4 identity projection never requires or hashes financial fields.
 function authorize(ref: CredentialRef) {
   validRef(ref);
   const dir = ".local/test-credentials/";
@@ -50,31 +51,30 @@ export function billingIdentity(
   requireThat(/^[a-f0-9]{64}$/.test(keyHash), "FORMAL_KEY_DIGEST");
   requireThat(
     raw &&
-      [
-        "workspace",
-        "account",
-        "balance",
-        "quota",
-        "useBalance",
-        "source",
-        "at",
-      ].every((k) => typeof raw[k] === "string" && raw[k].trim()) &&
-      ![raw.workspace, raw.account].includes("UNKNOWN") &&
+      ["workspace", "account", "source", "at"].every(
+        (k) =>
+          typeof raw[k] === "string" &&
+          raw[k].trim() &&
+          raw[k].trim() !== "UNKNOWN",
+      ) &&
       raw.sameHermesGo === true &&
-      raw.fundsConfirmed === true &&
       /(?:Z|[+-]\d\d:\d\d)$/.test(raw.at) &&
       Date.parse(raw.at) <= Date.now() &&
       raw.endpoint === go.endpoint &&
-      raw.model === go.model &&
-      (![raw.balance, raw.quota, raw.useBalance].includes("UNKNOWN") ||
-        (typeof raw.reason === "string" && raw.reason.trim())),
+      raw.model === go.model,
     "FORMAL_ACCOUNT_UNCONFIRMED",
   );
   const account = [raw.workspace, raw.account];
   return {
     account: formalDigest(account),
     identity: formalDigest([...account, keyHash]),
-    receipt: formalDigest(raw),
+    receipt: formalDigest([
+      ...account,
+      raw.model,
+      raw.endpoint,
+      raw.source,
+      raw.at,
+    ]),
     reference: formalDigest(ref),
     keyReference: sha(ref.key),
     at: raw.at as string,
@@ -89,6 +89,10 @@ export function refresh(options: FormalOptions, expected?: string) {
   enabled(spec);
   requireThat(live === !!options.credential, "FORMAL_CREDENTIAL_MODE");
   if (live) {
+    requireThat(
+      spec.plan.profile.workPolicy === "off-v1",
+      "FORMAL_RETIRED_CAMPAIGN",
+    );
     requireThat(
       process.cwd() === repository &&
         (!process.env.PWD || process.env.PWD === repository) &&

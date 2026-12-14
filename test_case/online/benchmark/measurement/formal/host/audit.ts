@@ -128,7 +128,7 @@ export function wireAudit(v: Verified) {
     const result = parseResponse(
       response,
       request.stream,
-      request.role === "alignment",
+      request.role === "alignment" || plan.profile.workPolicy === "off-v1",
     );
     const event = v.wire.get(w.requestKey);
     const toolCalls = extractAssistantToolCallsFromResponseText(

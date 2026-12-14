@@ -46,7 +46,11 @@ export type FormalCaptureOptions = Pick<
 > & {
   run: FormalRun;
   /** Host monotonic activity clock. Never a provider or scoring signal. */
-  onProgress?: (active: { sequence: number; seq: number; kind?: string }) => void;
+  onProgress?: (active: {
+    sequence: number;
+    seq: number;
+    kind?: string;
+  }) => void;
   /** Supply the bound business slot when available. Otherwise the same
    * normalized body in one action is conservatively treated as a replay. */
   requestKey?: (request: ScriptRequest) => string;
@@ -398,7 +402,8 @@ async function transmit(
     const parsed = parseResponse(
       response,
       record.stream,
-      record.role === "alignment",
+      record.role === "alignment" ||
+        (!!work && spec.plan.profile.workPolicy === "off-v1"),
     );
     requireThat(
       parsed.ids.every((id) => !h.ids.has(id)),

@@ -235,7 +235,8 @@ test('measurement exports partial transcript while native delivery is still acti
 import threading, io
 c=m.ProkBotRunController(); c.measurement=True; c.agent_id="fixture"
 entered=threading.Event(); release=threading.Event()
-def deliver(data):
+def deliver(data, activity=None):
+    assert activity is None and data == {"observeWhileRunning":True}
     entered.set(); release.wait(2); return {"idle":False}
 c.handle_deliver=deliver
 c._api_call=lambda method,args: [{"id":"partial","kind":"send-message"}]

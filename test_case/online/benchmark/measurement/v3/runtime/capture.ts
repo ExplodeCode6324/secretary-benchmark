@@ -1,3 +1,4 @@
+import { isPair } from "../pair.ts";
 import { reserve } from "./reserve.ts";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
@@ -241,8 +242,7 @@ export async function startCapture(options: CaptureOptions) {
         code = "V3_EXPLICIT_AUTO_REVIEW_REQUIRED";
         requireThat(
           kind !== "auto_review" ||
-            (run.frozen.plan.lifecyclePolicy === "issue8-private-pair-v1" &&
-              pos.phase === "tool"),
+            (isPair(run.frozen.plan.lifecyclePolicy) && pos.phase === "tool"),
           code,
         );
       }

@@ -58,7 +58,9 @@ export function windowWorkload(t: WindowInput) {
 }
 
 export const windowVersionV2 = "issue8-private-window-v2" as const;
-export const windowVersion = "issue8-private-window-v3" as const;
+export const windowVersionV3 = "issue8-private-window-v3" as const;
+import { windowVersion, workPolicy, opportunityPolicy } from "../../v3/pair.ts";
+export { windowVersion };
 
 /** Stock ProkBot retains at most twelve pending sources. Neither ordinary
  * processing interval may depend on silent removal of a leading source. */
@@ -80,11 +82,28 @@ export function windowWorkloadV3(t: WindowInput) {
     data.cuts.every((c) => c.sources.length === 12),
     "H4_PENDING_SOURCES",
   );
-  const revised = { ...data, windowVersion };
+  const revised = { ...data, windowVersion: windowVersionV3 };
   return immutable({ ...revised, sha256: formalDigest(revised) });
 }
 
-function buildWindow(t: WindowInput, v2: boolean, followup = false) {
+/** Same independent jobs, delivery order, source boundaries and post-restart
+ * followups as W3. A new digest binds the policy before any action starts. */
+export function windowWorkloadV4(t: WindowInput) {
+  const { sha256: prior, ...data } = buildWindow(t, true, true, true);
+  check(
+    data.cuts.every((c) => c.sources.length === 12),
+    "H4_PENDING_SOURCES",
+  );
+  const revised = { ...data, windowVersion, opportunityPolicy, workPolicy };
+  return immutable({ ...revised, sha256: formalDigest(revised) });
+}
+
+function buildWindow(
+  t: WindowInput,
+  v2: boolean,
+  followup = false,
+  p4 = false,
+) {
   const { semanticTime, seed } = t;
   const jobs = inventory(sha("window/" + seed), semanticTime);
   check(/^[a-f0-9]{64}$/.test(seed), "H4_PRIVATE_SEED");
@@ -216,6 +235,7 @@ function buildWindow(t: WindowInput, v2: boolean, followup = false) {
     semanticTime,
     fixtures,
     items: [],
+    historical: !p4,
     targets: [first, second],
   });
 }

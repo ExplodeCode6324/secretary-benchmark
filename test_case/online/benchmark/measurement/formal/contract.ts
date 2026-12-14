@@ -1,3 +1,9 @@
+import {
+  pairPolicy,
+  windowVersion,
+  workPolicy,
+  prokbotThreshold,
+} from "../v3/pair.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Type as T, type Static, type TProperties } from "typebox";
 import { Check } from "typebox/value";
@@ -158,9 +164,26 @@ function assertLivePlan(p: unknown): asserts p is Plan {
   );
   const roles = validateProfile(profile).roles;
   const window = roles[0].effectiveWindow;
+  const p4 = profile.workPolicy === workPolicy;
+  requireThat(
+    p4 === (p.lifecyclePolicy === pairPolicy) &&
+      (!p.windowVersion || (p.windowVersion === windowVersion && p4)),
+    "FORMAL_CAMPAIGN_DRIFT",
+  );
+  if (p4)
+    requireThat(
+      p.opportunities.every(
+        (o) =>
+          o.deadline === p.opportunities[0].deadline &&
+          (o.phase === "none"
+            ? !o.maxSteps && !o.maxDurationMs
+            : o.maxSteps === 180 && o.maxDurationMs === 180000),
+      ),
+      "FORMAL_OPPORTUNITY",
+    );
   const tier = candidates.findIndex((w) => w === window);
   requireThat(
-    tier >= 0 &&
+    (p4 || tier >= 0) &&
       roles.every(
         (r) =>
           r.provider === go.provider &&
@@ -193,12 +216,12 @@ function assertLivePlan(p: unknown): asserts p is Plan {
             ? 8192
             : undefined;
       requireThat(
-        b.safetyTokens === Math.max(2048, Math.ceil(window * 0.05)) &&
+        b.safetyTokens === Math.max(2048, Math.ceil(window / 20)) &&
           b.toolReserve === 4096 &&
           g.requestOutputTokens === first &&
           g.retryRequestOutputTokens === last &&
           b.outputTokens === (last ?? first) &&
-          g.reasoning === (b.role === "alignment" ? "off" : "low"),
+          g.reasoning === (p4 || b.role === "alignment" ? "off" : "low"),
         "FORMAL_CORE_POLICY",
       );
     }
@@ -208,7 +231,10 @@ function assertLivePlan(p: unknown): asserts p is Plan {
       ? ["main", "summary", "extraction", "helper"]
       : ["main", "summary", "helper"];
     requireThat(
-      profile.summaryThreshold === [68000, prok ? 51000 : 43520, 24000][tier] &&
+      profile.summaryThreshold ===
+        (p4
+          ? prokbotThreshold(window)
+          : [68000, prok ? 51000 : 43520, 24000][tier]) &&
         roles.length === expected.length &&
         roles.every(
           (b) =>
@@ -225,6 +251,20 @@ export function assertFormalSpec(spec: unknown): asserts spec is FormalSpec {
   requireThat(Check(descriptor, spec), "FORMAL_SPEC");
   assertLivePlan(spec.plan);
   const { route, actions } = spec;
+  if (spec.plan.profile.workPolicy === workPolicy) {
+    const p = spec.plan;
+    requireThat(
+      spec.track === "private" &&
+        (spec.purpose === "window") === (p.windowVersion === windowVersion),
+      "FORMAL_CAMPAIGN_DRIFT",
+    );
+    if (spec.purpose === "window")
+      requireThat(
+        p.opportunities.map((o) => o.phase).join(",") ===
+          "maintenance-1,maintenance-2",
+        "FORMAL_OPPORTUNITY",
+      );
+  }
   if (route.kind === "fixture") {
     const endpoint = new URL(route.endpoint);
     requireThat(

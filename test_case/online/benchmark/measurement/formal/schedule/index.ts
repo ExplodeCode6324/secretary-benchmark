@@ -7,6 +7,7 @@ export {
   windowSchedule,
   replayWindowV1,
   replayWindowV2,
+  replayWindowV3,
   disabledJudge,
   type ScheduleOptions,
   type Conditions,
@@ -20,6 +21,8 @@ export {
   windowWorkload,
   windowWorkloadV2,
   windowWorkloadV3,
+  windowWorkloadV4,
+  windowVersionV3,
   windowVersionV2,
   windowVersion,
 } from "./window.ts";

@@ -2,7 +2,7 @@
 
 [English](fix_20261214_issue8_formal.en.md) · [索引](README.md) · [验收原文](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [总排期](https://github.com/ExplodeCode6324/Secretary/issues/119) · [#125 最新移交](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-14，`secretary-benchmark`，`codex/issue8-formal` → `main`，基线 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`。**P 计划，R1 要求修改，修订后待回审（§8）。** 本页不证明已构建、实发、评分或通过验收。关联 Secretary 当轮 `docs/fix/fix_20261214_issue125_integration.md`。阶段字母仅用于本轮，旧 #122 F 能力分析、G 组合复测由本轮 E、G、D 交付。
+2026-12-14，`secretary-benchmark`，`codex/issue8-formal` → `main`，基线 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`。**R2 计划通过，可本地实施，候选 PR CI 待办（§8）。** 本页不证明已构建、实发、评分或通过验收。关联 Secretary 当轮 `docs/fix/fix_20261214_issue125_integration.md`。阶段字母仅用于本轮，旧 #122 F 能力分析、G 组合复测由本轮 E、G、D 交付。
 
 ## 1. 先核对什么
 
@@ -112,7 +112,15 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 ## 8. 独立复核
 
-2026-12-14 本机 Claude Code 独立计划复核 R1，CHANGES_REQUIRED。读取 Core `d0934d8` 与本仓 `3877f3e` 两份完整双语计划及索引、Core AGENTS 与开发/复核工作流、issue125 计划/驱动/凭据与账务合同、#7 L、#189 X、#125 X3/V 决策段、v2 reader 和测试及 LongMemEval 文件清单。复核者只读，未独立确认 benchmark HEAD，执行者已核本地基线。待回审。
+2026-12-14 本机 Claude Code 独立计划复核 R1，CHANGES_REQUIRED。读取 Core `d0934d8` 与本仓 `3877f3e` 两份完整双语计划及索引、Core AGENTS 与开发/复核工作流、issue125 计划/驱动/凭据与账务合同、#7 L、#189 X、#125 X3/V 决策段、v2 reader 和测试及 LongMemEval 文件清单。复核者只读，未独立确认 benchmark HEAD，执行者已核本地基线。
 
 - B1、B2 采纳。§2/4 将 W 前移，要求 F 条件变化回验。原版优先，修订版按 Master 本轮追加决定处理。
 - 建议 1–3 采纳。§4 说明凭据归属，§6 核双端点，§7 估时及限流。建议 4 核数一致，保留分母，更新索引。建议 5 统一每次实发前比对。建议 6 确认原模拟入口与测试范围，Core 负责新 profile。其余无异议项保留。
+
+### R2 · 2026-12-14 · PASS_PENDING_CI
+
+本机 Claude Code 独立通读 Core `d50dab7` 和 benchmark `93fd1b8d9f05a82d403eb85c6197a96cce7b74e2` 的中英计划，核两仓索引相关行与 Core 复核工作流。补充说明复读开发及复核工作流。复核者可核 Core HEAD，读取 benchmark 工作树外 HEAD 被拒，版本依据调度者核验。执行者提交记录前复核本地 SHA。R2 未重读 R1 的驱动、reader 或 X3/V。B1、B2 和六项建议均已处理。已审执行方案有变须回审。
+
+**PLAN 已通过。** 采纳复核者更正，按 Master 的 #8 授权可开始本地实施。两仓候选 PR 必需 CI 仍须在合并前通过。保留全部计划验证，包括 R-B、最小实发适配、三臂 W、同窗 R-Core 实测、F 及变更复验、E 和评分逐发检查、正确性与记忆回归、Core 文档检查。实施后另作独立复核和 Master 终审。
+
+执行意见均采纳。W 期间修复 Secretary 代码或驱动须另建 S，在本仓重新固定并重跑 W。§7 工期估算计入各窗 W 串行耗时。启用修订版时，报告须说明同一 100000 窗下三臂的可比条件和差异，保留原版分列。本节和索引同步登记本轮结论。

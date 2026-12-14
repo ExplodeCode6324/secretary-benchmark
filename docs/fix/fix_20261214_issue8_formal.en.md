@@ -2,7 +2,7 @@
 
 [中文](fix_20261214_issue8_formal.md) · [Index](README.md) · [Acceptance criteria](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [Queue](https://github.com/ExplodeCode6324/Secretary/issues/119) · [Latest #125 handoff](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-14, `secretary-benchmark`, `codex/issue8-formal` → `main`, base `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`. **P plan revised after R1 CHANGES_REQUIRED, awaiting re-review (§8).** Implementation, dispatch, scoring and acceptance remain pending. See Secretary's companion `docs/fix/fix_20261214_issue125_integration.en.md`. Phase letters refer to this round. E, G and D deliver the former #122 stage F analysis and G combined rerun.
+2026-12-14, `secretary-benchmark`, `codex/issue8-formal` → `main`, base `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`. **R2 plan passed. Local implementation authorized. Candidate PR CI pending (§8).** Implementation, dispatch, scoring and acceptance remain pending. See Secretary's companion `docs/fix/fix_20261214_issue125_integration.en.md`. Phase letters refer to this round. E, G and D deliver the former #122 stage F analysis and G combined rerun.
 
 ## 1. Entry evidence
 
@@ -112,7 +112,15 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 ## 8. Independent review
 
-On 2026-12-14 independent local Claude Code returned CHANGES_REQUIRED at R1. Materials included both full bilingual plans and indexes for Core `d0934d8` and benchmark `3877f3e`, Core AGENTS, development and review workflows, issue125 plan/driver/credential and billing contracts, #7 L, #189 X, #125 X3/V decision passages, v2 reader and test and LongMemEval file listings. Read-only reviewer access left benchmark HEAD independently unconfirmed. The executor checked the local base. Re-review pending.
+On 2026-12-14 independent local Claude Code returned CHANGES_REQUIRED at R1. Materials included both full bilingual plans and indexes for Core `d0934d8` and benchmark `3877f3e`, Core AGENTS, development and review workflows, issue125 plan/driver/credential and billing contracts, #7 L, #189 X, #125 X3/V decision passages, v2 reader and test and LongMemEval file listings. Read-only reviewer access left benchmark HEAD independently unconfirmed. The executor checked the local base.
 
 - Accepted B1 and B2. §§2/4 move W before R-Core live and require renewed checks if F conditions change. Stock takes priority. The revision follows Master’s additional decision this round.
 - Accepted suggestions 1–3. §4 covers credential ownership, §6 verifies both endpoints and §7 estimates time and rate limits. Item 4 confirmed counts. Keep denominators and update the index. Item 5 aligns both plans on checks before every actual send. Item 6 confirmed existing simulation and test scope. Core owns its new profile. Preserve other reviewed areas without findings.
+
+### R2 · 2026-12-14 · PASS_PENDING_CI
+
+Independent local Claude Code read the complete Chinese and English plans for Core `d50dab7` and benchmark `93fd1b8d9f05a82d403eb85c6197a96cce7b74e2`, the relevant index rows and Core review workflow. The clarification revisited development and review workflows. The reviewer verified Core HEAD. Access to the benchmark HEAD outside its worktree was denied, so the reviewer relied on the scheduler's version check. The executor reconfirmed the local SHA before logging R2. R2 did not reopen the driver, reader or X3/V already covered in R1. B1, B2 and all six suggestions were addressed. Changes to the reviewed execution plan require re-review.
+
+**PLAN passed.** The reviewer's correction confirms that local implementation may start under Master's #8 authorization. All required CI on both eventual candidate PRs must pass before merge. All planned checks remain due, including R-B, minimum live adapters, three-arm W, R-Core live at the selected window, F and affected reruns, per-send checks during E and grading, correctness and memory regressions and Core documentation checks. Implementation still requires independent review and Master's final sign-off.
+
+All execution notes accepted. A Secretary code or driver fix during W requires a new S, repinning here and repeating W. Include serial W time for each window in §7 estimates. If using the revision, report comparability and differences for all three arms at 100000 and preserve separate stock evidence. This section and the index record R2.

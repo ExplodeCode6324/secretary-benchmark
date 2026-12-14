@@ -21,7 +21,7 @@ import { mapRoute } from "../test_case/online/benchmark/measurement/v3/grading/r
 import { pairProfile } from "../test_case/online/benchmark/measurement/v3/pair.ts";
 import { candidates } from "../test_case/online/benchmark/measurement/v3/contract.ts";
 import { estimate } from "../test_case/online/benchmark/measurement/v3/runtime/script.ts";
-import { traces } from "./issue8-traces.ts";
+import { liveW02, traces } from "./issue8-traces.ts";
 
 const pins = {
   window: "390f568a7fa04e8a8528638bd2a787f2b0b9f7299c8a70e494c3b85b7288a91f",
@@ -226,17 +226,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const root = resolve(process.argv[2] ?? ".local/benchmark");
   deploymentGuard(repository, root);
-  const { audit, tables, resource } = workload(join(root, "G"));
-  const evidence = traces(root, resource);
-  const summary = {
-    campaign: "issue8-private-pair-v1",
-    version: "capacity-v1",
-    scope: "SCRIPTED_ONLY",
-    audit,
-    tables,
-    matrix: matrix(),
-    ...evidence,
-    selection: selectWindow(evidence),
-  };
-  console.log(JSON.stringify(summary, null, 2));
+  check(process.argv[3] === undefined || process.argv[3] === "--w02", "CAPACITY_MODE");
+  if (process.argv[3] === "--w02") {
+    console.log(JSON.stringify({ scope: "LIVE_W02_INCOMPLETE", ...liveW02(root) }, null, 2));
+  } else {
+    const { audit, tables, resource } = workload(join(root, "G"));
+    const evidence = traces(root, resource);
+    const summary = {
+      campaign: "issue8-private-pair-v1",
+      version: "capacity-v1",
+      scope: "SCRIPTED_ONLY",
+      audit,
+      tables,
+      matrix: matrix(),
+      ...evidence,
+      selection: selectWindow(evidence),
+    };
+    console.log(JSON.stringify(summary, null, 2));
+  }
 }

@@ -188,7 +188,7 @@ function row(
 
 // Recompute Core's final-wire count (budget.ts). Inclusive prompt tokens,
 // World inside estimate, cap inclusive of reasoning, no cache deduction.
-function replay(core: boolean) {
+function replay(core: boolean, live = false) {
   const prior = new Map<string, { length: number; prompt: number; prefix: string }>();
   const count = counter();
   return (seq: number, w: Data, body: Data, b: Data, id?: string) => {
@@ -200,7 +200,7 @@ function replay(core: boolean) {
         w.http === 200 &&
         w.jsonSha256 === sha(JSON.stringify(body)) &&
         w.maxTokens === cap &&
-        count(body) === prompt &&
+        (live ? Number.isSafeInteger(prompt) : count(body) === prompt) &&
         w.jsonBytes === bytes(body),
       "CAPACITY_WIRE",
     );
@@ -370,6 +370,77 @@ export function traces(root: string, resource: string) {
   return { checks, reports, h3runs };
 }
 
+function formalRows(v: ReturnType<typeof verifyFormal>, partial: boolean, live: boolean) {
+  const { plan } = v.frozen.spec;
+  const core = plan.arm === "secretary";
+  const collect = (source: string) =>
+    v.refs.flatMap((r) =>
+      r.source === source && "value" in r.content ? [v.json(r.content.value) as Data] : [],
+    );
+  const receipts = collect("capture.receipt").sort((a, b) => a.seq - b.seq);
+  const calls = collect(plan.arm + ".call"),
+    policies = collect("prokbot.policy");
+  const life = collect(core ? "secretary.lifecycle" : "prokbot.pressure")[0];
+  check(
+    calls.length === receipts.length &&
+      (partial || (life && (core ? life.calls.length : policies.length) === receipts.length)),
+    "CAPACITY_H3_ROWS",
+  );
+  const run = replay(core, live);
+  const body = (w: Data) => v.json(w.request.content.value) as Data;
+  const rows = receipts.map((w, i) => {
+    const req = body(w);
+    if (core) {
+      const rec = calls[i],
+        detail = life?.calls[i];
+      check(
+        rec.link.seq === w.seq &&
+          rec.request.content.value.sha256 === w.request.content.value.sha256 &&
+          (partial || (detail.call === rec.call.id && detail.seq === w.seq)),
+        "CAPACITY_S_LINK",
+      );
+      if (live) {
+        const u = rec.call.usage;
+        check(
+          u.status === "observed" &&
+            u.validation === "provider_prompt_checked" &&
+            u.prompt_tokens === w.usage.prompt_tokens &&
+            u.cached_input_tokens + u.uncached_input_tokens === u.prompt_tokens &&
+            u.cached_input_tokens === w.usage.prompt_tokens_details.cached_tokens &&
+            u.output_tokens === w.usage.completion_tokens &&
+            u.reasoning_tokens === w.usage.completion_tokens_details.reasoning_tokens &&
+            u.reasoning_tokens <= u.output_tokens &&
+            u.output_tokens <= w.maxTokens &&
+            u.prompt_tokens + u.output_tokens === w.usage.total_tokens,
+          "CAPACITY_USAGE",
+        );
+      }
+      const r = run(i + 1, w, req, rec.call.budget, rec.call.id);
+      if (!partial)
+        check(
+          r.usable - r.input === detail.remainingEstimate &&
+            r.usable - r.prompt === detail.remainingPrompt &&
+            detail.requestBytes === r.wireBytes &&
+            detail.role === r.role,
+          "CAPACITY_S_MARGIN",
+        );
+      return r;
+    }
+    const { request, policy } = policies[i],
+      c = calls[i];
+    check(
+      policy.seq === w.seq &&
+        c.seq === w.seq &&
+        request.content.value.sha256 === w.request.content.value.sha256 &&
+        c.liveBudget.cap === w.maxTokens &&
+        c.inputRemaining === policy.budget.remaining,
+      "CAPACITY_P_LINK",
+    );
+    return run(i + 1, w, req, policy.budget);
+  });
+  return { collect, life, receipts, rows, body };
+}
+
 function h3(root: string, name: string, pin: string[], resource: string) {
   const [dir, digest] = pin;
   const partial = name === "S-X01-A-prefix";
@@ -395,55 +466,7 @@ function h3(root: string, name: string, pin: string[], resource: string) {
     branch === "W3" ? plan.sample === "W-" + plan.arm : plan.sample.includes(branch),
     "CAPACITY_BRANCH",
   );
-  const collect = (source: string) =>
-    v.refs.flatMap((r) =>
-      r.source === source && "value" in r.content ? [v.json(r.content.value) as Data] : [],
-    );
-  const receipts = collect("capture.receipt").sort((a, b) => a.seq - b.seq);
-  const calls = collect(plan.arm + ".call"),
-    policies = collect("prokbot.policy");
-  const life = collect(core ? "secretary.lifecycle" : "prokbot.pressure")[0];
-  check(
-    calls.length === receipts.length &&
-      (partial || (life && (core ? life.calls.length : policies.length) === receipts.length)),
-    "CAPACITY_H3_ROWS",
-  );
-  const run = replay(core);
-  const body = (w: Data) => v.json(w.request.content.value) as Data;
-  const rows = receipts.map((w, i) => {
-    const req = body(w);
-    if (core) {
-      const rec = calls[i],
-        detail = life?.calls[i];
-      check(
-        rec.link.seq === w.seq &&
-          rec.request.content.value.sha256 === w.request.content.value.sha256 &&
-          (partial || (detail.call === rec.call.id && detail.seq === w.seq)),
-        "CAPACITY_S_LINK",
-      );
-      const r = run(i + 1, w, req, rec.call.budget, rec.call.id);
-      if (!partial)
-        check(
-          r.usable - r.input === detail.remainingEstimate &&
-            r.usable - r.prompt === detail.remainingPrompt &&
-            detail.requestBytes === r.wireBytes &&
-            detail.role === r.role,
-          "CAPACITY_S_MARGIN",
-        );
-      return r;
-    }
-    const { request, policy } = policies[i],
-      c = calls[i];
-    check(
-      policy.seq === w.seq &&
-        c.seq === w.seq &&
-        request.content.value.sha256 === w.request.content.value.sha256 &&
-        c.liveBudget.cap === w.maxTokens &&
-        c.inputRemaining === policy.budget.remaining,
-      "CAPACITY_P_LINK",
-    );
-    return run(i + 1, w, req, policy.budget);
-  });
+  const { collect, life, receipts, rows, body } = formalRows(v, partial, false);
   const deliveries = collect(plan.arm + ".delivery").map((x) => (core ? x.delivery : x.d));
   const routed = deliveries.map((d) => mapRoute(plan.arm, d).text);
   const common = {
@@ -559,4 +582,184 @@ function pages(resource: string, view: Data, bodies: Data[], rows: ReturnType<ty
     prev = prompt;
   }
   return { model: "SAME_TURN_FIXED_PREFIX_SYNTHETIC", trace };
+}
+
+// W02 stopped before the ninth action's wire existed. The journal's final
+// record digest is part of the sealed host watermark. Verify the entire chain
+// back to genesis and resolve only content-addressed objects needed here.
+export function liveW02(root: string) {
+  deploymentGuard(repository, root);
+  check(
+    process.env.BENCHMARK_DISABLE_TARGET === "1" && process.env.BENCHMARK_DISABLE_JUDGE === "1",
+    "CAPACITY_DISABLE",
+  );
+  const id = "issue8-w-20261214-02-pair.window.W-secretary";
+  const seal = "c7ececcee1c7c7b2f437ae70f600c846f415582ee7b6e8c5ca8eeaf04dbef8e5";
+  const v = verifyFormal(join(root, id), seal);
+  const { plan, route } = v.frozen.spec;
+  const dir = join(root, "live02");
+  const status = pinned(
+    join(dir, "replay-1.json"),
+    "5d8a255f1412fc1c02d9ce00f32d57f377fc1f753a83546fa85e5645be3d7db1",
+  );
+  const stop = pinned(
+    join(dir, "stop-check.json"),
+    "ba5d9375a58c7896189e3fd8ec7249717b7c9661f0015ab6ba138e18c352ad02",
+  );
+  check(
+    [stop, status].every((s) => s.id === id && s.seal === seal) &&
+      stop.confirmed &&
+      !status.resumable &&
+      status.domain === v.frozen.spec.bindings.domain &&
+      v.frozen.freeze === status.freeze &&
+      status.total === v.frozen.spec.actions.length &&
+      v.cursor === status.cursor &&
+      v.seal.result === "INCOMPLETE" &&
+      v.checkpoints.at(-1)?.dispatch === "UNKNOWN" &&
+      plan.arm === "secretary" &&
+      plan.run === id &&
+      route.kind === "go" &&
+      equal(pairProfile("secretary", 100000), plan.profile),
+    "CAPACITY_LIVE_SCOPE",
+  );
+  const { collect, life, receipts, rows, body } = formalRows(v, false, true);
+  const block = collect("secretary.block")[0],
+    mark = block.watermark.value;
+  const journal = read(join(dir, "journal.jsonl"));
+  let previous = "0".repeat(64);
+  const tx = journal
+    .toString()
+    .trimEnd()
+    .split("\n")
+    .map((line, i) => {
+      const r = JSON.parse(line),
+        data = Buffer.from(r.payload_b64, "base64"),
+        t = JSON.parse(data.toString());
+      check(
+        sha(data) === r.sha256 && t.sequence === i + 1 && t.previous_digest === previous,
+        "CAPACITY_JOURNAL",
+      );
+      previous = r.sha256;
+      return t;
+    });
+  check(
+    block.state === "CAPACITY_BLOCKED" && mark.sequence === tx.length && mark.digest === previous,
+    "CAPACITY_WATERMARK",
+  );
+  function object(ref: Data) {
+    check(/^[a-f0-9]{64}$/.test(ref.sha256), "CAPACITY_REF");
+    return pinned(join(dir, "objects", ref.sha256), ref.sha256);
+  }
+  function event(n: number, name: string) {
+    const e = tx[n - 1].log_records.find((x: Data) => x.event_type === name);
+    check(e, "CAPACITY_EVENT");
+    return object(e.payload);
+  }
+  const job = object(tx[384].mutations[0].snapshot);
+  const stalled = event(386, "consciousness.maintenance_stalled");
+  const blocked = event(420, "model.capacity_blocked"),
+    b = blocked.request_budget;
+  const ms = object(blocked.request_ref).messages;
+  const delivery = collect("secretary.delivery");
+  const main = receipts[28];
+  const decisions = [271, 342, 392, 419].map((n) => {
+    const d = event(n, "context.maintenance_decision");
+    return [n, d.band, d.budget.estimated_tokens];
+  });
+  const cuts = tx
+    .filter((t) => t.log_records.some((x: Data) => x.event_type === "context.compacted"))
+    .map((t) => t.sequence);
+  check(
+    job.state === "FAILED" &&
+      job.id === event(385, "consciousness.failed").job_id &&
+      ["INVALID_WorkItem", "unfulfilled_commitments", "task_refs"].every((s) =>
+        job.validation_errors.join(" ").includes(s),
+      ) &&
+      Date.parse(job.next_attempt_at) > Date.parse(tx[419].committed_at) &&
+      main.finish === "length" &&
+      main.assistantToolCalls.length === 0 &&
+      !body(main).messages.some((m: Data) => m.role === "tool") &&
+      main.responseIDs.includes(ms[4].responseId) &&
+      ms[4].stopReason === "length" &&
+      ms.at(-1).content === delivery.at(-1)!.delivery.text &&
+      equal(
+        ms.map((m: Data) => m.role),
+        ["system", "user", "assistant", "user", "assistant", "user", "user", "user"],
+      ) &&
+      equal(event(419, "context.maintenance_decision").budget, b) &&
+      blocked.sent === false,
+    "CAPACITY_BLOCK",
+  );
+  const raw = bytes({ model: blocked.model, messages: ms });
+  const world = [
+    ...ms[0].content.matchAll(
+      /<(?:derived-world-profile|world-recall-data)>[\s\S]*?<\/(?:derived-world-profile|world-recall-data)>/g,
+    ),
+  ].reduce((n, m) => n + Buffer.byteLength(m[0]), 0);
+  check(
+    b.count_source === "conservative_fallback" &&
+      b.world_reserve_tokens === 6144 - world &&
+      b.estimated_tokens === raw + 256 + 32 * ms.length + b.world_reserve_tokens,
+    "CAPACITY_PREFLIGHT",
+  );
+  // No actual usage for this request. Use the verified estimate to calculate
+  // its fixed-shape floor and never include it in the provider totals.
+  const c = capacity(
+    true,
+    b.role,
+    b.estimated_tokens,
+    0,
+    b.effective_output_tokens,
+    b.tool_reserve_tokens,
+    b.world_reserve_tokens,
+  );
+  check(
+    c.usable === b.usable_input_tokens && b.safety_margin_tokens === c.safety && c.remaining < 0,
+    "CAPACITY_MARGIN",
+  );
+  const stats = summary(rows);
+  const sum = (f: (u: Data) => number) => receipts.reduce((n, w) => n + f(w.usage), 0);
+  return {
+    seal,
+    freeze: v.frozen.freeze,
+    journal: sha(journal),
+    cursor: v.cursor,
+    total: status.total,
+    deliveries: delivery.length,
+    ...stats,
+    provider: {
+      cached: sum((u) => u.prompt_tokens_details.cached_tokens),
+      output: sum((u) => u.completion_tokens),
+      reasoning: sum((u) => u.completion_tokens_details.reasoning_tokens),
+      peakTotal: Math.max(...receipts.map((w) => w.usage.total_tokens)),
+      peakWithReserves: Math.max(...rows.map((r) => r.prompt + r.output + r.tools + r.safety)),
+    },
+    cuts,
+    decisions,
+    cycles: life.upkeep.cycles.map((x: Data) => [x.status, x.latest.source_boundary.end_sequence]),
+    stalled: [stalled.covered_event_sequence, stalled.target],
+    next: job.next_attempt_at,
+    blocked: {
+      sent: false,
+      raw,
+      messages: ms.length,
+      world: c.world,
+      input: c.input,
+      usable: c.usable,
+      need: c.need,
+      remaining: c.remaining,
+      floor: c.floor,
+      withoutLastReply: c.input - bytes(ms[4]) - 1 - 32,
+      fixedShape: [100000, c.floor - 1, c.floor, 128000].map((window) => {
+        const usable = window - Math.max(2048, Math.ceil(window / 20)) - c.output - c.tools;
+        return {
+          window,
+          usable,
+          remaining: usable - c.input,
+          normal: Math.ceil(0.6 * usable),
+          forced: Math.ceil(0.8 * usable),
+        };
+      }),
+    },
+  };
 }

@@ -132,6 +132,9 @@ export function compactions(
   wire: WireCapture[],
   ds: Delivery[],
   transcript: any[],
+  // Formal runs bind each native archive to its own captured summary response.
+  // Omit this argument only for the historical scripted replay.
+  returnedSummaries?: ReadonlyMap<number, string>,
 ) {
   const mains = wire.filter((w) => w.kind === "main_chat"),
     requests = wire.filter((w) => w.kind === "compaction_summary");
@@ -189,6 +192,9 @@ export function compactions(
     const before = match ? mains.findLast((w) => w.seq < match.seq) : undefined;
     const next = match ? requests.find((w) => w.seq > match.seq) : undefined;
     const message = strings(a.message?.content);
+    const expected = returnedSummaries
+      ? match && returnedSummaries.get(match.seq)?.trim()
+      : summary;
     const adopted =
       match &&
       mains.find(
@@ -217,8 +223,9 @@ export function compactions(
       sources.every(
         (d) => parts.filter((p: string) => p.includes(d.text)).length === 1,
       ) &&
-      a.summary.includes(summary) &&
-      message.includes(summary) &&
+      expected &&
+      a.summary.includes(expected) &&
+      message.includes(expected) &&
       a.message.providerOptions?.cursor?.isSummary === true
     );
     if (valid) {

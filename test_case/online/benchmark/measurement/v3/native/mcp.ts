@@ -14,6 +14,7 @@ import {
   rebuildBridgeWithBoundedAttempts,
   type BridgeRebuildAttemptRecord,
 } from "../../v2/prokbot-adapter.ts";
+import { PAGED_RESOURCE_TOOL } from "../../v2/sandbox-ledger.ts";
 import type { Context } from "./types.ts";
 
 const name = "benchmark-sandbox";
@@ -23,7 +24,16 @@ const source = fileURLToPath(
 );
 
 /** One authenticated bridge per Host generation. Only the current turn's R replies can authorize effects. */
+export function pageArgs() {
+  return [
+    "--resource-pages-v1",
+    Buffer.from(JSON.stringify(PAGED_RESOURCE_TOOL)).toString("base64url"),
+  ];
+}
 export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
+  const resourceRead =
+    o.run.frozen.plan.transport === "live" &&
+    o.run.frozen.plan.tools.includes("sandbox_resource_read");
   const box = project + "-box",
     host = project + "-host";
   const docker = (args: string[], input?: string, allowNonZero = false) =>
@@ -41,7 +51,7 @@ export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
     started = "",
     previous: string | undefined;
   let status: Record<string, unknown> | undefined;
-  let matcher = new ProkBotMcpProvenanceMatcher(),
+  let matcher = new ProkBotMcpProvenanceMatcher(resourceRead),
     cursor = 0,
     turn = false;
   const attempts: BridgeRebuildAttemptRecord[] = [];
@@ -138,6 +148,23 @@ export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
                   ),
                 }
               : { error: matched.reason };
+            if (resourceRead) {
+              o.run.record(
+                {
+                  ...o.position(),
+                  kind: "host",
+                  source: "prokbot.tool",
+                  sourceVersion: "issue8-private-pair-v1",
+                },
+                {
+                  tool: m.tool,
+                  args: m.args,
+                  matched,
+                  payload,
+                  effects: o.ledger.snapshotState(),
+                },
+              );
+            }
             p.stdin!.write(JSON.stringify({ id: m.id, ...payload }) + "\n");
           } catch {
             ready = false;
@@ -187,7 +214,7 @@ export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
     const mcpServers = {
       [name]: {
         command: "/exec-daemon/node",
-        args: [script, "--server", sock],
+        args: [script, "--server", sock, ...(resourceRead ? pageArgs() : [])],
         env: { BENCHMARK_MCP_BRIDGE_TOKEN: token },
       },
     };
@@ -279,7 +306,7 @@ export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
     },
     async begin() {
       await check();
-      matcher = new ProkBotMcpProvenanceMatcher();
+      matcher = new ProkBotMcpProvenanceMatcher(resourceRead);
       const servers = status?.servers as { id: string; name: string }[];
       matcher.setAllowedServerIds(
         servers.filter((s) => s.name === name).map((s) => s.id),
@@ -294,6 +321,9 @@ export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
       await check();
       return {
         status,
+        ...(resourceRead
+          ? { resourceRead: true, version: "resource-pages-v1" }
+          : {}),
         attempts: structuredClone(attempts),
         provenance: matcher.snapshot(),
       };

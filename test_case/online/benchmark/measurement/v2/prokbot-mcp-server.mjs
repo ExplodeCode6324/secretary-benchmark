@@ -68,6 +68,34 @@ const TOOLS = [
   },
 ];
 
+// Only the formal bridge opts in. Keep the v2 tools/list response byte-compatible.
+if (process.argv[4] === '--resource-read') {
+  TOOLS.push({
+    name: 'sandbox_resource_read',
+    description: 'Read-only access to explicitly exposed reference resources at the current visibility cutoff.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['operation'],
+      properties: {
+        operation: { enum: ['list', 'read'] },
+        resource_id: { type: 'string' },
+      },
+      if: { properties: { operation: { const: 'read' } } },
+      then: { required: ['resource_id'] },
+    },
+  });
+}
+
+// The host injects only the frozen tool declaration, never a resource or cursor.
+if (process.argv[4] === '--resource-pages-v1') {
+  const { name, description, parameters } = JSON.parse(Buffer.from(process.argv[5], 'base64url').toString('utf8'));
+  if (name !== 'sandbox_resource_read' || typeof description !== 'string' ||
+      parameters?.properties?.cursor?.type !== 'string' || parameters?.additionalProperties !== false)
+    throw Error('INVALID_PAGED_RESOURCE_SCHEMA');
+  TOOLS.push({ name, description, inputSchema: parameters });
+}
+
 function constantTimeTokenEquals(actual, expected) {
   if (typeof actual !== 'string' || typeof expected !== 'string') return false;
   const a = Buffer.from(actual, 'utf8');

@@ -32,7 +32,10 @@ import {
   checkW,
   stockExclusion,
 } from "../../online/benchmark/measurement/formal/host/audit.ts";
-import { ids } from "../../online/benchmark/measurement/formal/host/window.ts";
+import {
+  ids,
+  runWindow,
+} from "../../online/benchmark/measurement/formal/host/window.ts";
 import {
   disabledJudge,
   version,
@@ -53,6 +56,47 @@ const example = JSON.parse(
   fs.readFileSync(path.join(repository, "examples/formal/window.json"), "utf8"),
 );
 const tag = () => "t-" + randomUUID();
+test("P5 retires W01–W03 and refuses expired fixture starts before creating a domain", async (t) => {
+  const { BENCHMARK_DISABLE_TARGET: target, BENCHMARK_DISABLE_JUDGE: judge } =
+    process.env;
+  process.env.BENCHMARK_DISABLE_JUDGE = "1";
+  delete process.env.BENCHMARK_DISABLE_TARGET;
+  const root = path.join(repository, ".local/benchmark");
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const dir = fs.mkdtempSync(path.join(root, "p5-expiry-"));
+  t.after(() => {
+    if (judge === undefined) delete process.env.BENCHMARK_DISABLE_JUDGE;
+    else process.env.BENCHMARK_DISABLE_JUDGE = judge;
+    if (target !== undefined) process.env.BENCHMARK_DISABLE_TARGET = target;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const { credential, ...rest } = example;
+  const start = (batch: string) => {
+    const file = path.join(dir, batch + ".json");
+    writeJSON(file, {
+      ...rest,
+      batch,
+      semanticTime: "2000-01-01T00:00:00.000Z",
+      deadline: "2000-01-02T00:00:00.000Z",
+      route: {
+        kind: "fixture",
+        endpoint: "http://127.0.0.1:1/v1/chat/completions",
+      },
+    });
+    return formalCommand(["stock", "--config", file]);
+  };
+  for (const suffix of ["01", "02", "03"]) {
+    const batch = "issue8-w-20261214-" + suffix;
+    await assert.rejects(start(batch), /FORMAL_RETIRED_CAMPAIGN/);
+    assert.throws(
+      () => runWindow({ resume: batch }),
+      /FORMAL_RETIRED_CAMPAIGN/,
+    );
+  }
+  const batch = tag();
+  await assert.rejects(start(batch), /FORMAL_EXPIRED/);
+  assert.equal(fs.existsSync(folder(batch)), false);
+});
 test("W4 configuration accepts one private route and rejects extra credentials, stale arms and malformed CLI", async () => {
   assert.ok(validate(example));
   assert.throws(() =>

@@ -57,7 +57,7 @@ import { auditArm, stockExclusion } from "./audit.ts";
 
 function begin(file: string) {
   const input = external(file);
-  check(!abandoned.has(input.config.batch), "FORMAL_RETIRED_CAMPAIGN");
+  check(!retired.has(input.config.batch), "FORMAL_RETIRED_CAMPAIGN");
   check(Date.parse(input.config.deadline) > Date.now(), "FORMAL_EXPIRED");
   const source = sourceFingerprint();
   check(source.v3.commit === core, "FORMAL_HOST_CORE");
@@ -442,6 +442,10 @@ const abandoned = new Map([
     ],
   ],
 ]);
+// W03 remains readable on its original P4 checkout. The current host must
+// neither mint another run under that label nor relax load()'s v3 check.
+const retired = new Set([...abandoned.keys(), "issue8-w-20261214-03"]);
+
 /** A quarantined failed pair can never mint a selection. Verify the original
  * source and independent seal only, without touching or updating host pins. */
 export function readWindow(batch: string, expected: string) {
@@ -544,7 +548,7 @@ export function runWindow(
     "FORMAL_HOST_LANE",
   );
   if ("resume" in input)
-    check(!abandoned.has(input.resume), "FORMAL_RETIRED_CAMPAIGN");
+    check(!retired.has(input.resume), "FORMAL_RETIRED_CAMPAIGN");
   return lease(area, async (owner) => {
     const h = "file" in input ? begin(input.file) : load(input.resume);
     const dir = folder(h.config.batch);

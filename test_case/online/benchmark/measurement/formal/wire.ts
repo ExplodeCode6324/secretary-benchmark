@@ -87,15 +87,38 @@ export function workload(spec: FormalSpec, seq: number, body: Data) {
       "FORMAL_CORE_THINKING",
     );
   }
-  if (arm === "prokbot" && profile.workPolicy === "off-v1")
-    requireThat(
-      body.thinking?.type === "disabled" && body.reasoning_effort === "none",
-      "FORMAL_PROK_THINKING",
-    );
+  if (arm === "prokbot" && profile.workPolicy === "off-v1") {
+    if (kind === "auto_review") {
+      // The fixed native approval route selects low independently. This
+      // exception cannot be obtained by adding a classifier to a chat turn.
+      const proposal = parseObject(request.lastUser).proposed_tool_call;
+      requireThat(
+        role === "helper" &&
+          !request.stream &&
+          tools.length === 1 &&
+          /^classify_(sand_)?auto_review_action$/.test(tools[0].name) &&
+          request.messages.at(-1)?.role === "user" &&
+          proposal &&
+          typeof proposal === "object" &&
+          !Array.isArray(proposal) &&
+          typeof proposal.action === "string" &&
+          proposal.action.trim() &&
+          body.thinking?.type === "enabled" &&
+          body.reasoning_effort === "low",
+        "FORMAL_PROK_APPROVAL",
+      );
+    } else
+      requireThat(
+        body.thinking?.type === "disabled" && body.reasoning_effort === "none",
+        "FORMAL_PROK_THINKING",
+      );
+  }
   const cap = outputCap(body);
   requireThat(cap !== null, "FORMAL_CAP_UNKNOWN");
   const allowed =
     arm === "prokbot" && kind !== "auto_review" ? 4096 : b.outputTokens;
+  if (arm === "prokbot" && profile.workPolicy === "off-v1")
+    requireThat(cap === allowed, "FORMAL_PROK_CAP");
   requireThat(cap <= allowed, "FORMAL_CAP_EXCEEDED");
   const toolReserve = tools.length ? b.toolReserve : 0;
   const usable = usableInput(b, cap, toolReserve);

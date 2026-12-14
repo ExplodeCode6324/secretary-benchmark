@@ -14,6 +14,7 @@ export const pairPolicy = "issue8-private-pair-v2";
 export const windowVersion = "issue8-private-window-v4";
 export const opportunityPolicy = "issue8-native-recovery-v1";
 export const workPolicy = "off-v1";
+export const approvalPolicy = "native-auto-review-low-v1";
 export const firstWindow = 128000;
 export function isP4Window(w: number) {
   return Number.isSafeInteger(w) && w >= firstWindow && w <= 1_000_000;

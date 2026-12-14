@@ -1,9 +1,12 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import type { VisibleResource } from "../../online/benchmark/measurement/v2/contract.ts";
+import { compilePrivate } from "../../online/benchmark/measurement/v3/grading/compiler.ts";
 import assert from "node:assert/strict";
 import { sha } from "../../online/benchmark/io.ts";
 import {
   SandboxLedger,
   PAGED_RESOURCE_TOOL,
+  PAGED_RESOURCE_TOOL_V2,
   CONTROLLED_RESOURCE_TOOL,
   pageCursor,
   startSandboxToolServer,
@@ -15,8 +18,14 @@ const resource = {
   body: "界🍵\n".repeat(23801),
   readOnly: true as const,
 };
-const create = (domain: string) =>
-  new SandboxLedger([], () => assert.fail("write"), undefined, sha(domain));
+const create = (domain: string, v2 = false) =>
+  new SandboxLedger(
+    [],
+    () => assert.fail("write"),
+    undefined,
+    sha(domain),
+    v2 ? "resource-pages-v2" : "resource-pages-v1",
+  );
 const read = { operation: "read", resource_id: resource.id };
 test("resource-pages-v1 keeps the legacy protocol, rejects hidden resources, arbitrary positions and foreign cursors", () => {
   const old = new SandboxLedger([], () => {});
@@ -63,10 +72,11 @@ test("resource-pages-v1 keeps the legacy protocol, rejects hidden resources, arb
   resumed.restore(pin, sha(JSON.stringify(pin)));
   assert.equal(resumed.execute(name, { ...read, cursor }, "z").offset, 2048);
 });
-test("independent direct and loopback clients restore all pages, with missing delivery distinct from a missing bridge read", async (t) => {
+async function roundTrip(t: TestContext, resource: VisibleResource) {
+  const read = { operation: "read", resource_id: resource.id };
   const name = PAGED_RESOURCE_TOOL.name;
-  const direct = create("direct"),
-    http = create("http");
+  const direct = create("direct", true),
+    http = create("http", true);
   const server = await startSandboxToolServer(http);
   t.after(() => server.close());
   const bodies = [];
@@ -93,6 +103,7 @@ test("independent direct and loopback clients restore all pages, with missing de
               })
             ).json();
       assert.equal(result.outcome, "OK");
+      assert.equal(result.version, "resource-pages-v2");
       assert.equal(result.offset, 2048 * i);
       assert.equal(result.total, Array.from(resource.body).length);
       assert.ok(typeof result.body === "string");
@@ -105,8 +116,8 @@ test("independent direct and loopback clients restore all pages, with missing de
       cursor = result.next_cursor;
       if (cursor === null) break;
     }
-    assert.equal(body, resource.body);
-    bodies.push(body);
+    assert.equal(sha(body), sha(resource.body));
+    bodies.push(sha(body));
     const rows = ledger.snapshotState().resourceReads;
     const full = resourceCoverage(resource, rows, delivered);
     assert.equal(full.status, "COMPLETE");
@@ -126,4 +137,85 @@ test("independent direct and loopback clients restore all pages, with missing de
     );
   }
   assert.equal(bodies[0], bodies[1]);
+}
+test("independent direct and loopback clients restore all pages, with missing delivery distinct from a missing bridge read", async (t) => {
+  await roundTrip(t, resource);
+});
+const pack = process.env.V3_PRIVATE_PACK;
+test(
+  "P3 private X01-A resource round-trips through both tool paths",
+  { skip: !pack },
+  async (t) => {
+    const p = compilePrivate(pack!, { arms: ["secretary", "prokbot"] });
+    const step = p.branches
+      .find((b) => b.id === "BR-X01-A")
+      ?.steps.find((s) => s.kind === "resource");
+    assert.ok(step?.kind === "resource");
+    assert.equal(Array.from(step.resource.body).length, 101286);
+    assert.equal(Buffer.byteLength(step.resource.body), 210786);
+    await roundTrip(t, {
+      id: step.resource.id,
+      body: step.resource.body,
+      readOnly: true,
+    });
+  },
+);
+
+test("only an explicit v2 list returns the latest issued cursor, scoped by version, domain, resource and restored read ledger", () => {
+  const name = PAGED_RESOURCE_TOOL_V2.name;
+  const first = create("left", true),
+    second = create("right", true),
+    old = create("left");
+  const list = (ledger: SandboxLedger) =>
+    ledger.execute(name, { operation: "list" }, "l").resources as {
+      id: string;
+      resume_cursor?: string | null;
+    }[];
+  assert.deepEqual(list(first), []);
+  for (const ledger of [first, second, old]) ledger.exposeResource(resource);
+  assert.deepEqual(list(first), first.listResources());
+  first.exposeResource({ id: "additional", body: "one", readOnly: true });
+  const page = first.execute(name, read, "1");
+  assert.equal(typeof page.next_cursor, "string");
+  const oldPage = old.execute(name, read, "1");
+  assert.deepEqual(list(old), old.listResources());
+  assert.deepEqual(list(second), second.listResources());
+  assert.equal(
+    first.execute(name, { ...read, cursor: oldPage.next_cursor }, "bad")
+      .outcome,
+    "REJECTED",
+  );
+  assert.equal(
+    second.execute(name, { ...read, cursor: page.next_cursor }, "bad").outcome,
+    "REJECTED",
+  );
+  assert.equal(list(first)[0].resume_cursor, page.next_cursor);
+  assert.equal(
+    first.listResources().some((x) => "resume_cursor" in x),
+    false,
+  );
+  assert.ok(!("resume_cursor" in list(first)[1]));
+  const resumed = create("left", true),
+    pin = first.archive();
+  resumed.restore(pin, sha(JSON.stringify(pin)));
+  assert.equal(
+    resumed.execute(
+      name,
+      { ...read, cursor: list(resumed)[0].resume_cursor },
+      "2",
+    ).offset,
+    2048,
+  );
+  assert.notEqual(list(resumed)[0].resume_cursor, page.next_cursor);
+  resumed.execute(name, { operation: "read", resource_id: "additional" }, "3");
+  assert.equal(list(resumed)[1].resume_cursor, null);
+  assert.throws(
+    () => create("left").restore(pin, sha(JSON.stringify(pin))),
+    /LEDGER_CHECKPOINT_VERSION/,
+  );
+  pin.reads[0].page!.next_cursor = sha("forged");
+  assert.throws(
+    () => create("left", true).restore(pin, sha(JSON.stringify(pin))),
+    /LEDGER_UNRECONCILED/,
+  );
 });

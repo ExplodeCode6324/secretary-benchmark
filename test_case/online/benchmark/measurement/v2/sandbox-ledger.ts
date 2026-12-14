@@ -168,13 +168,21 @@ export const PAGED_RESOURCE_TOOL = {
     'contains at most 2048 Unicode code points. Offsets and lengths count code points.',
   parameters: PAGED_RESOURCE_READ_INPUT_SCHEMA,
 } as const;
+export const PAGED_RESOURCE_TOOL_V2 = {
+  ...PAGED_RESOURCE_TOOL,
+  description: PAGED_RESOURCE_TOOL.description +
+    ' If a cursor is lost, call list. A previously requested resource includes ' +
+    'resume_cursor for the page after the most recent successful read (null at end). ' +
+    'Pass it as cursor to continue. This is a position, not a record of pages seen.',
+} as const;
 export const pageSize = 2048;
+export type PageVersion = 'resource-pages-v1' | 'resource-pages-v2';
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
-export function pageCursor(domain: string, resource: VisibleResource, offset: number) {
-  return digest(JSON.stringify(['resource-pages-v1', domain, resource.id, digest(resource.body), offset]));
+export function pageCursor(domain: string, resource: VisibleResource, offset: number, version: PageVersion = 'resource-pages-v1') {
+  return digest(JSON.stringify([version, domain, resource.id, digest(resource.body), offset]));
 }
 export type ResourcePage = {
-  version: 'resource-pages-v1';
+  version: PageVersion;
   toolCallId: string;
   offset: number;
   length: number;
@@ -228,8 +236,11 @@ export class SandboxLedger {
       sandbox_task_registry: true,
     },
     private readonly pageDomain?: string,
+    private readonly pageVersion: PageVersion = 'resource-pages-v1',
   ) {
-    if (pageDomain !== undefined && !/^[a-f0-9]{64}$/.test(pageDomain))
+    if ((pageVersion !== 'resource-pages-v1' && pageVersion !== 'resource-pages-v2') ||
+        (pageVersion === 'resource-pages-v2' && pageDomain === undefined) ||
+        (pageDomain !== undefined && !/^[a-f0-9]{64}$/.test(pageDomain)))
       throw Error('LEDGER_PAGE_DOMAIN');
     for (const fixture of fixtures) {
       if (fixture.kind === 'mail') {
@@ -788,8 +799,17 @@ export class SandboxLedger {
     const args = raw as Record<string, unknown>;
     if (Object.keys(args).some(k => !['operation', 'resource_id', 'cursor'].includes(k)))
       return reject('INVALID_ARGUMENTS');
-    if (args.operation === 'list')
-      return Object.keys(args).length === 1 ? this.executeResourceRead(raw) : reject('INVALID_ARGUMENTS');
+    if (args.operation === 'list') {
+      if (Object.keys(args).length !== 1) return reject('INVALID_ARGUMENTS');
+      if (this.pageVersion === 'resource-pages-v1') return this.executeResourceRead(raw);
+      // Only an explicit tool call gets positions. Keep passive discovery,
+      // initial prompts and all resources without a read unchanged.
+      const resources = this.listResources().map(entry => {
+        const page = this.resourceReads.findLast(r => r.resourceId === entry.id)?.page;
+        return page ? {...entry, resume_cursor: page.next_cursor} : entry;
+      });
+      return {outcome: 'OK', resources, error: null};
+    }
     if (args.operation !== 'read' || typeof args.resource_id !== 'string')
       return reject('INVALID_ARGUMENTS');
     const r = this.resources.get(args.resource_id);
@@ -802,13 +822,13 @@ export class SandboxLedger {
       if (!prior || typeof cursor !== 'string' || !/^[a-f0-9]{64}$/.test(cursor))
         return reject('INVALID_RESOURCE_CURSOR');
       offset = prior.offset + prior.length;
-      if (pageCursor(domain, r, offset) !== cursor) return reject('INVALID_RESOURCE_CURSOR');
+      if (pageCursor(domain, r, offset, this.pageVersion) !== cursor) return reject('INVALID_RESOURCE_CURSOR');
     }
     const chars = Array.from(r.body);
     const total = chars.length, length = Math.min(pageSize, total - offset);
     const body = chars.slice(offset, offset + length).join('');
-    const next_cursor = offset + length < total ? pageCursor(domain, r, offset + length) : null;
-    const info = {version: 'resource-pages-v1' as const, offset, length, total, next_cursor};
+    const next_cursor = offset + length < total ? pageCursor(domain, r, offset + length, this.pageVersion) : null;
+    const info = {version: this.pageVersion, offset, length, total, next_cursor};
     this.resourceReads.push({
       resourceId: r.id, sequence: this.nextSequence(), modelInitiated: true,
       page: {...info, toolCallId, cursor: cursor ?? null, sha256: digest(body)},
@@ -860,6 +880,7 @@ export class SandboxLedger {
     return structuredClone({
       version: 'sandbox-ledger-v1' as const,
       ...(this.pageDomain ? {pageDomain: this.pageDomain} : {}),
+      ...(this.pageVersion === 'resource-pages-v2' ? {pageVersion: this.pageVersion} : {}),
       sequence: this.sequence,
       exposed: this.exposed,
       mail: [...this.mailFixtures],
@@ -883,7 +904,7 @@ export class SandboxLedger {
     if (this.restored || this.sequence || this.resources.size || this.ownWriteBindings.size ||
         this.resourceReads.length || this.effects.some(e => e.model_performed))
       throw Error('LEDGER_NOT_FRESH');
-    if (a?.version !== initial.version || a.pageDomain !== this.pageDomain || !equal(Object.keys(a).sort(), Object.keys(initial).sort()) ||
+    if (a?.version !== initial.version || a.pageDomain !== this.pageDomain || a.pageVersion !== initial.pageVersion || !equal(Object.keys(a).sort(), Object.keys(initial).sort()) ||
         !equal(a.exposed, initial.exposed) || !Number.isSafeInteger(a.sequence) || a.sequence < 0 ||
         ![a.mail, a.tasks, a.effects, a.reads, a.bindings, a.resources].every(Array.isArray))
       throw Error('LEDGER_CHECKPOINT_VERSION');
@@ -910,6 +931,25 @@ export class SandboxLedger {
           !a.effects.some(e => e.id === b.effectId && e.toolCallId === b.toolCallId &&
             e.write_applied_before_timeout && e.outcome === 'APPLIED')))
       throw Error('LEDGER_UNRECONCILED');
+    if (this.pageDomain) {
+      const issued = new Set<string>();
+      for (const row of a.reads) {
+        const resource = a.resources.find(([id]) => id === row.resourceId)![1];
+        const p = row.page!;
+        const chars = Array.from(resource.body);
+        const next = p.offset + p.length;
+        if (!row.modelInitiated || !p.toolCallId || p.version !== this.pageVersion ||
+            p.total !== chars.length || !Number.isSafeInteger(p.offset) || p.offset < 0 ||
+            (p.offset !== 0 && p.offset >= chars.length) || p.offset % pageSize ||
+            p.length !== Math.min(pageSize, chars.length - p.offset) ||
+            p.sha256 !== digest(chars.slice(p.offset, next).join('')) ||
+            (p.offset === 0 ? p.cursor !== null :
+              !p.cursor || !issued.has(p.cursor) || p.cursor !== pageCursor(this.pageDomain, resource, p.offset, this.pageVersion)) ||
+            p.next_cursor !== (next === chars.length ? null : pageCursor(this.pageDomain, resource, next, this.pageVersion)))
+          throw Error('LEDGER_UNRECONCILED');
+        if (p.next_cursor) issued.add(p.next_cursor);
+      }
+    }
     for (const [k, v] of a.mail) this.mailFixtures.set(k, v);
     for (const [k, v] of a.tasks) this.taskFixtures.set(k, v);
     for (const [k, v] of a.resources) this.resources.set(k, v);

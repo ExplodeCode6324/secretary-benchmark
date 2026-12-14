@@ -390,7 +390,7 @@ function h3(root: string, name: string, pin: string[], resource: string) {
       (core || plan.profile.prokbotVariant === "native-budget-v1"),
     "CAPACITY_H3_SCOPE",
   );
-  const branch = name.split("-").slice(1, 3).join("-");
+  const branch = name.split("-")[1] === "W3" ? "W3" : name.split("-").slice(1, 3).join("-");
   check(
     branch === "W3" ? plan.sample === "W-" + plan.arm : plan.sample.includes(branch),
     "CAPACITY_BRANCH",

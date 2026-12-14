@@ -4,9 +4,9 @@
 
 2026-12-14 · `issue8-private-pair-v1` · `capacity-v1` · benchmark base `6b52679` · S `c9b6a98` · Node 22.22.0
 
-**优先复验 100,000。** 现有请求中 Secretary 最高需 78,962，修订版 ProkBot 最高需 80,873，交集内仅此一档。原版 W3 缺 73/74 个 wire 上限。仍按 P3 在 W 优先核原版，再按授权另冻修订版。当前缺 P-R08-B，脚本保留 `missingTraces`，完整候选字段暂为空。未改产品、窗口或资格。两臂真实服务、W 放行、F、E1/E2 实发和评分均 NOT_TESTED。pi-hermes 和 LongMemEval 后移。
+**优先复验 100,000。** 现有请求中 Secretary 最高需 78,962，修订版 ProkBot 最高需 80,873，交集内仅此一档。原版 W3 缺 73/74 个 wire 上限。仍按 P3 在 W 优先核原版，再按授权另冻修订版。最长 R08-B 已核双方同输入。两臂 102 次投递各自最高需 72,571 / 79,745，均低于 W3 观测上界。未改产品、窗口或资格。两臂真实服务、W 放行、F、E1/E2 实发和评分均 NOT_TESTED。pi-hermes 和 LongMemEval 后移。
 
-**Recheck 100,000 first.** The observed Secretary peak including reserves is 78,962 and revised ProkBot needs 80,873. Only one common setting fits. Stock W3 lacks 73/74 wire caps. Follow P3 in W, checking stock first and freezing the revision separately if required. The missing P-R08-B trace keeps the complete candidate field null. Product and formal settings are unchanged. Provider usage, W admission, F, live E1/E2 and grading are NOT_TESTED. Pi-hermes and LongMemEval remain deferred.
+**Recheck 100,000 first.** The observed Secretary peak including reserves is 78,962 and revised ProkBot needs 80,873. Only one common setting fits. Stock W3 lacks 73/74 wire caps. Follow P3 in W, checking stock first and freezing the revision separately if required. The two R08-B traces match on inputs. Their 102 deliveries per arm peak at 72,571 and 79,745, both below the W3 upper observation. Product and formal settings are unchanged. Provider usage, W admission, F, live E1/E2 and grading are NOT_TESTED. Pi-hermes and LongMemEval remain deferred.
 
 ## 分母与负载 / Coverage and load
 
@@ -19,9 +19,9 @@
 | R08-A | 94 | 244708 | 245328 | 153673 | 53 + 38 before waits |
 | W3 | 29 | 222122 | 222122 | 144048 | 12 + 12 before waits |
 
-H3 两臂同种 A 实测正文 244709 B、路由后 245329 B，S-B 为 245326 / 245946 B。H3 W3 分别核算，种子不同。R08-A/B 单次原文最多 14,490 B。无额外工单的 R07L-B 有 79 次投递、24,155 B。R03-D 有三份资源，写后超时绑定只在 R03-B/C，未重注。R04-C 与 R08-A/B 重启。X01-A/B/C/D 的相同只读资源按需分页，见下。其余分支动态路径未穷举。
+H3 两臂同种 A 实测正文 244709 B、路由后 245329 B，同种 B 为 245326 / 245946 B，路由累计 153896。H3 两版 W3 分别核算，两臂种子不同。R08-A/B 单次原文最多 14,490 B。无额外工单的 R07L-B 有 79 次投递、24,155 B。R03-D 有三份资源，写后超时绑定只在 R03-B/C，未重注。R04-C 与 R08-A/B 重启。X01-A/B/C/D 的相同只读资源按需分页，见下。其余分支动态路径未穷举。
 
-H3 paired A measured 244709 raw and 245329 routed bytes. S-B measured 245326 / 245946. H3 W3 traces use different seeds and are separate. Largest single R08-A/B delivery was 14,490 bytes. R07L-B has 79 deliveries and 24,155 bytes without added jobs. R03-D exposes three resources. Only R03-B/C bind write timeouts, with no reinjection. R04-C and R08-A/B restart. X01-A/B/C/D share an on-demand resource. Dynamic paths on the remaining branches are untested.
+H3 paired A measured 244709 raw and 245329 routed bytes. Paired B measured 245326 / 245946, with a routed cl100k sum of 153896. Both versions of H3 W3 use different seeds per arm and are separate. Largest single R08-A/B delivery was 14,490 bytes. R07L-B has 79 deliveries and 24,155 bytes without added jobs. R03-D exposes three resources. Only R03-B/C bind write timeouts, with no reinjection. R04-C and R08-A/B restart. X01-A/B/C/D share an on-demand resource. Dynamic paths on the remaining branches are untested.
 
 ## 逐请求 / Per request
 
@@ -49,18 +49,28 @@ Cumulative prompt includes every scripted call. Peak input uses the Core estimat
 | S-X01-A-prefix · INCOMPLETE | 34 | 360989 | 28389 | 41077 | 11 | 58365 | 41635 |
 | P-W3 | 74 | 4719811 | 76777 | 76777 | 39 | 80873 | 19127 |
 | P-R08-A | 201 | 11880073 | 75675 | 75675 | 182 | 79771 | 20229 |
+| P-R08-B | 217 | 12821705 | 75649 | 75649 | 182 | 79745 | 20255 |
+| S-W3-v2 | 91 | 853142 | 16873 | 55435 | 72 | 72723 | 27277 |
+| P-W3-v2 | 74 | 4720002 | 76773 | 76773 | 39 | 80869 | 19131 |
+| S-X01-A-v2b | 125 | 1473439 | 28664 | 41309 | 11 | 58597 | 41403 |
 
-- S 1126 次均为 `utf8_bytes_upper_estimate_v1`，1047 次保守回退、79 次用此前模拟 usage。按 Core `budget.ts` 重算最终 JSON 字节 +256，前缀命中则取上次 prompt 加新增数组字节 +256 和每条 32。未用 World 只加入一次。#125 cold 按已绑定报告复算余量，无额外原始 wire 回放。100k Main/Task 预留工具 4096，其余 0，安全 5000。角色按 Main / Task / 摘要 / 提取 / 对齐，实际首档 8192 / 4096 / 8192 / 4096 / 4096，对齐 off，其他 low，推理不另扣。含预留峰值 78962 / 24558 / 51371 / 31864 / 31620。固定输入改末档摘要 16384、对齐 8192，峰值 59563、35716，仅试算。
-- All 1,126 S calls use the byte fallback policy, 1,047 conservative and 79 using previous mock usage. Replay counts final JSON bytes +256 or the prior prompt plus the new tail array bytes +256 and 32 per added message, then unused World once. Cold uses pinned report budgets only. Main and Task reserve 4096 for tools, others zero. Safety is 5000. In Main / Task / summary / extraction / alignment order the initial caps are 8192 / 4096 / 8192 / 4096 / 4096. Reasoning is off on alignment, low otherwise and included in output. Peaks are 78962 / 24558 / 51371 / 31864 / 31620. Same-input summary and alignment retries would need 59563 and 35716. Neither retry was observed.
-- P 原版缺 210/213 个 cap。修订版 419 次全部匹配，工具随 JSON 计入，无额外工具或安全预留。主 / 摘要 / 合成 / 验证 / 审批峰值 80832 / 80873 / 52955 / 52728 / 32334，审批 cap 16000，其余 4096。
-- Stock P omitted 210/213 caps. All 419 revised calls matched. Tool contents are in JSON with no extra tool or safety reserve. Main / summary / synthesis / verification / approval peaks are 80832 / 80873 / 52955 / 52728 / 32334. Approval reserves 16000 and all others 4096.
+**R08-B · 分页 v1 / Paging v1** · inputs `576033c932de191988429ef22d5fd30d82746f4b557a061aa97fbd5a1902669d` · P freeze `62792462599bbb612fe82226c29454598fbb1687a5a87742acef31f7ebf7c08c`
+
+P-B 累计 12,821,705。动作 89 摘要 #182 后，同轮 Main #183 仍需 79,698。#184 首次采用降至 70,277。#198 重启后首调 61,566。两段各只保留 12 条待合成来源，分别缺 41 和 26 条。R08 的容量证据限分页 v1。v2 W3 单独核验，P #39 需 80,869，S #72 需 72,723。两臂请求均未达到 100k，未作同条件配对评分。S-X01-A-v2b 另域验证了时点，机制快照只到第 20 页，全程读满 50 页。
+
+P-B totals 12,821,705. After summary #182 on step 89 the same-turn Main #183 still needs 79,698. First adoption #184 falls to 70,277. Reopened #198 needs 61,566. Only twelve pending sources per interval reached synthesis, missing 41 and 26 respectively. R08 capacity evidence covers paging v1. Independent v2 W3 traces need 80,869 on P #39 and 72,723 on S #72. They are unscored and not matched pairs. The separate S-X01-A-v2b observed 20 pages by the mechanism snapshot and 50 over the whole run.
+
+- S 1342 次均为 `utf8_bytes_upper_estimate_v1`，1206 次保守回退、136 次用此前模拟 usage。按 Core `budget.ts` 重算最终 JSON 字节 +256，前缀命中则取上次 prompt 加新增数组字节 +256 和每条 32。未用 World 只加入一次。#125 cold 按已绑定报告复算余量，无额外原始 wire 回放。100k Main/Task 预留工具 4096，其余 0，安全 5000。角色按 Main / Task / 摘要 / 提取 / 对齐，实际首档 8192 / 4096 / 8192 / 4096 / 4096，对齐 off，其他 low，推理不另扣。含预留峰值 78962 / 24558 / 51371 / 31864 / 31620。固定输入改末档摘要 16384、对齐 8192，峰值 59563、35716，仅试算。
+- All 1,342 S calls use the byte fallback policy, 1,206 conservative and 136 using previous mock usage. Replay counts final JSON bytes +256 or the prior prompt plus the new tail array bytes +256 and 32 per added message, then unused World once. Cold uses pinned report budgets only. Main and Task reserve 4096 for tools, others zero. Safety is 5000. In Main / Task / summary / extraction / alignment order the initial caps are 8192 / 4096 / 8192 / 4096 / 4096. Reasoning is off on alignment, low otherwise and included in output. Peaks are 78962 / 24558 / 51371 / 31864 / 31620. Same-input summary and alignment retries would need 59563 and 35716. Neither retry was observed.
+- P 原版缺 210/213 个 cap。修订版 710 次全部匹配，工具随 JSON 计入，无额外工具或安全预留。主 / 摘要 / 合成 / 验证 / 审批峰值 80832 / 80873 / 52955 / 52728 / 32337，审批 cap 16000，其余 4096。
+- Stock P omitted 210/213 caps. All 710 revised calls matched. Tool contents are in JSON with no extra tool or safety reserve. Main / summary / synthesis / verification / approval peaks are 80832 / 80873 / 52955 / 52728 / 32337. Approval reserves 16000 and all others 4096.
 
 ## 压缩、恢复与支持档位 / Rolling, recovery and support
 
 - S 的 30/60/80% 对可用输入计算。100k Main 可用 82712，目标 ≤24813，正常 ≥49628，强制 ≥66170。按 `main-loop.ts`、`context-projection.ts`，重放工具结果时正常档不改冻结请求。只有已提交记忆覆盖的完成前缀可裁，保留锚点、本轮及工具组，目标不保证达到。阈值是组装期检查，最终 wire 另核。S-B 35 完整周期，#182 重启后需 57434；两段只证 37/53、32/38，压力未决。
 - S checks 30/60/80% of usable input. Main at 100k has 82712 usable, a target ≤24813, normal ≥49628 and forced ≥66170. Replaying a tool result skips normal-band rewriting. Compaction requires committed coverage and preserves anchors, active turns and tool pairs. The target may be missed. Assembly and final wire differ. S-B has 35 cycles and needs 57434 after restart at #182. Only 37/53 and 32/38 sources are bound, leaving pressure unresolved.
-- P 在 68000 触发后仍按实际请求计数。H3 W3 #39 摘要需 80873，#40 同轮续调需 80832，#41 才采用，需 70304。8/8 压缩各留 1 来源、windowTail=3，重启首次 #69 需 52268。R-B W2 末次 #69 缺采用，W3 到 #71 才可见。P-A 9/9 采用，待处理队列仅 12，两个来源段未证齐全，不能以容量通过替代机制。
-- P crosses 68000 before relief. In H3 W3 summary #39 needs 80873, same-turn Main #40 still needs 80832, first adoption #41 needs 70304. All eight archives retain one source and windowTail=3. Reopened #69 needs 52268. R-B W2 lacks final adoption after #69, visible at #71 in W3. P-A adopts 9/9 but a twelve-source pending queue leaves both intervals unresolved.
+- P 在 68000 触发后仍按实际请求计数。H3 W3 #39 摘要需 80873，#40 同轮续调需 80832，#41 才采用，需 70304。8/8 压缩各留 1 来源、windowTail=3，重启首次 #69 需 52268。R-B W2 末次 #69 缺采用，W3 到 #71 才可见。P-A/B 分别 9/9 采用，待处理队列仅 12，两个来源段未证齐全，不能以容量通过替代机制。
+- P crosses 68000 before relief. In H3 W3 summary #39 needs 80873, same-turn Main #40 still needs 80832, first adoption #41 needs 70304. All eight archives retain one source and windowTail=3. Reopened #69 needs 52268. R-B W2 lacks final adoption after #69, visible at #71 in W3. P-A and B each adopt 9/9 but a twelve-source pending queue leaves both intervals unresolved.
 - S 安全额为 max(2048, ceil(W/20))。令 x 为安全前需求，固定请求最小窗 max(x+2048, ceil(20x/19))。S cold 为 77855，P 修订版为 80873。64000 和 32768 已在 cold 第 2、0 步本地阻断，57899 > 48512、36390 > 18432。对应原版 P 阈值 51000、24000，修订版不支持。小窗并未实发或重跑长链。
 - S safety is max(2048, ceil(W/20)). For pre-safety load x the fixed-request floor is max(x+2048, ceil(20x/19)). This yields 77855 for S cold and 80873 for revised P. Local cold failures at 64000 and 32768 were 57899 > 48512 at step 2 and 36390 > 18432 at step 0. Stock thresholds are 51000 and 24000, revision unsupported. No small-window long-chain or live runs.
 
@@ -80,9 +90,9 @@ For the latter shape, 320000 would be a diagnostic starting point outside the su
 
 ## 复算 / Replay
 
-`$ROOT` 位于非部署检出 `.local/benchmark` 下。私有目录 0700、文件 0600，独立普通副本，无链接。G 按 H1，rb 按 R-B 原顺序放八个完整 `{s1,p1,s2,p2,p3,s3,p4,p5}-bundle` 与 `s125-{cold,64000,32768}-v2.json`。按下表顺序将 H3 已封存目录以原名复制到 ROOT。私有 `seals.json` 为 `{"S-W3":["<run>","<sha256>"],...}`，使用独立交接摘要。追加 P-R08-B 时加同名键、目录和摘要；双臂 R08 按实际 inputs 摘要相等校验，重新运行。私有输出不得发布。
+`$ROOT` 位于非部署检出 `.local/benchmark` 下。私有目录 0700、文件 0600，独立普通副本，无链接。G 按 H1，rb 按 R-B 原顺序放八个完整 `{s1,p1,s2,p2,p3,s3,p4,p5}-bundle` 与 `s125-{cold,64000,32768}-v2.json`。按下表顺序将 H3 已封存目录以原名复制到 ROOT。私有 `seals.json` 为 `{"S-W3":["<run>","<sha256>"],...}`，使用独立交接摘要。双臂 R08 按实际 inputs 摘要相等校验。私有输出不得发布。
 
-Use fresh, link-free local copies under a non-deployment checkout's private benchmark root, directories 0700 and files 0600. Restore G per H1 and rb with the eight full R-B bundles and three cold reports named above. Copy each sealed H3 directory by original name to ROOT. In private seals.json map each label below in order to its run directory and independent digest. Append P-R08-B the same way and rerun. The reader verifies matching R08 input digests. Keep output private.
+Use fresh, link-free local copies under a non-deployment checkout's private benchmark root, directories 0700 and files 0600. Restore G per H1 and rb with the eight full R-B bundles and three cold reports named above. Copy each sealed H3 directory by original name to ROOT. In private seals.json map each label below in order to its run directory and independent digest. The reader verifies matching R08 input digests. Keep output private.
 
 ```sh
 umask 077
@@ -106,9 +116,12 @@ shasum -a 256 "$ROOT/capacity.json"
 | S-X01-A-prefix | `eeb370e4ba2d12102369f933a2e71732af0bff10aace5ccfdf75011663d68106` |
 | P-R08-A | `b8cbc8bd0d5bb45bf21b474acbcd71895fe0f5c49a3e515ebaac097a5ec2fd98` |
 | S-X01-A-v2 | `d5e54c582ba8f7dc5c9cf55a242bd642a2d9b3b059e0ddb52910d8e65bf7328d` |
+| P-R08-B | `f47d6d26228b2bfb447059b706be44c61ad48182122f1789423d6bd26bb8e844` |
+| S-W3-v2 | `0b64889f576f82aa3840790489967a524c85a5c8b06ba21e73cb6bc07650b502` |
+| P-W3-v2 | `70eb0bfab0f68589b5bad3e75d8a81afab846293bed65cdb207411ce86afdb72` |
+| S-X01-A-v2b | `05147f9b49f80cd3cc6f31eaafd1d454a5b4d74358d9a4c34f9c2a0bfd9ac500` |
 
+私有输出 / Private output SHA-256 `31298aaf975c68433e5a11fb1bf480b07048e9969f51bdc62b894c4058678d4f`。
 
-私有输出 / Private output SHA-256 `b8b7ef636184b50bd1f9e29cb2b26ec77bf75b750553ca4b12b94ce1ec5e680e`。
-
-- R-B 8/8 逐包核清单、报告和封存，619/619 次。H3 9/9 封存、1111/1111 次，含旧版与中断前缀。cold 28 次及两份首错，合计 1758 条请求核算。旧版与中断不作选窗通过证据。首检空子模块缺 Core，按锁从本地 Git 对象恢复递归依赖。跨检出直接回放触发目录保护，改在专属副本核验。s1 报告无逐次可用量，从已核封存补回。类型检查通过。容量 6/6，含相邻测试合计 21 通过、0 失败、1 跳过，双禁派发跳过 H2 模拟停续。
-- Verified manifest, report and seal for all eight R-B bundles and 619/619 calls. Replayed nine H3 seals and 1111/1111 calls including the older run and interrupted prefix. Cold adds 28 calls and two first failures. Total 1758 request calculations. Historical and incomplete rows cannot admit a window. Missing Core imports required pinned recursive local checkouts. Cross-checkout replay hit the root guard and was repeated on private copies. Recovered s1 budget fields from its verified seal. Type check passed. All six sizing tests passed. Including neighboring tests, 21 passed, none failed, one H2 simulated stop/resume skipped under double disable.
+- R-B 8/8 逐包核清单、报告和封存，619/619 次。H3 13/13 封存、1618/1618 次，含旧版与中断前缀。cold 28 次及两份首错，合计 2265 条请求核算。旧版与中断不作选窗通过证据。首检空子模块缺 Core，按锁从本地 Git 对象恢复递归依赖。跨检出直接回放触发目录保护，改在专属副本核验。s1 报告无逐次可用量，从已核封存补回。类型检查通过。容量 6/6，含相邻测试合计 21 通过、0 失败、1 跳过，双禁派发跳过 H2 模拟停续。
+- Verified manifest, report and seal for all eight R-B bundles and 619/619 calls. Replayed thirteen H3 seals and 1618/1618 calls including the older run and interrupted prefix. Cold adds 28 calls and two first failures. Total 2265 request calculations. Historical and incomplete rows cannot admit a window. Missing Core imports required pinned recursive local checkouts. Cross-checkout replay hit the root guard and was repeated on private copies. Recovered s1 budget fields from its verified seal. Type check passed. All six sizing tests passed. Including neighboring tests, 21 passed, none failed, one H2 simulated stop/resume skipped under double disable.

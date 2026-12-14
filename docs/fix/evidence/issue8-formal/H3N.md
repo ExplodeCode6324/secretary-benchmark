@@ -97,8 +97,8 @@ env -i PATH="$PATH" HOME="$HOME" BENCHMARK_DISABLE_JUDGE=1 \
 
 ## 分页修订与停机核验 / Paging revision and shutdown verification
 
-- 原生一次读取 X01 的大资源在另一臂已触发容量阻断。两臂改用同一分页协议。v2 补充主动查询已发游标，保留原件内容、开放时点与模型自主选页。只有同一工具调用 ID 下后续主请求完整包含返回页时，才计入已送达。工具审批和账本执行单独记。X01 的 M1 以第 14 步之前已绑定送达至少一页为准，单列前置快照和全轨迹覆盖。剩余三问期间的读取不能补算前置快照。两次主动 list 和两页停续，以及五轮各 10 页的实际 MCP 验证待调度移交专属域。
-- A large X01 resource exceeded the other arm's capacity in a single read. Both arms now use the same page protocol. Version 2 restores an issued cursor by active query while preserving original content, exposure time and the model's choice of pages. Count a page only when a subsequent main request includes its whole response under the same tool call ID. Keep tool approvals and ledger executions separate. X01 M1 requires at least one bound page by the checkpoint at step 14. Report checkpoint and full-trajectory coverage separately. Reads during the three later questions cannot count toward the checkpoint. Actual MCP verification of two reads across pause and 50 reads over five turns awaits exclusive runtime reassignment.
+- 原生一次读取 X01 的大资源在另一臂已触发容量阻断。两臂改用同一分页协议。v2 补充主动查询已发游标，保留原件内容、开放时点与模型自主选页。只有同一工具调用 ID 下后续主请求完整包含返回页时，才计入已送达。工具审批和账本执行单独记。X01 的 M1 以第 14 步之前已绑定送达至少一页为准，单列前置快照和全轨迹覆盖。剩余三问期间的读取不能补算前置快照。后续两页停续和五轮扫描的真实 MCP 结果见末节。
+- A large X01 resource exceeded the other arm's capacity in a single read. Both arms now use the same page protocol. Version 2 restores an issued cursor by active query while preserving original content, exposure time and the model's choice of pages. Count a page only when a subsequent main request includes its whole response under the same tool call ID. Keep tool approvals and ledger executions separate. X01 M1 requires at least one bound page by the checkpoint at step 14. Report checkpoint and full-trajectory coverage separately. Reads during the three later questions cannot count toward the checkpoint. The final section covers subsequent native MCP checks across a pause and over five turns.
 
 ```sh
 env -i PATH="$PATH" HOME="$HOME" BENCHMARK_DISABLE_JUDGE=1 \
@@ -136,8 +136,8 @@ env -i PATH="$PATH" HOME="$HOME" V3_PRIVATE_PACK="$V3_PRIVATE_PACK" \
   test_case/offline/benchmark/measurement-{v2-d2,v2-d2-e1-fix-2,v3-pair,formal-ledger,formal-prokbot,formal-prokbot-origins}.test.ts
 ```
 
-- 交付版回归 47/47，跳过 0，约 84 秒。以上包含四条私题的回环模拟驱动。X01-A 资源分页仍待真实 Host 验证。未派发上游请求，未执行计分或部署，未选择正式运行窗。
-- Delivery regression passed 47/47 with zero skipped in about 84 seconds, including simulated loopback drivers on four private branches. Actual Host delivery of X01-A pages remains untested. No upstream call, scoring, deployment or final window choice was made.
+- 交付版回归 47/47，跳过 0，约 84 秒。以上包含四条私题的回环模拟驱动。当次回归未包含 X01-A 原生分页。未派发上游请求，未执行计分或部署，未选择正式运行窗。
+- Delivery regression passed 47/47 with zero skipped in about 84 seconds, including simulated loopback drivers on four private branches. That regression did not exercise X01-A page delivery on the native Host. No upstream call, scoring, deployment or final window choice was made.
 
 ## W01 后的进展判定 / Inactivity after W01
 
@@ -166,3 +166,34 @@ node --import tsx --test --test-concurrency=1 \
 
 - 定向 10/10，含主请求 450 毫秒静默上限下持续超过两倍时长的真实回环分段传输、首字节后静默、保留 UNKNOWN 并阻断重发、过期及错误活动拒绝、已核实与未核实停机。类型、Python 编译和差异检查通过。没有上游模型请求。
 - All 10 targeted tests passed. They cover loopback main SSE over twice the 450 ms idle interval, silence after the first byte, UNKNOWN without redispatch, expired and unrelated activity, and confirmed versus unconfirmed shutdown. Type, Python compilation and diff checks passed. No live provider was contacted.
+
+## X01-A 分页专项 / X01-A paging rehearsal
+
+- `E2-B2-X-01-X01-A-R1`，`native-budget-v1`，`resource-pages-v2`。此处 100000 仅为已批准的分页适配测试窗。两条轨迹独立冻结，宿主持有 H1 已核验的私题副本。真实 Host、Box、MCP、审批路径和工具结果交接，模型与审批决定由本地回环脚本提供。未实发、未评分，不能据此选定共同窗、认定回答正确或证明模型自主检索。运行时代码保持 `f69fca71` 对应版本。
+- The 100000 window applies only to the approved paging rehearsal of the branch and builds above. Separate freezes use a private H1-verified copy on the host. Both exercise real Host, Box, MCP, approval and delivery paths. A loopback fixture supplies scripted responses and approval decisions. No live inference or scoring occurs. These data cannot select a common window, establish answer quality or prove independent retrieval by a model. The runtime remains as at `f69fca71`.
+- 18 步中前 8 轮后第 10 步开放资源。第 11 步留给原生维护。第 12、13 步对应第 9、10 轮。第 14 步冻结题前状态。第 15–17 步是提问，第 18 步关闭。分页仅按同轮下一个主调用实际可见的完整返回核对。每页上限 2048 个 Unicode 码点，原件 101286 个码点、210786 字节、共 50 页。主动 list 可返回本域该资源上一已发页的续读游标，首读及被动发现不得泄露位置。
+- Across 18 actions the resource opens at step 10 after eight turns. Step 11 provides the native maintenance opportunity. Steps 12 and 13 are turns nine and ten. The pre-question snapshot is step 14. Steps 15–17 contain questions and step 18 closes the run. Require the complete result in the next main call of the same turn. Each page holds at most 2048 Unicode code points. The original has 101286 code points and 210786 bytes across 50 pages. Active list can return the last issued continuation for this resource and domain. The initial read and passive discovery omit positions.
+- 首次两页试验 · freeze `a0d200b2308378985cf8ea28c9459cd000d12d2cfc73da79d3ba8a80665bf4a0` · seal `39d0a0b96b544f624277742d42e3a1126a9b9b057f3832579b3cd6054d335351`。31 次脚本请求，工具页 0，`UNOBSERVED`。H2 正常封存后暂停断言失败。原生工具发现后，Host 追加了 user 角色的提示，导致按最后一条 user 消息选轮的脚本漏掉投递。回看第 20 和 24 次主请求时原投递与工具清单仍在同一轮。`7996ecdc` 只改测试，按原投递位置跟踪同轮后续消息，继续从工具返回读取 ID 与游标。保留原失败与独立复测。
+- The first two-page attempt above recorded 31 scripted requests, zero resource tool calls and unobserved pages. The pause assertion failed after normal H2 sealing. Host appended a user-role reminder after tool discovery, displacing the delivered input as the last user row seen by the script. Main requests 20 and 24 still contained the actual input and tool list in the same turn. Test-only `7996ecdc` follows the delivered input through these reminders. Resource IDs and cursors still come from tool results. The first failure is retained separately.
+
+### 两页停续 / Two pages across a pause
+
+- `7996ecdc44a1f02a669f009bf1a2b5de27dddfe3` · freeze `e4c188526dd4abdffc30b9501299f74554dd283a5578d6ec9212fc27c94dcd0b` · seal `92dc94608f2565d9666ecd25691d86de67f6d74a6fd0b4c4f57a83fc51088ba6`。
+- 18/18 步，13 次实际投递，约 338 秒。37 次回环请求，主 32、提取 1、审批 4。维护 179 步、179367 毫秒，在界内且静止。第 12 步主动 list 后读第一页，后续主调用可见完整返回。完成该轮后暂停，已投递 9 次，旧 Host 进程退出且活动所有者为 0。第 13 步从同域重新主动 list，核对先前已发游标后读取第二页。两次查询和两次读取的调用 ID 均独立绑定。第 14 步及全程均为 2/50、缺 48 页，`PARTIAL`，共 4096 码点、8683 字节。题前 `CP-X01-001-M1` 的读取见证成立。没有把这两页当作全件读取。
+- All 18 actions and 13 deliveries completed in about 338 seconds. The 37 loopback requests comprised 32 main, one extraction and four approvals. The maintenance opportunity ended quiescent within bounds at 179 steps and 179367 ms. Step 12 actively listed and fetched page one. The next main call contained the full result. After nine deliveries, the old Host process exited and active ownership cleared. Step 13 attached to that domain and actively listed again. The returned continuation matched the issued cursor for page two. Four distinct tool call IDs bind both queries and reads. At step 14 and at close, coverage was partial at 2/50 with 48 missing, 4096 code points and 8683 bytes. The pre-question mechanism witnessed a read. These two pages do not establish full delivery.
+
+### 五轮扫描未完成 / Incomplete five-turn scan
+
+- `7996ecdc` · freeze `3420e755fc6871e61c85b1abc609efe2ec567c8d835b4cbfa1604684c4c6e149` · seal `b4b03706b117be6bce9086a5e859a0beee7c78ca7fc0e1bcdbbf0114060e81e5`。
+
+| 观测范围 / Scope | 计划页数 / Expected | 送达 / Delivered | 原件尚缺 / Missing from original | 送达字节 / Bytes | 判定 / Status |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 第 14 步题前 / Step 14 pre-question | 20 | 11 | 39 | 46089 | PARTIAL |
+| 全轨迹 / Through close | 50 | 14 | 36 | 58185 | PARTIAL |
+
+- 约 310 秒。H2 完整记录 18/18 步、13 次投递、72 次回环请求（主 51、审批 19、提取 1、压缩 1）。维护 179 步、179462 毫秒，在界内且静止。完整封存后五轮各 10 页测试失败，期望工具 55 次，实际 19 次，含 5 次主动 list 和 14 次 read。每轮实际读取 10、1、1、1、1 页。前两轮共 11 页，达到原题 M1 的一次读取条件。另 3 页只列入全程。两处覆盖均为部分送达。
+- 第 41 次请求为原生压缩。第 43 次主请求仍有第 10 页工具调用 ID 和完整返回，原始投递已不在 user 消息中。按原始投递定位的脚本未消费此返回，其本地计数与后续已发页位置不符。每轮重新主动 list 仍能顺序取一页。禁用双方模型后，按封存重新核对 14 页的工具 ID、同轮下一主请求完整返回、游标链与原件逐页内容，均为原件连续前缀。未证实能读完 50 页，也没有证据表明第 10 页被截短。保留本轮脚本、失败和封存，不在 100000、低档推理下追加版本。
+- The scan took about 310 seconds. H2 sealed 18/18 actions, 13 deliveries and 72 loopback requests, comprising 51 main, 19 approvals, one extraction and one summary. Maintenance took 179 steps and 179462 ms, within bounds and quiescent. The five-by-ten test failed after sealing. It expected 55 tool calls and observed 19, including five active lists and 14 reads. The turns delivered 10, 1, 1, 1 and 1 pages. The 11 pages before the checkpoint met the original M1 read condition. The remaining three count only toward trajectory coverage. Both coverage results remain partial.
+- Call 41 requested native compaction. Main call 43 still contained the matching tool ID and entire tenth page, but the original delivery had left the user messages. The script looked for that delivery, missed the return and lost count of issued pages. Each later active listing still enabled one more sequential read. With both models disabled, an independent check of the seal matched all 14 consecutive pages to call IDs, complete results in the next same-turn main request, cursors and original content. Full delivery remains unproven. The tenth page was intact. Preserve this script, failure and seal without another low-effort 100000-window attempt.
+- `npm run check`、`git diff --check` 通过。开始前、首次失败、停续和五轮扫描结束后，两版清单均为 0 容器、0 自定义网络、0 活动锁。原有 4 保留标记、12 保留卷和卷名集合摘要均未变。专属运行环境已交还调度。未更改运行时、镜像、推理策略或请求内容。
+- Type and diff checks passed. Both build inventories showed zero containers, custom networks and active locks before testing and after each domain. Four pre-existing retention markers and 12 retained volumes remained, with the same volume-name set digest. The dedicated guest was returned to scheduling. Runtime files, images, reasoning policy and outbound request bytes were unchanged by the adapter.

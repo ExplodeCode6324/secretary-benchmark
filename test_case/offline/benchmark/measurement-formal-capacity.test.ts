@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { matrix, workload } from "../../../scripts/issue8-capacity.ts";
-import { adoption, capacity, coreFloor } from "../../../scripts/issue8-traces.ts";
+import { adoption, capacity, coreFloor, liveW02 } from "../../../scripts/issue8-traces.ts";
 
 test("Secretary Main already counts the unused World balance and reserves output once", () => {
   const c = capacity(true, "main", 55283, 16924, 8192, 4096, 5793);
@@ -92,5 +92,36 @@ test(
         assert.equal(Math.max(...rows.map((r) => r.bytes)), 245325);
         assert.equal(Math.max(...rows.map((r) => r.optionalBytes)), 210786);
       }
+  },
+);
+
+test("an unsent fixed Main preflight must rescale safety at a larger window", () => {
+  const blocked = capacity(true, "main", 104637, 0, 8192, 4096, 5793);
+  assert.deepEqual([blocked.need, blocked.remaining, blocked.floor], [121925, -21925, 123079]);
+  const remaining = (w: number) => w - Math.ceil(w / 20) - 12288 - blocked.input;
+  assert.deepEqual([123078, 123079, 128000].map(remaining), [-1, 0, 4675]);
+});
+const liveRoot = process.env.ISSUE8_W02_ROOT;
+test(
+  "W02 binds provider usage and the unsent preflight to the sealed Core watermark",
+  { skip: !liveRoot },
+  () => {
+    const live = liveW02(liveRoot!);
+    assert.deepEqual([live.cursor, live.total, live.deliveries, live.calls], [8, 34, 8, 30]);
+    assert.deepEqual(live.cumulative, { prompt: 286517, estimate: 824693, wireBytes: 927866 });
+    assert.deepEqual(live.provider, {
+      cached: 126208,
+      output: 37177,
+      reasoning: 28693,
+      peakTotal: 37047,
+      peakWithReserves: 46143,
+    });
+    assert.deepEqual([live.peak.seq, live.peak.need, live.peak.remaining], [29, 91020, 8980]);
+    assert.deepEqual(live.stalled, [179, 209]);
+    assert.deepEqual(live.cuts, [99, 182, 264, 335]);
+    assert.deepEqual(
+      [live.blocked.sent, live.blocked.input, live.blocked.floor, live.blocked.withoutLastReply],
+      [false, 104637, 123079, 89236],
+    );
   },
 );

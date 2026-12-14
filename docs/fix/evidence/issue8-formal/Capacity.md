@@ -4,6 +4,61 @@
 
 2026-12-14 · `issue8-private-pair-v1` · `capacity-v1` · benchmark base `6b52679` · S `c9b6a98` · Node 22.22.0
 
+## W02 实发追加 / W02 live addendum
+
+**当前没有已验证的共同窗。** Secretary 的 100,000 窗在第 9 步触发 `CAPACITY_BLOCKED`。完成 8/34 步，第 8 条投递已进 Core，第 9 步状态 UNKNOWN。封存 INCOMPLETE，未续跑。下方 100,000 建议仅代表之前的脚本候选。W02 没有 ProkBot 实发对照，不能放行 W 或 F。
+
+**No common window is verified.** At 100,000 Secretary hit `CAPACITY_BLOCKED` on action 9. Eight of 34 actions completed. Core received delivery 8, leaving action 9 UNKNOWN. The seal remains INCOMPLETE. The earlier recommendation below is scoped to scripted trials. W02 contains no paired live ProkBot run. Neither W nor F is cleared.
+
+| W02 已发请求 / Sent | 调用 / Calls | 实际 prompt 峰 / Peak | Core 含预留峰 / Peak with reserves | 序号 / Seq |
+| --- | ---: | ---: | ---: | ---: |
+| Main | 14 | 28855 | 91020 | 29 |
+| 摘要 / Summary | 11 | 13712 | 49886 | 12 |
+| 提取 / Extraction | 4 | 8353 | 25261 | 25 |
+| 对齐 / Alignment | 1 | 5344 | 27406 | 30 |
+| Task | 0 | — | — | — |
+
+30/30 次实发按服务回执和 Core 对账，累计输入 286,517（缓存 126,208），输出 37,177（推理 28,693）。Core 23 次字节回退、7 次基于既有 usage 估算。表内两列独立取峰，序号指 Core 峰。#29 占 67,683 请求字节，实际输入 28,855，输出 8,192 全为推理，结束原因 length。实耗峰 37,047。以实际输入另加输出上限、工具与安全额得 46,143。Core 估算 73,732 加相同预留得 91,020，余 8,980，已超过脚本 S 78,962 和修订 P 80,873。#29 没有历史工具结果或新工具调用。#30 为对齐。
+
+All 30 service receipts match Core. Cumulative input was 286,517 including 126,208 cached. Output was 37,177 including 28,693 reasoning. Core used byte fallback 23 times and prior usage seven times. Columns peak independently. Seq identifies the Core peak. Main #29 carried 67,683 request bytes. Its 28,855 prompt and 8,192 reasoning-only output peaked at 37,047 consumed tokens and ended on length. Prompt plus cap, tools and safety reached 46,143. Core's 73,732 estimate with those reserves reached 91,020, leaving 8,980. This exceeds the scripted S and revised P peaks of 78,962 and 80,873. No historical tool result or fresh tool call occurred on #29. Alignment followed on #30.
+
+### 未发请求与滚动 / Unsent request and rolling context
+
+- 事务 420 预检 `sent=false`。Core 的 8 条消息含工具声明、两组历史、记忆头、本轮上下文和新输入。模型与消息 JSON 98,332 B，加 256、8 × 32、剩余 World 5,793，得保守估算 104,637。扣输出 8,192、工具 4,096、安全 5,000 后可用 82,712，超 21,925。按原安全额需 121,925。此请求无最终 wire 或服务用量。仅作敏感性检查，去掉整条 #29 回复仍估 89,236，超 6,524。
+- Transaction 420 has `sent=false`. Eight messages include tool declarations, two prior exchanges, memory header, turn context and new input. Model and messages occupy 98,332 JSON bytes. Adding 256, 8 × 32 and 5,793 unused World once gives 104,637 estimated input. The 8,192 output, 4,096 tools and 5,000 safety leave 82,712 usable, a deficit of 21,925. Fixed reserves imply 121,925. There is no final wire or provider usage for this request. Even hypothetically excluding the entire #29 reply leaves 89,236, still 6,524 over.
+- 固定该次预检内容，解 `W ≥ 104637 + 8192 + 4096 + max(2048, ceil(W/20))` 得 **123,079**，减一即少一。128,000 余 4,675，但 Main 正常 / 强制门槛从 49,628 / 66,170 变为 65,588 / 87,450。原事务 271、342 的 56,004、57,641 将低于正常门槛，392 的 74,440 仅到正常档。实际历史、采用时点、后续估算都可能改变。不能据此断言 128,000 能完成整场。
+- Holding this preflight fixed, the inequality above gives **123,079**. One less misses by one. A hypothetical 128,000 leaves 4,675 but raises Main normal / forced thresholds from 49,628 / 66,170 to 65,588 / 87,450. The recorded 56,004 and 57,641 at transactions 271 and 342 would fall below normal, and 74,440 at 392 would reach only normal. History, adoption times and later estimates can all change. A full run at 128,000 remains unverified.
+
+事务 99、182、264、335 已压缩，四周期覆盖至 48、102、153、179。#28 摘要缺 `unfulfilled_commitments` 和 `task_refs`，事务 385 校验失败，386 停在 179，目标 209。392、419 虽判强制压力，仍早于到期重试。13:09:20 UTC 阻断，重试计划为 13:12:48 UTC。压力检查本身不产生可替代的摘要。此处首要调查对象是 Core 的摘要校验失败后维护和保守预算，未证实服务商超窗或工具续调泄漏。
+
+Compactions at transactions 99, 182, 264 and 335 covered boundaries 48, 102, 153 and 179. Summary #28 lacked the two fields above. Validation failed at 385 and maintenance stalled at 386, still at 179 with target 209. Forced decisions 392 and 419 preceded retry eligibility. The block occurred at 13:09:20 UTC with retry due at 13:12:48 UTC. Pressure alone cannot publish a replacement. Investigate Core maintenance after validation failure and its conservative budget. Neither a provider overflow nor a tool continuation leak was established.
+
+**恢复与资格。** S 的 `memory-summary.ts` 和 `memory-maintenance.ts` 允许正常 pump 在待修摘要到期后自动维护，先处理冻结前缀，若成功推进可再追一次已完成边界。仅裁剪可退出历史，完整待处理请求重验通过方能解除容量阻断。W 驱动关闭后台 pump，首见阻断即停。本次未验证恢复，禁止手动压缩、补轮、改时或恢复原封存。若另测原生恢复，应另冻同窗、双方等量有界机会并保留首错。P3 三档均小于固定预检下限。原版 P 仍缺 cap，修订版只载入 100,000 / 68,000。任何扩档须先核授权和生效配置，重做受影响的 Core 和两方 W，再验 F。未改产品和机会。
+
+**Recovery and eligibility.** Ordinary Core pumping may retry the frozen prefix when due, then cover the completed boundary once more if the first pass advances. Only eligible history can exit. The full pending request must pass revalidation before unblocking. W disables background pumping and stops on first observed block. Recovery remains untested. Preserve the original seal without manual compaction, extra turns, clock changes or resumption. A separate natural-recovery probe would need a fresh freeze with the same window and equal bounded opportunity on both arms. All three P3 tiers are below the fixed preflight floor. Stock caps remain unverified. The revision loads only 100,000 / 68,000. Any expansion requires authorization, effective configuration checks and new affected Core and paired W trials before F. No product or opportunity changed.
+
+### W02 离线复算 / Offline replay
+
+在下述私有 ROOT 放原名 S 封存目录，`live02/` 仅存对应停机 Core 的 `journal.jsonl`、`objects/` 和同批 `replay-1.json`、`stop-check.json` 副本（后两者去批次前缀）。封存水位绑定 422 条日志全链，每个引用对象核 SHA-256。独立于 G 和脚本夹具。仅作容量诊断。
+
+Under the private ROOT below, use the S seal directory by original name. In `live02/` place copies of the stopped Core journal and objects and the two corresponding operator reports named above, removing their batch prefix. The sealed watermark binds all 422 transactions. Every object read is hash checked. This diagnostic requires no G or scripted fixture.
+
+```sh
+umask 077
+export ISSUE8_W02_ROOT="$PWD/.local/benchmark" BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1
+node --import tsx scripts/issue8-capacity.ts "$ISSUE8_W02_ROOT" --w02 > "$ISSUE8_W02_ROOT/capacity-w02.json"
+shasum -a 256 "$ISSUE8_W02_ROOT/capacity-w02.json"
+```
+
+- S seal `c7ececcee1c7c7b2f437ae70f600c846f415582ee7b6e8c5ca8eeaf04dbef8e5`
+- Freeze `533a7943d7eb603b8c617a0de6bc0694be50d196dbc90ee652ef13af0d23cefa`
+- Journal `b7a6b5393ec6a47dccca163754873e02f4de782299c150623f0f708b4add88f7`
+- 私有复算 / Private output SHA-256 `4578c970d49e1dd10dcc27cea9ad3e2c37025027e91a4b6520b7a77cf1b6f8a9`
+
+类型检查通过，含 G 与 W02 的容量测试 8/8 通过，两次 W02 输出一致。原 2,265 条脚本复算输出逐字节不变。Type check and all eight sizing tests passed with G and W02. Both W02 replays matched. The 2,265-call scripted replay remained byte-identical.
+
+## 前期脚本候选 / Earlier scripted candidate
+
 **优先复验 100,000。** 现有请求中 Secretary 最高需 78,962，修订版 ProkBot 最高需 80,873，交集内仅此一档。原版 W3 缺 73/74 个 wire 上限。仍按 P3 在 W 优先核原版，再按授权另冻修订版。最长 R08-B 已核双方同输入。两臂 102 次投递各自最高需 72,571 / 79,745，均低于 W3 观测上界。未改产品、窗口或资格。两臂真实服务、W 放行、F、E1/E2 实发和评分均 NOT_TESTED。pi-hermes 和 LongMemEval 后移。
 
 **Recheck 100,000 first.** The observed Secretary peak including reserves is 78,962 and revised ProkBot needs 80,873. Only one common setting fits. Stock W3 lacks 73/74 wire caps. Follow P3 in W, checking stock first and freezing the revision separately if required. The two R08-B traces match on inputs. Their 102 deliveries per arm peak at 72,571 and 79,745, both below the W3 upper observation. Product and formal settings are unchanged. Provider usage, W admission, F, live E1/E2 and grading are NOT_TESTED. Pi-hermes and LongMemEval remain deferred.

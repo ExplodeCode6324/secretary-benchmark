@@ -13,6 +13,8 @@ import {
 } from "../../online/benchmark/measurement/formal/index.ts";
 import {
   compileSchedule,
+  replayWindowV1,
+  windowVersion,
   disabledJudge,
   verifySchedule,
   bindWorkload,
@@ -466,8 +468,8 @@ test(
                 assert.fail();
               },
             };
-            if (mode === "resume") assert.equal(run.cursor(), 16);
-            while (run.cursor() < (mode === "run" ? 16 : row.actions.length))
+            if (mode === "resume") assert.equal(run.cursor(), 14);
+            while (run.cursor() < (mode === "run" ? 14 : row.actions.length))
               await bound.step(adapter);
           },
         );
@@ -590,5 +592,28 @@ test("first Main bytes, channel and step must independently bind to a route", ()
         receipt,
       ),
     /FIRST_REQUEST/,
+  );
+});
+
+test("W2 is the only dispatchable W schedule and W1 replays at its earlier digest", () => {
+  const o = fixture("window");
+  assert(o.purpose === "window");
+  const old = replayWindowV1(o);
+  const w = compileSchedule(o);
+  assert.equal(
+    old.schedule,
+    "659cc180a639b9c57b8022e5e6341721a32bcc87ac6a92d39ab7d2e93c14f9ac",
+  );
+  assert(!("select" in old));
+  assert.notEqual(old.batch, w.batch);
+  assert.equal(w.manifest.windowVersion, windowVersion);
+  for (const r of w.manifest.runs)
+    assert.deepEqual(
+      r.cuts.map((c) => c.sources.length),
+      [12, 12],
+    );
+  assert.throws(
+    () => verifySchedule(o, old.manifest, old.schedule),
+    /SCHEDULE_DRIFT/,
   );
 });

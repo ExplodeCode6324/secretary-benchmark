@@ -19,6 +19,7 @@ import {
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
 import { deliveryQuiescent } from "../../native-state.ts";
 import type { Profile } from "../contract.ts";
+import { rolePolicy, workerEnvironment } from "./environment.ts";
 
 let app: App | undefined;
 let server: Awaited<ReturnType<typeof serveCore>> | undefined;
@@ -79,19 +80,15 @@ async function open(data: any) {
     { timeout: 5000 },
   );
   if (check.status !== 0) throw Error("S_CONTAINMENT:" + check.status);
-  for (const [k, v] of Object.entries(data.env)) {
-    if (
-      !/^SECRETARY_(?:(?:MAIN|TASK|SUMMARY|EXTRACTION|ALIGNMENT)_(?:CONTEXT_WINDOW|INPUT_TOKENS|OUTPUT_TOKENS)|MAX_OUTPUT_TOKENS|COMPACTION_(?:OUTPUT_TOKENS|RETRY_OUTPUT_TOKENS|TARGET|THRESHOLD|FORCED_THRESHOLD)|CONTEXT_SAFETY_TOKENS|TOOL_GROWTH_RESERVE)$/.test(
-        k,
-      ) ||
-      typeof v !== "string"
-    )
-      throw Error("S_ENV");
-    process.env[k] = v;
-  }
+  const profile = data.profile as Profile;
+  Object.assign(process.env, workerEnvironment(profile, data.env));
+  if (
+    profile.policyVersion === rolePolicy &&
+    budgetConfig().policy !== profile.policyVersion
+  )
+    throw Error("S_POLICY_VERSION");
   // Task sandbox must block this facility's actual nonstandard port.
   process.env.PGPORT = new URL(data.dsn).port;
-  const profile = data.profile as Profile;
   const choose = (role: "main" | "task") => {
     const b = profile.roles.find((b) => b.role === role)!;
     const model = getModel(

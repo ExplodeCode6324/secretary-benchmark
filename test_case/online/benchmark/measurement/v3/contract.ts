@@ -40,6 +40,13 @@ const roleBudget = object({
   effectiveWindow: positive,
   inputTokens: positive,
   outputTokens: positive,
+  generation: T.Optional(
+    object({
+      requestOutputTokens: positive,
+      retryRequestOutputTokens: T.Optional(positive),
+      reasoning: T.Enum(["low", "off"]),
+    }),
+  ),
   toolReserve: count,
   safetyTokens: count,
   worldReserve: count,

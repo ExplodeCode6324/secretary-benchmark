@@ -16,3 +16,7 @@
 
 各轮记录在 `evidence/issue7-measurement/` 下与计划双向链接。保留首错与未测边界，只公开脱敏回执。
 Link each round in `evidence/issue7-measurement/` back to its plan and add the return link. Preserve first failures and gaps. Publish only sanitized receipts.
+
+## Core #189 · 读取器兼容 / Reader compatibility
+
+[独立 X 回执 / X receipt](evidence/issue189-reader.md) · [Core #189](https://github.com/ExplodeCode6324/Secretary/issues/189) · 旧冻结与合成扩展离线验证通过，K 联验另记。 / Legacy freeze and synthetic extension verified offline. Integration with K is separate.

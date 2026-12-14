@@ -18,6 +18,12 @@ npm run check
 
 Secretary 启动独立的 PG18 实例。另两臂预先安装[固定版 pi](pi-runtime.md#prerequisites-installation-and-clean-verification)以及[授权的 ProkBot 与专用 Lima 虚拟机](prokbot-runtime.md#configuration-checkout-independent-reuse-and-cli)。`measurement/v3/native/profile.ts` 使用本机固定版布局 `~/.local/share/secretary-benchmark/issue122-native/`，其中 `pi/` 是运行时前缀，`prokbot/runtime.json` 是私有虚拟机描述。描述指定 Lima 传输、虚拟机名、Lima 目录、二进制位置和可选缓存位置。授权及运行材料保留在本机。固定版[私有题包](fix/evidence/issue7-measurement/G.md)清单和 [LongMemEval](fix/evidence/issue7-measurement/L.md) 语料及答案放在配置引用的私有目录。
 
+### Secretary 角色预算的离线读取
+
+[Core #189 读取器证据](fix/evidence/issue189-reader.md)对应 measurement v3 的内部冻结合同。默认 `secretaryProfile()`、CLI 和受测版本仍沿用 `request-local-tokenizer-v2`。旧配置发送 23 个环境变量，普通请求取通用值，摘要和对齐共享两档。旧封存用原版本、原设置重算。
+
+对实现 `request-local-tokenizer-v3` 的 Core，离线验证时将 `profile.policyVersion` 设为该值，并在五个 `roles[]` 中逐个填写 `generation.requestOutputTokens` 与 `generation.reasoning`（`low` 或 `off`）。仅摘要和对齐必须再填 `generation.retryRequestOutputTokens`。角色上限仍为 `outputTokens`。保留通用及旧两档设置，优先读取各角色显式值。每档在角色和模型额度内，重试至少等于首档且不得超过扣除安全预留后的半窗。工作进程逐项匹配 35 个变量。按原版 schema 校验历史诊断，按对应 Core 的 schema 校验扩展诊断。推理计入总生成，未知值保持空缺。
+
 ### 运行与重算
 
 从[三臂预检配置](../examples/measurement-v3/preflight.json)起步。`privateRoot` 和 `longMemRoot` 必须引用本地已核验的题包和固定 LongMemEval 输入。[Secretary #125](https://github.com/ExplodeCode6324/Secretary/issues/125) 使用同一入口的 [Secretary 单臂生命周期校准配置](../examples/measurement-v3/calibration.json)。将需要调整的示例复制到本检出忽略目录，在那里修改窗口、处理机会、运行时和轨迹，再从干净的检出启动。分别报告各臂各窗口的可行性，再核对生命周期是否达到所需压力。

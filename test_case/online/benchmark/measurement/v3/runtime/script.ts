@@ -311,8 +311,10 @@ export function budgetCheck(
     } as const;
   const limit = profile.secretary
     ? r.role === "summary" || r.role === "alignment"
-      ? profile.secretary.summaryRetryTokens
-      : profile.secretary.maxOutputTokens
+      ? (role.generation?.retryRequestOutputTokens ??
+        profile.secretary.summaryRetryTokens)
+      : (role.generation?.requestOutputTokens ??
+        profile.secretary.maxOutputTokens)
     : role.outputTokens;
   const toolReserve = r.tools.length ? role.toolReserve : 0;
   const usable = usableInput(role, maxTokens, toolReserve);

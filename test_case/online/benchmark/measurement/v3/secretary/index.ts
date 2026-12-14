@@ -47,6 +47,8 @@ import type {
 } from "../runtime/index.ts";
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import { launch, portNumber } from "./sandbox.ts";
+import { watchProgress } from "./progress.ts";
+import { closeWorker, stopDomain } from "./shutdown.ts";
 import { host, type FormalRun } from "../../formal/run.ts";
 import type { FormalCapture } from "../../formal/capture.ts";
 import {
@@ -57,6 +59,7 @@ import {
 } from "./budget.ts";
 import {
   observeCore,
+  progressCursor,
   requestMemory,
   ownerGet,
   Unavailable,
@@ -129,6 +132,9 @@ function adapter(
   const { root, run, capture } = o;
   deploymentGuard(repository, root);
   const { plan, freeze } = run.frozen;
+  const h2 = formal ? host(run as FormalRun) : undefined;
+  const idleMs = h2?.run.spec.idleMs ?? 150_000;
+  let progress: ReturnType<typeof watchProgress> | undefined;
   if (!formal) requireThat(plan.transport === "scripted", "S_SCRIPTED_DOMAIN");
   const signal = o.signal ?? new AbortController().signal;
   requireThat(
@@ -209,7 +215,24 @@ function adapter(
       ref: ReturnType<typeof record>;
     }
   >();
+  async function work(command: "advance" | "deliver", data: unknown = {}) {
+    const target = child,
+      e = endpoint;
+    requireThat(target && e && cursor && !progress, "S_NOT_READY");
+    const watch = watchProgress(idleMs, cursor, (s) =>
+      progressCursor(ownerGet(e, s), e.data_domain_id, e.instance_id),
+    );
+    progress = watch;
+    try {
+      return await target.call(command, data, watch.signal);
+    } finally {
+      progress = undefined;
+      const activity = watch.finish();
+      if (formal) record("wait", { command, generation, ...activity });
+    }
+  }
   async function onRequest(r: ScriptRequest, observing: AbortSignal) {
+    if (!formal) progress?.wire();
     if (!formal && r.role !== "main") return;
     requireThat(
       r.arm === "secretary" &&
@@ -290,19 +313,23 @@ function adapter(
       [db.port, capture.port, bridge.port],
       signal,
     );
-    const ack = await child.call("start", {
-      port,
-      control: read(path.join(dir, "control")).toString(),
-      denied: forbidden,
-      deniedPort: await portNumber(),
-      profile: plan.profile,
-      env,
-      dsn: pg.coreDSN(db),
-      endpoint: capture.baseUrl,
-      token: capture.token,
-      tools,
-      bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
-    });
+    const ack = await child.call(
+      "start",
+      {
+        port,
+        control: read(path.join(dir, "control")).toString(),
+        denied: forbidden,
+        deniedPort: await portNumber(),
+        profile: plan.profile,
+        env,
+        dsn: pg.coreDSN(db),
+        endpoint: capture.baseUrl,
+        token: capture.token,
+        tools,
+        bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
+      },
+      AbortSignal.timeout(idleMs),
+    );
     const e = ack.endpoint as CoreEndpoint;
     requireThat(
       ack.containment &&
@@ -332,6 +359,7 @@ function adapter(
       owner,
       instance: e.instance_id,
       pid: e.pid,
+      ...(formal ? { group: child.pid } : {}),
       budget,
       containment: ack.containment,
       unauthenticated: denied.status,
@@ -340,47 +368,60 @@ function adapter(
     });
   }
   async function shutdown() {
-    if (!child) return;
-    try {
-      await child.call("stop", {}, 15000);
-    } finally {
-      await child.close();
-      child = undefined;
-    }
+    const result = await closeWorker(child);
+    if (formal) record("restart-stop", { owner, generation, ...result });
+    if (result.state === "STOPPED") child = undefined;
+    requireThat(
+      result.state === "STOPPED" && result.graceful,
+      "S_RESTART_UNCONFIRMED",
+    );
   }
-  async function stop() {
-    if (stopped) return;
+  let cleanup: Promise<void> | undefined;
+  function stop() {
+    return (cleanup ??= finishStop());
+  }
+  async function finishStop() {
     stopped = true;
-    const errors: unknown[] = [];
-    for (const f of [
-      shutdown,
-      async () => bridge?.close(),
-      async () => {
-        if (db?.systemID) await pg.stopDatabase(db);
-      },
-    ])
-      try {
-        await f();
-      } catch (e) {
-        errors.push(e);
-      }
-    if (errors.length) throw new AggregateError(errors, "S_STOP_UNCONFIRMED");
+    const tools = bridge,
+      database = db;
+    const report = await stopDomain(
+      child,
+      tools ? () => tools.close() : undefined,
+      database?.systemID
+        ? async () => {
+            await pg.stopDatabase(database);
+            requireThat(
+              !pg.pgRunning(database) &&
+                pg.controlID(database) === database.systemID,
+              "S_PG_NOT_STOPPED",
+            );
+          }
+        : undefined,
+    );
+    const quarantined = !!h2?.h.failure;
+    if (formal && release)
+      record("termination", { owner, generation, quarantined, ...report });
+    requireThat(report.confirmed, "S_STOP_UNCONFIRMED");
     if (!release) return;
-    if (prepared && owner && session && cursor && db) {
-      const saved: Saved = {
-        owner,
-        session,
-        generation,
-        inputs,
-        spent: [...spent],
-        last,
-        tree: sha(JSON.stringify(inventory(root))),
-      };
-      if (formal) record("ledger", ledger.archive(), "host");
-      record("stopped", saved);
+    try {
+      if (!report.graceful && !quarantined) throw Error("S_STOP_NOT_GRACEFUL");
+      if (!quarantined && prepared && owner && session && cursor && db) {
+        const saved: Saved = {
+          owner,
+          session,
+          generation,
+          inputs,
+          spent: [...spent],
+          last,
+          tree: sha(JSON.stringify(inventory(root))),
+        };
+        if (formal) record("ledger", ledger.archive(), "host");
+        record("stopped", saved);
+      }
+    } finally {
+      release();
+      release = undefined;
     }
-    release();
-    release = undefined;
   }
   async function start() {
     requireThat(!release && !stopped, "S_ALREADY_OPEN");
@@ -748,7 +789,7 @@ function adapter(
         );
         ledger.onInputDelivered(d.id, d.sequence);
         const request = randomUUID();
-        const ack = await child.call("deliver", {
+        const ack = await work("deliver", {
           request,
           producer: route.producer,
           text: route.text,
@@ -812,11 +853,9 @@ function adapter(
           steps: 0,
         };
         while (advance.steps < op.maxSteps && Date.now() < stopAt) {
-          const result = await child.call(
-            "advance",
-            {},
-            Math.max(1, stopAt - Date.now()),
-          );
+          // The frozen opportunity limits new polls. Finish a started
+          // native operation and report an overrun through auditOpportunity.
+          const result = await work("advance");
           advance.steps++;
           advance.quiescent = result.quiescent;
           if (!result.quiescent) continue;
@@ -851,6 +890,7 @@ function adapter(
       }),
     stop,
     onRequest,
+    onProgress: () => progress?.wire(),
     requestKey: (r: ScriptRequest) => {
       const id = projections.get(r.seq)?.read?.call?.id;
       requireThat(formal && id, "FORMAL_SECRETARY_SLOT");
@@ -877,6 +917,7 @@ function adapter(
     },
   } satisfies Adapter<Frame> & {
     onRequest: typeof onRequest;
+    onProgress: () => void;
     requestKey: (r: ScriptRequest) => string;
     ownWriteResult: (id: string) => unknown;
     exposeResource: (r: VisibleResource) => unknown;

@@ -211,6 +211,20 @@ function markTruncations(value: unknown, issues: Set<string>, route: string) {
   }
 }
 
+export async function progressCursor(
+  get: Reader,
+  owner: string,
+  instance: string,
+) {
+  const dto = checked<D.SyncCursor>("SyncCursor", await get("sync/cursor"));
+  const cursor = decode(dto.cursor, owner);
+  requireThat(
+    dto.sequence === String(cursor.sequence) && dto.instance_id === instance,
+    "S_CURSOR_INSTANCE",
+  );
+  return cursor;
+}
+
 async function beginRead(get: Reader, o: ReaderOptions) {
   const core = checked<D.Core>("Core", await get("core"));
   requireThat(
@@ -220,16 +234,7 @@ async function beginRead(get: Reader, o: ReaderOptions) {
       (!o.session || core.session_id === o.session),
     "S_IDENTITY_CHANGE",
   );
-  const current = async () => {
-    const dto = checked<D.SyncCursor>("SyncCursor", await get("sync/cursor"));
-    const cursor = decode(dto.cursor, core.owner_id);
-    requireThat(
-      dto.sequence === String(cursor.sequence) &&
-        dto.instance_id === core.instance_id,
-      "S_CURSOR_INSTANCE",
-    );
-    return cursor;
-  };
+  const current = () => progressCursor(get, core.owner_id, core.instance_id);
   const before = await current();
   const transactions = await changes(get, o.previous ?? before, before);
   const issues = new Set<string>();

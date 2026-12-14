@@ -14,7 +14,11 @@ import {
   sha,
   writeJSON,
 } from "../../online/benchmark/io.ts";
-import { go } from "../../online/benchmark/measurement/formal/index.ts";
+import {
+  go,
+  sealFormal,
+  statusFormal,
+} from "../../online/benchmark/measurement/formal/index.ts";
 import {
   folder,
   privateJSON,
@@ -34,13 +38,23 @@ import {
 } from "../../online/benchmark/measurement/v3/runtime/script.ts";
 import { category } from "../../online/benchmark/measurement/v3/runtime/reserve.ts";
 import { pairReply } from "../../online/benchmark/measurement/v3/pair-workload.ts";
+import { auditFault, summaryFault } from "./measurement-formal-h6-fault.ts";
+
 const mode = process.env.BENCHMARK_H6_REHEARSAL;
-if (mode === "stock" || mode === "window")
+const fault = mode === "recovery" || mode === "late";
+if (mode === "stock" || mode === "window" || fault)
   test("W4 native CLI rehearsal with stock rejection before any provider send", async (t) => {
+    if (fault) {
+      assert.equal(process.env.BENCHMARK_DISABLE_JUDGE, "1");
+      assert.ok(!process.env.BENCHMARK_DISABLE_TARGET);
+    }
     const batch = "w-" + randomUUID(),
       dir = folder(batch),
       file = path.join(repository, ".local/benchmark", batch + ".json");
     const counts = { stock: 0, secretary: 0, prokbot: 0 };
+    const id = ids(batch)[1];
+    const scenario = fault ? summaryFault() : undefined;
+    let stop: { id: string; freeze: string; epoch: number } | undefined;
     let seq = 0,
       task = "",
       unauthorized = false;
@@ -76,6 +90,16 @@ if (mode === "stock" || mode === "window")
               ? "task"
               : "source";
         let reply = pairReply(r, phase, task) ?? defaultReply(r);
+        if (scenario) {
+          assert.equal(arm, "secretary");
+          reply = scenario.respond(r, reply);
+          // Keep the original action in progress until the ordinary CLI stop
+          // reaches the owner. No stop or additional process in the launch window.
+          if (scenario.successor === r.seq) {
+            stop = await cli("stop", "--run", batch);
+            assert.equal(stop?.id, id);
+          }
+        }
         if (arm === "prokbot" && category(r) === "extraction") {
           const item = JSON.parse(r.lastUser).newEvidence[0];
           reply = {
@@ -95,6 +119,7 @@ if (mode === "stock" || mode === "window")
           };
         }
         const { bytes, mediaType } = encodeReply(go.model, r, reply);
+        if (scenario) scenario.responses.push(sha(bytes));
         res
           .writeHead(200, { "content-type": mediaType })
           .end(
@@ -104,7 +129,11 @@ if (mode === "stock" || mode === "window")
                   .replace(',"reasoning_content":"Scripted fixture."', "")
               : bytes,
           );
-      } catch {
+      } catch (error) {
+        if (scenario)
+          t.diagnostic(
+            "H6 fixture error at request " + seq + ": " + String(error),
+          );
         res.writeHead(400).end();
       }
     });
@@ -136,9 +165,20 @@ if (mode === "stock" || mode === "window")
       },
     });
     const cli = async (...args: string[]) => {
+      const late = mode === "late" && args[0] === "resume";
       const child = spawn(
-        "npm",
-        ["run", "--silent", "benchmark", "--", "formal", ...args],
+        late ? process.execPath : "npm",
+        late
+          ? [
+              "--import",
+              "tsx",
+              "--import",
+              "./test_case/offline/benchmark/measurement-formal-h6-late.ts",
+              "test_case/online/benchmark/cli.ts",
+              "formal",
+              ...args,
+            ]
+          : ["run", "--silent", "benchmark", "--", "formal", ...args],
         {
           cwd: repository,
           env: {
@@ -158,7 +198,17 @@ if (mode === "stock" || mode === "window")
       child.stdout.on("data", (b) => (out += b));
       child.stderr.on("data", (b) => (error += b));
       const [code] = await once(child, "close");
-      assert.equal(code, 0, error + out);
+      assert.equal(
+        code,
+        late || (mode === "late" && args[0] === "window-report") ? 1 : 0,
+        error + out,
+      );
+      if (late) {
+        const pauses = [...error.matchAll(/^H6_LATE_WAIT_MS=(\d+)$/gm)];
+        assert.equal(pauses.length, 1, error);
+        assert.ok(Number(pauses[0][1]) >= 5000);
+        t.diagnostic(pauses[0][0]);
+      }
       return JSON.parse(out);
     };
     const stock = await cli("stock", "--config", file);
@@ -180,6 +230,66 @@ if (mode === "stock" || mode === "window")
     t.diagnostic(stock.digest);
     if (mode === "stock") return;
     const pair = await cli("resume", "--run", batch);
+    if (scenario) {
+      const late = mode === "late";
+      assert.equal(pair.status, late ? "INCOMPLETE" : "PAUSED");
+      assert.equal(pair.id, id);
+      assert.equal(counts.prokbot, 0);
+      assert.ok(!unauthorized);
+      const status = await cli("status", "--run", batch);
+      const s = status.runs[1];
+      assert.equal(s.id, id);
+      assert.equal(s.state, late ? "FAILED" : "PAUSED");
+      assert.equal(status.runs[2].state, "UNSENT");
+      assert.equal(status.selection, null);
+      assert.equal(status.decision, null);
+      assert.deepEqual(s.owners, []);
+      const closed = statusFormal(id);
+      assert.equal(closed.requested, !late);
+      assert.equal(closed.state, s.state);
+      assert.equal(closed.cursor, s.cursor);
+      assert.equal(closed.freeze, s.freeze);
+      assert.equal(closed.planned, 34);
+      let digest: string;
+      if (late) {
+        assert.equal(stop, undefined);
+        assert.equal(s.seal, pair.seal);
+        const report = await cli(
+          "window-report",
+          "--run",
+          batch,
+          "--sha256",
+          s.seal,
+        );
+        assert.equal(report.status, "INCOMPLETE");
+        assert.equal(report.resumable, false);
+        assert.equal(report.seal, s.seal);
+        digest = s.seal;
+      } else {
+        assert.deepEqual(stop, { id, epoch: 1, freeze: s.freeze });
+        assert.equal(s.seal, null);
+        // End this partial rehearsal here. Seal through H2 so the paused
+        // prefix cannot be silently extended by another resume.
+        digest = (await sealFormal(id, s.freeze, { incomplete: true })).digest;
+      }
+      t.diagnostic(
+        JSON.stringify({
+          digest,
+          state: s.state,
+          cursor: s.cursor,
+          total: s.total,
+        }),
+      );
+      process.env.BENCHMARK_DISABLE_TARGET = "1";
+      try {
+        auditFault(id, digest, scenario, counts.secretary, late, (v) =>
+          t.diagnostic(JSON.stringify(v)),
+        );
+      } finally {
+        delete process.env.BENCHMARK_DISABLE_TARGET;
+      }
+      return;
+    }
     assert.equal(pair.status, "FIXTURE_ONLY");
     assert.ok(!unauthorized);
     for (const arm of ["secretary", "prokbot"] as const) {

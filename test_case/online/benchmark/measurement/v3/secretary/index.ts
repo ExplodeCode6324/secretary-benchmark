@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { pairPolicy } from "../pair.ts";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -806,7 +808,19 @@ function adapter(o: Options, formal?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE") {
           );
           advance.steps++;
           advance.quiescent = result.quiescent;
-          if (result.quiescent) break;
+          if (!result.quiescent) continue;
+          // #8 grants both systems the same bounded opportunity. An idle
+          // queue is insufficient if no ordinary alignment tick has run.
+          if (
+            plan.lifecyclePolicy !== pairPolicy ||
+            !plan.windowVersion ||
+            capture
+              .capturesSince(0)
+              .some((w) => w.role === "alignment" && w.complete) ||
+            Date.now() + 3000 >= stopAt
+          )
+            break;
+          await delay(1000, undefined, { signal });
         }
         const end = await observe({ advance });
         if (formal && end.advance)
@@ -883,6 +897,7 @@ export function longMemEvidence(frames: Frame[]) {
 export function windowCheck(
   profile: Plan["profile"],
   frames: Frame[],
+  requireAllRoles = false,
 ): import("../config.ts").WindowCheck {
   secretaryBudgetEnv(profile);
   const window = profile.roles.find((r) => r.role === "main")!.effectiveWindow;
@@ -910,9 +925,11 @@ export function windowCheck(
         f.freeze !== frames[0].freeze ||
         f.arm !== arm,
     ) ||
-    !["main", "summary", "extraction"].every((role) =>
-      wire.some((w) => w.role === role),
-    )
+    !(
+      requireAllRoles
+        ? profile.roles.map((b) => b.role)
+        : ["main", "summary", "extraction"]
+    ).every((role) => wire.some((w) => w.role === role))
   )
     return unknown;
   for (const f of frames) checkSettings(profile, f.budget, f.core!.overview!);

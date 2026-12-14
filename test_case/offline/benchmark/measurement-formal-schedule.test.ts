@@ -14,6 +14,7 @@ import {
 import {
   compileSchedule,
   replayWindowV1,
+  replayWindowV2,
   windowVersion,
   disabledJudge,
   verifySchedule,
@@ -476,15 +477,15 @@ test(
       }
       assert.deepEqual(
         [opened, stopped, restarts, sent.length, new Set(sent).size],
-        [1, 1, 1, 27, 27],
+        [1, 1, 1, 29, 29],
       );
       const { digest } = await sealFormal(id, freeze);
       const h = verifyFormal(dir, digest);
-      assert.equal(h.cursor, 32);
+      assert.equal(h.cursor, 34);
       assert.equal(h.starts, 2);
       assert.equal(h.wire.size, 0);
       const routes = h.refs.filter((ref) => ref.source === "formal.route");
-      assert.equal(routes.length, 27);
+      assert.equal(routes.length, 29);
       assert(
         routes.every(
           (ref) =>
@@ -595,7 +596,7 @@ test("first Main bytes, channel and step must independently bind to a route", ()
   );
 });
 
-test("W2 is the only dispatchable W schedule and W1 replays at its earlier digest", () => {
+test("Only W3 dispatches and both retired schedules replay at their original digests", () => {
   const o = fixture("window");
   assert(o.purpose === "window");
   const old = replayWindowV1(o);
@@ -603,6 +604,17 @@ test("W2 is the only dispatchable W schedule and W1 replays at its earlier diges
   assert.equal(
     old.schedule,
     "659cc180a639b9c57b8022e5e6341721a32bcc87ac6a92d39ab7d2e93c14f9ac",
+  );
+  const v2 = replayWindowV2(o);
+  assert.equal(
+    v2.schedule,
+    "c50b4a3c402ed9b96a2803e20e9277d53f6041ffde22f00b5f409bd84972fc3e",
+  );
+  assert(!("select" in v2));
+  assert.notEqual(v2.batch, w.batch);
+  assert.throws(
+    () => verifySchedule(o, v2.manifest, v2.schedule),
+    /SCHEDULE_DRIFT/,
   );
   assert(!("select" in old));
   assert.notEqual(old.batch, w.batch);

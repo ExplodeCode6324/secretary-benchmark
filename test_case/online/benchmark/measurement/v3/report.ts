@@ -327,6 +327,7 @@ export function replaySample(
   function equalFrozenPolicy() {
     return (
       plan.lifecyclePolicy === policyFor(s) &&
+      plan.windowVersion === inputs.config.windowVersion &&
       plan.profile.prokbotVariant === s.prokbotVariant &&
       ((!plan.prokbotBuild && s.scenario !== "pair") ||
         isDeepStrictEqual(plan.profile, profile(s))) &&
@@ -449,11 +450,45 @@ export function replaySample(
         reason: stopped.reason,
       }
     : s.arm === "secretary"
-      ? S.windowCheck(plan.profile, frames as S.Frame[])
+      ? S.windowCheck(plan.profile, frames as S.Frame[], !!plan.windowVersion)
       : (observation?.budget.window ?? N.windowCheck(plan.profile, wire));
   const issues = [...new Set(frames.flatMap((f) => f.issues))];
+  const pair =
+    s.scenario === "pair" ? workload(inputs.config, s).work : undefined;
+  const pairChecks =
+    pair && plan.windowVersion
+      ? {
+          tool:
+            frames
+              .at(-1)
+              ?.effects.filter(
+                (e) =>
+                  e.model_performed &&
+                  e.tool === "sandbox_task_registry" &&
+                  e.operation === "status" &&
+                  e.objectId === pair.fixtures[0].task_id &&
+                  e.outcome === "APPLIED" &&
+                  e.toolCallId &&
+                  wire.some((w) =>
+                    w.assistantToolCalls.some((t) => t.id === e.toolCallId),
+                  ),
+              ).length === 1,
+          restart:
+            frames.some((f) =>
+              f.transitions?.some((t) => t.kind === "restart"),
+            ) &&
+            frames.at(-1)?.generation === 2 &&
+            frames.at(-1)?.receipt?.id === deliveries.at(-1)?.id,
+          pressure:
+            (observation?.exits?.pressure ?? lifecycle?.pressure) === "MET",
+          roles: window.status === "FEASIBLE",
+        }
+      : undefined;
   const blockers = [
     ...(observation?.blockers ?? []),
+    ...Object.entries(pairChecks ?? {}).flatMap(([key, ok]) =>
+      ok ? [] : ["RB_UNVERIFIED_" + key.toUpperCase()],
+    ),
     ...(stopped ? [stopped.reason] : []),
     ...(!routes ? ["UNBOUND_DELIVERY"] : []),
     ...(host &&
@@ -494,9 +529,12 @@ export function replaySample(
     arm: s.arm,
     sample: plan.sample,
     ...(policyFor(s) ? { lifecyclePolicy: policyFor(s) } : {}),
-    ...(s.scenario === "pair"
+    ...(pair
       ? {
-          workload: workload(inputs.config, s).work.sha256,
+          workload: pair.sha256,
+          ...(pairChecks
+            ? { windowVersion: plan.windowVersion, pairChecks }
+            : {}),
           opportunities: digest(plan.opportunities),
         }
       : {}),

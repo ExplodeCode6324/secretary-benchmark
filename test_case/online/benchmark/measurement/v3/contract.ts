@@ -100,6 +100,12 @@ const scope = { ...identity, freeze: digest };
 const plan = object({
   ...identity,
   profile,
+  windowVersion: T.Optional(
+    T.Union([
+      T.Literal("issue8-private-window-v2"),
+      T.Literal("issue8-private-window-v3"),
+    ]),
+  ),
   lifecyclePolicy: T.Optional(
     T.Union([T.Enum(policies), T.Literal("issue8-private-pair-v1")]),
   ),

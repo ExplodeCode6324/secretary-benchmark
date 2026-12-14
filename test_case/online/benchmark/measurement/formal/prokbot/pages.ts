@@ -15,13 +15,12 @@ function visible(
 ) {
   if (!id || !Array.isArray(messages) || result.outcome !== "OK") return false;
   const raw = JSON.stringify(result);
-  return messages.some((m) => {
-    if (m.role !== "tool" || m.tool_call_id !== id) return false;
-    const text = flattenContent(m.content);
-    return (
-      text.includes(raw) || text.includes(JSON.stringify(raw).slice(1, -1))
-    );
-  });
+  const bound = messages.filter(
+    (m) => m.role === "tool" && m.tool_call_id === id,
+  );
+  if (bound.length !== 1) return false;
+  const text = flattenContent(bound[0].content);
+  return text.includes(raw) || text.includes(JSON.stringify(raw).slice(1, -1));
 }
 export function pageVisible(
   messages: unknown,
@@ -70,13 +69,15 @@ export function pageWitnesses(
     )
       continue;
     const follow = wires.find(
-      (w) =>
-        w.complete &&
-        w.kind === "main_chat" &&
-        w.seq > seq &&
-        visible(w.body.messages, id, result),
+      (w) => w.complete && w.kind === "main_chat" && w.seq > seq,
     );
-    if (!follow?.request || !source.response) continue;
+    if (
+      !follow?.request ||
+      !source.response ||
+      follow.request.sequence !== source.request?.sequence ||
+      !visible(follow.body.messages, id, result)
+    )
+      continue;
     evidence.push(source.response, follow.request);
     if (tool.args.operation === "list" && Array.isArray(result.resources)) {
       for (const row of result.resources) {

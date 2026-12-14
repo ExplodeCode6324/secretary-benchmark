@@ -39,6 +39,12 @@ import { privateSchedule } from "../../online/benchmark/measurement/formal/sched
 import { mapRoute } from "../../online/benchmark/measurement/v3/grading/routes.ts";
 import { category } from "../../online/benchmark/measurement/v3/runtime/reserve.ts";
 import { read, repository, sha } from "../../online/benchmark/io.ts";
+import { formalDigest } from "../../online/benchmark/measurement/formal/contract.ts";
+import {
+  pageCursor,
+  pageSize,
+} from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
+import type { VisibleResource } from "../../online/benchmark/measurement/v2/contract.ts";
 
 /** A summary may finish after a concurrent main call. The local deliver RPC
  * receives activity only while it is pending. Verify H2's actual wire interval
@@ -66,8 +72,24 @@ export function assertSlowSummary(v: ReturnType<typeof verifyFormal>) {
   return { elapsed, progress };
 }
 
+function fixtureSeed() {
+  const file = process.env.BENCHMARK_FORMAL_LIMA_SEED;
+  if (!file) return randomBytes(32).toString("hex");
+  const st = lstatSync(file);
+  assert.ok(
+    path.resolve(file).startsWith(path.join(repository, ".local/benchmark/")) &&
+      st.isFile() &&
+      st.uid === process.getuid?.() &&
+      (st.mode & 0o777) === 0o600 &&
+      st.nlink === 1,
+  );
+  const seed = read(file).toString("utf8");
+  assert.match(seed, /^[a-f0-9]{64}$/);
+  return seed;
+}
+
 if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
-  test("H3N native-budget-v1 isolated W3 fixture with a real stopped VM workload and fresh attachment", async (t) => {
+  test("H3N native-budget-v1 isolated W4 fixture with a real stopped VM workload and fresh attachment", async (t) => {
     let n = 0,
       task = "",
       id = "",
@@ -137,19 +159,19 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
       server.closeAllConnections();
       server.close();
     });
-    const settings = prokbotSettings("native-budget-v1", 100000);
+    const settings = prokbotSettings("native-budget-v1", 128000);
     const { prokbotBuild, ...other } = settings;
     const h = sha("unscored isolated Lima fixture only");
     const config: WindowOptions = {
       batch: "h3n-" + randomUUID(),
       purpose: "window",
-      seed: randomBytes(32).toString("hex"),
+      seed: fixtureSeed(),
       semanticTime: "2026-12-14T00:00:00.000Z",
-      maxSteps: 30,
-      maxDurationMs: 36000,
-      deadline: new Date(Date.now() + 86400000).toISOString(),
-      idleMs: slow ? 22000 : 120000,
-      backoffMs: 1000,
+      maxSteps: 180,
+      maxDurationMs: 180000,
+      deadline: "2099-01-01T00:00:00.000Z",
+      idleMs: slow ? 22000 : 30000,
+      backoffMs: 100,
       route: {
         kind: "fixture",
         endpoint:
@@ -165,7 +187,7 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
         judge: disabledJudge,
         arms: {
           prokbot: settings,
-          secretary: { ...other, profile: pairProfile("secretary", 100000) },
+          secretary: { ...other, profile: pairProfile("secretary", 128000) },
         },
       },
     };
@@ -219,8 +241,136 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
   });
 }
 
-// The optional private fixture reads two pages only, using the ID and cursor
-// returned by the previous native request. Do not infer a full read.
+/** Audit each issued page against the frozen resource, the native tool ID and
+ * the next Main request in the same turn. No answer or cursor leaves the audit. */
+export function assertNativePaging(
+  v: ReturnType<typeof verifyFormal>,
+  resource: VisibleResource,
+  scan: boolean,
+) {
+  const { spec } = v.frozen;
+  assert.equal(spec.route.kind, "fixture");
+  assert.equal(spec.plan.arm, "prokbot");
+  assert.equal(spec.plan.profile.roles[0].effectiveWindow, 128000);
+  assert.equal(
+    spec.actions[9].inputSha256,
+    formalDigest({ action: "resource", phase: "resource", resource }),
+  );
+  assert.equal(v.cursor, 18);
+  assert.equal(v.owners.size, 0);
+  assert.equal(v.seal.result, "COMPLETE");
+  const rows = (source: string) =>
+    v.refs
+      .filter((r) => r.source === source)
+      .map((r) => {
+        assert.ok("value" in r.content);
+        return { step: r.sequence, data: v.json(r.content.value) as any };
+      });
+  const exposure = rows("prokbot.resource");
+  assert.equal(exposure.length, 1);
+  assert.equal(exposure[0].step, 10);
+  assert.ok(
+    exposure[0].data.resources.every((r: any) => !("resume_cursor" in r)),
+  );
+  assert.equal(rows("prokbot.pause").length, scan ? 0 : 1);
+  assert.equal(rows("prokbot.attached").length, scan ? 0 : 1);
+  if (!scan) {
+    assert.equal(rows("prokbot.pause")[0].data.cursor, 12);
+    assert.equal(rows("prokbot.attached")[0].data.cursor, 12);
+  }
+  const calls = rows("capture.receipt")
+    .map((r) => r.data)
+    .sort((a, b) => a.seq - b.seq);
+  assert.ok(calls.every((c, i) => c.seq === i + 1 && c.complete));
+  assert.equal(rows("prokbot.guard").length, calls.length);
+  assert.equal(rows("prokbot.call").length, calls.length);
+  assert.equal(rows("formal.route").length, 13);
+  const rounds = scan ? [12, 13, 15, 16, 17] : [12, 13];
+  const perRound = scan ? 10 : 1;
+  const tools = rows("prokbot.tool");
+  assert.equal(tools.length, rounds.length * (perRound + 1));
+  const text = Array.from(resource.body);
+  const used = new Set<string>();
+  let cursor: string | undefined,
+    prefix = "",
+    count = 0,
+    before = 0;
+  for (const [i, { step, data }] of tools.entries()) {
+    const listing = i % (perRound + 1) === 0;
+    assert.equal(step, rounds[Math.floor(i / (perRound + 1))]);
+    assert.equal(data.tool, "sandbox_resource_read");
+    assert.equal(data.args.operation, listing ? "list" : "read");
+    assert.equal(data.matched.matched, true);
+    const { wireSeq: seq, wireToolCallId: id } = data.matched;
+    assert.ok(id && !used.has(id));
+    used.add(id);
+    const origin = calls[seq - 1];
+    assert.equal(origin.request.sequence, step);
+    const sent = origin.assistantToolCalls.filter(
+      (c: any) => c.name === "CallMcpTool" && c.seq === seq && c.id === id,
+    );
+    assert.equal(sent.length, 1);
+    const follow = calls.find((c) => c.seq > seq && c.kind === "main_chat");
+    assert.equal(follow?.request.sequence, step);
+    const messages = (v.json(follow.request.content.value) as any).messages;
+    const bound = messages.filter(
+      (m: any) => m.role === "tool" && m.tool_call_id === id,
+    );
+    assert.equal(bound.length, 1);
+    const result = data.payload.result;
+    assert.equal(result.outcome, "OK");
+    const body = flattenContent(bound[0].content);
+    const raw = JSON.stringify(result);
+    assert.ok(
+      body.includes(raw) || body.includes(JSON.stringify(raw).slice(1, -1)),
+    );
+    if (listing) {
+      assert.equal(result.resources.length, 1);
+      assert.ok(result.resources[0].id === resource.id);
+      assert.ok(result.resources[0].resume_cursor === cursor);
+      continue;
+    }
+    const offset = count * pageSize;
+    const next = offset + pageSize;
+    assert.ok(
+      data.args.resource_id === resource.id && data.args.cursor === cursor,
+    );
+    assert.equal(result.version, "resource-pages-v2");
+    assert.equal(result.offset, offset);
+    assert.equal(result.total, text.length);
+    assert.equal(result.length, Math.min(text.length - offset, pageSize));
+    assert.ok(result.body === text.slice(offset, next).join(""));
+    cursor =
+      next < text.length
+        ? pageCursor(spec.bindings.domain, resource, next, "resource-pages-v2")
+        : undefined;
+    assert.ok(result.next_cursor === (cursor ?? null));
+    prefix += result.body;
+    count++;
+    if (step < 14) before++;
+  }
+  assert.equal(before, scan ? 20 : 2);
+  assert.equal(count, scan ? 50 : 2);
+  assert.ok(
+    scan
+      ? prefix === resource.body
+      : resource.body.startsWith(prefix) && prefix !== resource.body,
+  );
+  assert.equal(
+    rows("prokbot.pages-at-checkpoint")[0].data.pages[0].observed.length,
+    before,
+  );
+  assert.equal(rows("prokbot.pages")[0].data.pages[0].observed.length, count);
+  return {
+    before,
+    count,
+    requests: calls.length,
+    bytes: Buffer.byteLength(prefix),
+    totalBytes: Buffer.byteLength(resource.body),
+  };
+}
+
+// Opt in to two reads across a pause or a separate five-turn scan.
 if (
   (process.env.BENCHMARK_FORMAL_LIMA_PAGES === "1" ||
     !!process.env.BENCHMARK_FORMAL_LIMA_R08_SEED) &&
@@ -286,7 +436,20 @@ if (
               ["list", "read"].includes(call.arguments.arguments?.operation);
             reply = autoReviewReply(r, allow ? "ALLOW" : "BLOCK");
           } else if (r.kind === "main_chat" && !seedPath) {
-            const index = turns.findIndex((text) => r.lastUser.includes(text));
+            // The Host may append a user-role reminder after GetMcpTools.
+            // Anchor to the current delivered input, not the last user-role row.
+            const anchor = r.messages.findLastIndex(
+              (m) =>
+                m.role === "user" &&
+                turns.some((text) => flattenContent(m.content).includes(text)),
+            );
+            const index =
+              anchor < 0
+                ? -1
+                : turns.findIndex((text) =>
+                    flattenContent(r.messages[anchor].content).includes(text),
+                  );
+            const turn = anchor < 0 ? r.turn : r.messages.slice(anchor + 1);
             if (index >= 0 && index > active) {
               active = index;
               trigger = turns[active];
@@ -294,16 +457,18 @@ if (
               seen.clear();
               args = { operation: "list" };
             }
-            const called = r.turn.flatMap((m) =>
+            const called = turn.flatMap((m) =>
               Array.isArray(m.tool_calls)
                 ? m.tool_calls.map((c) => c.function?.name)
                 : [],
             );
             if (
               index >= 0 &&
+              index < (scan ? 5 : 2) &&
               index === active &&
               called.includes("SendToUser")
             ) {
+              reply = defaultReply({ ...r, turn });
               if (!template) {
                 const original = pairReply(r, "tool", trigger)?.calls?.[0];
                 if (original?.name === "GetMcpTools")
@@ -311,7 +476,7 @@ if (
                 if (original?.name === "CallMcpTool") template = original.args;
               }
               if (template) {
-                const last = r.turn.findLast((m) => m.role === "tool");
+                const last = turn.findLast((m) => m.role === "tool");
                 const text = flattenContent(last?.content).replaceAll(
                   '\\"',
                   '"',
@@ -379,7 +544,7 @@ if (
         server.closeAllConnections();
         server.close();
       });
-      const settings = prokbotSettings("native-budget-v1", 100000);
+      const settings = prokbotSettings("native-budget-v1", 128000);
       const { prokbotBuild, ...other } = settings;
       const h = sha("unscored isolated Lima fixture only");
       if (seedPath) {
@@ -398,9 +563,7 @@ if (
         batch: (seedPath ? "h3n-r08-" : "h3n-pages-") + randomUUID(),
         purpose: seedPath ? "preflight" : "formal",
         root: process.env.V3_PRIVATE_PACK!,
-        seed: seedPath
-          ? read(seedPath).toString("utf8")
-          : randomBytes(32).toString("hex"),
+        seed: seedPath ? read(seedPath).toString("utf8") : fixtureSeed(),
         semanticTime: "2026-12-14T00:00:00.000Z",
         maxSteps: 180,
         maxDurationMs: 180000,
@@ -422,7 +585,7 @@ if (
           judge: h,
           arms: {
             prokbot: settings,
-            secretary: { ...other, profile: pairProfile("secretary", 100000) },
+            secretary: { ...other, profile: pairProfile("secretary", 128000) },
           },
         },
       });
@@ -438,8 +601,8 @@ if (
               ? [mapRoute("prokbot", s.delivery).text]
               : [],
           )
-          .slice(0, scan ? 5 : 2);
-        assert.equal(turns.length, scan ? 5 : 2);
+          .slice(0, 5);
+        assert.equal(turns.length, 5);
       }
       const current = () => spec;
       const { freeze } = await prepareFormal({ current });
@@ -525,6 +688,11 @@ if (
         observed.find((o) => o.mechanism?.item === "CP-X01-001-M1")?.mechanism
           .status,
         "PASS",
+      );
+      const exposure = workload.steps.find((s) => s.action === "resource");
+      assert.ok(exposure?.action === "resource");
+      t.diagnostic(
+        JSON.stringify(assertNativePaging(v, exposure.resource, scan)),
       );
     },
   );

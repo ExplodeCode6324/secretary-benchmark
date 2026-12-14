@@ -57,13 +57,13 @@ const settings = settingsForBuild(
     fingerprint: h,
     hostImageId: "sha256:" + h,
   },
-  100000,
+  128000,
 );
 function body(text: string) {
   return {
     model: go.model,
-    thinking: { type: "enabled" },
-    reasoning_effort: "low",
+    thinking: { type: "disabled" },
+    reasoning_effort: "none",
     max_tokens: 4096,
     stream: true,
     stream_options: { include_usage: true },
@@ -90,16 +90,37 @@ test("H3N validates the configured native route and does not add missing caps", 
   );
   assert.throws(() => audit({ ...b, max_tokens: 4000 }), /FORMAL_PROK_RESERVE/);
   assert.throws(
-    () => audit({ ...b, thinking: { type: "disabled" } }),
+    () => audit({ ...b, thinking: { type: "enabled" } }),
     /FORMAL_PROK_THINKING/,
   );
   const review = {
     ...b,
     max_tokens: 16000,
+    reasoning_effort: "low",
+    thinking: { type: "enabled" },
+    messages: [
+      {
+        role: "user",
+        content: JSON.stringify({ proposed_tool_call: { action: "mcp" } }),
+      },
+    ],
     stream: false,
     tools: [{ function: { name: "classify_auto_review_action" } }],
   };
   assert.equal(audit(review).kind, "approval");
+  for (const diff of [
+    { messages: b.messages },
+    { tools: [...review.tools, ...b.tools] },
+    { reasoning_effort: "none" },
+    { thinking: undefined },
+  ]) {
+    assert.throws(() => audit({ ...review, ...diff }), /FORMAL_PROK_THINKING/);
+  }
+  assert.throws(
+    () =>
+      audit({ ...b, reasoning_effort: "low", thinking: { type: "enabled" } }),
+    /FORMAL_PROK_THINKING/,
+  );
   assert.throws(() => audit({ ...review, stream: true }), /FORMAL_PROK_ROLE/);
   assert.throws(
     () => settingsForBuild(settings.prokbotBuild!, 64000),
@@ -225,7 +246,7 @@ async function fixture(
       evidence: h,
       arms: {
         prokbot: settings,
-        secretary: { ...common, profile: pairProfile("secretary", 100000) },
+        secretary: { ...common, profile: pairProfile("secretary", 128000) },
       },
     },
     route: {

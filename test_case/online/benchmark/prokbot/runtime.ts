@@ -578,10 +578,10 @@ export class ProkBotRuntimeSession {
     return receipt;
   }
 
-  async formalResume(witness:FormalSuspend, owner:string, externalBrokerUrl:string, externalBrokerCapability:string) {
+  async formalResume(witness:FormalSuspend, owner:string, externalBrokerUrl:string, externalBrokerCapability:string, effort: "low" | "none") {
     requireThat(this.executor.mode==="lima" && !this.proc, "FORMAL_PROK_NOT_LIMA");
     this.measurement=true;
-    const route={brokerMode:"external",model:"deepseek-v4.1-flash",effort:"low",externalBrokerUrl,externalBrokerCapability};
+    const route={brokerMode:"external",model:"deepseek-v4.1-flash",effort,externalBrokerUrl,externalBrokerCapability};
     validateBrokerRouteConfig(route);
     try {
       const r=await this.rpc<ProkBotRestartReceipt & Pick<ProkBotStartReceipt, "isolation">>("formal_resume",{...witness,owner,...route},180000);

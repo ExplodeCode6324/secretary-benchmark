@@ -222,14 +222,40 @@ test(
   "W02 historical shape with one native recovery opportunity",
   { skip: !history || !label },
   async (t) => {
-    assert.ok(["stop", "recover", "fail", "fresh"].includes(label!));
+    assert.ok(
+      ["stop", "recover", "fail", "fresh", "timer", "timerFail"].includes(
+        label!,
+      ),
+    );
     assert.equal(process.env.BENCHMARK_DISABLE_JUDGE, "1");
     assert.ok(!process.env.BENCHMARK_DISABLE_TARGET);
     const parent = repository + "/.local/benchmark/p4-history";
     deploymentGuard(repository, parent);
     const sources = verifySources();
-    const { packet, deliveries, order } = replay(history!);
-    const fresh = label === "fresh";
+    const { packet, deliveries: oldDeliveries, order } = replay(history!);
+    const timer = label === "timer" || label === "timerFail";
+    const fresh = label === "fresh" || timer;
+    const window = timer
+      ? verifyFormal(
+          repository +
+            "/.local/benchmark/formal-v1/h3s-fixture-bc5e27dfa4.window.W-secretary",
+          "56e3039c845774c9d438d2a9a0cba39fec012d5d77585bf906054e0c9463cab1",
+        )
+      : undefined;
+    const deliveries = window
+      ? window.refs
+          .flatMap((r) =>
+            r.source === "secretary.delivery" && "value" in r.content
+              ? [
+                  (window.json(r.content.value) as { delivery: Delivery })
+                    .delivery,
+                ]
+              : [],
+          )
+          .slice(0, 12)
+      : oldDeliveries;
+    const permanent = label === "timerFail";
+    let failedSummary = false;
     const observed: [number, string][] = [];
     mkdir(parent);
     const dir = fs.mkdtempSync(parent + "/" + label + "-"),
@@ -253,7 +279,14 @@ test(
       "resource-pages-v2",
     );
     const profile = pairProfile("secretary", fresh ? 128000 : 100000);
-    save("case", { sources, domain, seal, label, profile });
+    save("case", {
+      sources,
+      domain,
+      seal,
+      label,
+      profile,
+      window: window?.digest ?? null,
+    });
     let seq = 0,
       step = 1,
       failed: unknown;
@@ -284,6 +317,18 @@ test(
           assert.deepEqual(r.body.thinking, { type: "disabled" });
           assert.ok(!("reasoning_effort" in r.body));
         }
+        let ordinary = fresh ? defaultReply(r) : undefined;
+        if (timer && r.role === "summary" && (!failedSummary || permanent)) {
+          failedSummary = true;
+          const item = JSON.parse(ordinary!.text!).items[0];
+          delete item.unfulfilled_commitments;
+          delete item.task_refs;
+          ordinary = {
+            text: JSON.stringify({
+              items: Array.from({ length: 4 }, () => item),
+            }),
+          };
+        }
         const historical = !fresh && seq <= 30;
         const response = historical
           ? packet(r, step)
@@ -292,7 +337,7 @@ test(
               r,
               label === "fail" && r.role === "summary"
                 ? { text: '{"items":[{}]}' }
-                : defaultReply(r),
+                : (ordinary ?? defaultReply(r)),
             ).bytes;
         // Allow a real alignment period before #30 and the original interval
         // from failure to the blocked delivery. The clock is never substituted.
@@ -341,6 +386,7 @@ test(
       const call = (name: string, data: unknown) =>
         worker!.call(name, data, AbortSignal.timeout(180000));
       const start = await call("start", {
+        driver: timer ? "timer" : "settle",
         control,
         denied,
         deniedPort: await portNumber(),
@@ -354,6 +400,23 @@ test(
         bridge: { baseUrl: tools.baseUrl, token: tools.token },
       });
       const { endpoint } = start;
+      assert.equal(start.timer, timer);
+      const untilIdle = async (retry = false) => {
+        let previous = -1;
+        const deadline = Date.now() + 45000;
+        while (Date.now() < deadline) {
+          const current = await call("activity", {});
+          if (
+            current.sequence === previous &&
+            (current.quiet ||
+              (current.state === "CAPACITY_BLOCKED" && (!retry || permanent)))
+          )
+            return;
+          previous = current.sequence;
+          await wait(460);
+        }
+        throw Error("TIMER_OBSERVATION_TIMEOUT");
+      };
       const requests: SourceRequest[] = [];
       const observe = () =>
         observeCore(ownerGet(endpoint), {
@@ -378,6 +441,7 @@ test(
           route: d.route,
           kind: d.kind,
         });
+        if (timer) await untilIdle();
         if (failed) throw failed;
         assert.equal(ack.channel, route.channel);
         requests.push({ ...ack, source: d.id, sequence: d.sequence });
@@ -386,10 +450,11 @@ test(
         const progress = (await call("blocked", {})) as First;
         if (progress.jobs.length) {
           save("pending-" + step, progress);
-          if (step < 7) throw Error("EARLY_SUMMARY_FAILURE");
+          if (!timer && step < 7) throw Error("EARLY_SUMMARY_FAILURE");
         }
+        if (timer && progress.state === "CAPACITY_BLOCKED") break;
       }
-      if (fresh) {
+      if (fresh && !timer) {
         const divergent = observed.findIndex(
           ([step, role], i) => order[i]?.[0] !== step || order[i]?.[1] !== role,
         );
@@ -422,6 +487,45 @@ test(
         first.jobs[0].validation_errors.join(" "),
         /INVALID_WorkItem/,
       );
+      if (timer) {
+        const opportunity = eligibility(first, snapshot, requests.at(-1)!);
+        save("opportunity", opportunity);
+        const begin = performance.now();
+        const before = await call("blocked", {});
+        assert.ok(opportunity.due - before.at > 180000);
+        await wait(opportunity.due - before.at - 1200);
+        const prior = await call("blocked", {});
+        save("pre-due", prior);
+        assert.ok(prior.at < opportunity.due);
+        assert.equal(prior.state, "CAPACITY_BLOCKED");
+        assert.deepEqual(prior.jobs, first.jobs);
+        assert.deepEqual(prior.backlog, first.backlog);
+        assert.deepEqual(prior.block, first.block);
+        const waited = await awaitRetry(
+          opportunity.due,
+          Date.parse("2099-01-01"),
+          new AbortController().signal,
+        );
+        save("wait", {
+          ...waited,
+          elapsedFromObservation: performance.now() - begin,
+        });
+        await untilIdle(true);
+        const result = (await call("timer-result", { first })) as Retry;
+        save("result", result);
+        const final = await observe();
+        save("final", final);
+        const verify = () =>
+          verifyRetry(first, snapshot, requests.at(-1)!, result, final);
+        if (!permanent) save("recovery", verify());
+        else {
+          assert.throws(verify, /S_NATIVE_STILL_BLOCKED/);
+          assert.equal(result.job.state, "FAILED");
+          assert.equal(result.after.state, "CAPACITY_BLOCKED");
+        }
+        if (failed) throw failed;
+        return;
+      }
       assert.deepEqual([step, seq], [9, 30]);
       assert.equal(
         first.block?.payload.request_budget?.estimated_tokens,

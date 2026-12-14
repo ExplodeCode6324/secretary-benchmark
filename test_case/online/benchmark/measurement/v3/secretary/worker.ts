@@ -21,12 +21,13 @@ import {
   summaryOutputBudget,
   type BudgetRole,
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
-import { blockedState, pumpRetry, settle } from "./native.ts";
+import { blockedState, pumpRetry, settle, timerResult } from "./native.ts";
 import { deliveryQuiescent } from "../../native-state.ts";
 import type { Profile } from "../contract.ts";
 import { rolePolicy, workerEnvironment } from "./environment.ts";
 
 let app: App | undefined;
+let timer = false;
 let server: Awaited<ReturnType<typeof serveCore>> | undefined;
 function installTools(
   instance: App,
@@ -153,13 +154,28 @@ async function open(data: any) {
     data.dsn,
   );
   if (data.tools.length) installTools(app, data.tools, data.bridge);
-  server = await serveCore(app, data.port, undefined, { pump: false });
-  return { endpoint: server.endpoint, budgets, containment: true };
+  timer = data.driver === "timer";
+  server = timer
+    ? await serveCore(app, data.port)
+    : await serveCore(app, data.port, undefined, { pump: false });
+  return { endpoint: server.endpoint, budgets, containment: true, timer };
 }
 async function handle(command: string, data: any) {
   if (command === "start") return open(data);
   if (!app || !server) throw Error("S_NOT_STARTED");
   if (command === "blocked") return blockedState(app);
+  if (timer && (command === "retry" || command === "advance"))
+    throw Error("S_TIMER_ONLY");
+  if (command === "activity" && timer) {
+    const a = app.activitySnapshot();
+    return {
+      quiet: deliveryQuiescent(a) && app.host.withdrawalIdle,
+      state: app.host.session.state,
+      sequence: app.store.sequence,
+      busy: a.activities.some((x) => x.status === "running"),
+    };
+  }
+  if (command === "timer-result" && timer) return timerResult(app, data.first);
   if (command === "retry") return pumpRetry(app, data.first, data.deadline);
   if (command === "assembly") {
     const { store } = app;
@@ -198,7 +214,7 @@ async function handle(command: string, data: any) {
       channel = "host.accept:" + accepted.producer + "(" + route + ")";
     }
     if (!inputId) throw Error("S_NO_INPUT");
-    await settle(app);
+    if (!timer) await settle(app);
     return { inputId, channel, producer, text, request };
   }
   if (command === "advance") {

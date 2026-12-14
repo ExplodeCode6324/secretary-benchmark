@@ -1,4 +1,4 @@
-/** P3 private work lanes. The W entry point never imports this module. */
+/** Private work lanes. The W entry point never imports this module. */
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";

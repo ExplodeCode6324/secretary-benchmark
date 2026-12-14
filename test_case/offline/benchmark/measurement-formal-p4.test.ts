@@ -246,6 +246,10 @@ test("P4 off requests forbid reasoning frames and positive counters, actual clas
   };
   const body = { ...base, max_tokens: 8192 };
   workload(s, 1, body);
+  assert.throws(
+    () => workload(s, 1, { ...body, max_tokens: 4096 }),
+    /CORE_CAP/,
+  );
   workload(p, 1, prok);
   assert.throws(
     () =>

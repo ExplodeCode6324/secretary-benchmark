@@ -383,6 +383,8 @@ async function dispatch(
   contract(stock.schedule, "original", h);
   const status = await work(c, stock, stockId, resuming);
   if (!status) return { batch: config.batch, status: "PAUSED", id: stockId };
+  if (status.failure?.reason === "FORMAL_QUOTA_BLOCKED")
+    return { batch: config.batch, status: "INCOMPLETE", ...summary(stockId) };
   const first = admission(h, dir, stock.schedule);
   pin(dir, "admission", first);
   if (stockOnly)
@@ -428,6 +430,7 @@ const abandoned = new Map([
     [
       "49d5140afde31ad63b48485a779f3d98b88eefeac39dff2c4586c39e47da8802",
       "51df4f976f3ddbaf2db76551aa15803dd1f67a01c47c422c500e2b35750b594b",
+      "a236e2ba8b40e59654a6550e6aa29547b6ebd05a",
     ],
   ],
   [
@@ -435,6 +438,7 @@ const abandoned = new Map([
     [
       "3322664be5d1fffcc683ccdef454df9c6f13aa315e39a6b18f2d183766c8d992",
       "c7ececcee1c7c7b2f437ae70f600c846f415582ee7b6e8c5ca8eeaf04dbef8e5",
+      "2653e9f59f5cf44bf445612e130d6510e602d43f",
     ],
   ],
 ]);
@@ -461,6 +465,7 @@ export function readWindow(batch: string, expected: string) {
     );
     return {
       version: "issue8-private-pair-v1",
+      source: prior[2],
       batch,
       status: "INCOMPLETE",
       resumable: false,

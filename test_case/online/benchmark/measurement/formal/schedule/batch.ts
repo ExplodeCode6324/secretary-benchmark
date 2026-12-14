@@ -4,7 +4,7 @@ import {
   workPolicy,
   opportunityPolicy,
 } from "../../v3/pair.ts";
-/** Independent serial manifest for one P3 batch. Never send this object to a target. */
+/** Independent serial manifest for one private batch. Never send this object to a target. */
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check } from "../../../io.ts";
 import type { ScheduledRun } from "../../v2/contract.ts";

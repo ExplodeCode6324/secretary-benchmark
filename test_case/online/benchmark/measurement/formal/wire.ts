@@ -115,6 +115,12 @@ export function workload(spec: FormalSpec, seq: number, body: Data) {
   }
   const cap = outputCap(body);
   requireThat(cap !== null, "FORMAL_CAP_UNKNOWN");
+  if (arm === "secretary" && profile.workPolicy === "off-v1")
+    requireThat(
+      cap === b.generation?.requestOutputTokens ||
+        cap === b.generation?.retryRequestOutputTokens,
+      "FORMAL_CORE_CAP",
+    );
   const allowed =
     arm === "prokbot" && kind !== "auto_review" ? 4096 : b.outputTokens;
   if (arm === "prokbot" && profile.workPolicy === "off-v1")

@@ -31,7 +31,7 @@ const pins = {
 
 // Reproduce H4's offline manifests exactly. Their synthetic profile is never
 // used for any capacity decision. Only pairProfile and the sealed calls are.
-function fixture(purpose: ScheduleOptions["purpose"], root: string): ScheduleOptions {
+export function fixture(purpose: ScheduleOptions["purpose"], root: string): ScheduleOptions {
   const h = "e".repeat(64),
     secretary = secretaryProfile(100000),
     prokbot = nativeProfile("prokbot", 100000);
@@ -226,8 +226,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const root = resolve(process.argv[2] ?? ".local/benchmark");
   deploymentGuard(repository, root);
-  check(process.argv[3] === undefined || process.argv[3] === "--w02", "CAPACITY_MODE");
-  if (process.argv[3] === "--w02") {
+  check(
+    process.argv[3] === undefined || ["--w02", "--p4"].includes(process.argv[3]),
+    "CAPACITY_MODE",
+  );
+  if (process.argv[3] === "--p4") {
+    const { p4Report } = await import("./issue8-p4.ts");
+    const report = p4Report(root, fixture);
+    console.log(JSON.stringify(report, null, 2));
+    if (report.status === "INCOMPLETE") process.exitCode = 1;
+  } else if (process.argv[3] === "--w02") {
     console.log(JSON.stringify({ scope: "LIVE_W02_INCOMPLETE", ...liveW02(root) }, null, 2));
   } else {
     const { audit, tables, resource } = workload(join(root, "G"));

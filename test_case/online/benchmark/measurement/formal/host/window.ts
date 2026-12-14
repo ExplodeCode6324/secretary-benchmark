@@ -1,0 +1,470 @@
+import fs from "node:fs";
+import { formalRoot, replay, verifyFormal } from "../journal.ts";
+import type { FrozenFormal } from "../contract.ts";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual as equal } from "node:util";
+import {
+  lease,
+  read,
+  repository,
+  requireThat as check,
+  sha,
+  type LeaseContext,
+} from "../../../io.ts";
+import { sourceFingerprint } from "../../v3/source.ts";
+import { formalDigest } from "../contract.ts";
+import {
+  disabledJudge,
+  windowSchedule,
+  windowVersion,
+  version,
+  type WindowOptions,
+  type Schedule,
+} from "../schedule/index.ts";
+import { capacities, checkSelection, core } from "./core.ts";
+import {
+  area,
+  create,
+  disabled,
+  external,
+  folder,
+  pin,
+  safe,
+  validate,
+} from "./store.ts";
+import {
+  conditions,
+  controls,
+  exists,
+  readPin,
+  recorded,
+  stage,
+  stop,
+  summary,
+  work,
+  type Context,
+  type Variant,
+} from "./work.ts";
+import { auditArm, stockExclusion } from "./audit.ts";
+
+function begin(file: string) {
+  const input = external(file);
+  const source = sourceFingerprint();
+  check(source.v3.commit === core, "FORMAL_HOST_CORE");
+  const capacity = capacities(input.config.coreRoot);
+  const dir = create(input.config.batch);
+  const header = {
+    ...input,
+    source,
+    capacity,
+    seed: randomBytes(32).toString("hex"),
+  };
+  pin(dir, "window", header);
+  return header;
+}
+export type WindowHeader = ReturnType<typeof begin>;
+function load(batch: string) {
+  const dir = folder(batch);
+  const header = readPin<WindowHeader>(dir, "window");
+  const cfg = validate(header.config);
+  check(
+    cfg.batch === batch &&
+      header.digest === formalDigest(cfg) &&
+      header.source.v3.commit === core,
+    "FORMAL_HOST_HEADER",
+  );
+  return header;
+}
+export function ids(batch: string) {
+  folder(batch);
+  return [
+    batch + "-stock.window.W-prokbot",
+    batch + "-pair.window.W-secretary",
+    batch + "-pair.window.W-prokbot",
+  ];
+}
+function phaseOptions(
+  h: WindowHeader,
+  name: "stock" | "pair",
+  variant: Variant,
+  evidence: string | null,
+): WindowOptions {
+  const { batch, route, semanticTime, deadline } = h.config;
+  return {
+    batch: batch + "-" + name,
+    purpose: "window",
+    route,
+    seed: h.seed,
+    semanticTime,
+    deadline,
+    ...controls,
+    conditions: conditions(
+      h.source.sha256,
+      variant,
+      { name, evidence, input: h.digest, capacity: h.capacity },
+      disabledJudge,
+    ),
+  };
+}
+function contract(s: Schedule, variant: Variant, h: WindowHeader) {
+  const m = s.manifest,
+    p = m.conditions.arms.prokbot;
+  check(
+    m.version === version &&
+      m.windowVersion === windowVersion &&
+      m.purpose === "window" &&
+      m.conditions.source === h.source.sha256 &&
+      m.conditions.judge === disabledJudge &&
+      equal(m.route, h.config.route) &&
+      p.prokbotBuild?.variant === variant &&
+      p.permissions.includes("resource-pages-v2") &&
+      p.profile.roles[0].effectiveWindow === 100000 &&
+      m.runs.every(
+        (r) =>
+          r.actions.length === 34 &&
+          r.inputs === s.materials &&
+          r.cuts.length === 2 &&
+          r.cuts.every((c) => c.sources.length === 12),
+      ),
+    "FORMAL_W_CONTRACT",
+  );
+}
+function stopped(dir: string, name: string, h: WindowHeader, variant: Variant) {
+  const saved = readPin<{
+    options: WindowOptions;
+    manifest: unknown;
+    schedule: string;
+  }>(dir, name + "-manifest");
+  const s = windowSchedule(saved.options);
+  check(
+    saved.schedule === s.schedule &&
+      equal(saved.manifest, s.manifest) &&
+      saved.options.seed === h.seed &&
+      saved.options.batch === h.config.batch + "-" + name &&
+      saved.options.semanticTime === h.config.semanticTime &&
+      saved.options.deadline === h.config.deadline,
+    "FORMAL_W_MANIFEST",
+  );
+  contract(s, variant, h);
+  return s;
+}
+function admission(h: WindowHeader, dir: string, stock: Schedule) {
+  const [id] = ids(h.config.batch);
+  const v = recorded(dir, id, stock);
+  const receipt = (name: string) => {
+    const ref = v.refs.findLast((r) => r.source === "prokbot." + name);
+    check(ref && "value" in ref.content, "FORMAL_STOCK_STOP");
+    return v.json(ref.content.value) as {
+      project: string;
+      stopped?: boolean;
+      counts?: { containers: number; networks: number };
+    };
+  };
+  const boot = receipt("start"),
+    shutdown = receipt("stop"),
+    closed = receipt("closed");
+  check(
+    boot.project &&
+      shutdown.project === boot.project &&
+      closed.project === boot.project &&
+      shutdown.stopped === true &&
+      closed.stopped === true &&
+      shutdown.counts?.containers === 0 &&
+      shutdown.counts.networks === 0,
+    "FORMAL_STOCK_STOP",
+  );
+  const rejection = stockExclusion(v);
+  const variant: Variant = rejection ? "native-budget-v1" : "original";
+  const excluded = rejection
+    ? [
+        {
+          window: 100000,
+          reason: rejection.reason,
+          evidence: rejection.evidence,
+        },
+        ...h.capacity.slice(1).map((c) => {
+          check(c.blocked?.includes("CAPACITY_BLOCKED"), "FORMAL_W_CAPACITY");
+          return {
+            window: c.window,
+            reason: "CORE_CAPACITY_BLOCKED",
+            evidence: c.closed,
+          };
+        }),
+      ]
+    : [];
+  return { variant, excluded, rejection, digest: v.digest };
+}
+function snapshot<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+/** Both fake and live runs use this reader. The fixture has no selection output. */
+export function windowReport(batch: string, expected?: string) {
+  disabled();
+  const dir = folder(batch),
+    h = load(batch);
+  check(
+    equal(sourceFingerprint(), h.source) &&
+      equal(capacities(h.config.coreRoot), h.capacity),
+    "FORMAL_W_SOURCE",
+  );
+  const stock = stopped(dir, "stock", h, "original");
+  const first = admission(h, dir, stock);
+  check(equal(first, readPin(dir, "admission")), "FORMAL_W_ORDER");
+  const pair = stopped(dir, "pair", h, first.variant);
+  check(
+    pair.materials === stock.materials &&
+      equal(pair.manifest.timing, stock.manifest.timing),
+    "FORMAL_W_PAIR_DRIFT",
+  );
+  const { config, source } = h;
+  const verified = pair.manifest.runs.map((row) =>
+    recorded(dir, row.run, pair),
+  );
+  const live = config.route.kind === "go";
+  const account = readPin<{ auth: unknown }>(dir, "work-account").auth;
+  check(
+    !!account === live &&
+      verified.every((v) => equal(v.frozen.auth, account)) &&
+      equal(recorded(dir, ids(batch)[0], stock).frozen.auth, account),
+    "FORMAL_W_ACCOUNT",
+  );
+  const arms = verified.map((v) => auditArm(v, pair));
+  const issues = arms.flatMap((a) =>
+    a.issues.map((issue) => a.arm + "." + issue),
+  );
+  const servedVersion = arms[0].returned;
+  check(
+    arms[1].returned === servedVersion &&
+      readPin<{ returned: string }>(dir, "work-version").returned ===
+        servedVersion,
+    "FORMAL_SERVICE_VERSION_DRIFT",
+  );
+  const decision = snapshot({
+    version,
+    workload: windowVersion,
+    batch,
+    source,
+    live,
+    capacity: h.capacity,
+    stock: stock.schedule,
+    pair: pair.schedule,
+    admission: first,
+    servedVersion,
+    issues,
+    arms,
+  });
+  const digest = formalDigest(decision);
+  if (expected) check(digest === expected, "FORMAL_W_DECISION_DRIFT");
+  pin(dir, "decision", decision);
+  const accepted = live && !issues.length;
+  const result = {
+    batch,
+    status: issues.length ? "INCOMPLETE" : live ? "SELECTED" : "FIXTURE_ONLY",
+    decision: digest,
+    variant: first.variant,
+    servedVersion,
+    live,
+    issues,
+    arms: arms.map((a) => ({
+      arm: a.arm,
+      digest: a.digest,
+      routes: a.routes,
+      calls: a.calls.length,
+      roles: a.roles,
+    })),
+  };
+  if (!accepted) return result;
+  const { label, closed, configuration } = h.capacity[0];
+  const selection = {
+    version,
+    purpose: "W",
+    track: "private",
+    run: batch,
+    core,
+    benchmark: source.benchmark,
+    configuration,
+    window: 100000,
+    variant: first.variant,
+    servedVersion,
+    materials: pair.materials,
+    opportunities: formalDigest(pair.manifest.runs[0].opportunities),
+    decision: digest,
+    evidence: { secretary: arms[0].digest, prokbot: arms[1].digest },
+    excluded: first.excluded,
+    coreCapacity: { label, closed },
+  };
+  const selectionHash = checkSelection(selection);
+  pin(dir, "selection", selection);
+  return {
+    ...result,
+    selectionHash,
+    selectionFile: path.relative(repository, path.join(dir, "selection.json")),
+  };
+}
+async function dispatch(
+  h: WindowHeader,
+  owner: LeaseContext,
+  resuming: boolean,
+  stockOnly: boolean,
+) {
+  const { config } = h;
+  const dir = folder(config.batch);
+  const c: Context = {
+    dir,
+    lease: owner,
+    credential: config.credential,
+    recheck() {
+      check(
+        equal(h, load(config.batch)) && external(h.file).digest === h.digest,
+        "FORMAL_HOST_INPUT_DRIFT",
+      );
+    },
+  };
+  check(
+    equal(h.source, sourceFingerprint()) &&
+      equal(h.capacity, capacities(config.coreRoot)),
+    "FORMAL_W_SOURCE",
+  );
+  const [stockId, ...pairIds] = ids(config.batch);
+  const stock = stage(c, "stock", () =>
+    phaseOptions(h, "stock", "original", null),
+  );
+  contract(stock.schedule, "original", h);
+  const status = await work(c, stock, stockId, resuming);
+  if (!status) return { batch: config.batch, status: "PAUSED", id: stockId };
+  const first = admission(h, dir, stock.schedule);
+  pin(dir, "admission", first);
+  if (stockOnly)
+    return {
+      batch: config.batch,
+      status: "STOCK_CHECKED",
+      next: "resume",
+      ...first,
+    };
+  // A fresh schedule and two untouched domains, even if the original probe happens to pass.
+  const pair = stage(c, "pair", () =>
+    phaseOptions(
+      h,
+      "pair",
+      first.variant,
+      formalDigest(readPin(dir, "admission")),
+    ),
+  );
+  contract(pair.schedule, first.variant, h);
+  check(
+    pair.schedule.materials === stock.schedule.materials,
+    "FORMAL_W_MATERIALS",
+  );
+  for (const id of pairIds) {
+    const sealed = await work(c, pair, id, resuming);
+    if (!sealed) return { batch: config.batch, status: "PAUSED", id };
+    if (sealed.seal.result !== "COMPLETE")
+      return { batch: config.batch, status: "INCOMPLETE", ...summary(id) };
+  }
+  process.env.BENCHMARK_DISABLE_TARGET = "1";
+  try {
+    return windowReport(config.batch);
+  } finally {
+    delete process.env.BENCHMARK_DISABLE_TARGET;
+  }
+}
+/** A quarantined failed pair can never mint a selection. Verify the original
+ * source and independent seal only, without touching or updating host pins. */
+export function readWindow(batch: string, expected: string) {
+  disabled();
+  const dir = folder(batch);
+  for (const id of ids(batch).slice(1)) {
+    const root = formalRoot(id);
+    if (!exists(root, "seal")) continue;
+    const h = replay(root);
+    if (h.state !== "FAILED") continue;
+    const v = verifyFormal(root, expected);
+    const header = load(batch);
+    const { sha256, ...source } = header.source;
+    const stock = stopped(dir, "stock", header, "original");
+    const first = admission(header, dir, stock);
+    const pair = stopped(dir, "pair", header, first.variant);
+    const failure = exists(dir, id + "-failure")
+      ? readPin<{ first: unknown }>(dir, id + "-failure")
+      : null;
+    check(
+      sha(JSON.stringify(source)) === sha256 &&
+        equal(first, readPin(dir, "admission")) &&
+        stock.materials === pair.materials &&
+        v.seal.result === "INCOMPLETE" &&
+        equal(v.frozen, readPin<FrozenFormal>(dir, id + "-freeze")) &&
+        equal(v.frozen.spec, pair.select(id).spec) &&
+        equal(
+          v.frozen.auth,
+          readPin<{ auth: unknown }>(dir, "work-account").auth,
+        ) &&
+        (!failure || equal(failure.first, v.failure)),
+      "FORMAL_W_FAILED_SCOPE",
+    );
+    if (exists(dir, id + "-seal")) recorded(dir, id, pair);
+    return {
+      version,
+      batch,
+      source: source.benchmark,
+      status: "INCOMPLETE",
+      resumable: false,
+      ...summary(id),
+      recovery: v.seal.recovery,
+      host: exists(dir, "first-error") ? readPin(dir, "first-error") : null,
+    };
+  }
+  return windowReport(batch, expected);
+}
+export function windowStatus(batch: string, requestStop = false) {
+  const h = load(batch),
+    dir = folder(batch);
+  const domainIds = ids(batch);
+  if (requestStop) return stop(domainIds);
+  return {
+    batch,
+    source: h.source.benchmark,
+    route: h.config.route.kind,
+    header: sha(read(path.join(dir, "window.json"))),
+    runs: domainIds.map(summary),
+    decision: exists(dir, "decision")
+      ? formalDigest(readPin(dir, "decision"))
+      : null,
+    selection: exists(dir, "selection")
+      ? sha(JSON.stringify(readPin(dir, "selection")))
+      : null,
+    first: exists(dir, "first-error") ? readPin(dir, "first-error") : null,
+  };
+}
+export function runWindow(
+  input: { file: string; stockOnly?: boolean } | { resume: string },
+) {
+  check(
+    process.env.BENCHMARK_DISABLE_JUDGE === "1" &&
+      !process.env.BENCHMARK_DISABLE_TARGET,
+    "FORMAL_HOST_LANE",
+  );
+  return lease(area, async (owner) => {
+    const h = "file" in input ? begin(input.file) : load(input.resume);
+    const dir = folder(h.config.batch);
+    check(!exists(dir, "decision"), "FORMAL_W_SEALED");
+    if ("resume" in input) {
+      for (const id of ids(input.resume).slice(1)) {
+        const root = formalRoot(id);
+        if (fs.existsSync(root))
+          check(replay(root, true).state !== "FAILED", "FORMAL_W_QUARANTINED");
+      }
+    }
+    try {
+      return await dispatch(
+        h,
+        owner,
+        "resume" in input,
+        "file" in input && !!input.stockOnly,
+      );
+    } catch (error) {
+      if (!exists(dir, "first-error")) pin(dir, "first-error", safe(error));
+      throw error;
+    }
+  });
+}

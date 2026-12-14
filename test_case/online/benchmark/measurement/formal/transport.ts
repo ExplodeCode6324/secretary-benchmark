@@ -45,6 +45,8 @@ export type FormalCaptureOptions = Pick<
   "position" | "assertWire" | "onRequest" | "onAssistantToolCalls" | "signal"
 > & {
   run: FormalRun;
+  /** Host monotonic activity clock. Never a provider or scoring signal. */
+  onProgress?: () => void;
   /** Supply the bound business slot when available. Otherwise the same
    * normalized body in one action is conservatively treated as a replay. */
   requestKey?: (request: ScriptRequest) => string;
@@ -74,6 +76,7 @@ function exchange(
   attempt: Attempt,
   signal: AbortSignal | undefined,
   idleMs: number,
+  onProgress?: () => void,
 ) {
   signal?.throwIfAborted();
   const client = token ? https : http;
@@ -94,13 +97,14 @@ function exchange(
         },
       },
       (res) => {
+        progress();
         attempt.status = res.statusCode ?? 0;
         attempt.mediaType = res.headers["content-type"] ?? "";
         attempt.retryAfter = res.headers["retry-after"];
         res.on("data", (chunk: Buffer) => {
           attempt.firstByteAt ??= now();
           attempt.chunks.push(chunk);
-          reset();
+          if (chunk.length) progress();
         });
         res.once("error", () => finish(Error("FORMAL_RESPONSE_INTERRUPTED")));
         res.once("end", () =>
@@ -118,6 +122,15 @@ function exchange(
       clearTimeout(timer);
       if (error) reject(error);
       else resolve();
+    }
+    function progress() {
+      if (settled) return;
+      reset();
+      try {
+        onProgress?.();
+      } catch {
+        req.destroy(Error("FORMAL_PROGRESS_FAILED"));
+      }
     }
     function reset() {
       clearTimeout(timer);
@@ -250,6 +263,7 @@ async function transmit(
     record.requestedModel = body.model;
     checkCommon(body);
     if (work) {
+      work.onProgress?.();
       const { request, budget } = workload(spec, record.seq, body);
       record.role = request.role;
       record.kind = request.kind;
@@ -300,6 +314,7 @@ async function transmit(
       event("RESERVED");
       attempt = { status: 0, mediaType: "", chunks: [], unsent: false };
       final = "UNSENT";
+      work?.onProgress?.();
       const { token } = verify();
       secret = token;
       const endpoint =
@@ -322,6 +337,7 @@ async function transmit(
           attempt,
           signal,
           spec.idleMs,
+          work?.onProgress,
         );
         break;
       } catch (error) {
@@ -378,6 +394,7 @@ async function transmit(
       parsed.ids.every((id) => !h.ids.has(id)),
       "FORMAL_RESPONSE_REPLAY",
     );
+    host(run).checkResponse?.(response, record.stream);
     record.responseIDs = parsed.ids;
     record.servedModel = parsed.model;
     record.finish = parsed.finish;
@@ -439,6 +456,7 @@ async function transmit(
     record.finishedAt = now();
     const { body, ...receipt } = record;
     record.receipt = save("receipt", receipt);
+    work?.onProgress?.();
   }
 }
 export const forwardWork = (options: WorkRequest) =>

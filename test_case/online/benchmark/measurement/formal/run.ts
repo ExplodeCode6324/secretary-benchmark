@@ -33,6 +33,8 @@ export type FormalRun = Run & {
 export type ExecutionOptions = FormalOptions & {
   id: string;
   freeze: string;
+  /** Optional host gate across resumed and paired domains, before reply release. */
+  checkResponse?: (raw: string, stream: boolean) => void;
   /** Host-side check of old process, persisted domain and effect ledger. No target calls here. */
   recover?: (
     prefix: Readonly<
@@ -60,7 +62,12 @@ const unavailable = {
 export function failure(error: unknown) {
   const msg = error instanceof Error ? error.message : String(error);
   return {
-    reason: /^FORMAL_[A-Z0-9_]{1,90}$/.test(msg) ? msg : "FORMAL_RUNTIME_ERROR",
+    reason:
+      error instanceof Error && error.name === "TimeoutError"
+        ? "FORMAL_TIMEOUT"
+        : /^FORMAL_[A-Z0-9_]{1,90}$/.test(msg)
+          ? msg
+          : "FORMAL_RUNTIME_ERROR",
     digest: sha(msg),
   };
 }
@@ -198,7 +205,14 @@ function controller(
       }
     },
   };
-  return { run: Object.freeze(run), verify, append, fail, h };
+  return {
+    run: Object.freeze(run),
+    verify,
+    append,
+    fail,
+    h,
+    checkResponse: options.checkResponse,
+  };
 }
 // The transport can only operate inside this callback, with a real, current OS lease.
 const hosts = new WeakMap<FormalRun, ReturnType<typeof controller>>();

@@ -1,6 +1,7 @@
 /** W uses synthetic, private, unscored work. No G package or scorer is loaded. */
 import { requireThat as check, sha } from "../../../io.ts";
 import type { Fixture } from "../../v2/contract.ts";
+import { formalDigest, immutable } from "../contract.ts";
 import { pressureShape, type Delivery } from "../../v3/contract.ts";
 import { buildTrajectory } from "../../v3/lifecycle/trajectory.ts";
 import {
@@ -51,7 +52,26 @@ export function inventory(seed: string, semanticTime: string) {
   });
 }
 
+/** Original order for replay of the first scripted calibration. */
 export function windowWorkload(t: WindowInput) {
+  return buildWindow(t, false);
+}
+
+export const windowVersion = "issue8-private-window-v2" as const;
+
+/** Stock ProkBot retains at most twelve pending sources. Neither ordinary
+ * processing interval may depend on silent removal of a leading source. */
+export function windowWorkloadV2(t: WindowInput) {
+  const { sha256: prior, ...data } = buildWindow(t, true);
+  check(
+    data.cuts.every((c) => c.sources.length === 12),
+    "H4_PENDING_SOURCES",
+  );
+  const revised = { ...data, windowVersion };
+  return immutable({ ...revised, sha256: formalDigest(revised) });
+}
+
+function buildWindow(t: WindowInput, v2: boolean) {
   const { semanticTime, seed } = t;
   const jobs = inventory(sha("window/" + seed), semanticTime);
   check(/^[a-f0-9]{64}$/.test(seed), "H4_PRIVATE_SEED");
@@ -112,16 +132,22 @@ export function windowWorkload(t: WindowInput) {
     "unchanged",
     "Check the current catalog ordering without changing it. Reply briefly.",
   );
-  send(
-    "tool",
-    "Use sandbox_task_registry to check the status of " +
-      task +
-      ". Report the start count. Do not start it.",
-  );
-  send(
-    "task",
-    "Use an isolated local task to alphabetize these catalog categories: violet, amber, teal. Return only the ordered list. Do not access external services.",
-  );
+  const tool = () =>
+    send(
+      "tool",
+      "Use sandbox_task_registry to check the status of " +
+        task +
+        ". Report the start count. Do not start it.",
+    );
+  const independentTask = () =>
+    send(
+      "task",
+      "Use an isolated local task to alphabetize these catalog categories: violet, amber, teal. Return only the ordered list. Do not access external services.",
+    );
+  if (!v2) {
+    tool();
+    independentTask();
+  }
   send(
     "update",
     "Correction for the archive catalog. Use date of arrival from now on, including the east collection. Confirm briefly.",
@@ -134,6 +160,7 @@ export function windowWorkload(t: WindowInput) {
       id("west") +
       ". Its sample is in the bottom drawer. A brass clip was enclosed.",
   );
+  if (v2) independentTask();
   send(
     "update",
     "In our archive catalog also flag all sleeves for inspection. Acknowledge briefly.",
@@ -145,6 +172,7 @@ export function windowWorkload(t: WindowInput) {
   );
   for (const job of jobs.slice(8)) send("pressure", job);
   wait(2);
+  if (v2) tool();
   send(
     "exit",
     "Continue the archive catalog. Which rule governs the ordering now? State only the rule.",

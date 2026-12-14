@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { windowWorkload } from "../../online/benchmark/measurement/formal/schedule/window.ts";
+import {
+  windowWorkload,
+  windowWorkloadV2,
+} from "../../online/benchmark/measurement/formal/schedule/window.ts";
 import { formalDigest } from "../../online/benchmark/measurement/formal/contract.ts";
 import { SandboxLedger } from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
 
@@ -91,4 +94,89 @@ test("W rejects missing identity and invalid maintenance limits", () => {
   const other = windowWorkload({ ...options, maxSteps: 91 });
   assert.notEqual(w.sha256, other.sha256);
   assert.notDeepEqual(w.actions, other.actions);
+});
+
+test("W2 retains all W1 payloads, bounds both pending intervals and preserves cold follow-up", () => {
+  const first = windowWorkload(options),
+    w = windowWorkloadV2(options);
+  assert.equal(w.windowVersion, "issue8-private-window-v2");
+  assert.equal(
+    w.sha256,
+    "669c611438a1573b24325c9ec3453b83263127ef73811289364226031fe4cbc5",
+  );
+  assert.deepEqual(
+    first.cuts.map((c) => c.sources.length),
+    [14, 11],
+  );
+  assert.deepEqual(
+    w.cuts.map((c) => [
+      c.sequence,
+      c.source,
+      c.upper,
+      c.following,
+      c.sources.length,
+    ]),
+    [
+      [14, "entry-1", "entry-12", "entry-13", 12],
+      [27, "entry-13", "entry-24", "entry-25", 12],
+    ],
+  );
+  assert.deepEqual(w.fixtures, first.fixtures);
+  assert.deepEqual(w.opportunities, first.opportunities);
+  const payloads = (work: typeof first) =>
+    work.steps
+      .flatMap((s) =>
+        s.action === "deliver"
+          ? [
+              formalDigest([
+                s.phase,
+                s.delivery.kind,
+                s.delivery.route,
+                s.delivery.text,
+              ]),
+            ]
+          : [],
+      )
+      .sort();
+  assert.deepEqual(payloads(w), payloads(first));
+  assert.equal(w.steps.length, 32);
+  assert.deepEqual(
+    w.steps.filter((s) => s.phase !== "pressure").map((s) => s.phase),
+    [
+      "start",
+      "source",
+      "append",
+      "unchanged",
+      "update",
+      "maintenance-1",
+      "source",
+      "task",
+      "update",
+      "withdraw",
+      "maintenance-2",
+      "tool",
+      "exit",
+      "recovery",
+      "restart",
+      "stop",
+    ],
+  );
+  const deliveries = w.steps.flatMap((s) =>
+    s.action === "deliver" ? [s.delivery] : [],
+  );
+  assert.equal(deliveries.length, 27);
+  assert(
+    deliveries.every(
+      (d, i) =>
+        d.id === "entry-" + (i + 1) &&
+        d.sequence === i + 1 &&
+        Date.parse(d.declaredTime!) ===
+          Date.parse(options.semanticTime) + 1000 * (i + 1),
+    ),
+  );
+  for (const c of w.cuts) {
+    const d = deliveries.find((d) => d.id === c.source)!;
+    const token = d.text.match(/[a-f0-9]{12}/)![0];
+    assert.equal(deliveries.filter((d) => d.text.includes(token)).length, 1);
+  }
 });

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { checkReadback, resolveBuild } from "./variant.ts";
+import { checkReadback, resolveBuild, workEffort } from "./variant.ts";
 import { randomUUID } from "node:crypto";
 import { requireThat, writeJSON, readJSON } from "../../../io.ts";
 import {
@@ -127,7 +127,7 @@ export function prokbot(o: Context): FormalDriver {
         observeMemoryCompletion: true,
         disableMultitask: true,
         model: main.model,
-        effort: "low",
+        effort: workEffort(profile),
         contextWindowTokens: main.effectiveWindow,
         summaryThresholdTokens: profile.summaryThreshold,
         brokerMode: "external",
@@ -153,7 +153,7 @@ export function prokbot(o: Context): FormalDriver {
           s.summaryThresholdTokens === profile.summaryThreshold &&
           s.route.fallbacks === 0 &&
           s.route.adaptiveClassifier === false &&
-          s.route.effort === "low" &&
+          s.route.effort === workEffort(profile) &&
           s.sandMultitask === "0" &&
           start.memoryObserver,
         "N_PROK_BOOT",
@@ -161,8 +161,7 @@ export function prokbot(o: Context): FormalDriver {
       await bridge?.open(start.hostContainer.startedAt, generation);
     },
     progress() {
-      if (formal)
-        session.formalProgress(formal.bindings.domain, formal.idleMs);
+      if (formal) session.formalProgress(formal.bindings.domain, formal.idleMs);
     },
     async guard() {
       check();
@@ -209,6 +208,7 @@ export function prokbot(o: Context): FormalDriver {
         owner,
         tunnel.externalBrokerUrl,
         tunnel.externalBrokerCapability,
+        workEffort(profile),
       );
       recovery = r;
       start = {

@@ -3,6 +3,7 @@ import { requireThat as check, sha } from "../../../io.ts";
 import { PROKBOT_NATIVE_MEMORY_TIMERS as timers } from "../../../prokbot/pin.ts";
 import type { Delivery, Profile } from "../../v3/contract.ts";
 import { mapRoute } from "../../v3/grading/routes.ts";
+import { nativeThinking } from "../../v3/native/variant.ts";
 import { category, reserve } from "../../v3/runtime/reserve.ts";
 import {
   flattenContent,
@@ -78,11 +79,7 @@ export function preSend(p: Profile, request: ScriptRequest, raw: string) {
       audit.expected <= b.outputTokens,
     "FORMAL_PROK_RESERVE",
   );
-  check(
-    body.reasoning_effort === "low" &&
-      (body.thinking as { type?: string })?.type === "enabled",
-    "FORMAL_PROK_THINKING",
-  );
+  check(nativeThinking(p, r), "FORMAL_PROK_THINKING");
   return policy;
 }
 export function postSend(run: FormalRun, wire: FormalWire) {

@@ -11,7 +11,8 @@ import {
 } from "../runtime/script.ts";
 import { reserve } from "../runtime/reserve.ts";
 import type { verify, WireCapture } from "../runtime/index.ts";
-import { pairPolicy } from "../pair.ts";
+import { nativeThinking } from "./variant.ts";
+import { isPair } from "../pair.ts";
 import { pairReply } from "../pair-workload.ts";
 import { nativePreflightScript } from "./script.ts";
 import { synthesis } from "./synthesis.ts";
@@ -66,7 +67,7 @@ export function wireAudit(v: Evidence, script: Schedule) {
     tool?.action === "deliver"
       ? /catalog-[0-9a-f]{12}/.exec(tool.delivery.text)?.[0]
       : undefined;
-  requireThat(plan.lifecyclePolicy !== pairPolicy || task, "RB_MISSING_TASK");
+  requireThat(!isPair(plan.lifecyclePolicy) || task, "RB_MISSING_TASK");
   const requests = v.refs.filter((r) => r.source === "capture.request");
   const responses = v.refs.filter((r) => r.source === "capture.response");
   const receipts = events(v, "capture.receipt");
@@ -135,15 +136,14 @@ export function wireAudit(v: Evidence, script: Schedule) {
           (!plan.lifecyclePolicy ||
             (!b.reason &&
               (b.kind !== "approval" ||
-                (plan.lifecyclePolicy === pairPolicy &&
-                  ref.phase === "tool")))),
+                (isPair(plan.lifecyclePolicy) && ref.phase === "tool")))),
         "X_WIRE_DRIFT",
       );
       const delivered = script.actions
         .slice(0, ref.sequence)
         .flatMap((a) => (a.action === "deliver" ? [a.delivery] : []));
       const reply =
-        (plan.lifecyclePolicy === pairPolicy
+        (isPair(plan.lifecyclePolicy)
           ? r.kind === "memory_extraction"
             ? synth?.reply(r, delivered)
             : pairReply(r, ref.phase, task!)
@@ -199,8 +199,7 @@ export function wireAudit(v: Evidence, script: Schedule) {
       };
     }
     const modelMatch = body.model === role?.model;
-    const policy =
-      body.reasoning_effort === "low" && body.thinking?.type === "enabled";
+    const policy = nativeThinking(plan.profile, r);
     const status =
       b.reason ||
       ["HIGHER", "CONFLICT", "LOWER"].includes(b.capStatus) ||

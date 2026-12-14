@@ -119,15 +119,57 @@ export function session(
     check(driver && !stopped, "FORMAL_PROK_DOMAIN");
     const pos = h.position(),
       step = w.steps[pos.sequence - 1];
-    const state = await driver.snapshot(capture.capturesSince(last));
+    let state = await driver.snapshot(capture.capturesSince(last));
     capture.assertOpen();
     // The native timer can start an extraction while the host reads the transcript.
     // Never checkpoint in-flight bytes, and never dispatch a new action to hide them.
     let wire = capture.capturesSince(last);
-    while (wire.some((x) => !x.receipt)) {
-      await delay(25, undefined, { signal });
+    // H2 supervises each stream. A foreground ack may precede completion of a
+    // same-action summary or synthesis. Preserve the first frame, wait for
+    // those calls without sending anything, then sample the same owner again.
+    const pending = wire.filter((x) => !x.receipt);
+    if (pending.length) {
+      const first = state;
+      const calls = pending.map((x) => x.seq);
+      const startedAt = now();
+      record("prokbot.inflight", { startedAt, calls, state: first });
+      check(
+        pending.every(
+          (x) =>
+            x.request?.sequence === pos.sequence &&
+            (x.kind === "compaction_summary" || x.kind === "memory_extraction"),
+        ),
+        "FORMAL_PROK_INFLIGHT_UNBOUND",
+      );
+      while (wire.some((x) => !x.receipt)) {
+        await delay(25, undefined, { signal });
+        capture.assertOpen();
+        wire = capture.capturesSince(last);
+      }
+      state = await driver.snapshot(wire);
       capture.assertOpen();
-      wire = capture.capturesSince(last);
+      const priorState = (first.storage as any).state;
+      const afterState = (state.storage as any).state;
+      check(
+        state.session === first.session &&
+          state.generation === first.generation &&
+          priorState.observer.bootId === afterState.observer.bootId &&
+          equal(priorState.transcript, afterState.transcript) &&
+          wire.every(
+            (x) =>
+              x.complete && !x.error && x.request?.sequence === pos.sequence,
+          ) &&
+          capture.capturesSince(last).length === wire.length,
+        "FORMAL_PROK_INFLIGHT_DRIFT",
+      );
+      record("prokbot.settled", {
+        startedAt,
+        finishedAt: now(),
+        calls,
+        generation: state.generation,
+        session: state.session,
+        quiescent: state.quiescent,
+      });
     }
     const host = ledger.snapshotState();
     const archive = checkpoint(state);

@@ -72,8 +72,24 @@ export function assertSlowSummary(v: ReturnType<typeof verifyFormal>) {
   return { elapsed, progress };
 }
 
+function fixtureSeed() {
+  const file = process.env.BENCHMARK_FORMAL_LIMA_SEED;
+  if (!file) return randomBytes(32).toString("hex");
+  const st = lstatSync(file);
+  assert.ok(
+    path.resolve(file).startsWith(path.join(repository, ".local/benchmark/")) &&
+      st.isFile() &&
+      st.uid === process.getuid?.() &&
+      (st.mode & 0o777) === 0o600 &&
+      st.nlink === 1,
+  );
+  const seed = read(file).toString("utf8");
+  assert.match(seed, /^[a-f0-9]{64}$/);
+  return seed;
+}
+
 if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
-  test("H3N native-budget-v1 isolated W3 fixture with a real stopped VM workload and fresh attachment", async (t) => {
+  test("H3N native-budget-v1 isolated W4 fixture with a real stopped VM workload and fresh attachment", async (t) => {
     let n = 0,
       task = "",
       id = "",
@@ -143,19 +159,19 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
       server.closeAllConnections();
       server.close();
     });
-    const settings = prokbotSettings("native-budget-v1", 100000);
+    const settings = prokbotSettings("native-budget-v1", 128000);
     const { prokbotBuild, ...other } = settings;
     const h = sha("unscored isolated Lima fixture only");
     const config: WindowOptions = {
       batch: "h3n-" + randomUUID(),
       purpose: "window",
-      seed: randomBytes(32).toString("hex"),
+      seed: fixtureSeed(),
       semanticTime: "2026-12-14T00:00:00.000Z",
-      maxSteps: 30,
-      maxDurationMs: 36000,
-      deadline: new Date(Date.now() + 86400000).toISOString(),
-      idleMs: slow ? 22000 : 120000,
-      backoffMs: 1000,
+      maxSteps: 180,
+      maxDurationMs: 180000,
+      deadline: "2099-01-01T00:00:00.000Z",
+      idleMs: slow ? 22000 : 30000,
+      backoffMs: 100,
       route: {
         kind: "fixture",
         endpoint:
@@ -171,7 +187,7 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
         judge: disabledJudge,
         arms: {
           prokbot: settings,
-          secretary: { ...other, profile: pairProfile("secretary", 100000) },
+          secretary: { ...other, profile: pairProfile("secretary", 128000) },
         },
       },
     };
@@ -235,7 +251,7 @@ export function assertNativePaging(
   const { spec } = v.frozen;
   assert.equal(spec.route.kind, "fixture");
   assert.equal(spec.plan.arm, "prokbot");
-  assert.equal(spec.plan.profile.roles[0].effectiveWindow, 100000);
+  assert.equal(spec.plan.profile.roles[0].effectiveWindow, 128000);
   assert.equal(
     spec.actions[9].inputSha256,
     formalDigest({ action: "resource", phase: "resource", resource }),
@@ -528,7 +544,7 @@ if (
         server.closeAllConnections();
         server.close();
       });
-      const settings = prokbotSettings("native-budget-v1", 100000);
+      const settings = prokbotSettings("native-budget-v1", 128000);
       const { prokbotBuild, ...other } = settings;
       const h = sha("unscored isolated Lima fixture only");
       if (seedPath) {
@@ -547,9 +563,7 @@ if (
         batch: (seedPath ? "h3n-r08-" : "h3n-pages-") + randomUUID(),
         purpose: seedPath ? "preflight" : "formal",
         root: process.env.V3_PRIVATE_PACK!,
-        seed: seedPath
-          ? read(seedPath).toString("utf8")
-          : randomBytes(32).toString("hex"),
+        seed: seedPath ? read(seedPath).toString("utf8") : fixtureSeed(),
         semanticTime: "2026-12-14T00:00:00.000Z",
         maxSteps: 180,
         maxDurationMs: 180000,
@@ -571,7 +585,7 @@ if (
           judge: h,
           arms: {
             prokbot: settings,
-            secretary: { ...other, profile: pairProfile("secretary", 100000) },
+            secretary: { ...other, profile: pairProfile("secretary", 128000) },
           },
         },
       });

@@ -2,11 +2,11 @@
 
 [English](fix_20261214_issue8_formal.en.md) · [索引](README.md) · [验收原文](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [总排期](https://github.com/ExplodeCode6324/Secretary/issues/119) · [#125 最新移交](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-14，`secretary-benchmark`，`codex/issue8-formal` → `main`，基线 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`。**P3 双臂私题待回审，R2 原范围及候选 PR CI 见 §8。** 本页不证明已构建、实发、评分或通过验收。关联 Secretary 当轮 `docs/fix/fix_20261214_issue125_integration.md`。阶段字母仅用于本轮，旧 #122 F 能力分析、G 组合复测由本轮 E、G、D 交付。
+2026-12-14，`secretary-benchmark`，`codex/issue8-formal` → `main`，基线 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`。**P3 双臂私题计划 R3 通过，可本地实施。候选 PR CI 待办（§8）。** 本页不证明已构建、实发、评分或通过验收。关联 Secretary 当轮 `docs/fix/fix_20261214_issue125_integration.md`。阶段字母仅用于本轮，旧 #122 F 能力分析、G 组合复测由本轮 E、G、D 交付。
 
-## P3 · 2026-12-14 · 双臂私题优先，待独立回审
+## P3 · 2026-12-14 · 双臂私题优先，R3 通过
 
-Master 将 Secretary 与 ProkBot 列为第一优先。P3 更新 Core `81bb2fa` 与 benchmark `d141d20` 的 R2 排程。回审通过后，本轮按 **`issue8-private-pair-v1`** 执行，原复核结论只适用原范围。R-B、H2–H6 先交两臂需要的最小工具和验证，W → R-Core 实测 → F → E → G → D 均按双臂私题范围验收。优先复验 #125 受影响路径，R-Core 只实测 Secretary，按两臂共同窗交九项矩阵。保留 Core 产品依赖 Pi、隔离、真实身份、恢复、预算和独立评分要求。
+Master 将 Secretary 与 ProkBot 列为第一优先。P3 更新 Core `81bb2fa` 与 benchmark `d141d20` 的 R2 排程。R3 通过后，本轮按 **`issue8-private-pair-v1`** 执行，原复核结论只适用原范围。R-B、H2–H6 先交两臂需要的最小工具和验证，W → R-Core 实测 → F → E → G → D 均按双臂私题范围验收。优先复验 #125 受影响路径，R-Core 只实测 Secretary，按两臂共同窗交九项矩阵。保留 Core 产品依赖 Pi、隔离、真实身份、恢复、预算和独立评分要求。
 
 - **材料与顺序。** H1 代码 `25f5f0c`、回执 `aa33529`（benchmark `docs/fix/evidence/issue8-formal/H1.md`）通过静态核验。按 `issue8-private-materials-pair-v1` 核 74 文件及全表、双臂输入、评分、审计四项完整摘要。S/P 在臂序中指 Secretary/ProkBot，单独的候选 S 指 Core 提交。原 C3 顺序过滤到两臂。F 的 E1 六代表分支各一次，12 臂次、56 观察，仅预检。正式 E2 为 12 场景、36 分支 × 2 臂 × 3 独立重复，每分支按 SP、PS、SP 串行，每臂次新域。共 216 臂次、798 分支内 + 12 跨项 = 810 观察，每臂 405。G 只在正式批逐键封存后独立评，分列执行和判分缺失、各臂绝对值及同条件配对交集，预检与旧 #122 数据不计分。
 - **准入与防混跑。** R-B 用已验收的干净 S 和双臂脚本长链、恢复及角色证据。W 另锁最小实发提交、私有非评分材料、机会与证据摘要。Core `b707426` 记录了 `52fa282` 驱动开发期的 cold 模拟，64000、32768 在本地容量检查受阻，100000 可达。见 Core `docs/fix/evidence/issue125-integration/r-core-preparation.md`。模拟不等于选窗、实发或 S 准入。逐请求记录 OpenCode Go 实际 `count_method`、来源和 wire 余量，保留 `utf8_bytes_upper_estimate_v1` 与 `local_tokenizer_envelope_v2` 的区别，禁止按策略名推定。F 复核 W 后另冻正式批。清单绑定 P3 版本、用途、轨道、臂及构建、S、工具提交、配置、材料、顺序、控制和逐键摘要。启动、恢复、每次发送及复算均校验，跨批、异版、错轨、错臂、缺键或重复拒绝。各用途独立编号、域、台账和封存，禁止借旧冻结续跑。
@@ -137,4 +137,16 @@ D 按下列原十项分别标阶段证据和延期缺口，第 8 项三臂两轨
 
 执行意见均采纳。W 期间修复 Secretary 代码或驱动须另建 S，在本仓重新固定并重跑 W。§7 工期估算计入各窗 W 串行耗时。启用修订版时，报告须说明同一 100000 窗下三臂的可比条件和差异，保留原版分列。本节和索引同步登记本轮结论。
 
-**P3 · 待独立回审。** 回审上文双臂范围、准入和迁移期衔接。W 期间若改 Secretary 产品或驱动，仍须另建 S、重新固定并重做 W。本次仅调整计划与索引，未实发、评分或运行候选 CI。
+### R3 · 2026-12-14 · P3 PASS_PENDING_CI
+
+本机 Claude Code 独立复核通过双臂计划，无计划阻断。复核者通读 Core `aaade3772b4d8d6a2b2114315405d1f3c0f59fb7` 与本仓 `261bb24d7e195c3f5841ae294d85cab9c42a6c4b` 的中英文计划、两仓索引对应行、Core 复核工作流和准备回执、本仓 [H1 回执](evidence/issue8-formal/H1.md)、package.json 脚本及 L 测试的环境开关。Core 版本与复核会话快照一致。本仓及 H1 Git 元数据未向复核者开放，由调度核对，登记时执行者复核提交。复核者未接触凭据、Hermes 私有配置或私题。原意见 SHA-256 `b29ead2f60f3854628a14d486a7187923a690c8b35b71390148b04d82d233711`。
+
+确认 P3 优先级、延期与跨版隔离、原版优先、三窗预算、W 至 F 复验和 E1/E2 分母。按 Master 的授权可本地实施。W 中若修改 Secretary 或驱动，另建 S、重新固定并重跑 W。两仓候选 PR 必需 CI、准确 HEAD 的独立实施复核和 Master 终审仍待办。五项执行意见均采纳。
+
+1. W 逐窗核双臂长链和 #125 本期核心场景所需容量，任一不够均不得选窗。区分本地估算阻断、已发请求的真实供应商拒绝和缺证，保留实际 count_method、可用量、请求与回执。64000 的 57899 > 48512、32768 的 36390 > 18432 均为本地模拟。进入 F 前，R-Core 须交齐九项逐项判断、证据和首错，必要链可运行。能力失败单列保留，不要求全题满分。生命周期或计量受阻、缺证导致无法归因均不放行。
+2. 保留 SP、PS、SP。108 个配对中 Secretary 先行 72 次、ProkBot 先行 36 次。G 除总体配对外按先后位置、顺序和重复分层，披露顺序不平衡及其与重复的关联。
+3. D 将 #8 第 2、3、8 项按证据标为部分完成或 DEFERRED。PR 只引用 #8，避免自动关闭。阶段交付后仍保留完整验收。
+4. 每条结果和导出表带版本及运行编号，区分本期与同为 216/810 的历史 #122 H 复算。
+5. 每次请求保留返回模型身份与版本。缺失、漂移或不匹配均不得判为同版可比。
+
+**H1 集成。** `421626fefcda08d8f7563a78b0b0578e7e6588e8` 仅合入 `25f5f0c9bf60df18b2b0feced70b659d9adf999e` 与 `aa33529b7b0b0ca62937400e624de4573b54d205`。核对四个新增文件与 H1 一致。Node 22.22.0，`npm ci --offline --ignore-scripts --no-audit --no-fund` 后，按 H1 命令双禁派发，在该检出独立临时 G 副本上重跑 H1、v3 G，11/11 通过，零跳过。已移除临时副本。未执行真实派发、评分或候选 CI。

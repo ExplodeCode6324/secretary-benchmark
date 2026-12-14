@@ -193,7 +193,6 @@ function descriptor(revised: boolean) {
 }
 
 function inspect(variant: ProkBotVariant) {
-  requireThat(!process.env.BENCHMARK_DISABLE_TARGET, "N_TARGET_DISABLED");
   deploymentGuard(repository);
   requireThat(
     variant === "original" || variant === "native-budget-v1",
@@ -279,7 +278,27 @@ function inspect(variant: ProkBotVariant) {
   };
 }
 
+/** Verify both installations under the formal host lease, using only the
+ * installation probes. Never return an executor or a launch manifest. */
+export function inspectInstalledBuild(variant: ProkBotVariant) {
+  requireThat(
+    process.env.BENCHMARK_DISABLE_TARGET === "1" &&
+      process.env.BENCHMARK_DISABLE_JUDGE === "1",
+    "FORMAL_DOUBLE_DISABLE",
+  );
+  const { executor, hostImageId, manifestSha256, fingerprint } =
+    inspect(variant).info;
+  requireThat(
+    executor.mode === "lima" &&
+      /^sha256:[a-f0-9]{64}$/.test(hostImageId) &&
+      [manifestSha256, fingerprint].every((h) => /^[a-f0-9]{64}$/.test(h)),
+    "N_PROK_BUILD_INVALID",
+  );
+  return { variant, hostImageId, manifestSha256, fingerprint };
+}
+
 export function resolveProkBotRuntime(variant: ProkBotVariant) {
+  requireThat(!process.env.BENCHMARK_DISABLE_TARGET, "N_TARGET_DISABLED");
   return inspect(variant).info;
 }
 
@@ -287,6 +306,7 @@ export function verifyBudgetLaunch(
   executor: ProkBotExecutorConfig,
   expected: string,
 ): RevisedVerification {
+  requireThat(!process.env.BENCHMARK_DISABLE_TARGET, "N_TARGET_DISABLED");
   const { verified, manifest, info } = inspect("native-budget-v1");
   requireThat(
     isDeepStrictEqual(executor, info.executor) &&

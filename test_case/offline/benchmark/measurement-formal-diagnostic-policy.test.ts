@@ -3,6 +3,11 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { repository, sha } from "../../online/benchmark/io.ts";
+import {
+  inspectInstalledBuild,
+  resolveProkBotRuntime,
+  verifyBudgetLaunch,
+} from "../../online/benchmark/prokbot/variant.ts";
 import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
 import {
   checkDigest,
@@ -93,6 +98,7 @@ test("W01-06, expired runs, ambiguous lanes and extra inputs cannot start", asyn
     process.env = original;
   });
   delete process.env.BENCHMARK_DISABLE_TARGET;
+  assert.throws(() => inspectInstalledBuild("original"), /DOUBLE_DISABLE/);
   for (let i = 1; i <= 6; i++) {
     const batch = "issue8-w-202612" + (i <= 3 ? "14" : "15") + "-0" + i;
     assert.throws(() => runWindow({ resume: batch }), /RETIRED_CAMPAIGN/);
@@ -108,6 +114,17 @@ test("W01-06, expired runs, ambiguous lanes and extra inputs cannot start", asyn
   ])
     await assert.rejects(formalCommand(args), /DOUBLE_DISABLE/);
   process.env.BENCHMARK_DISABLE_TARGET = "1";
+  for (const variant of ["original", "native-budget-v1"] as const)
+    assert.throws(() => resolveProkBotRuntime(variant), /N_TARGET_DISABLED/);
+  assert.throws(
+    () => verifyBudgetLaunch({ mode: "lima" }, sha("unused")),
+    /N_TARGET_DISABLED/,
+  );
+  for (const command of ["stock", "window"])
+    await assert.rejects(
+      formalCommand([command, "--config", "x"]),
+      /HOST_LANE/,
+    );
   for (const command of ["window", "prepare", "transfer", "preflight"])
     await assert.rejects(
       formalCommand(["diagnostic", command, "--config", "x"]),

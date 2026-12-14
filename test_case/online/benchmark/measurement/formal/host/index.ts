@@ -103,7 +103,13 @@ export async function formalCommand(argv: string[]) {
     const { freezeChoices } = await import("./choices.ts");
     const { formalDigest } = await import("../contract.ts");
     return lease(area, async () => {
-      const choices = freezeChoices();
+      const { inspectInstalledBuild } =
+        await import("../../../prokbot/variant.ts");
+      const { settingsForBuild } = await import("../prokbot/settings.ts");
+      const { selected } = await import("./core.ts");
+      const choices = freezeChoices((variant) =>
+        settingsForBuild(inspectInstalledBuild(variant), selected.window),
+      );
       return {
         status: "PREFROZEN",
         digest: choices.digest,

@@ -886,6 +886,7 @@ function adapter(
         input,
         result,
         fresh.snapshot,
+        fresh,
       );
       const successor = fresh.wire?.find((w) => w.role === "main");
       requireThat(
@@ -903,8 +904,8 @@ function adapter(
         "recovery",
         {
           ...recovered,
-          generation,
-          owner,
+          hostGeneration: generation,
+          hostOwner: owner,
           delivery: input.source,
           request: successor.seq,
           watermark: fresh.watermark,

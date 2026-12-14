@@ -11,6 +11,7 @@ import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { repository, sha } from "../../online/benchmark/io.ts";
@@ -152,7 +153,11 @@ test("H3N distinguishes clipped native evidence and omission from completed synt
   assert.equal(r2.exact, true);
   assert.equal(r2.completed, false);
 });
-async function fixture(t: TestContext, branch?: string) {
+async function fixture(
+  t: TestContext,
+  branch?: string,
+  pace?: "flow" | "silence",
+) {
   const received: string[] = [];
   const server = http.createServer(async (req, res) => {
     let raw = "";
@@ -178,7 +183,7 @@ async function fixture(t: TestContext, branch?: string) {
       );
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end(
+    const bytes =
       [
         {
           ...base,
@@ -187,8 +192,15 @@ async function fixture(t: TestContext, branch?: string) {
         { ...base, choices: [], usage },
       ]
         .map((f) => "data: " + JSON.stringify(f) + "\n\n")
-        .join("") + "data: [DONE]\n\n",
-    );
+        .join("") + "data: [DONE]\n\n";
+    if (!pace) return res.end(bytes);
+    res.write(bytes[0]);
+    if (pace === "silence") return;
+    for (let i = 1; i < 14; i++) {
+      await delay(90);
+      res.write(bytes[i]);
+    }
+    res.end(bytes.slice(14));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => {
@@ -204,7 +216,7 @@ async function fixture(t: TestContext, branch?: string) {
     maxDurationMs: 1000,
     deadline: "2050-01-01T00:00:00.000Z",
     backoffMs: 10,
-    idleMs: 5000,
+    idleMs: pace ? 450 : 5000,
     conditions: {
       source: h,
       tooling: h,
@@ -412,6 +424,38 @@ function factory(fault?: string) {
     };
   };
 }
+for (const pace of ["flow", "silence"] as const) {
+  test("H3N H2 buffered Main SSE with " + pace, async (t) => {
+    const { options, schedule, received } = await fixture(t, undefined, pace);
+    const pulses: number[] = [];
+    const stub = factory("pause");
+    const run = fixtureProkbot(options, "run", schedule, (context) => ({
+      ...stub(context),
+      progress() {
+        pulses.push(performance.now());
+      },
+    }));
+    if (pace === "flow") {
+      const result = await run;
+      assert.ok(result.paused);
+      assert.ok(pulses.length >= 10);
+      assert.ok(pulses.at(-1)! - pulses[0] > 2 * options.current().idleMs);
+    } else {
+      await assert.rejects(run, /FORMAL_CAPTURE_CLOSED/);
+      assert.ok(statusFormal(options.id).firstError);
+      await assert.rejects(
+        fixtureProkbot(options, "resume", schedule, stub),
+        /FORMAL_WRONG_MODE/,
+      );
+    }
+    const s = statusFormal(options.id);
+    assert.equal(received.length, 1);
+    assert.equal(s.wire.length, 1);
+    assert.equal(s.wire[0].status, pace === "flow" ? "COMPLETED" : "UNKNOWN");
+    assert.deepEqual(s.owners, []);
+  });
+}
+
 test("H3N executes the ordered window dispatch, restart and sealed replay through the loopback transport", async (t) => {
   const { options, schedule, received } = await fixture(t);
   const r = await fixtureProkbot(options, "run", schedule, factory());

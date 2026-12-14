@@ -888,6 +888,31 @@ function finalNative(v: Verified, a: Archive) {
     }
   }
 }
+// Concurrent captures can both arrive before either native guard completes.
+// A successful guard is recorded immediately before that call's policy. Require
+// a bijection in H2 order, without assigning guards by request arrival order.
+export function prokbotGuards(refs: readonly EvidenceRef[]) {
+  const pairs = new Map<string, { guard: EvidenceRef; policy: EvidenceRef }>();
+  for (const [i, guard] of refs.entries()) {
+    if (guard.source !== "prokbot.guard") continue;
+    const policy = refs[i + 1];
+    check(
+      policy?.source === "prokbot.policy" &&
+        "value" in policy.call &&
+        !pairs.has(policy.call.value) &&
+        (!("value" in guard.call) || guard.call.value === policy.call.value) &&
+        policy.sequence === guard.sequence &&
+        policy.phase === guard.phase,
+      "FORMAL_ISOLATION_PROK_GUARD",
+    );
+    pairs.set(policy.call.value, { guard, policy });
+  }
+  check(
+    pairs.size === refs.filter((r) => r.source === "prokbot.policy").length,
+    "FORMAL_ISOLATION_PROK_GUARD",
+  );
+  return pairs;
+}
 function prokbot(v: Verified, a: Archive, t: Traffic) {
   const { plan, bindings } = v.frozen.spec;
   const start = a.one("prokbot.start"),
@@ -960,13 +985,14 @@ function prokbot(v: Verified, a: Archive, t: Traffic) {
       a.refs("prokbot.call").length === t.wires.length,
     "FORMAL_ISOLATION_PROK_GUARD",
   );
+  const guards = prokbotGuards(v.refs);
   for (const w of t.wires) {
     const raw = a.bytes(w.request!).toString();
     const req = inspectRequest("prokbot", w.seq, w.body);
     const policy = preSend(plan.profile, req, raw);
-    const r = a
-      .refs("prokbot.policy")
-      .filter((r) => "value" in r.call && r.call.value === w.id);
+    const pair = guards.get(w.id);
+    check(pair, "FORMAL_ISOLATION_PROK_GUARD");
+    const { guard, policy: record } = pair;
     const idx = v.refs.findIndex((x) => equal(x, w.request));
     const recent = v.refs
       .slice(0, idx)
@@ -974,15 +1000,17 @@ function prokbot(v: Verified, a: Archive, t: Traffic) {
         (x) => x.source === "prokbot.resume" || x.source === "prokbot.restart",
       );
     const b = recent ? a.read(recent) : start;
-    const guard = a
-      .refs("prokbot.guard", w.request!.sequence)
-      .filter(
-        (x) =>
-          v.refs.indexOf(x) > idx && v.refs.indexOf(x) < v.refs.indexOf(r[0]),
-      );
+    const receipt = a.read(guard);
     check(
-      r.length === 1 &&
-        equal(a.read(r[0]), { request: w.request, policy }) &&
+      idx >= 0 &&
+        v.refs.indexOf(guard) > idx &&
+        !v.refs.slice(idx, v.refs.indexOf(record)).some(
+          (x) => x.source === "prokbot.resume" || x.source === "prokbot.restart",
+        ) &&
+        v.refs.indexOf(record) < v.refs.findIndex((x) => equal(x, w.response)) &&
+        guard.sequence === w.request!.sequence &&
+        guard.phase === w.request!.phase &&
+        equal(a.read(record), { request: w.request, policy }) &&
         w.requestKey ===
           sha(
             formalDigest([
@@ -990,13 +1018,11 @@ function prokbot(v: Verified, a: Archive, t: Traffic) {
               w.body,
             ]),
           ) &&
-        guard.length === 1 &&
-        equal(a.read(guard[0]).nativeBudget, start.nativeBudget) &&
-        a.read(guard[0]).bootId === b.memoryObserver.bootId &&
+        equal(receipt.nativeBudget, start.nativeBudget) &&
+        receipt.bootId === b.memoryObserver.bootId &&
         ["containerId", "pid", "startedAt"].every(
           (k) =>
-            a.read(guard[0]).host[k] ===
-            (recent ? b.afterHost : b.hostContainer)[k],
+            receipt.host[k] === (recent ? b.afterHost : b.hostContainer)[k],
         ),
       "FORMAL_ISOLATION_PROK_POLICY",
     );

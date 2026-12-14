@@ -17,7 +17,7 @@ import {
   windowSchedule,
   disabledJudge,
 } from "../../online/benchmark/measurement/formal/schedule/batch.ts";
-import { inspectIsolation } from "../../online/benchmark/measurement/formal/host/isolation.ts";
+import { inspectIsolation, prokbotGuards } from "../../online/benchmark/measurement/formal/host/isolation.ts";
 import { stockExclusion } from "../../online/benchmark/measurement/formal/host/audit.ts";
 
 import { stoppedTunnel } from "../../online/benchmark/measurement/formal/prokbot/recovery.ts";
@@ -446,6 +446,39 @@ function stock(
   event({ type: "closed", name: "formal-endpoint" });
   event({ type: "exit", state: "FAILED" });
 }
+test("P7 concurrent ProkBot requests require a distinct adjacent guard for every policy", () => {
+  const base = path.join(repository, ".local/benchmark");
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  const root = fs.mkdtempSync(path.join(base, "test-guard-"));
+  try {
+    const { record } = journal(root, 1, "");
+    const first = record("capture.request", {}, 1);
+    const second = record("capture.request", {}, 2);
+    const a = record("prokbot.guard", { boot: "a" });
+    const b = record("prokbot.guard", { boot: "b" });
+    const p = { ...record("prokbot.policy", {}), call: first.call };
+    const q = { ...record("prokbot.policy", {}), call: second.call };
+    for (const order of [[a, p, b, q], [b, q, a, p]]) {
+      const guards = prokbotGuards([first, second, ...order]);
+      assert.equal(guards.get("wire-1")?.guard, a);
+      assert.equal(guards.get("wire-2")?.guard, b);
+    }
+    for (const order of [
+      [p, b, q],
+      [a, b, p, q],
+      [{ ...a, call: second.call }, p],
+      [a, p, b, p],
+      [a, p, b],
+      [a, { ...p, sequence: p.sequence + 1 }],
+      [a, { ...p, phase: "other" }],
+      [a, { ...p, call: a.call }],
+    ]) {
+      assert.throws(() => prokbotGuards([first, second, ...order]), /PROK_GUARD/);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true });
+  }
+});
 test("P7 only a simulated driver or a pause before boot lacks a ProkBot tunnel", () => {
   assert.equal(stoppedTunnel(true, "native"), "STOPPED");
   assert.equal(stoppedTunnel(false, "native"), "ABSENT");

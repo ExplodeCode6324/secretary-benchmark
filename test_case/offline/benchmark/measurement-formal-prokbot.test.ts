@@ -34,6 +34,7 @@ import {
 import { settingsForBuild } from "../../online/benchmark/measurement/formal/prokbot/settings.ts";
 import { pageArgs } from "../../online/benchmark/measurement/v3/native/mcp.ts";
 import { pageVisible } from "../../online/benchmark/measurement/formal/prokbot/observations.ts";
+import { pageWitnesses } from "../../online/benchmark/measurement/formal/prokbot/pages.ts";
 import { resourceCoverage } from "../../online/benchmark/measurement/formal/resource.ts";
 import { checkGuest } from "../../online/benchmark/measurement/formal/prokbot/recovery.ts";
 import {
@@ -663,6 +664,82 @@ test("H3N requires complete pages on matched downstream tool calls", () => {
     "COMPLETE",
   );
   assert.equal(String(a.body) + String(b.body), resource.body);
+});
+test("H3N binds a v2 resumed page to an active listing, a prior read, and the actual subsequent main wire", () => {
+  const fresh = () =>
+    new SandboxLedger([], () => {}, undefined, h, "resource-pages-v2");
+  let ledger = fresh();
+  const resource = ledger.exposeResource({
+    id: "synthetic",
+    body: "a".repeat(2048) + "😀",
+    readOnly: true,
+  });
+  const tools: Parameters<typeof pageWitnesses>[1] = [];
+  function send(args: Record<string, unknown>) {
+    const wireSeq = tools.length + 1;
+    const wireToolCallId = "id-" + wireSeq;
+    const result = ledger.execute(
+      "sandbox_resource_read",
+      args,
+      wireToolCallId,
+    );
+    assert.equal(result.outcome, "OK");
+    tools.push({
+      args,
+      matched: { matched: true, wireSeq, wireToolCallId },
+      payload: { result },
+    });
+    return result;
+  }
+  const list = { operation: "list" };
+  const read = { operation: "read", resource_id: resource.id };
+  assert.deepEqual(send(list).resources, ledger.listResources());
+  const first = send(read);
+  const saved = ledger.archive();
+  ledger = fresh();
+  ledger.restore(saved, sha(JSON.stringify(saved)));
+  assert.ok(!("resume_cursor" in ledger.listResources()[0]));
+  const [listing] = send(list).resources as { resume_cursor: string }[];
+  assert.equal(listing.resume_cursor, first.next_cursor);
+  send({ ...read, cursor: listing.resume_cursor });
+  const rows = Array.from({ length: tools.length + 1 }, (_, i) => ({
+    seq: i + 1,
+    kind: "main_chat",
+    complete: true,
+    request: {},
+    response: {},
+    assistantToolCalls: [
+      { name: "CallMcpTool", id: "id-" + (i + 1), seq: i + 1 },
+    ],
+    body: {
+      messages: i
+        ? [
+            {
+              role: "tool",
+              tool_call_id: "id-" + i,
+              content: JSON.stringify(tools[i - 1].payload.result),
+            },
+          ]
+        : [],
+    },
+  }));
+  function witness() {
+    return pageWitnesses(
+      rows as unknown as Parameters<typeof pageWitnesses>[0],
+      tools,
+      [resource],
+      ledger.snapshotState().resourceReads,
+    ).pages[0];
+  }
+  assert.equal(witness().status, "COMPLETE");
+  assert.deepEqual(
+    witness().listings.map((x) => x.issuedBy),
+    [null, "id-2"],
+  );
+  rows[4].body.messages[0].content = "truncated";
+  assert.deepEqual(witness().observed, [0]);
+  rows[3].body.messages[0].tool_call_id = "other";
+  assert.equal(witness().listings.length, 1);
 });
 if (process.env.V3_PRIVATE_PACK)
   for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {

@@ -95,6 +95,7 @@ async function execute(
         position: h.position,
         assertWire: h.assertWire,
         signal,
+        onProgress: (active) => a.progress(active),
         async onRequest(req) {
           const ref = run.refs.findLast(
             (r) =>

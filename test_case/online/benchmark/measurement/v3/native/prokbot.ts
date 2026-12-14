@@ -61,6 +61,7 @@ export class ProkbotExportIncomplete extends Error {
 }
 
 export type FormalDriver = Driver & {
+  progress?: () => void;
   guard?: () => Promise<void>;
   suspend?: () => Promise<FormalSuspend>;
   resume?: (
@@ -158,6 +159,10 @@ export function prokbot(o: Context): FormalDriver {
         "N_PROK_BOOT",
       );
       await bridge?.open(start.hostContainer.startedAt, generation);
+    },
+    progress() {
+      if (formal)
+        session.formalProgress(formal.bindings.domain, formal.idleMs);
     },
     async guard() {
       check();

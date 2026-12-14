@@ -3,6 +3,7 @@
 import { strict as assert } from "node:assert";
 import { randomBytes, randomUUID } from "node:crypto";
 import http from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -46,6 +47,9 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
       id = "",
       requested = false;
     const roles: Record<string, number> = {};
+    const slow = process.env.BENCHMARK_FORMAL_LIMA_PROGRESS === "1";
+    const chunksSent = 28;
+    let elapsed = 0;
     const server = http.createServer(async (req, res) => {
       try {
         assert.equal(req.headers.authorization, undefined);
@@ -85,6 +89,17 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
         if (n === 1 || n % 10 === 0 || kind !== "main")
           t.diagnostic(JSON.stringify({ n, kind }));
         const response = encodeReply(go.model, r, reply);
+        if (slow && kind === "summary" && roles.summary === 1) {
+          const start = performance.now();
+          res.writeHead(200, { "content-type": response.mediaType });
+          for (let i = 0; i < chunksSent; i++) {
+            res.write(response.bytes.subarray(i, i + 1));
+            await delay(1000);
+          }
+          elapsed = performance.now() - start;
+          res.end(response.bytes.subarray(chunksSent));
+          return;
+        }
         res
           .writeHead(200, { "content-type": response.mediaType })
           .end(response.bytes);
@@ -110,7 +125,7 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
       maxSteps: 30,
       maxDurationMs: 36000,
       deadline: new Date(Date.now() + 86400000).toISOString(),
-      idleMs: 120000,
+      idleMs: slow ? 22000 : 120000,
       backoffMs: 1000,
       route: {
         kind: "fixture",
@@ -175,6 +190,18 @@ if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
     assert.equal(count("prokbot.guard"), n);
     assert.equal(count("formal.route"), 29);
     assert.equal(count("prokbot.tool"), 1);
+    if (slow) {
+      const progress = v.refs
+        .filter((r) => r.source === "prokbot.delivery")
+        .map((r) => {
+          assert.ok("value" in r.content);
+          return (v.json(r.content.value) as any).ack.formalProgress;
+        });
+      assert.ok(elapsed > config.idleMs);
+      assert.ok(progress.every((n) => n > 0));
+      assert.ok(Math.max(...progress) >= chunksSent);
+      t.diagnostic(JSON.stringify({ elapsed, progress }));
+    }
     assert.equal(v.owners.size, 0);
     assert.equal(v.seal.result, "COMPLETE");
   });

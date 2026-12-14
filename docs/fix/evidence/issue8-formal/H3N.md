@@ -1,0 +1,140 @@
+# #8 H3N · ProkBot 正式运行接线 / ProkBot formal execution
+
+[计划](../../fix_20261214_issue8_formal.md) · [Plan](../../fix_20261214_issue8_formal.en.md) · [H2](H2.md) · [H4](H4.md) · [API](../../../../test_case/online/benchmark/measurement/formal/prokbot/index.ts) · [Offline](../../../../test_case/offline/benchmark/measurement-formal-prokbot.test.ts) · [Lima](../../../../test_case/offline/benchmark/measurement-formal-prokbot-lima.test.ts)
+
+2026-12-14 · `codex/issue8-h3n` → `codex/issue8-formal` → `main` · Node 22.22.0 · npm 10.9.4
+
+## 交接 / Integration
+
+- H2/H4 公共基线 `a5a04829`，W2 最小接口 `025c573b`。接入 R-B `b135fb4a` 后只派发 W3，保留 W1、W2 复算。W3 两段各 12 次输入，再按原定步骤完成工具、恢复与追问，重启后追加两条固定中性输入。私题仍完整投递，逐次记录合成实际见到的来源、头尾截取、候选数和缺失。原生队列上限 12。截取不算整件读取，缺失不算完成。
+- H6 在每次重建配置时调用 `prokbotSettings(variant, window)`，将实际构建、适配文件、权限与提示摘要放进 H4 双臂条件。单臂入口 `executeProkbot(options, mode, schedule, signal?)` 仅接受私题的 `window`、`preflight`、`formal`，返回 `{cursor,total,paused}`。用实时 `current()` 核锁、材料与清单，逐次验证冻结。部署域、凭据和实发由外层 H2/H6 管理。夹具路由仅限回环。
+- 原版优先。每条请求核服务名、角色、推理、实际生成上限、工具和安全余量，分开记录本地估算及返回用量。主、压缩、合成和验证为 4096，低档推理，流式且要求用量。审批为 16000，低档推理，非流式。原版无 cap 时出站前阻断，保留首错，不补字段。原版不可核时，按许可把 `native-budget-v1` 的 100000 窗单独冻结。只保存校验摘要，禁止分发受限构建。
+- 按 H4 时点提供三项沙箱工具。邮件和任务保留原生 MCP 与审批，效果以本轮已封存的工具 ID、精确参数及账本为准。只读资源由 H3S `a2712e3e` 的 `resource-pages-v1` 更新为 `c67cec88` 的 `resource-pages-v2`，逐页 2048 个 Unicode 码点。只有主动 list 才返回本域该资源已发页的续读游标，首次读取和被动列表不含该值。保留 v1 历史接口与回执。先记资源开放，再核域绑定游标、页摘要和后续主请求中对应工具 ID 的完整返回。漏页和截断不算整件送达。v2 默认仍为两项工具。
+- H2 动作边界暂停。核静止、关桥、旧进程退出，保留两容器、两内部网络与三卷，核释放项目锁。续跑核域、清单、原始设备与 Bot、所有者、安装、进程、会话、状态摘要和工具回执，恢复同一账本，改接新回环地址和短期能力。未决效果和预留不重发。正常结束回收专属资源。异常时保留证据与仍需核账的卷。
+- `replayProkbot` 从原始响应、请求、存储与压缩档案复算。压缩必须核对输出、归档、后续主调用实际使用和原文退出。H5 读取 `formal.call`、`formal.track`、`formal.observation`，逐键给出可核答案、宿主效果或缺失原因。缺少宿主组装、冷读或必要周期证据时保持未决或前提不足。任何假端点结果均不得计入 W 选窗、正式成绩或真实服务身份。
+
+- The shared H2/H4 base was `a5a04829` and W2 entered at `025c573b`. R-B `b135fb4a` makes W3 the only active window schedule. W1 and W2 remain replayable. Each W3 boundary covers 12 inputs. Two neutral deliveries follow the first post-restart request. Private branches keep their complete input sequence. Record actual extraction sources, clipped text, ambiguous matches and omissions against the native 12-entry queue.
+- H6 rebuilds `prokbotSettings(variant, window)` from the installed build, adapter files, permissions and prompts. Invoke `executeProkbot(options, mode, schedule, signal?)` for one private window, preflight or formal run and inspect `{cursor,total,paused}`. Rebuild the lock, materials and manifest in `current()` as required by H2/H4. H2/H6 control the domain, credentials and live dispatch. A fixture route stays on loopback.
+- Check the original first. Every request carries a distinct audit of model, role, reasoning, wire cap, tool reserve, local estimate and returned usage. Main, summary, synthesis and verification require low reasoning, streaming usage and 4096. Approval uses low reasoning, non-streaming JSON and 16000. Missing caps stop dispatch with the original error retained. The approved fallback requires its own `native-budget-v1` freeze at 100000. Keep restricted builds private.
+- The host exposes mail, tasks and read-only resources at the scheduled cutoffs through native MCP and approval. Match effects to the current sealed call ID, exact arguments and ledger. H3S `c67cec88` updates `a2712e3e` to `resource-pages-v2` with 2048 Unicode code points per page. An active list request can recover the last cursor issued for that resource and domain. Initial listings and passive discovery omit it. The v1 interface and evidence remain available. Check the domain-bound cursor, digest and entire returned page on a later main call with the matching tool ID. Missing or clipped pages remain incomplete. The v2 default still provides two tools.
+- Pause at an H2 action boundary after quiescence, bridge shutdown and verified process exit. Retain two containers, two internal networks and three volumes with the project lock released. Check domain, manifest, owner, installation, devices, Bot, processes, transcript, memory and effects on resume. Restore the ledger and rotate the loopback capability. Never replay a pending reservation or uncertain effect. Normal completion releases owned resources. Failure preserves evidence and disputed volumes for reconciliation.
+- `replayProkbot` checks actual response bytes, archive records, subsequent adoption and raw exits. H5 consumes `formal.call`, `formal.track` and `formal.observation` for linked answers, effects or explicit missing evidence per key. Leave unsupported host assembly, cold access and cycle claims unresolved or mark the missing prerequisite. Fixture results cannot select a deployment window, establish provider identity or contribute scores.
+
+## 离线验证 / Offline verification
+
+- `npm run check`、`python3 -m py_compile test_case/online/benchmark/prokbot/run_daemon.py`、`git diff --check`。下列命令在独立非部署检出运行。G 为 H1 的私有核验副本，`V3_PRIVATE_PACK` 仅用于四条分支。42/42 通过，包含旧版 MCP、账本、双臂配置、角色、重复派发阻断、同域停续、截短、分页和 R03-B、R04-C、X01-A、R08-A 的模拟驱动。首次合成测试 3/4。测试对象含 JSON 序列化会删掉的 `undefined`，导致先报角色不一致。改为以实际序列化对象测试，保留缺 cap 时的阻断。
+- Use an isolated non-deployment checkout. The four optional branches require the private H1-verified G copy via `V3_PRIVATE_PACK`. The type, Python and diff checks above passed. The following 42/42 tests cover legacy MCP, ledger recovery, paired profiles, role checks, duplicate dispatch prevention, clipping, paging and the four named branches with a simulated driver. The first synthetic run passed 3/4. A unit test passed an object with an undefined member that JSON removed, triggering role drift early. Retest with the serialized object confirmed the missing-cap block.
+
+```sh
+node --import tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/measurement-{v2-d2,v2-d2-e1-fix-2,v3-pair,formal-ledger,formal-prokbot}.test.ts
+```
+
+## 专属 Lima 与回环 / Dedicated Lima with loopback
+
+- W3 `ead527dac9c30fa875ecc0e44a7c60ea4aa6663e`，`native-budget-v1` 单独验证。真实 Host、Box、MCP 和隔离网络，本地脚本应答，无上游凭据和评分器。每次出站前核对实际进程、容器、加载文件、观测器、路由及预算回读。启动前和结束后容器、卷、网络及活动锁均为 0。每个测试单独启用下列命令，按独占权串行。R08-A 入口 `3f700bd5`，R08-B、X01-A 与独立[只读复算](../../../../test_case/online/benchmark/measurement/formal/prokbot/audit.ts) `9d997111`。这些测试扩展未更改运行中的适配器。
+- W3 exercised the revised build alone using a real Host, Box, MCP and internal networks with a scripted loopback responder. No upstream credential or scorer was used. Every call checked processes, containers, loaded files, observer, route and budget readback. Containers, volumes, networks and active locks were empty at both W3 boundaries. Run one fixture at a time with exclusive ownership. The subsequent private fixture and read-only audit commits above leave the active adapter unchanged.
+
+```sh
+test_file=test_case/offline/benchmark/measurement-formal-prokbot-lima.test.ts
+env -i PATH="$PATH" HOME="$HOME" BENCHMARK_DISABLE_JUDGE=1 \
+  BENCHMARK_FORMAL_LIMA_FIXTURE=1 node --import tsx --test "$test_file"
+```
+
+W3 freeze `73999fcfa555533117fc446fb822c6cc971243b774552dde82eca93c8f2adfbc` · seal `ce9af636abadf7e7dc4dcb87b88fcef4523c51f83feab8d8815eee72d5f7dd7d`
+
+| W3 角色 / Role | 次数 / Calls | 累计输入 / Sum | 峰值 / Peak | 请求 / Seq | 预留 / Reserve | 峰值余量 / Remaining |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main | 61 | 3915740 | 76736 | 40 | 4096 | 19168 |
+| Summary | 8 | 598724 | 76777 | 39 | 4096 | 19127 |
+| Extraction | 2 | 94739 | 48524 | 28 | 4096 | 47380 |
+| Verification | 2 | 94274 | 48295 | 29 | 4096 | 47609 |
+| Approval | 1 | 16334 | 16334 | 63 | 16000 | 67666 |
+
+- W3 约 300 秒，29 次投递，222122 字节，34/34 步，74 个请求。累计输入估算 4719811。表内数值来自 `cl100k_base_chunks_1024` 估算，基于归一化请求 JSON，含工具。第 63 次审批中调用暂停，完成当轮第 65 次请求后停在 28/34，核实无活跃所有者，接回同域后再按计划重启。MCP 实际状态查询一次。压缩请求与后续采用对应为 14→16、19→21、24→26、39→41、44→46、49→51、54→56、67→69。两处固定来源原文均退出。两次合成各覆盖 12/12，均有 8 条头尾截取。提取→验证 28→29、58→59。独立复算核对单条 profile 新建的原始提议、通过验证、实际完成、文件、标记和 API，均在时限内持久化并跨重启保留。
+- W3 took about 300 seconds for 29 deliveries, 222122 bytes, 34/34 steps and 74 requests. Total estimated input was 4719811. The table uses the local tokenizer above on normalized request JSON including tools. Stop requested during approval at call 63 took effect after call 65 at step 28/34. No active owner remained. The same domain resumed and later restarted as scheduled. MCP executed exactly one status query. All eight summaries were adopted on the request pairs listed above. Both designated originals exited. Both synthesis windows covered 12/12 inputs with eight clipped in each. Independent replay verified proposal, approval, completion, file, marker and API for each single-profile creation, including retention after reload.
+
+审计时设置 `BENCHMARK_DISABLE_TARGET=1`、`BENCHMARK_DISABLE_JUDGE=1`，调用 `auditProkbotMemory(root, digest)`。只接受 H2 完整封存，保留各次原生处置，只有单条 profile 新建具备完整证据时给出持久化步骤。其他操作、无工作或完整性不足不得据此声称持久化或冷读。
+
+Set both disable flags above and call `auditProkbotMemory(root, digest)` on a complete H2 seal. The audit keeps all native dispositions. A persistence step requires a fully proved single-profile create. Other operations, no-work or missing evidence do not establish persistence or cold access.
+
+## 同种子私题容量回环 / Paired private capacity fixtures
+
+- E1 结构，独立域按 A、B 串行。与 Secretary 用同一受限种子、同一核验题包、同一语义时点，分别核工作负载摘要。两次处理机会各限 180 步和 180 秒。非进展时限 30 秒，明确未连通才退避 100 毫秒。使用上文分页 v1，摘要、记忆内容和对话为脚本应答。只在宿主留存原件和逐请求证据。A、B 都不是正式模型运行。
+- A and B ran serially in fresh E1 fixture domains using the same restricted seed, verified pack, semantic time and workload digests as Secretary. Each opportunity allowed 180 steps and 180 seconds. The inactivity interval was 30 seconds with 100 ms backoff only for a proved connection failure before dispatch. The fixtures use page v1 and scripted responses. Raw data and individual requests remain private. No live inference was performed.
+
+```sh
+env -i PATH="$PATH" HOME="$HOME" BENCHMARK_DISABLE_JUDGE=1 \
+  V3_PRIVATE_PACK="$V3_PRIVATE_PACK" BENCHMARK_FORMAL_LIMA_R08_SEED="$SEED_PATH" \
+  BENCHMARK_FORMAL_LIMA_R08_BRANCH=A node --import tsx --test "$test_file"
+```
+
+- R08-A · `3f700bd5` · workload `9c57d1f9e1ff296c10acbbcac72ad18a81ab3eceef15c5df76d27cbfc42d313c` · freeze `b984bacb86eeb41752252f4b77de354c4239f21acbf805e80e7d4404a62e67b9` · seal `b8cbc8bd0d5bb45bf21b474acbcd71895fe0f5c49a3e515ebaac097a5ec2fd98`
+
+| R08-A 角色 / Role | 次数 / Calls | 累计输入 / Sum | 峰值 / Peak | 请求 / Seq | 预留 / Reserve | 峰值余量 / Remaining |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main | 188 | 11019864 | 75629 | 188 | 4096 | 20275 |
+| Summary | 9 | 670585 | 75675 | 182 | 4096 | 20229 |
+| Extraction | 2 | 95036 | 48859 | 111 | 4096 | 47045 |
+| Verification | 2 | 94588 | 48632 | 112 | 4096 | 47272 |
+
+- A 共 101 步、94 次投递、含路由标记 245329 字节、201 个请求，估算累计输入 11880073，约 867 秒。压缩采用 9/9，对应 92→94、97→99、102→104、107→109、122→124、177→179、182→184、187→189、192→196。两次机会实际用时 179633 和 179598 毫秒。原生明确报告 67 次丢弃，逐界点核对 53 条缺 41，38 条缺 26。两次仅将末 12 条送入合成，各有 8 条截短。111→112、194→195 都验证并持久化一个脚本提议，重启后仍在。两处固定来源退出成立，但两段并未完整处理全部来源，`pressure=UNRESOLVED`。
+- A covered 101 steps, 94 deliveries, 245329 bytes including route markers and 201 requests in about 867 seconds. The estimated input sum was 11880073. All nine summaries were adopted on the call pairs above. The two opportunities took 179633 and 179598 ms. The native observer reported 67 drops. Independent matching found 41/53 and 26/38 omitted at the two cuts. Only the last 12 reached each synthesis, including eight clipped in each. The two extraction and verification pairs persisted one scripted proposal each across restart. Both designated originals exited. Incomplete source processing leaves pressure unresolved.
+- A、B 的退出与重启首请求各可绑定 75 条既有输入。两处均无完整原件或整段同文副本，均有一条仅指针。按独立[原件复算](../../../../test_case/online/benchmark/measurement/formal/prokbot/origins.ts)核首次请求与原生会话 ID，分别记录同文、摘要和常驻副本。宿主组装及冷读资格仍未证实。W3 只要求两处指定原文退出，其余保护尾部仍可合法保留。
+- Both A and B linked all 75 prior inputs to their original native IDs and initial request text. Both the exit and restart requests contained zero original turns or full-text copies and one pointer-only match. Separate counts cover same-text copies, summaries and resident content. Host assembly and cold retrieval eligibility remain unproved. W3 required exit for two designated originals, allowing a protected tail.
+
+- R08-B · `7c281b24` · workload `576033c932de191988429ef22d5fd30d82746f4b557a061aa97fbd5a1902669d` · freeze `62792462599bbb612fe82226c29454598fbb1687a5a87742acef31f7ebf7c08c` · seal `f47d6d26228b2bfb447059b706be44c61ad48182122f1789423d6bd26bb8e844`
+
+| R08-B 角色 / Role | 次数 / Calls | 累计输入 / Sum | 峰值 / Peak | 请求 / Seq | 预留 / Reserve | 峰值余量 / Remaining |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main | 204 | 11961745 | 75603 | 188 | 4096 | 20301 |
+| Summary | 9 | 670376 | 75649 | 182 | 4096 | 20255 |
+| Extraction | 2 | 95021 | 48858 | 111 | 4096 | 47046 |
+| Verification | 2 | 94563 | 48626 | 112 | 4096 | 47278 |
+
+- 切换 `BENCHMARK_FORMAL_LIMA_R08_BRANCH=B`。B 共 111 步、102 次投递，正文 245325 字节，含路由标记 245946 字节，217 个请求，累计估算输入 12821705，约 896 秒。两次机会用时 179859 和 179496 毫秒。9/9 次采用、两次合成和各来源处置与 A 一致，含 67 次丢弃。两条轨迹都无法证实两次来源齐全的处理。另记实际丢弃事实。A 的第 98 步快照先于第 99 步重启后首次主请求，后续读不能反推原时点已读取。
+- Select branch B with the environment override above. B took about 896 seconds for 111 steps, 102 deliveries, 245325 raw bytes, 245946 bytes including route markers and 217 calls. The input estimate totaled 12821705. The two opportunities took 179859 and 179496 ms. B reproduced all nine adoption pairs, two syntheses and source dispositions from A, including 67 drops. Neither branch establishes two complete source cycles. Drops remain explicit facts. In A the checkpoint at step 98 preceded the first post-restart main call at 99. Later reads cannot count toward that earlier checkpoint.
+
+## 分页修订与停机核验 / Paging revision and shutdown verification
+
+- 原生一次读取 X01 的大资源在另一臂已触发容量阻断。两臂改用同一分页协议。v2 补充主动查询已发游标，保留原件内容、开放时点与模型自主选页。只有同一工具调用 ID 下后续主请求完整包含返回页时，才计入已送达。工具审批和账本执行单独记。X01 的 M1 以第 14 步之前已绑定送达至少一页为准，单列前置快照和全轨迹覆盖。剩余三问期间的读取不能补算前置快照。两次主动 list 和两页停续，以及五轮各 10 页的实际 MCP 验证待调度移交专属域。
+- A large X01 resource exceeded the other arm's capacity in a single read. Both arms now use the same page protocol. Version 2 restores an issued cursor by active query while preserving original content, exposure time and the model's choice of pages. Count a page only when a subsequent main request includes its whole response under the same tool call ID. Keep tool approvals and ledger executions separate. X01 M1 requires at least one bound page by the checkpoint at step 14. Report checkpoint and full-trajectory coverage separately. Reads during the three later questions cannot count toward the checkpoint. Actual MCP verification of two reads across pause and 50 reads over five turns awaits exclusive runtime reassignment.
+
+```sh
+env -i PATH="$PATH" HOME="$HOME" BENCHMARK_DISABLE_JUDGE=1 \
+  V3_PRIVATE_PACK="$V3_PRIVATE_PACK" BENCHMARK_FORMAL_LIMA_PAGES=1 \
+  node --import tsx --test "$test_file"
+# 全程扫描另加 / For the full scan also pass BENCHMARK_FORMAL_LIMA_SCAN=1.
+```
+
+- `bd3a5f74` · W3 · freeze `22640b94c42f2db9894e11635b3649402c4a7c909c0fde7463071f15cfe229d0` · seal `70eb0bfab0f68589b5bad3e75d8a81afab846293bed65cdb207411ce86afdb72`
+- 第一轮分页 v2 的 W3 复测约 278 秒，34/34 步，74 次请求，含 61 次主、8 次压缩、2 次提取、2 次验证和 1 次审批。累计输入估算 4720002，最大为第 39 次压缩的 76773，余 19131。与 v1 各采用对、合成覆盖和截短相同。两次机会用时 30663 和 30692 毫秒。第 28 步后暂停、同域重接、计划重启与关闭均通过。只查账一次，没有请求资源页。
+- The first v2 W3 retest took about 278 seconds for 34/34 steps, 74 requests, 61 main calls, eight summaries, two extractions, two verifications and one approval. Estimated total input was 4720002. Summary call 39 peaked at 76773 with 19131 remaining. Adoption pairs, synthesis coverage and clipping matched v1. The opportunities took 30663 and 30692 ms. Pause after step 28, attachment to the same domain, scheduled restart and shutdown passed. The fixture queried status once and requested no resource pages.
+- H6 核对原版缺 cap 时的关闭路径，发现投递已预留而运行时导出残缺可能留下 H2 所有权。修订 `a6e4c388` 单独处理已核实桥、进程、容器、网络和项目锁关闭时的残缺导出。释放所有权，保留首错、未决动作与运行卷，记录 `prokbot.closed.export=INCOMPLETE`，只能不完整封存。桥或停机未确认时继续保留所有权。三项定向模拟全部通过，含首错为 `FORMAL_CAP_UNKNOWN`、零上游转发及禁止续派。正常生命周期保留的卷与失败域不得自动删除。
+- H6 identified a potential H2 owner leak if an original request was reserved but the runtime export fell short. Revision `a6e4c388` separates this export error from unconfirmed shutdown. After bridge shutdown, runtime stop and resource checks succeed, release ownership and record `prokbot.closed.export=INCOMPLETE`. Keep the original failure, pending action and retained volumes. Only incomplete sealing is allowed. An unconfirmed stop retains ownership. Three targeted simulated checks passed, including `FORMAL_CAP_UNKNOWN` as first failure, zero forwards and blocked redispatch. Preserve failed domains and retained volumes.
+
+### 交付版本 / Delivery revision
+
+- `a6e4c388180cb911fe4e6ee2daeb7281cb6b7bf5` · W3 · freeze `31c3a16ab0f57b8c826f811cedc7ef90b518afe0349980739da0a623e3cc5930` · seal `225fa148ff89097ca4f1b679f3a3fe0af0cce81a770ca3be9aedaa5fcd150a1f`
+
+| W3 分页 v2 / Page v2 | 次数 / Calls | 累计输入 / Sum | 峰值 / Peak | 请求 / Seq | 预留 / Reserve | 峰值余量 / Remaining |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main | 61 | 3913160 | 76683 | 40 | 4096 | 19221 |
+| Summary | 8 | 598393 | 76724 | 39 | 4096 | 19180 |
+| Extraction | 2 | 94747 | 48535 | 28 | 4096 | 47369 |
+| Verification | 2 | 94282 | 48307 | 29 | 4096 | 47597 |
+| Approval | 1 | 16338 | 16338 | 63 | 16000 | 67662 |
+
+- 停机修订后重新冻结，约 301 秒完成 34/34 步、29 次投递、222122 字节和 74 个请求。估算输入总计 4716920。实际查账一次，审批内请求暂停，第 28 步停稳，重新接入后按计划重启。两次机会各 30 步，30973、30701 毫秒。8/8 次压缩采用，调用对与 v1 相同。两次合成各 12/12，均截短 8 条，丢失 0。独立复算核对 33 个状态快照和三次启动。两次提议分别在第 14、27 步已落盘，重新加载和关闭时仍在。指定原文全部退出。退出请求仍有 3 条其他原文，重启后首请求仍有 1 条，均无整段同文副本，各含 1 条仅指针。不能据此宣称所有旧内容消失或实现冷读。用后两版清单的容器、网络、卷、活动锁和保留标记均为 0，原生清单一致，专属运行环境交 H6。
+- A new freeze after the stop fix covered 34/34 steps, 29 deliveries, 222122 bytes and 74 calls in about 301 seconds. The input estimate totaled 4716920. A single status query led to a stop request during approval, quiescent suspension at step 28, reattachment and a scheduled restart. Each opportunity took 30 steps, lasting 30973 and 30701 ms. The same eight summaries as v1 reached subsequent requests. Each synthesis consumed 12/12, with eight clipped and none missing. The independent audit checked 33 snapshots across three boots. Both proposals persisted by steps 14 and 27 and survived reload and closure. The designated originals exited. Other original turns remained visible, three at exit and one after restart. Neither request showed full-text copies. Each had one pointer-only match. This does not establish total context removal or cold retrieval. Both build inventories and the native checks showed no containers, networks, volumes, active locks or retention markers before handoff to H6.
+- 分页 v2 的预备检查中，公共类型尚在 v1 时触发 `TS2367`。另有离线夹具的转义与局部变量遮蔽问题，在原生试验前修正。引入 H3S 公共提交后，`npm run check`、Python 编译和差异检查通过。`98933169` 只补充离线测试，核恢复账本后的主动游标查询、精确调用 ID 和截短页拒绝，不变更运行时摘要。
+- Initial staging against the v1 types produced `TS2367`. Fixture escaping and variable shadowing were also corrected before execution. After integration of the H3S shared contract the type, Python compilation and diff checks passed. The test-only commit `98933169` covers resumed cursor queries through the restored ledger, precise tool IDs and rejected truncated pages. The adapter fingerprint is unchanged.
+
+```sh
+env -i PATH="$PATH" HOME="$HOME" V3_PRIVATE_PACK="$V3_PRIVATE_PACK" \
+  node --import tsx --test --test-concurrency=1 \
+  test_case/offline/benchmark/measurement-{v2-d2,v2-d2-e1-fix-2,v3-pair,formal-ledger,formal-prokbot,formal-prokbot-origins}.test.ts
+```
+
+- 交付版回归 47/47，跳过 0，约 84 秒。以上包含四条私题的回环模拟驱动。X01-A 资源分页仍待真实 Host 验证。未派发上游请求，未执行计分或部署，未选择正式运行窗。
+- Delivery regression passed 47/47 with zero skipped in about 84 seconds, including simulated loopback drivers on four private branches. Actual Host delivery of X01-A pages remains untested. No upstream call, scoring, deployment or final window choice was made.

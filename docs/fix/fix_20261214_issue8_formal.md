@@ -34,7 +34,7 @@
 
 2026-12-15，`secretary-benchmark`，`codex/issue8-p6-host` → `main`。从 P5 `3bb61ad8ffea79672cf9787ac034735d147d6d2a` 建树，包含本地及远端 main `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`，无漂移。**R9 通过，P6 隔离验收通过，待调度验收和 CI。**
 
-[宿主修复](evidence/issue8-formal/P6-host.md) · [隔离验收](evidence/issue8-formal/P6-isolated.md) · FIXTURE_ONLY。五对完整重验、迟启负例、两次恢复和成对全链通过。原生启动最小实测余量 1430 ms。W05 未发，待调度验收后另冻。
+[宿主修复](evidence/issue8-formal/P6-host.md) · [隔离验收](evidence/issue8-formal/P6-isolated.md) · [P6 CI](evidence/issue8-formal/P6-ci.md) · FIXTURE_ONLY。五对完整重验、迟启负例、两次恢复和成对全链通过。原生启动最小实测余量 1430 ms。W05 未发，待调度验收后另冻。
 
 ### W04 封停与离线计时回执
 

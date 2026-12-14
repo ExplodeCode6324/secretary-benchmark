@@ -34,7 +34,7 @@ Source paths below are relative to `test_case/online/benchmark/measurement/`. In
 
 2026-12-15, `secretary-benchmark`, `codex/issue8-p6-host` → `main`. P5 `3bb61ad8ffea79672cf9787ac034735d147d6d2a` includes local and remote main `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf` without drift. **R9 passed. Isolated P6 acceptance passed, pending scheduler acceptance and CI.**
 
-[Host changes](evidence/issue8-formal/P6-host.md) · [Isolated acceptance](evidence/issue8-formal/P6-isolated.md) · FIXTURE_ONLY. Five full pairs, one late rejection, two recoveries and one paired rehearsal passed. Minimum measured native spare 1430 ms. W05 remains unsent pending scheduler acceptance and a fresh freeze.
+[Host changes](evidence/issue8-formal/P6-host.md) · [Isolated acceptance](evidence/issue8-formal/P6-isolated.md) · [P6 CI](evidence/issue8-formal/P6-ci.md) · FIXTURE_ONLY. Five full pairs, one late rejection, two recoveries and one paired rehearsal passed. Minimum measured native spare 1430 ms. W05 remains unsent pending scheduler acceptance and a fresh freeze.
 
 ### W04 stop and offline timing receipt
 

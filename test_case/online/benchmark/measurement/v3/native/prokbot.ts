@@ -110,7 +110,7 @@ export function prokbot(o: Context): Driver {
       });
       const { ownerToken, ...receipt } = start;
       record("start", receipt);
-      if (build) checkReadback(build, receipt);
+      if (build) checkReadback(build, receipt, false, profile);
       const s = start.operatorSettings,
         iso = start.isolation;
       requireThat(
@@ -213,7 +213,7 @@ export function prokbot(o: Context): Driver {
       record("restart", recovery);
       const r = recovery;
       if (build) {
-        checkReadback(build, r, true);
+        checkReadback(build, r, true, profile);
         requireThat(
           isDeepStrictEqual(
             (r as any).nativeBudget,

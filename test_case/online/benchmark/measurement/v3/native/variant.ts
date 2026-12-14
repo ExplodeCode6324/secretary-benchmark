@@ -1,6 +1,6 @@
 import { requireThat } from "../../../io.ts";
 import type { ProkBotExecutorConfig } from "../../../prokbot/guest.ts";
-import type { Plan } from "../contract.ts";
+import type { Plan, Profile } from "../contract.ts";
 
 import { resolveProkBotRuntime as installed } from "../../../prokbot/variant.ts";
 
@@ -27,20 +27,33 @@ export function resolveBuild(
   };
 }
 
-export function checkReadback(build: Build, receipt: any, reboot = false) {
+export function checkReadback(
+  build: Build,
+  receipt: any,
+  reboot = false,
+  profile?: Profile,
+) {
   const settings = reboot ? receipt.operatorContext : receipt.operatorSettings;
   const revised = build.variant === "native-budget-v1";
   const b = receipt.nativeBudget;
+  const main = profile?.roles.find((b) => b.role === "main");
+  const model = main?.model ?? "deepseek-flash";
   requireThat(
-    settings?.contextWindowTokens === 100000 &&
-      settings.summaryThresholdTokens === 68000 &&
+    settings?.contextWindowTokens === (main?.effectiveWindow ?? 100000) &&
+      settings.summaryThresholdTokens ===
+        (profile?.summaryThreshold ?? 68000) &&
+      (model !== "deepseek-v4.1-flash" ||
+        (settings.model === model &&
+          settings.route?.effort === "low" &&
+          settings.route?.fallbacks === 0 &&
+          settings.route?.adaptiveClassifier === false)) &&
       settings.sandMultitask === "0" &&
       (reboot ||
         (receipt.runtime?.images?.hostImageId === build.hostImageId &&
           settings.route?.effort === "low" &&
           settings.route?.fallbacks === 0 &&
           settings.route?.adaptiveClassifier === false &&
-          receipt.routeMetadata?.model === "deepseek-flash" &&
+          receipt.routeMetadata?.model === model &&
           receipt.routeMetadata?.brokerMode === "external")) &&
       (revised
         ? settings.maxOutputTokens === 4096 &&

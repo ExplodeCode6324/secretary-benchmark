@@ -276,17 +276,19 @@ def validate_budget_start(data):
                 "CONFLICTING_BUDGET")
     require_pin(data.get("measurement") is True and data.get("observeMemoryCompletion") is True
                 and data.get("disableMultitask") is True and not data.get("shellGuardSources")
-                and data.get("model") == "deepseek-flash" and data.get("effort") == "low"
+                and (data.get("model") == "deepseek-flash" or
+                     (data.get("model") == "deepseek-v4.1-flash" and data.get("observeCheckpoints") is True))
+                and data.get("effort") == "low"
                 and data.get("contextWindowTokens") == 100000 and data.get("summaryThresholdTokens") == 68000
                 and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/v1", data.get("externalBrokerUrl") or ""), "INVALID_PROFILE")
     return True
 
 
-def verify_budget_readback(effective):
+def verify_budget_readback(effective, model="deepseek-flash"):
     profiles = effective.get("profiles", [])
     route = effective.get("defaultRoute") or {}
     require_pin(len(profiles) == 1 and profiles[0].get("id") == "work"
-                and profiles[0].get("providerId") == "deepseek" and profiles[0].get("model") == "deepseek-flash"
+                and profiles[0].get("providerId") == "deepseek" and profiles[0].get("model") == model
                 and not any(k in profiles[0] for k in ("max_tokens", "max_completion_tokens", "max_output_tokens", "maxTokens", "maxCompletionTokens"))
                 and type(profiles[0].get("maxOutputTokens")) is int and profiles[0]["maxOutputTokens"] == 4096
                 and profiles[0].get("contextWindowTokens") == 100000 and profiles[0].get("summaryThresholdTokens") == 68000
@@ -1649,7 +1651,7 @@ class ProkBotRunController:
             return json.loads(resp.read().decode("utf-8"))
 
     def _native_budget_receipt(self, effective, host):
-        limit = verify_budget_readback(effective)
+        limit = verify_budget_readback(effective, self.measurement_model)
         manifest = bound_manifest(True)
         for role, expected in (("host", self.host_image_id), ("box", self.box_image_id)):
             info = json.loads(sh(["docker", "inspect", f"{self.project}-{role}"]).stdout)[0]
@@ -2191,7 +2193,7 @@ class ProkBotRunController:
         if not isinstance(host_image_id, str) or not host_image_id or not isinstance(box_image_id, str) or not box_image_id:
             raise RuntimeError("PROKBOT_IMAGE_IDS_REQUIRED")
 
-        model_id = data.get("model", "deepseek-flash")
+        model_id = self.measurement_model = data.get("model", "deepseek-flash")
         effort = data.get("effort", "low")
         context_window = int(data.get("contextWindowTokens", 32768))
         summary_threshold = int(data.get("summaryThresholdTokens", 24000))
@@ -2452,6 +2454,8 @@ class ProkBotRunController:
                     "contextWindowTokens": profiles[0]["contextWindowTokens"], "summaryThresholdTokens": profiles[0]["summaryThresholdTokens"],
                     "route": {"profileId": "work", "effort": effort, "fallbacks": 0, "adaptiveClassifier": False},
                     "modelReload": "applied"}
+                if model_id == "deepseek-v4.1-flash" and self.observe_checkpoints:
+                    operator_settings["model"] = profiles[0]["model"]
                 if self.native_budget:
                     budget_readback["nativeBudget"] = self._native_budget_receipt(effective, host_info)
                     operator_settings["maxOutputTokens"] = budget_readback["nativeBudget"]["maxOutputTokens"]
@@ -2839,6 +2843,15 @@ class ProkBotRunController:
                 "summaryThresholdTokens": work[0].get("summaryThresholdTokens"),
                 "sandMultitask": sh(["docker", "exec", f"{self.project}-host", "printenv", "SAND_MULTITASK"]).stdout.strip(),
             }
+            if self.measurement_model == "deepseek-v4.1-flash" and self.observe_checkpoints:
+                route = effective["defaultRoute"]
+                require_pin(len(effective["profiles"]) == 1 and work[0].get("model") == self.measurement_model
+                            and work[0].get("providerId") == "deepseek" and route.get("effort") == "low"
+                            and route.get("fallbacks") == [] and not route.get("tiers")
+                            and not effective.get("botRoutes") and not effective.get("classifierModel")
+                            and effective.get("reload", {}).get("status") == "applied", "REBOOT_ROUTE_DRIFT")
+                operator_context["operatorContext"].update(model=work[0]["model"],
+                    route={"effort": route["effort"], "fallbacks": 0, "adaptiveClassifier": False})
             if self.native_budget:
                 operator_context["nativeBudget"] = self._native_budget_receipt(effective, after_host)
                 operator_context["operatorContext"]["maxOutputTokens"] = operator_context["nativeBudget"]["maxOutputTokens"]

@@ -11,6 +11,8 @@ import {
 } from "../runtime/script.ts";
 import { reserve } from "../runtime/reserve.ts";
 import type { verify, WireCapture } from "../runtime/index.ts";
+import { pairPolicy } from "../pair.ts";
+import { pairReply } from "../pair-workload.ts";
 import { nativePreflightScript } from "./script.ts";
 import { synthesis } from "./synthesis.ts";
 import type { Schedule } from "../runner.ts";
@@ -57,6 +59,14 @@ export function wireAudit(v: Evidence, script: Schedule) {
     plan.lifecyclePolicy && script.trajectory
       ? synthesis(script.trajectory)
       : undefined;
+  const tool = script.actions.find(
+    (a) => a.action === "deliver" && a.phase === "tool",
+  );
+  const task =
+    tool?.action === "deliver"
+      ? /catalog-[0-9a-f]{12}/.exec(tool.delivery.text)?.[0]
+      : undefined;
+  requireThat(plan.lifecyclePolicy !== pairPolicy || task, "RB_MISSING_TASK");
   const requests = v.refs.filter((r) => r.source === "capture.request");
   const responses = v.refs.filter((r) => r.source === "capture.response");
   const receipts = events(v, "capture.receipt");
@@ -89,7 +99,11 @@ export function wireAudit(v: Evidence, script: Schedule) {
     const bytes = raw(v, request[0]);
     const body = JSON.parse(bytes.toString());
     const r = inspectRequest("prokbot", seq, body);
-    const b = reserve(r, bytes.toString());
+    const b = reserve(
+      r,
+      bytes.toString(),
+      plan.profile.roles[0].effectiveWindow,
+    );
     const role = plan.profile.roles.find((x) => x.role === r.role);
     requireThat(
       w.jsonSha256 === sha(JSON.stringify(body)) &&
@@ -118,16 +132,24 @@ export function wireAudit(v: Evidence, script: Schedule) {
           w.usageSource === "scripted-cl100k-chunk1024" &&
           w.usage?.prompt_tokens === b.input &&
           equal(w.budget, budgetCheck(plan.profile, r, b.input)) &&
-          (!plan.lifecyclePolicy || (!b.reason && b.kind !== "approval")),
+          (!plan.lifecyclePolicy ||
+            (!b.reason &&
+              (b.kind !== "approval" ||
+                (plan.lifecyclePolicy === pairPolicy &&
+                  ref.phase === "tool")))),
         "X_WIRE_DRIFT",
       );
       const delivered = script.actions
         .slice(0, ref.sequence)
         .flatMap((a) => (a.action === "deliver" ? [a.delivery] : []));
       const reply =
-        (plan.tools.includes("sandbox_mail")
-          ? nativePreflightScript(r)
-          : synth?.reply(r, delivered)) ?? defaultReply(r);
+        (plan.lifecyclePolicy === pairPolicy
+          ? r.kind === "memory_extraction"
+            ? synth?.reply(r, delivered)
+            : pairReply(r, ref.phase, task!)
+          : plan.tools.includes("sandbox_mail")
+            ? nativePreflightScript(r)
+            : synth?.reply(r, delivered)) ?? defaultReply(r);
       const actual = raw(v, response[0]);
       const expected = encodeReply(
         role.servedModel,
@@ -321,7 +343,7 @@ export function budgetSummary<T extends Row>(plan: Plan, rows: T[]) {
     rows.every((x) => x.status === "FEASIBLE");
   const window: WindowCheck = {
     arm: "prokbot",
-    window: 100000,
+    window: plan.profile.roles[0].effectiveWindow,
     status: rejected ? "REJECTED" : measured ? "FEASIBLE" : "UNKNOWN",
     reason: rejected
       ? "X_REQUEST_REJECTED"
@@ -335,7 +357,7 @@ export function budgetSummary<T extends Row>(plan: Plan, rows: T[]) {
     rows,
     estimator: "scripted-cl100k-chunk1024",
     catalog: [1000000, 384000],
-    summaryThreshold: 68000,
+    summaryThreshold: plan.profile.summaryThreshold!,
     extra: { tools: 0, safety: 0, world: 0 },
     components: "non-additive, included in serialized input",
     providerUsage: "NOT_TESTED",

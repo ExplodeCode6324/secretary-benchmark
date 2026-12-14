@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { pairPolicy, pairProfile } from "./pair.ts";
 import { budgetEnvironment, rolePolicy } from "./secretary/environment.ts";
 import { requireThat, sha } from "../../io.ts";
 import {
@@ -155,7 +156,39 @@ export function validatePlan(input: unknown): Plan {
     "V3_RESET_POLICY",
   );
   const { lifecyclePolicy: policy, prokbotBuild: build } = input;
-  if (policy || profile.prokbotVariant || build) {
+  if (policy === pairPolicy) {
+    requireThat(
+      input.transport === "scripted" &&
+        input.taskMode === "default" &&
+        isDeepStrictEqual(
+          profile,
+          pairProfile(
+            arm,
+            profile.roles[0].effectiveWindow,
+            profile.prokbotVariant,
+          ),
+        ) &&
+        (arm === "prokbot"
+          ? build &&
+            build.variant === (profile.prokbotVariant ?? "original") &&
+            build.fingerprint === input.hashes.runtime
+          : !build) &&
+        isDeepStrictEqual(input.tools, [
+          "sandbox_mail",
+          "sandbox_task_registry",
+        ]) &&
+        opportunities.map((o) => o.phase).join(",") ===
+          "maintenance-1,maintenance-2" &&
+        opportunities.every(
+          (o) =>
+            o.maxSteps >= 26 &&
+            o.maxDurationMs === o.maxSteps * 1000 &&
+            o.maxSteps === opportunities[0].maxSteps &&
+            o.deadline === opportunities[0].deadline,
+        ),
+      "RB_PROFILE_DRIFT",
+    );
+  } else if (policy || profile.prokbotVariant || build) {
     const prok = arm === "prokbot";
     requireThat(
       profile.mode === "experimental" &&

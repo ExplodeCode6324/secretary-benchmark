@@ -100,7 +100,9 @@ const scope = { ...identity, freeze: digest };
 const plan = object({
   ...identity,
   profile,
-  lifecyclePolicy: T.Optional(T.Enum(policies)),
+  lifecyclePolicy: T.Optional(
+    T.Union([T.Enum(policies), T.Literal("issue8-private-pair-v1")]),
+  ),
   prokbotBuild: T.Optional(
     object({
       variant: T.Enum(["original", "native-budget-v1"]),

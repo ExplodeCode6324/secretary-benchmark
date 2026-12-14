@@ -16,6 +16,16 @@ export function budgetEnvironment(input: Profile): Record<string, string> {
     SECRETARY_CONTEXT_SAFETY_TOKENS: String(main.safetyTokens),
     SECRETARY_TOOL_GROWTH_RESERVE: String(main.toolReserve),
   };
+  if (main.provider === "opencode-go")
+    Object.assign(env, {
+      SECRETARY_CONTEXT_SAFETY_RATIO: "0.05",
+      SECRETARY_MEMORY_UPDATE_TURNS: "8",
+      SECRETARY_MEMORY_UPDATE_SECONDS: "60",
+      SECRETARY_MEMORY_MIN_INTERVAL_SECONDS: "120",
+      SECRETARY_ALIGNMENT_PERIOD_SECONDS: "120",
+      SECRETARY_WORLD_PROFILE: "on",
+      SECRETARY_WORLD_RECALL: "shadow",
+    });
   for (const b of roles) {
     if (!/^(main|task|summary|extraction|alignment)$/.test(b.role))
       throw Error("S_ENV");
@@ -49,7 +59,10 @@ export function budgetEnvironment(input: Profile): Record<string, string> {
 
 export function workerEnvironment(profile: Profile, received: unknown) {
   const env = budgetEnvironment(profile);
-  if (Object.keys(env).length !== 32 || !isDeepStrictEqual(received, env))
+  if (
+    Object.keys(env).length !== (env.SECRETARY_WORLD_PROFILE ? 39 : 32) ||
+    !isDeepStrictEqual(received, env)
+  )
     throw Error("S_ENV");
   return env;
 }

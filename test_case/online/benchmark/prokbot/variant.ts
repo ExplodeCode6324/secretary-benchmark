@@ -98,7 +98,7 @@ export function validateBudgetOptions(o: {
       o.operatorOwner &&
       o.contextWindowTokens === 100000 &&
       o.summaryThresholdTokens === 68000 &&
-      o.model === "deepseek-flash" &&
+      (o.model === "deepseek-flash" || (o.model==="deepseek-v4.1-flash" && o.observeCheckpoints === true)) &&
       o.effort === "low" &&
       /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/.test(o.externalBrokerUrl ?? ""),
     "PROKBOT_NATIVE_INVALID_PROFILE",

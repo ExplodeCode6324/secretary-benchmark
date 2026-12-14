@@ -2,7 +2,13 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat, sha } from "../../../io.ts";
 import { prefixEvidence } from "../runtime/store.ts";
 import type { Inputs } from "../runner.ts";
-import { schedule, digest, parseConfig, profile } from "../runner.ts";
+import {
+  schedule,
+  digest,
+  parseConfig,
+  profile,
+  policyFor,
+} from "../runner.ts";
 import { events, wireAudit } from "./wire-audit.ts";
 
 export function interrupted(
@@ -20,7 +26,7 @@ export function interrupted(
   requireThat(
     plan.arm === "prokbot" &&
       plan.prokbotBuild &&
-      plan.lifecyclePolicy === s.lifecyclePolicy &&
+      plan.lifecyclePolicy === policyFor(s) &&
       v.frozen.freeze === freeze &&
       plan.run === inputs.run &&
       plan.hashes.source === inputs.source.sha256 &&
@@ -139,7 +145,14 @@ export function interrupted(
     first: first ?? null,
     budget,
     batches: script.deliveries
-      .filter((d) => d.text.startsWith("Check this next inventory"))
+      .filter((d) =>
+        script.actions.some(
+          (a) =>
+            a.action === "deliver" &&
+            a.phase === "pressure" &&
+            a.delivery.id === d.id,
+        ),
+      )
       .map((d) => ({
         id: d.id,
         bytes: Buffer.byteLength(d.text),

@@ -24,6 +24,8 @@ import {
   type Delivery,
   type Plan,
 } from "./contract.ts";
+import { pairProfile, pairPolicy } from "./pair.ts";
+import { pairReply, pairWorkload } from "./pair-workload.ts";
 import { freezePlan } from "./config.ts";
 import { sourceFingerprint } from "./source.ts";
 import {
@@ -59,6 +61,7 @@ const sample = T.Object(
     lifecyclePolicy: T.Optional(T.Enum(policies)),
     prokbotVariant: T.Optional(T.Literal("native-budget-v1")),
     scenario: T.Enum([
+      "pair",
       "window",
       "routes",
       "default",
@@ -83,6 +86,7 @@ const schema = T.Object(
     runtime: T.Literal("pinned-local"),
     semanticTime: T.String(),
     deadline: T.String(),
+    pairSeed: T.Optional(T.String({ pattern: "^[a-f0-9]{64}$" })),
     privateRoot: T.Optional(T.String()),
     longMemRoot: T.Optional(T.String()),
     samples: T.Array(sample, { minItems: 1, uniqueItems: true }),
@@ -110,6 +114,10 @@ export function profile(s: Sample) {
   const mode = s.window === "native" ? "native" : "experimental";
   const window =
     s.window === "native" ? (s.arm === "prokbot" ? 32768 : 1000000) : s.window;
+  if (s.scenario === "pair") {
+    const p = pairProfile(s.arm, window, s.prokbotVariant);
+    return s.arm === "prokbot" ? N.validateNative(p) : p;
+  }
   const p =
     s.arm === "secretary"
       ? S.secretaryProfile(window, mode)
@@ -140,6 +148,35 @@ export function parseConfig(value: unknown): Config {
       .map((s) => s.prokbotVariant ?? "original"),
   );
   requireThat(variants.size <= 1, "V3_MIXED_BUILDS");
+  if (
+    value.pairSeed !== undefined ||
+    value.samples.some((s) => s.scenario === "pair")
+  ) {
+    const first = value.samples[0];
+    requireThat(
+      value.pairSeed &&
+        value.privateRoot === undefined &&
+        value.longMemRoot === undefined &&
+        value.samples.every(
+          (s) =>
+            s.scenario === "pair" &&
+            s.window !== "native" &&
+            s.window === first.window &&
+            s.maxSteps === first.maxSteps &&
+            s.maxSteps >= 26 &&
+            s.maxDurationMs === s.maxSteps * 1000 &&
+            !s.lifecyclePolicy &&
+            !s.restartRead &&
+            s.rowsPerTurn === undefined &&
+            s.pressureTurns === undefined &&
+            s.summaryThreshold === undefined,
+        ) &&
+        new Set(value.samples.map((s) => s.arm)).size === value.samples.length,
+      "RB_CONFIG",
+    );
+    value.samples.forEach(profile);
+    return value;
+  }
   for (const s of value.samples) {
     const policy = s.lifecyclePolicy;
     if (policy || s.prokbotVariant) {
@@ -210,6 +247,10 @@ function adapterHash(arm: Arm) {
       : []),
     ...[
       "runner.ts",
+      "pair.ts",
+      "pair-workload.ts",
+      "../formal/schedule/window.ts",
+      "../formal/schedule/workload.ts",
       "contract.ts",
       "config.ts",
       "operator.ts",
@@ -284,17 +325,32 @@ export function compileInputs(config: Config, run: string) {
 }
 export type Inputs = ReturnType<typeof compileInputs>["inputs"];
 export type Action = Step | { action: "prepare" | "observe"; phase: string };
+export function policyFor(s: Sample) {
+  return s.scenario === "pair" ? pairPolicy : s.lifecyclePolicy;
+}
+export function workload(config: Config, s: Sample) {
+  requireThat(s.scenario === "pair" && config.pairSeed, "RB_CONFIG");
+  return pairWorkload({
+    seed: config.pairSeed,
+    semanticTime: config.semanticTime,
+    deadline: config.deadline,
+    maxSteps: s.maxSteps,
+    maxDurationMs: s.maxDurationMs,
+  });
+}
 export function schedule(config: Config, s: Sample, dev?: Delivery[]) {
   const { scenario } = s;
   const trajectory =
-    scenario === "lifecycle"
-      ? buildTrajectory({
-          semanticTime: config.semanticTime,
-          lifecyclePolicy: s.lifecyclePolicy,
-          pressureTurns: s.pressureTurns,
-          rowsPerTurn: s.rowsPerTurn,
-        })
-      : null;
+    scenario === "pair"
+      ? workload(config, s).trajectory
+      : scenario === "lifecycle"
+        ? buildTrajectory({
+            semanticTime: config.semanticTime,
+            lifecyclePolicy: s.lifecyclePolicy,
+            pressureTurns: s.pressureTurns,
+            rowsPerTurn: s.rowsPerTurn,
+          })
+        : null;
   const actions: Action[] = [{ phase: "prepare", action: "prepare" }];
   if (trajectory) actions.push(...trajectory.steps);
   else {
@@ -385,7 +441,7 @@ export function planFor(
     sample: idx + "-" + scenario,
     repeat: 1,
     profile: profile(s),
-    ...(s.lifecyclePolicy ? { lifecyclePolicy: s.lifecyclePolicy } : {}),
+    ...(policyFor(s) ? { lifecyclePolicy: policyFor(s) } : {}),
     ...(build ? { prokbotBuild: build } : {}),
     transport: "scripted",
     taskMode: scenario === "strict" ? "strict" : "default",
@@ -393,7 +449,9 @@ export function planFor(
     permissions: ["isolated-workspace"],
     materials: [],
     tools:
-      scenario === "routes" ? ["sandbox_mail", "sandbox_task_registry"] : [],
+      scenario === "routes" || scenario === "pair"
+        ? ["sandbox_mail", "sandbox_task_registry"]
+        : [],
     semanticTime: config.semanticTime,
     opportunities: script.actions
       .filter((a) => a.action === "advance")
@@ -409,7 +467,7 @@ export function planFor(
 }
 type Runtime = { hash: string; build?: Build } | { blocked: string };
 function runtimeFor(s: Sample, resolve?: Resolver) {
-  if (s.arm === "prokbot" && (s.prokbotVariant || s.lifecyclePolicy)) {
+  if (s.arm === "prokbot" && (s.prokbotVariant || policyFor(s))) {
     const { build } = resolveBuild(s.prokbotVariant ?? "original", resolve);
     return { hash: build.fingerprint, build };
   }
@@ -419,7 +477,7 @@ export function freezeBatch(inputs: Inputs, resolve?: Resolver) {
   const { samples } = parseConfig(inputs.config);
   const runtimes = new Map<string, Runtime>();
   return samples.map((s, idx) => {
-    const key = JSON.stringify([s.arm, s.prokbotVariant, s.lifecyclePolicy]);
+    const key = JSON.stringify([s.arm, s.prokbotVariant, policyFor(s)]);
     let rt = runtimes.get(key);
     if (!rt) {
       try {
@@ -528,9 +586,14 @@ export async function execute(
     arm === "prokbot" && plan.lifecyclePolicy && script.trajectory
       ? synthesis(script.trajectory)
       : undefined;
+  const pair =
+    scenario === "pair"
+      ? workload(inputs.config, inputs.config.samples[idx]).work
+      : undefined;
   function reply(r: ScriptRequest) {
     if (memory && r.kind === "memory_extraction")
       return memory.reply(r, script.deliveries.slice(0, sent));
+    if (pair) return pairReply(r, pos.phase, pair.fixtures[0].task_id!);
     if (arm !== "secretary")
       return scenario === "routes" ? N.nativePreflightScript(r) : undefined;
     if (followUp && pos.phase === "restart") return followUp(r);
@@ -578,7 +641,8 @@ export async function execute(
       capture,
       position,
       trajectory: script.trajectory ?? undefined,
-      fixtures: scenario === "routes" ? [inputs.fixture] : [],
+      fixtures:
+        scenario === "routes" ? [inputs.fixture] : (pair?.fixtures ?? []),
     };
     const a =
       arm === "secretary"
@@ -613,14 +677,18 @@ export async function execute(
           },
         );
         last = state;
-        if (scenario === "dev" && delivery && delivery.kind !== "unscored") {
+        if (
+          (scenario === "dev" || scenario === "pair") &&
+          delivery &&
+          delivery.kind !== "unscored"
+        ) {
           const reason = devBlock(state, delivery);
           if (reason) {
             run.record(
               {
                 ...pos,
                 kind: "host",
-                source: "operator.dev-stop",
+                source: pair ? "operator.pair-stop" : "operator.dev-stop",
                 sourceVersion: "v1",
               },
               { reason, attempted: sent, planned: script.deliveries.length },

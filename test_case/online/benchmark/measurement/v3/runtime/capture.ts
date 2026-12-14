@@ -167,7 +167,11 @@ export async function startCapture(options: CaptureOptions) {
         requestedModel: body.model,
       });
       if (scoped || run.frozen.plan.prokbotBuild) {
-        record.reserve = reserve(request, text);
+        record.reserve = reserve(
+          request,
+          text,
+          profile.roles[0].effectiveWindow,
+        );
         record.maxTokens = record.reserve.cap;
         if (scoped) {
           code = "V3_SCRIPT_LOCKED";
@@ -235,7 +239,12 @@ export async function startCapture(options: CaptureOptions) {
         code = "V3_SCRIPT_LOCKED";
         requireThat(!locked, code);
         code = "V3_EXPLICIT_AUTO_REVIEW_REQUIRED";
-        requireThat(kind !== "auto_review", code);
+        requireThat(
+          kind !== "auto_review" ||
+            (run.frozen.plan.lifecyclePolicy === "issue8-private-pair-v1" &&
+              pos.phase === "tool"),
+          code,
+        );
       }
       code = "V3_SCRIPT_FAILED";
       const reply =

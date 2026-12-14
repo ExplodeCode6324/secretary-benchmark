@@ -78,6 +78,9 @@ export type Readback = {
 function checkLimits(b: RoleBudget, d: DiagnosticsBudget, tool: number) {
   requireThat(
     d.role === b.role &&
+      (b.provider !== "opencode-go" ||
+        (d.count_method === "utf8_bytes_upper_estimate_v1" &&
+          !!d.count_source)) &&
       d.catalog_context_window === b.catalogWindow &&
       d.catalog_max_output_tokens === b.catalogOutput &&
       d.deployment_limit_verified &&

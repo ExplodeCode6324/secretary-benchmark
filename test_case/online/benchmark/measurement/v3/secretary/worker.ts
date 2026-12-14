@@ -101,6 +101,24 @@ async function open(data: any) {
       !/^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(data.endpoint)
     )
       throw Error("S_CATALOG");
+    if (b.provider === "opencode-go") {
+      // Test-only map from the accepted #125 driver, on the loopback route.
+      if (
+        model.id !== "deepseek-v4.1-flash" ||
+        model.thinkingLevelMap?.off !== null ||
+        model.baseUrl !== "https://opencode.ai/zen/go/v1"
+      )
+        throw Error("S_GO_CATALOG");
+      return roleModel(
+        {
+          ...model,
+          baseUrl: data.endpoint,
+          thinkingLevelMap: { ...model.thinkingLevelMap, off: "none" },
+        },
+        data.token,
+        role,
+      );
+    }
     return roleModel({ ...model, baseUrl: data.endpoint }, data.token, role);
   };
   const main = choose("main"),

@@ -32,6 +32,8 @@ import {
   devBlock,
   schedule,
   parseConfig,
+  policyFor,
+  workload,
   profile,
   wireGuard,
   type Frame,
@@ -324,9 +326,10 @@ export function replaySample(
   );
   function equalFrozenPolicy() {
     return (
-      plan.lifecyclePolicy === s.lifecyclePolicy &&
+      plan.lifecyclePolicy === policyFor(s) &&
       plan.profile.prokbotVariant === s.prokbotVariant &&
-      (!plan.prokbotBuild || isDeepStrictEqual(plan.profile, profile(s))) &&
+      ((!plan.prokbotBuild && s.scenario !== "pair") ||
+        isDeepStrictEqual(plan.profile, profile(s))) &&
       isDeepStrictEqual(
         plan.opportunities,
         actions
@@ -344,7 +347,11 @@ export function replaySample(
   const observation = plan.prokbotBuild
     ? observeProk(v, { actions, deliveries, trajectory }, frames as N.Frame[])
     : null;
-  const stops = v.refs.filter((r) => r.source === "operator.dev-stop");
+  const stops = v.refs.filter(
+    (r) =>
+      r.source ===
+      (s.scenario === "pair" ? "operator.pair-stop" : "operator.dev-stop"),
+  );
   const stopped =
     stops.length === 1
       ? json<{ reason: string; attempted: number; planned: number }>(
@@ -356,10 +363,12 @@ export function replaySample(
     const last = frames.at(-1)!;
     const action = actions[frames.length - 1];
     requireThat(
-      s.scenario === "dev" &&
+      (s.scenario === "dev" || s.scenario === "pair") &&
         action?.action === "deliver" &&
         stops[0].sequence === last.sequence &&
-        stopped.attempted === frames.length - 1 &&
+        stopped.attempted ===
+          actions.slice(0, frames.length).filter((a) => a.action === "deliver")
+            .length &&
         stopped.planned === deliveries.length &&
         devBlock(last, action.delivery) === stopped.reason &&
         !!stopped.reason &&
@@ -484,7 +493,13 @@ export function replaySample(
   const receipt = {
     arm: s.arm,
     sample: plan.sample,
-    ...(s.lifecyclePolicy ? { lifecyclePolicy: s.lifecyclePolicy } : {}),
+    ...(policyFor(s) ? { lifecyclePolicy: policyFor(s) } : {}),
+    ...(s.scenario === "pair"
+      ? {
+          workload: workload(inputs.config, s).work.sha256,
+          opportunities: digest(plan.opportunities),
+        }
+      : {}),
     ...(observation
       ? {
           build: observation.build,

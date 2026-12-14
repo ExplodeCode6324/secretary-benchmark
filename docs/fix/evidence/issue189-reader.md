@@ -1,0 +1,98 @@
+# Core #189 X · 角色预算读取 / Role-budget reader
+
+[索引 / Index](../README.md) · [中文操作](../../measurement.md) · [English guide](../../measurement.en.md) · [Core #189](https://github.com/ExplodeCode6324/Secretary/issues/189) · [测试 / Tests](../../../test_case/offline/benchmark/measurement-v3-generation.test.ts)
+
+2026-12-14 HKT · `codex/issue189-reader` → `main` · Node 22.22.0 · npm 10.9.4
+
+| 版本 / Revision | SHA |
+| --- | --- |
+| [#7](https://github.com/ExplodeCode6324/secretary-benchmark/issues/7) 基线 / Base | `8e2acce86a8a8f69f33aa685336dab30d91c3a92` |
+| X 初版（已替换） / Superseded X | `0877aa6e53105bd0c548e671d523fe49c623c922` |
+| 单轨代码与现行文档 / Current code and docs | `03b1db26815c5ba5aea878db1d0b593b1d458e02` |
+| 原受测 Core / Original measurement v3 target | `ecea5c2df5606db218452c4815b251ae09a31b8a` |
+| [#13](https://github.com/ExplodeCode6324/secretary-benchmark/pull/13) 只读归档 / Read-only archive | `0680062cf065aa0694ef313f9d6ff07f402ac8ab` |
+
+**现状 / Status.** 依 Master 后续决定，现役只读新配置。定向 15/16，旧指针阻塞正例，K 联验及发布换版待办。按原代码和原冻结复查历史证据。
+
+Master subsequently selected the new configuration only. Focused checks passed 15/16. The old pin blocks positive integration. K verification and a release pin update remain pending. Use original code and settings for historical evidence.
+
+## 范围与首错 / Scope and first failures
+
+依 Core 的 `docs/fix/fix_20261214_issue189_budget_memory.md`（R2 `61b8bf2`）及 S 接口，用离线样例验证验收项 8。旧版首次构造计划遗漏非空 opportunities，报 `V3_PLAN_INVALID`。补一个维护机会后得到旧版合成冻结摘要 `385a50cff433b552963f4793775489cf5d964168df4d81a674d8899e17bd7921`，初版 X 逐字复现。不是历史实测批次的摘要。
+
+Core's R2 plan and S handoff scope X to criterion 8. The first synthetic plan omitted a required opportunity and failed with `V3_PLAN_INVALID`. With one maintenance opportunity, the baseline and first X revision produced the identical synthetic digest above. Historical runs retain their own digests and results.
+
+旧版单独测试各层，避免合同首错遮蔽下游。给 `secretaryProfile(100000)` 加角色请求与推理后，`validateProfile` 报 `V3_PROFILE_INVALID`。把 12 个新增变量逐个与原 worker 正则比对，匹配 0。向 `checkSettings` 逐角色传新版配置和相等的模拟空输入及概览片段，五个均在配置比较报 `S_CONFIG_MISMATCH_<role>`。脚本用量输入为 99，Main 8192、摘要 8192 和 16384、对齐重试 8192 均误判 `EXCEEDED`。DTO 明确推理未知而流报 4 时，`cacheReport` 仍报 4。
+
+The baseline checks were isolated to expose downstream failures. The strict profile rejected generation, the worker regex admitted 0/12 new names and all five new configs failed even with equal simulated empty and overview fragments. With a 99-token prompt, the script flagged four valid limits as exceeded. An explicit null reasoning count in diagnostics was overwritten by 4 from the wire.
+
+初版 X 新测试首次 5/5，随后类型检查因模拟概览缺字段报 `TS2352`。补齐后 16/16。#13 归档副本首次 7 项通过，X2 导入缺 `core-identity.ts`，补齐期间另缺 Pi Agent 和状态目录。补齐后选测 11/11。这些结果都属于已替换的双轨版。
+
+The first X revision passed five new tests, then hit `TS2352` on an incomplete overview fixture. Completing its fields yielded 16/16. A #13 archive passed seven tests before missing Core identity, Pi Agent and state catalog files blocked imports. Restoring the pinned source subsets yielded 11/11. Those figures describe the superseded revision only.
+
+## 当前合同 / Current contract
+
+仅受理五角色显式 `request-local-tokenizer-v3`。删除通用请求和共享重试参数。单个只读模块从角色配置生成 32 个环境变量，worker 逐项核对并检查实际 Core 策略。保留 v4/4 及严格 schema。按角色、档次、工具和上限核对预算，校验请求、终发、推理及缩减原因。诊断用量明确零仍为 0，推理缺失或冲突记未知，不二次计入总生成。
+
+Only explicit five-role `request-local-tokenizer-v3` settings are accepted. Generic generation and shared retry settings are removed. One read-only module generates 32 environment settings. The worker checks each value and Core's policy. Diagnostics retain v4/4 and strict schema validation. The reader checks tiers, limits, tool reserve, requested and final generation, reasoning and reductions. Reasoning counts once, explicit zero survives and missing or conflicting diagnostic counts remain unknown.
+
+| 角色 / Role | 旧版空输入请求和可用输入 / Legacy requested, usable | 新样例首档、重试与推理 / Fixture initial, retry, effort | 新样例首档空输入可用 / Usable | 新样例深比较及篡改拒绝 / Equality and drift rejection |
+| --- | --- | --- | ---: | --- |
+| main | 4096, 94880 | 8192, —, low | 86808 | PASS |
+| task | 4096, 94880 | 4096, —, low | 90904 | PASS |
+| summary | 4096, 94880 | 8192, 16384, low | 86808 | PASS |
+| extraction | 4096, 94880 | 4096, —, low | 90904 | PASS |
+| alignment | 4096, 94880 | 4096, 8192, off | 90904 | PASS |
+
+旧版实际加载固定 Core，按 `secretaryBudgetEnv(secretaryProfile(100000))` 配置，逐角色两次计算 `requestBudget(model, [], {role})`，第二组经 JSON 往返模拟概览，与第一组深比较均相等。摘要与对齐的 `summaryOutputBudget` 均为 2048、4096。新样例使用显式 100000 输入、5000 安全、4096 工具（空输入不扣工具）。五个配置和七种档次均为合成。两组都没有查询在线概览。
+
+The legacy check used real pinned budget functions with the default 100k profile. Two empty computations per role matched after a JSON round trip on the simulated overview side. Both legacy retry helpers gave 2048 then 4096. New fixtures set an explicit 100k input ceiling, 5000 safety and 4096 tool reserve when tools are present. All five new configs and seven tier cases are synthetic. Neither check queried a running overview.
+
+```sh
+npm ci --offline --ignore-scripts --no-audit --no-fund
+npm run check
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  node --import tsx --test --test-concurrency=1 \
+  --test-name-pattern 'only the explicit|malformed generation|configured_budget|script cap|reasoning is a subset|explicit windows|invalid capacity|budget allowlist|lossless immutable|v2 worker|S refuses v3|S validates every|S restarts on concurrent|SDK and provider occupancy|evidence scope, wrong version|scripted occupancy' \
+  test_case/offline/benchmark/measurement-v3-{generation,f,m,r,s}.test.ts
+node_modules/.bin/prettier --check $(git diff --name-only 8e2acce HEAD -- '*.ts')
+git diff --check 8e2acce HEAD
+```
+
+当前代码首次及最终定向运行均 15/16，跳过 0。类型、格式及差异检查通过。五组新测试覆盖角色变量、拒绝旧键、档次、冻结、预算、匹配但错误的 DTO、限制与终发冲突和用量。唯一失败为 [F 正向联调](../../../test_case/offline/benchmark/measurement-v3-f.test.ts)，默认旧指针与显式指定相同旧提交均报 `S_POLICY_VERSION`，实际 v2，要求 v3。保留原 32768 窗正例并增加 100000 窗，默认在第一窗阻断。
+
+Both current focused runs passed 15/16 with zero skips. Type, formatting and whitespace checks passed. Five new cases cover role settings, retired keys, tiers, freeze drift, matching but incorrect DTOs, wire conflicts and usage. The sole failure was F's positive integration check. Default and explicitly selected old pins both returned v2 instead of v3 and failed with `S_POLICY_VERSION` on the first window. The original 32768 check remains and 100000 was added.
+
+## #13
+
+单轨补丁直接应用到 #13 的归档时报 `contract.ts:50` 上下文变化。用 `git merge-tree --write-tree 03b1db2 0680062` 三方合成，无冲突，树 `353c40a1a5ae6a7c1d534bd235f307f3c6903f45`。从该树导出 test_case、package.json，按 #13 gitlink 导出两套 Core 的 src、package.json、API schema 及固定 Pi 的 packages/agent。在本树私有临时副本执行下列选测，17/17，跳过 0。含上述 X 样例，不合并分母。未改 #13。此处没有运行 F 的受测版本正例，#13 的 `a0c0bb3` 也需更新。
+
+Direct patch application failed on changed context at `contract.ts:50`. A three-way trial merge produced the conflict-free tree above. An ignored archive with both #13 Core source subsets and pinned Pi Agent passed 17/17 with no skips. These include X tests. The original branch was untouched. The selection excludes F's target check. #13's `a0c0bb3` also needs repinning.
+
+```sh
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  node --import tsx --test --test-concurrency=1 \
+  --test-name-pattern 'explicit windows|invalid capacity|lossless immutable|SDK and provider occupancy|evidence scope, wrong version|scripted occupancy|only the explicit|malformed generation|configured_budget|script cap|reasoning is a subset|I readback|paired schedule|continuous profile|variant, policy|native limits count entire JSON' \
+  test_case/offline/benchmark/measurement-v3-{generation,f,m,r,readback,x2}.test.ts
+```
+
+## K 联验与正式更新 / K checks and release update
+
+仅 F 离线测试可指定独立非部署 Core。使用已核准的绝对路径和 40 位提交，安装锁定依赖，初始化 Pi，保持检出干净。分别核验 32768 与 100000 两个窗的实际配置、两档结果和两组空输入。此入口不改变 worker、schema 或受测指针。
+
+Only offline F accepts a separate non-deployment checkout. Supply its approved absolute path and full commit, install locked dependencies and initialize Pi. Keep the checkout clean. This tests actual role settings, retry pairs and two empty computations per role at both windows. The runtime, schema and pins are unchanged.
+
+```sh
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  BENCHMARK_TEST_CORE_ROOT="$K_ROOT" BENCHMARK_TEST_CORE_SHA="$K_SHA" \
+  node --import tsx --test --test-concurrency=1 --test-name-pattern 'budget allowlist' \
+  test_case/offline/benchmark/measurement-v3-f.test.ts
+```
+
+1. I 用 `secretaryProfile(100000)` 和 `secretaryBudgetEnv(profile)` 建立独立读取样例。用 K 的 schema 校验实际 v4，向 [checkSettings](../../../test_case/online/benchmark/measurement/v3/secretary/budget.ts) 传入五角色的 Readback 及真实概览，逐角色记录深比较。向 `linkRequests` 传入 calls 与截获载荷，登记缺失项。
+2. K 远端可取且获准更新后，同一提交更新 `sut/secretary-v3`、`sut.v3.lock.json`、[source.ts](../../../test_case/online/benchmark/measurement/v3/source.ts) 的 `pins.v3.commit` 及 F 固定版本断言。若 #13 先合入，从合入后的分支更新。核对 Pi、依赖清单与归一化锁文件，保留旧 v2 指针。取消两个测试覆盖变量，复验默认 F、类型、S 的隔离脚本联调及所需 CI。若需撤销，整体恢复先前代码、锁和原指针。
+
+1. I uses the explicit 100k profile and generated environment for the reader fixture. Validate actual v4 data against K's schema. Pass all five readbacks and the actual overview to `checkSettings`, recording each equality. Bind calls and captured payloads with `linkRequests`, recording missing links.
+2. Once K is remotely fetchable and repinning approved, update the four references above together. If #13 has landed, start from the merged revision. Verify Pi, manifests and the normalized lock. Keep v2 pinned. Unset both test overrides and verify default F, types, scripted isolated S integration and required CI. Roll back code, lock and gitlink together.
+
+X 未运行 worker 沙箱、PG、真实请求、#8、评分、全套测试或 CI。 / No worker sandbox, PG, live requests, #8, scoring, full suite or CI in X.

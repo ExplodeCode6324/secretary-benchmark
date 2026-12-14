@@ -163,7 +163,7 @@ export async function executeSecretary(
         signal,
         position: h.position,
         assertWire: h.assertWire,
-        onProgress: () => a?.onProgress(),
+        onProgress: (active) => a?.onProgress(active),
         onRequest: (r, s) => a!.onRequest(r, s),
         requestKey: (r) => a!.requestKey(r),
       });

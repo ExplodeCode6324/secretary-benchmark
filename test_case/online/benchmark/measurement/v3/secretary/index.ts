@@ -48,6 +48,8 @@ import type {
 import type { Context } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import { launch, portNumber } from "./sandbox.ts";
+import { eligibility, awaitRetry, verifyRetry } from "./opportunity.ts";
+import type { First, Retry } from "./native.ts";
 import { watchProgress } from "./progress.ts";
 import { closeWorker, stopDomain } from "./shutdown.ts";
 import { host, type FormalRun } from "../../formal/run.ts";
@@ -221,12 +223,23 @@ function adapter(
       ref: ReturnType<typeof record>;
     }
   >();
-  async function work(command: "advance" | "deliver", data: unknown = {}) {
+  let retrying: First | undefined;
+  let commandStart = 0;
+  async function work(
+    command: "advance" | "deliver" | "retry",
+    data: unknown = {},
+  ) {
     const target = child,
       e = endpoint;
     requireThat(target && e && cursor && !progress, "S_NOT_READY");
-    const watch = watchProgress(idleMs, cursor, (s) =>
-      progressCursor(ownerGet(e, s), e.data_domain_id, e.instance_id),
+    // A retry cannot gain time from unrelated transactions. Its model
+    // streams have independent H2 idle guards in addition to this clock.
+    const boundary = cursor;
+    commandStart = Math.max(last, ...projections.keys());
+    const watch = watchProgress(idleMs, boundary, (s) =>
+      formal && plan.lifecyclePolicy === pairPolicy
+        ? Promise.resolve(boundary)
+        : progressCursor(ownerGet(e, s), e.data_domain_id, e.instance_id),
     );
     progress = watch;
     try {
@@ -795,6 +808,143 @@ function adapter(
     );
     return result;
   }
+  async function recoverBlocked(frame: Frame, input: SourceRequest) {
+    const state = frame.snapshot?.identity.state;
+    if (
+      !h2 ||
+      plan.lifecyclePolicy !== pairPolicy ||
+      state !== "CAPACITY_BLOCKED"
+    )
+      return frame;
+    const snapshot = frame.snapshot;
+    requireThat(
+      snapshot && child && !retrying,
+      "FORMAL_SECRETARY_NATIVE_STATE",
+    );
+    const blocked = record(
+      "block",
+      {
+        state,
+        delivery: input.source,
+        watermark: frame.watermark,
+        evidence: frame.evidence,
+      },
+      "host",
+    );
+    const initial = record("block-frame", frame, "diagnostic");
+    const settled = () => {
+      h2.verify();
+      (capture as FormalCapture).assertOpen();
+      requireThat(
+        [...h2.h.wire.values()].every((w) => w.status === "COMPLETED") &&
+          capture.capturesSince(0).every((w) => w.complete && w.receipt) &&
+          !frame.issues.some(
+            (x) => x === "WIRE_PENDING" || x.startsWith("UNBOUND_HOST_EFFECT"),
+          ) &&
+          !frame.receipt &&
+          !frame.wire?.some((w) => w.role === "main"),
+        "FORMAL_SECRETARY_NATIVE_UNKNOWN",
+      );
+    };
+    try {
+      settled();
+      const { at, ...first } = (await child.call(
+        "blocked",
+        {},
+        AbortSignal.timeout(idleMs),
+      )) as First & { at: number };
+      const proof = record(
+        "native-first",
+        { first, at, generation, owner, input },
+        "diagnostic",
+      );
+      const opportunity = eligibility(first, snapshot, input);
+      const deadline = Math.min(
+        ...plan.opportunities.map((o) => Date.parse(o.deadline)),
+      );
+      const waited = await awaitRetry(opportunity.due, deadline, signal);
+      const wait = record(
+        "backoff",
+        { ...opportunity, ...waited, deadline },
+        "runtime",
+      );
+      settled();
+      retrying = first;
+      let result: Retry;
+      try {
+        result = await work("retry", { first, deadline });
+      } finally {
+        retrying = undefined;
+      }
+      const next = record("native-result", result, "diagnostic");
+      const fresh = await observe({}, input);
+      requireThat(fresh.snapshot, "FORMAL_SECRETARY_NATIVE_SNAPSHOT");
+      settled();
+      const recovered = verifyRetry(
+        first,
+        snapshot,
+        input,
+        result,
+        fresh.snapshot,
+      );
+      const successor = fresh.wire?.find((w) => w.role === "main");
+      requireThat(
+        fresh.receipt &&
+          successor?.complete &&
+          fresh.core?.links?.some(
+            (l) => l.seq === successor.seq && l.callId === recovered.successor,
+          ) &&
+          fresh.generation === frame.generation &&
+          fresh.sequence === frame.sequence &&
+          fresh.phase === frame.phase,
+        "FORMAL_SECRETARY_NATIVE_ROUTE",
+      );
+      const confirmation = record(
+        "recovery",
+        {
+          ...recovered,
+          generation,
+          owner,
+          delivery: input.source,
+          request: successor.seq,
+          watermark: fresh.watermark,
+          waited,
+        },
+        "host",
+      );
+      fresh.evidence.unshift(
+        ...frame.evidence,
+        blocked,
+        initial,
+        proof,
+        wait,
+        next,
+        confirmation,
+      );
+      fresh.wire = [...(frame.wire ?? []), ...(fresh.wire ?? [])];
+      fresh.assembly = [...(frame.assembly ?? []), ...(fresh.assembly ?? [])];
+      fresh.messages.unshift(...frame.messages);
+      if (fresh.core?.requestMemory)
+        fresh.core.requestMemory.unshift(...(frame.core?.requestMemory ?? []));
+      return fresh;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "unknown";
+      record(
+        "recovery-failure",
+        {
+          state,
+          delivery: input.source,
+          reason: /^(S_NATIVE|FORMAL_SECRETARY)_[A-Z_]+$/.test(reason)
+            ? reason
+            : "UNRESOLVED",
+          digest: sha(reason),
+        },
+        "host",
+      );
+      throw Error("FORMAL_SECRETARY_CAPACITY_BLOCKED", { cause: error });
+    }
+  }
+
   async function serial<T>(fn: () => Promise<T>) {
     requireThat(!active && !stopped, "S_BUSY_OR_STOPPED");
     active = true;
@@ -853,7 +1003,7 @@ function adapter(
         };
         inputs.push(input);
         const delivery = record("delivery", { delivery: d, input }, "delivery");
-        const result = await observe({}, input);
+        const result = await recoverBlocked(await observe({}, input), input);
         result.evidence.unshift(delivery);
         const accepted = result.snapshot?.messages.findLast(
           (m) =>
@@ -931,7 +1081,23 @@ function adapter(
       }),
     stop,
     onRequest,
-    onProgress: () => progress?.wire(),
+    onProgress: ({ sequence, seq }: { sequence: number; seq: number }) => {
+      if (
+        !progress ||
+        o.position().sequence !== sequence ||
+        seq <= commandStart
+      )
+        return;
+      const call = projections.get(seq)?.read?.call;
+      if (!call || call.state !== "IN_FLIGHT") return;
+      if (
+        retrying &&
+        (call.session_id !== retrying.session ||
+          !["summary", "main", "extraction"].includes(call.role))
+      )
+        return;
+      progress.wire();
+    },
     requestKey: (r: ScriptRequest) => {
       const id = projections.get(r.seq)?.read?.call?.id;
       requireThat(formal && id, "FORMAL_SECRETARY_SLOT");
@@ -958,7 +1124,7 @@ function adapter(
     },
   } satisfies Adapter<Frame> & {
     onRequest: typeof onRequest;
-    onProgress: () => void;
+    onProgress: (active: { sequence: number; seq: number }) => void;
     requestKey: (r: ScriptRequest) => string;
     ownWriteResult: (id: string) => unknown;
     exposeResource: (r: VisibleResource) => unknown;

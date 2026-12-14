@@ -21,6 +21,7 @@ import {
   summaryOutputBudget,
   type BudgetRole,
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
+import { blockedState, pumpRetry, settle } from "./native.ts";
 import { deliveryQuiescent } from "../../native-state.ts";
 import type { Profile } from "../contract.ts";
 import { rolePolicy, workerEnvironment } from "./environment.ts";
@@ -158,6 +159,8 @@ async function open(data: any) {
 async function handle(command: string, data: any) {
   if (command === "start") return open(data);
   if (!app || !server) throw Error("S_NOT_STARTED");
+  if (command === "blocked") return blockedState(app);
+  if (command === "retry") return pumpRetry(app, data.first, data.deadline);
   if (command === "assembly") {
     const { store } = app;
     if (store.journalDigestAt(data.sequence) !== data.digest)
@@ -195,15 +198,11 @@ async function handle(command: string, data: any) {
       channel = "host.accept:" + accepted.producer + "(" + route + ")";
     }
     if (!inputId) throw Error("S_NO_INPUT");
-    await app.settle();
-    while (!app.host.withdrawalIdle)
-      await new Promise((r) => setTimeout(r, 15));
+    await settle(app);
     return { inputId, channel, producer, text, request };
   }
   if (command === "advance") {
-    await app.settle();
-    while (!app.host.withdrawalIdle)
-      await new Promise((r) => setTimeout(r, 15));
+    await settle(app);
     return { quiescent: deliveryQuiescent(app.activitySnapshot()) };
   }
   throw Error("S_COMMAND");

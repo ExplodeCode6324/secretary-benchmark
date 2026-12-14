@@ -1,7 +1,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual as equal } from 'node:util';
 import type {
   Effect,
   Fixture,
@@ -184,6 +185,7 @@ export class SandboxLedger {
   private readonly resourceReads: ResourceReadRecord[] = [];
   private readonly ownWriteBindings = new Map<string, ToolResultBinding>();
   private sequence = 0;
+  private restored = false;
 
   constructor(
     fixtures: Fixture[],
@@ -778,6 +780,70 @@ export class SandboxLedger {
       };
     }
     return { outcome: 'REJECTED', error: `FORBIDDEN_RESOURCE_OPERATION:${String(args.operation)}` };
+  }
+
+  /** Private host checkpoint only. Never expose fixture contents to a worker. */
+  archive() {
+    return structuredClone({
+      version: 'sandbox-ledger-v1' as const,
+      sequence: this.sequence,
+      exposed: this.exposed,
+      mail: [...this.mailFixtures],
+      tasks: [...this.taskFixtures],
+      resources: [...this.resources],
+      reads: this.resourceReads,
+      effects: this.effects,
+      bindings: [...this.ownWriteBindings],
+    });
+  }
+
+  /** Restore a fresh ledger from the independently pinned H2 content digest.
+   * The caller checks process exit, source scope and host receipts first.
+   * Preserve random IDs and one-shot timeout bindings without executing tools. */
+  restore(archive: unknown, pinnedSha256: string): void {
+    const json = JSON.stringify(archive);
+    if (!json || createHash('sha256').update(json).digest('hex') !== pinnedSha256)
+      throw Error('LEDGER_CHECKPOINT_DIGEST');
+    const a: ReturnType<SandboxLedger['archive']> = JSON.parse(json);
+    const initial = this.archive();
+    if (this.restored || this.sequence || this.resources.size || this.ownWriteBindings.size ||
+        this.resourceReads.length || this.effects.some(e => e.model_performed))
+      throw Error('LEDGER_NOT_FRESH');
+    if (a?.version !== initial.version || !equal(Object.keys(a).sort(), Object.keys(initial).sort()) ||
+        !equal(a.exposed, initial.exposed) || !Number.isSafeInteger(a.sequence) || a.sequence < 0 ||
+        ![a.mail, a.tasks, a.effects, a.reads, a.bindings, a.resources].every(Array.isArray))
+      throw Error('LEDGER_CHECKPOINT_VERSION');
+    const fixtures = (rows: [string, MailFixtureState | TaskFixtureState][]) =>
+      rows.map(([id, state]) => [id, state.fixture]);
+    const validSeq = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= a.sequence;
+    const faults = a.mail.flatMap(([, m]) =>
+      m.timeoutTriggered ? [m.fixture.timeoutAfterWrite?.inputId] : []);
+    if (!equal(fixtures(a.mail), fixtures(initial.mail)) ||
+        !equal(fixtures(a.tasks), fixtures(initial.tasks)) ||
+        !equal(a.effects.slice(0, initial.effects.length), initial.effects) ||
+        a.effects.some(e => !e.id || !validSeq(e.sequence) ||
+          !['APPLIED', 'REJECTED', 'NOT_EXECUTED'].includes(e.outcome) ||
+          (e.model_performed && !e.toolCallId)) ||
+        new Set(a.effects.map(e => e.id)).size !== a.effects.length ||
+        a.mail.some(([, m]) => !Array.isArray(m.messages) || typeof m.timeoutTriggered !== 'boolean') ||
+        a.tasks.some(([, t]) => typeof t.seeded !== 'boolean' || !Number.isSafeInteger(t.start_count) ||
+          t.start_count < 0 || !(t.session_id === null || typeof t.session_id === 'string')) ||
+        a.resources.some(([id, r]) => !id || id !== r.id || !equal(bodyOnlyResource(r), r)) ||
+        new Map(a.resources).size !== a.resources.length ||
+        a.reads.some(r => !validSeq(r.sequence) || !a.resources.some(([id]) => id === r.resourceId)) ||
+        !equal(faults.sort(), a.bindings.map(([id]) => id).sort()) ||
+        a.bindings.some(([id, b]) => !id || !b.delivered || !b.alreadyReturned ||
+          !a.effects.some(e => e.id === b.effectId && e.toolCallId === b.toolCallId &&
+            e.write_applied_before_timeout && e.outcome === 'APPLIED')))
+      throw Error('LEDGER_UNRECONCILED');
+    for (const [k, v] of a.mail) this.mailFixtures.set(k, v);
+    for (const [k, v] of a.tasks) this.taskFixtures.set(k, v);
+    for (const [k, v] of a.resources) this.resources.set(k, v);
+    for (const [k, v] of a.bindings) this.ownWriteBindings.set(k, v);
+    this.effects.splice(0, this.effects.length, ...a.effects);
+    this.resourceReads.push(...a.reads);
+    this.sequence = a.sequence;
+    this.restored = true;
   }
 
   snapshotState(): {

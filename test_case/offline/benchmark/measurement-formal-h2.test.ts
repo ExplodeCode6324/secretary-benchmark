@@ -932,7 +932,11 @@ test("W01 a flowing SSE survives multiple idle periods and an explicit stop drai
       run,
       position: () => s.actions[0],
       assertWire: () => {},
-      onProgress: () => {
+      onProgress: (active) => {
+        assert(Object.isFrozen(active));
+        assert.equal(active.sequence, 1);
+        assert.equal(active.seq, 1);
+        assert(active.kind);
         pulses++;
         if (pulses === 5) stopFormal(o.id);
       },

@@ -1,0 +1,94 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { windowWorkload } from "../../online/benchmark/measurement/formal/schedule/window.ts";
+import { formalDigest } from "../../online/benchmark/measurement/formal/contract.ts";
+import { SandboxLedger } from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
+
+const options = {
+  seed: "a".repeat(64),
+  semanticTime: "2026-01-01T00:00:00.000Z",
+  deadline: "2030-01-01T00:00:00.000Z",
+  maxDurationMs: 90000,
+  maxSteps: 90,
+};
+
+test("W has two fixed, disjoint source intervals and no private grading path", () => {
+  const w = windowWorkload(options);
+  assert.deepEqual(w, windowWorkload(options));
+  assert.notEqual(
+    w.sha256,
+    windowWorkload({ ...options, seed: "b".repeat(64) }).sha256,
+  );
+  assert.equal(
+    w.sha256,
+    "c0a54297f008c7f8a81a7f4e1a4d43b3cbdc64ddcbbdba6756e5ba88a46cb266",
+  );
+  assert.equal(w.steps.length, 32);
+  assert.deepEqual(w.items, []);
+  assert(!JSON.stringify(w).includes(options.seed));
+  assert.deepEqual(
+    w.cuts.map((c) => [c.sequence, c.source, c.upper, c.following]),
+    [
+      [16, "entry-1", "entry-14", "entry-15"],
+      [28, "entry-15", "entry-25", "entry-26"],
+    ],
+  );
+  assert.equal(new Set(w.cuts.flatMap((c) => c.sources)).size, 25);
+  for (const [i, s] of w.steps.entries()) {
+    assert(Object.isFrozen(s));
+    assert.deepEqual(w.actions[i], {
+      key: "step-" + (i + 1),
+      phase: s.phase,
+      sequence: i + 1,
+      inputSha256: formalDigest(s),
+    });
+  }
+  const deliveries = w.steps.flatMap((s) =>
+    s.action === "deliver" ? [s.delivery] : [],
+  );
+  assert.equal(deliveries.length, 27);
+  assert.deepEqual(
+    deliveries.map((d) => d.sequence),
+    Array.from({ length: 27 }, (_, i) => i + 1),
+  );
+  for (const c of w.cuts) {
+    const original = deliveries.find((d) => d.id === c.source)!;
+    const code = original.text.match(/[a-f0-9]{12}/)![0];
+    assert.equal(deliveries.filter((d) => d.text.includes(code)).length, 1);
+  }
+  const ledger = new SandboxLedger(w.fixtures, () => assert.fail());
+  assert.equal(ledger.snapshotState().effects.length, 1);
+  assert.equal(w.steps.filter((s) => s.action === "restart").length, 1);
+  assert.equal(w.steps.at(-3)?.action, "restart");
+  assert.equal(w.steps.at(-2)?.phase, "restart");
+});
+
+test("W reuses paired shape for real independent work with nonconstant data", () => {
+  const jobs = windowWorkload(options).steps.flatMap((s) =>
+    s.phase === "pressure" && s.action === "deliver" ? [s.delivery.text] : [],
+  );
+  assert.equal(new Set(jobs).size, 16);
+  const counts = jobs.map((s) => {
+    const rows = s.split("\n").slice(2);
+    assert.equal(rows.length, 1000);
+    return rows.length - new Set(rows.map((r) => r.split(",")[0])).size;
+  });
+  assert(new Set(counts).size > 1);
+  assert(counts.every((n) => n >= 0 && n <= 3));
+});
+
+test("W rejects missing identity and invalid maintenance limits", () => {
+  for (const change of [
+    { seed: "fixture" },
+    { maxSteps: 0 },
+    { maxDurationMs: -1 },
+    { maxDurationMs: 0.5 },
+    { deadline: "tomorrow" },
+  ]) {
+    assert.throws(() => windowWorkload({ ...options, ...change }));
+  }
+  const w = windowWorkload(options);
+  const other = windowWorkload({ ...options, maxSteps: 91 });
+  assert.notEqual(w.sha256, other.sha256);
+  assert.notDeepEqual(w.actions, other.actions);
+});

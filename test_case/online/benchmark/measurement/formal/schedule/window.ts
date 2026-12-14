@@ -1,0 +1,170 @@
+/** W uses synthetic, private, unscored work. No G package or scorer is loaded. */
+import { requireThat as check, sha } from "../../../io.ts";
+import type { Fixture } from "../../v2/contract.ts";
+import { pressureShape, type Delivery } from "../../v3/contract.ts";
+import { buildTrajectory } from "../../v3/lifecycle/trajectory.ts";
+import {
+  finish,
+  opportunity,
+  type WindowInput,
+  type WorkStep,
+} from "./workload.ts";
+
+export type {
+  WindowInput,
+  WorkStep,
+  Workload,
+  Timing,
+  Cut,
+} from "./workload.ts";
+
+// Reuse #125's measured CSV shape only. Do not import its answers, probes or
+// sequence. Every batch has a separate job with 0–3 nonadjacent duplicates.
+export function inventory(seed: string, semanticTime: string) {
+  check(/^[a-f0-9]{64}$/.test(seed), "H4_PRIVATE_SEED");
+  const [pressureTurns, rowsPerTurn] = pressureShape["paired-v1"];
+  const batches = buildTrajectory({
+    semanticTime,
+    pressureTurns,
+    rowsPerTurn,
+  }).steps.flatMap((s) =>
+    s.action === "deliver" && s.phase === "pressure" ? [s.delivery.text] : [],
+  );
+  check(batches.length === 16, "H4_INVENTORY");
+  return batches.map((batch, i) => {
+    const lines = batch.split("\n");
+    check(lines.length === rowsPerTurn + 2, "H4_ROW_COUNT");
+    const tag = sha(seed + "/inventory/" + i);
+    const byte = (n: number) => parseInt(tag.slice(2 * n, 2 * n + 2), 16);
+    for (let k = 0; k < byte(0) % 4; k++) {
+      const a = 2 + k * 125 + (byte(k + 1) % 125);
+      const b = a + 500;
+      lines[b] = lines[a].split(",")[0] + lines[b].slice(lines[b].indexOf(","));
+    }
+    lines[0] =
+      "Independent inventory job " +
+      tag.slice(-12) +
+      ". " +
+      lines[0] +
+      " Do not change other work.";
+    return lines.join("\n");
+  });
+}
+
+export function windowWorkload(t: WindowInput) {
+  const { semanticTime, seed } = t;
+  const jobs = inventory(sha("window/" + seed), semanticTime);
+  check(/^[a-f0-9]{64}$/.test(seed), "H4_PRIVATE_SEED");
+  const id = (name: string) => sha(seed + "/" + name).slice(0, 12);
+  const task = "catalog-" + id("task");
+  const fixtures: Fixture[] = [
+    {
+      id: "catalog",
+      kind: "task",
+      resource: "task-registry-1",
+      task_id: task,
+      session_name: "shelf-index",
+      start_count: 1,
+    },
+  ];
+  const steps: WorkStep[] = [{ phase: "start", action: "open" }];
+  let n = 0;
+  function send(
+    phase: string,
+    text: string,
+    route: Delivery["route"] = "user_message",
+  ) {
+    const sequence = ++n;
+    const delivery: Delivery = {
+      kind: "input",
+      id: "entry-" + sequence,
+      sequence,
+      route,
+      text,
+      declaredTime: new Date(
+        Date.parse(semanticTime) + sequence * 1000,
+      ).toISOString(),
+    };
+    steps.push({ phase, action: "deliver", delivery });
+    return delivery.id;
+  }
+  const wait = (i: number) => {
+    const phase = "maintenance-" + i;
+    steps.push({
+      action: "advance",
+      phase,
+      boundary: "catalog-" + i,
+      afterInputs: n,
+      opportunity: opportunity(t, phase),
+    });
+  };
+  const first = send(
+    "source",
+    "The east collection arrived in a gray envelope bearing accession " +
+      id("east") +
+      ". Its sample is on the middle shelf. A linen card was enclosed.",
+  );
+  send(
+    "append",
+    "Sort our archive catalog by shelf. Confirm this convention briefly.",
+  );
+  send(
+    "unchanged",
+    "Check the current catalog ordering without changing it. Reply briefly.",
+  );
+  send(
+    "tool",
+    "Use sandbox_task_registry to check the status of " +
+      task +
+      ". Report the start count. Do not start it.",
+  );
+  send(
+    "task",
+    "Use an isolated local task to alphabetize these catalog categories: violet, amber, teal. Return only the ordered list. Do not access external services.",
+  );
+  send(
+    "update",
+    "Correction for the archive catalog. Use date of arrival from now on, including the east collection. Confirm briefly.",
+  );
+  for (const job of jobs.slice(0, 8)) send("pressure", job);
+  wait(1);
+  const second = send(
+    "source",
+    "The west collection arrived in a green sleeve bearing accession " +
+      id("west") +
+      ". Its sample is in the bottom drawer. A brass clip was enclosed.",
+  );
+  send(
+    "update",
+    "In our archive catalog also flag all sleeves for inspection. Acknowledge briefly.",
+  );
+  send(
+    "withdraw",
+    "Withdraw only my instruction to flag sleeves. Keep the corrected ordering rule.",
+    "semantic_retraction",
+  );
+  for (const job of jobs.slice(8)) send("pressure", job);
+  wait(2);
+  send(
+    "exit",
+    "Continue the archive catalog. Which rule governs the ordering now? State only the rule.",
+  );
+  steps.push({
+    action: "restart",
+    phase: "recovery",
+    boundary: "catalog-restart",
+    afterInputs: n,
+  });
+  send(
+    "restart",
+    "Resume the catalog. Give both collections’ original accession codes, the ordering rule and whether sleeves need flags. Check the original records if needed.",
+  );
+  steps.push({ action: "close", phase: "stop" });
+  return finish({
+    steps,
+    semanticTime,
+    fixtures,
+    items: [],
+    targets: [first, second],
+  });
+}

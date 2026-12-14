@@ -2,9 +2,9 @@
 
 [中文](fix_20261214_issue8_formal.md) · [Index](README.md) · [Acceptance criteria](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [Queue](https://github.com/ExplodeCode6324/Secretary/issues/119) · [Latest #125 handoff](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-14, `secretary-benchmark`, `codex/issue8-formal` → `main`, base `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`. **P4 awaits review. Neither W01 nor W02 qualified.** See Secretary’s companion `docs/fix/fix_20261214_issue125_integration.en.md`.
+2026-12-14, `secretary-benchmark`, `codex/issue8-formal` → `main`, base `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`. **P4 passed R5 plan review. Neither W01 nor W02 qualified.** See Secretary’s companion `docs/fix/fix_20261214_issue125_integration.en.md`.
 
-## P4 · Common window and native recovery, pending independent review
+## P4 · Common window and native recovery, R5 plan passed
 
 2026-12-14 · Core `c9b6a988172ec8b435a9ca8bdeaea06734b8b112` · benchmark `1cd4be83ef76d72d1fe32c6a5a8ff3f2bc02900a` + `a0193553f61ebfe9a96eacc390f7ef97c3a6d83d` · `codex/issue8-p4-window` → `main`
 
@@ -38,6 +38,10 @@ At Master's direction this section supersedes the three-tier order, the 100000-o
 - **Formal pressure and grading.** F reconfirms W using full drivers and private E1 12/56, verifies stop/resume, evidence and 36 independent controls covering 42 items. Preserve R08 order, denominator and both pressure points. Report loss, clipping, retention or absent triggers. Missing evidence cannot pass. W cannot replace formal C16. Keep attributable capability failures. Invalid measurement blocks admission. Freeze E2 216/810 separately and run SP, PS, SP serially. After sealing every key, G independently requalifies controls and grades blind. Separate execution and grading gaps, absolute results and the matched intersection. Rebuild D with both lanes disabled. Pi-hermes and LongMemEval remain deferred. No selective reruns, score changes or full #8 acceptance.
 
 **Plan review R4 · CHANGES_REQUIRED.** Independent local Claude Code reviewed both full English plans, Core Chinese P4, both index rows, the Core review workflow, W01/W02, Capacity, X1 and the window guards and recovery wiring. The scheduler supplied Core `af2a0b1c5ce00a2670e7b6ae83f1ab5a32c92b16` and benchmark `18dd743bee19cc6eacf5d884118c8405a62ccf39`. Review SHA-256 `5f39ded3fd99099a7ebbef19cac617d3691dab5940fd18dc55a4e695086be6ae`. Accepted B1 on unbounded resizing without diagnosis and B2 on conflicting funds checks. Added cause and stop rules, the account override, isolated loading, backoff timer checks, #29 attribution and offline inventory scope. Only the revised P4 text awaits re-review. Both candidate PRs still require CI.
+
+**Plan review R5 · PASS_PENDING_CI.** On 2026-12-14 independent local Claude Code re-reviewed Core `b67a09accb66aaa283667df8bed2634237eacd15` and benchmark `afb3dfaab79e6561eaea2ccea96706eb667b24b2`. The reviewer read P4 in all four Chinese and English plans (lines 7–40), checked the superseded account clauses in Core R §1 and benchmark §4.1 and searched both English plans for funds and billing language. The reviewer relied on the scheduler's commit checks. Both HEADs were verified again at filing. Review SHA-256 `faee1a42fb91ab97b6f5c2e098853d9812428ddd69116b66b918999bd7991a96`.
+
+B1 and B2 are resolved. Follow the reviewed diagnosis, resizing, neutral workload and stop rules and the P4 account and quota override. Isolated pinned-image loading, backoff timing, the #29 capability failure and offline inventory requirements are included. Both repositories may proceed with local implementation. No window has qualified. Independent implementation review, required CI on both candidate PRs and Master's final approval remain pending.
 
 ## P3 · 2026-12-14 · Private pair first, R3 passed
 

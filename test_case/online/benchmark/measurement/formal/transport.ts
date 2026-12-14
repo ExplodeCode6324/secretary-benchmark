@@ -403,7 +403,9 @@ async function transmit(
       response,
       record.stream,
       record.role === "alignment" ||
-        (!!work && spec.plan.profile.workPolicy === "off-v1"),
+        (!!work &&
+          record.kind !== "auto_review" &&
+          spec.plan.profile.workPolicy === "off-v1"),
     );
     requireThat(
       parsed.ids.every((id) => !h.ids.has(id)),

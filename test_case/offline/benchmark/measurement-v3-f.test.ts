@@ -488,7 +488,7 @@ test("isolated lock, URL, recursive pin, dirty ignored dependency, alias and pac
   );
   assert.equal(
     sourceFingerprint(base).v3.commit,
-    "c9b6a988172ec8b435a9ca8bdeaea06734b8b112",
+    "665f8d355b039b28d64da56e4b352468c9f7fdc2",
   );
   const old = path.join(base, "sut.lock.json");
   fs.copyFileSync(path.join(base, "sut.v3.lock.json"), old);

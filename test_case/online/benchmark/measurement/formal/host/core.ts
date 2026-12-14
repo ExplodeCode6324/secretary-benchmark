@@ -9,7 +9,7 @@ import {
 } from "../../../io.ts";
 import { secretaryRoot } from "../../v3/source.ts";
 
-export const core = "c9b6a988172ec8b435a9ca8bdeaea06734b8b112";
+export const core = "665f8d355b039b28d64da56e4b352468c9f7fdc2";
 const pins = [
   {
     window: 100000,

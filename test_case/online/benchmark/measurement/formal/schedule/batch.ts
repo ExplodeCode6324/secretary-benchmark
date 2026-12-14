@@ -1,5 +1,6 @@
 import {
   priorPairPolicy,
+  approvalPolicy,
   workPolicy,
   opportunityPolicy,
 } from "../../v3/pair.ts";
@@ -214,7 +215,7 @@ export function assemble(o: ScheduleOptions, t: Table) {
   const { audit, materials, controls, scorer } = t;
   const contract = {
     version: campaign,
-    ...(t.historical ? {} : { opportunityPolicy, workPolicy }),
+    ...(t.historical ? {} : { opportunityPolicy, workPolicy, approvalPolicy }),
     ...(t.windowVersion ? { windowVersion: t.windowVersion } : {}),
     purpose,
     ...common,

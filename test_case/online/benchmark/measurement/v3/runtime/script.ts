@@ -365,7 +365,11 @@ export function encodeReply(
     "V3_SCRIPT_REPLY",
   );
   const finish_reason = calls.length ? "tool_calls" : "stop";
-  const reasoning_content = "Scripted fixture.";
+  const reasoning_content =
+    (r.body.thinking as { type?: string } | undefined)?.type === "disabled" ||
+    r.body.reasoning_effort === "none"
+      ? undefined
+      : "Scripted fixture.";
   const message = {
     role: "assistant",
     reasoning_content,

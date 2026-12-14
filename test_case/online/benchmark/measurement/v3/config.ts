@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { budgetEnvironment, rolePolicy } from "./secretary/environment.ts";
 import { requireThat, sha } from "../../io.ts";
 import {
   arms,
@@ -35,6 +36,12 @@ export function validateProfile(input: unknown): Profile {
   assertProfileShape(input);
   const { arm, roles, secretary: core, summaryThreshold, mode } = input;
   const required = requiredRoles[arm];
+  const perRole = input.policyVersion === rolePolicy;
+  requireThat(
+    perRole === (arm === "secretary") &&
+      roles.every((b) => Boolean(b.generation) === perRole),
+    "V3_GENERATION_POLICY",
+  );
   requireThat(
     new Set(roles.map((b) => b.role)).size === roles.length &&
       required.every((r) => roles.some((b) => b.role === r)),
@@ -78,8 +85,7 @@ export function validateProfile(input: unknown): Profile {
       core.target >= 0.25 &&
         core.target <= 0.35 &&
         core.target < core.normal &&
-        core.normal < core.forced &&
-        core.summaryOutputTokens <= core.summaryRetryTokens,
+        core.normal < core.forced,
       "V3_COMPACTION_POLICY",
     );
     for (const b of roles) {
@@ -91,9 +97,18 @@ export function validateProfile(input: unknown): Profile {
       );
       if (mode === "native")
         requireThat(b.effectiveWindow === b.catalogWindow, "V3_NATIVE_CLAMP");
-      if (b.role === "summary" || b.role === "alignment") {
+      const twoTiers = b.role === "summary" || b.role === "alignment";
+      const g = b.generation!;
+      requireThat(
+        twoTiers
+          ? g.retryRequestOutputTokens !== undefined &&
+              g.requestOutputTokens <= g.retryRequestOutputTokens
+          : g.retryRequestOutputTokens === undefined,
+        "V3_GENERATION_TIERS",
+      );
+      if (twoTiers) {
         requireThat(
-          core.summaryRetryTokens <=
+          g.retryRequestOutputTokens! <=
             Math.min(
               b.outputTokens,
               Math.floor((b.effectiveWindow - b.safetyTokens) / 2),
@@ -101,7 +116,7 @@ export function validateProfile(input: unknown): Profile {
           "V3_SUMMARY_RETRY_LIMIT",
         );
       } else
-        requireThat(core.maxOutputTokens <= b.outputTokens, "V3_OUTPUT_LIMIT");
+        requireThat(g.requestOutputTokens <= b.outputTokens, "V3_OUTPUT_LIMIT");
     }
   } else {
     requireThat(
@@ -114,26 +129,7 @@ export function validateProfile(input: unknown): Profile {
 
 /** Allowlisted worker settings only. No host environment or implicit role inheritance. */
 export function secretaryBudgetEnv(input: Profile): Record<string, string> {
-  const { secretary: c, roles } = validateProfile(input);
-  requireThat(c, "V3_EXPECTED_SECRETARY");
-  const main = roles.find((b) => b.role === "main")!;
-  const env: Record<string, string> = {
-    SECRETARY_MAX_OUTPUT_TOKENS: String(c.maxOutputTokens),
-    SECRETARY_COMPACTION_OUTPUT_TOKENS: String(c.summaryOutputTokens),
-    SECRETARY_COMPACTION_RETRY_OUTPUT_TOKENS: String(c.summaryRetryTokens),
-    SECRETARY_COMPACTION_TARGET: String(c.target),
-    SECRETARY_COMPACTION_THRESHOLD: String(c.normal),
-    SECRETARY_COMPACTION_FORCED_THRESHOLD: String(c.forced),
-    SECRETARY_CONTEXT_SAFETY_TOKENS: String(main.safetyTokens),
-    SECRETARY_TOOL_GROWTH_RESERVE: String(main.toolReserve),
-  };
-  for (const b of roles) {
-    const prefix = "SECRETARY_" + b.role.toUpperCase() + "_";
-    env[prefix + "CONTEXT_WINDOW"] = String(b.effectiveWindow);
-    env[prefix + "INPUT_TOKENS"] = String(b.inputTokens);
-    env[prefix + "OUTPUT_TOKENS"] = String(b.outputTokens);
-  }
-  return env;
+  return budgetEnvironment(validateProfile(input));
 }
 
 export function validatePlan(input: unknown): Plan {

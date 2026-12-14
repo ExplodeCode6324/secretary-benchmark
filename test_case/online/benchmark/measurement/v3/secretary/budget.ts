@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { rolePolicy } from "./environment.ts";
 import { requireThat, sha } from "../../../io.ts";
 import { requiredRoles, usableInput, validateProfile } from "../config.ts";
 import type { Profile, RoleBudget } from "../contract.ts";
@@ -13,37 +14,56 @@ export function secretaryProfile(
   window = 32768,
   mode: Profile["mode"] = "experimental",
 ): Profile {
+  // The 100k calibration has independent tier and reserve settings.
+  // Other scripted windows keep the original fixture sizes, now explicit.
+  const calibration = window === 100000;
+  const tiers = (
+    requestOutputTokens: number,
+    retryRequestOutputTokens?: number,
+  ) => ({
+    requestOutputTokens,
+    ...(retryRequestOutputTokens ? { retryRequestOutputTokens } : {}),
+  });
+  const amounts = {
+    main: tiers(calibration ? 8192 : 4096),
+    task: tiers(4096),
+    summary: calibration ? tiers(8192, 16384) : tiers(2048, 4096),
+    extraction: tiers(4096),
+    alignment: calibration ? tiers(4096, 8192) : tiers(2048, 4096),
+  };
   return validateProfile({
     arm: "secretary",
     mode,
-    policyVersion: "request-local-tokenizer-v2",
-    roles: requiredRoles.secretary.map((role) => ({
-      role,
-      provider: "deepseek",
-      model: "deepseek-flash",
-      servedModel: "deepseek-flash",
-      catalogWindow: 1000000,
-      catalogOutput: 384000,
-      effectiveWindow: window,
-      inputTokens: window - 4096,
-      outputTokens: 4096,
-      inputSource:
-        role === "task"
-          ? "assignment"
-          : role === "main"
-            ? "session"
-            : "Core projected source",
-      toolReserve: 512,
-      safetyTokens: 1024,
-      worldReserve: role === "main" ? 6144 : 0,
-    })),
+    policyVersion: rolePolicy,
+    roles: requiredRoles.secretary.map((role) => {
+      requireThat(role !== "helper", "V3_REQUIRED_ROLES");
+      const g = amounts[role];
+      return {
+        role,
+        provider: "deepseek",
+        model: "deepseek-flash",
+        servedModel: "deepseek-flash",
+        catalogWindow: 1000000,
+        catalogOutput: 384000,
+        effectiveWindow: window,
+        inputTokens: calibration ? window : window - 4096,
+        outputTokens: g.retryRequestOutputTokens ?? g.requestOutputTokens,
+        generation: { ...g, reasoning: role === "alignment" ? "off" : "low" },
+        inputSource:
+          role === "task"
+            ? "assignment"
+            : role === "main"
+              ? "session"
+              : "Core projected source",
+        toolReserve: calibration ? 4096 : 512,
+        safetyTokens: calibration ? 5000 : 1024,
+        worldReserve: role === "main" ? 6144 : 0,
+      };
+    }),
     secretary: {
       target: 0.3,
       normal: 0.6,
       forced: 0.8,
-      maxOutputTokens: 4096,
-      summaryOutputTokens: 2048,
-      summaryRetryTokens: 4096,
     },
   });
 }
@@ -78,13 +98,108 @@ function checkLimits(b: RoleBudget, d: DiagnosticsBudget, tool: number) {
     "S_BUDGET_MISMATCH_" + b.role,
   );
 }
+// The v2 target pin has no extension types. Compare the v3 fields exactly
+// against the frozen role, even when both DTO and worker agree on a wrong value.
+function checkGeneration(b: RoleBudget, d: DiagnosticsBudget, empty: boolean) {
+  const g = b.generation!;
+  const policy = "generation_policy" in d ? d.generation_policy : undefined;
+  const code = "S_GENERATION_" + b.role;
+  requireThat(
+    policy &&
+      typeof policy === "object" &&
+      Number.isSafeInteger(d.effective_output_tokens) &&
+      "tier" in policy &&
+      "business_output_limit_tokens" in policy &&
+      /^[a-f0-9]{64}$/.test(d.policy_id),
+    code,
+  );
+  const retry = policy.tier === "retry";
+  const requested = retry ? g.retryRequestOutputTokens : g.requestOutputTokens;
+  const business = policy.business_output_limit_tokens;
+  requireThat(
+    requested &&
+      requested === d.requested_output_tokens &&
+      (!empty ||
+        (!retry &&
+          business === null &&
+          requested === d.effective_output_tokens)) &&
+      (business === null ||
+        (typeof business === "number" &&
+          Number.isSafeInteger(business) &&
+          business > 0 &&
+          business < requested &&
+          d.effective_output_tokens <= business)),
+    code,
+  );
+  // validateProfile already bounds both tiers by the role, model and
+  // maintenance half-window. Only narrower business or Pi limits can remain.
+  const reductions = business === null ? [] : ["business_limit"];
+  if (d.effective_output_tokens < (business ?? requested))
+    reductions.push("pi_context");
+  requireThat(
+    isDeepStrictEqual(policy, {
+      version: 1,
+      tier: retry ? "retry" : "initial",
+      initial_request_output_tokens: g.requestOutputTokens,
+      retry_request_output_tokens: g.retryRequestOutputTokens ?? null,
+      deployment_context_window: b.effectiveWindow,
+      input_limit_tokens: b.inputTokens,
+      role_output_limit_tokens: b.outputTokens,
+      business_output_limit_tokens: business,
+      requested_reasoning: g.reasoning,
+      adapter_reasoning: g.reasoning,
+      reasoning_fallback: null,
+      reasoning_token_limit: "unsupported",
+      reduction_reasons: reductions,
+      ...(b.role === "main" ? { memory_layout_version: 2 } : {}),
+    }),
+    code,
+  );
+}
+
+function checkWireGeneration(
+  b: RoleBudget,
+  call: DiagnosticsCall,
+  w: WireCapture,
+) {
+  const { body } = w;
+  const low = b.generation!.reasoning === "low";
+  const type = low ? "enabled" : "disabled";
+  requireThat(
+    call.model?.api === "openai-completions" &&
+      body.model === b.model &&
+      body.max_tokens === w.maxTokens &&
+      isDeepStrictEqual(body.thinking, { type }) &&
+      (low ? body.reasoning_effort === "low" : !("reasoning_effort" in body)) &&
+      ![
+        "max_completion_tokens",
+        "max_output_tokens",
+        "budget_tokens",
+        "thinking_token_budget",
+        "thinking_budget",
+        "thinking_budget_tokens",
+        "reasoning",
+      ].some((k) => k in body) &&
+      "wire_generation" in call &&
+      isDeepStrictEqual(call.wire_generation, {
+        output_field: "max_tokens",
+        output_tokens: w.maxTokens,
+        thinking_type: type,
+        reasoning_effort: low ? "low" : null,
+      }),
+    "S_WIRE_GENERATION_" + b.role,
+  );
+}
+
 export function checkSettings(
   p: Profile,
   readback: Readback[],
   overview: DiagnosticsOverview,
 ) {
+  requireThat(validateProfile(p).arm === "secretary", "V3_EXPECTED_SECRETARY");
   const policy = p.secretary!;
   for (const role of p.roles) {
+    const g = role.generation!;
     const b = readback.filter((x) => x.role === role.role);
     const overviewRole = overview.roles.filter((x) => x.role === role.role);
     requireThat(b.length === 1 && overviewRole.length === 1, "S_BUDGET_ROLES");
@@ -99,20 +214,22 @@ export function checkSettings(
         config.target === policy.target &&
         config.normal === policy.normal &&
         config.forced === policy.forced &&
-        config.outputTokens === policy.maxOutputTokens &&
-        config.summaryOutputTokens === policy.summaryOutputTokens &&
-        config.summaryRetryTokens === policy.summaryRetryTokens &&
+        config.outputTokens === g.requestOutputTokens &&
+        config.retryOutputTokens === (g.retryRequestOutputTokens ?? null) &&
+        config.reasoning === g.reasoning &&
+        config.reasoningExplicit === true &&
         config.toolReserve === role.toolReserve &&
         config.safetyTokens === role.safetyTokens &&
         isDeepStrictEqual(empty, overviewRole[0].configured_budget),
       "S_CONFIG_MISMATCH_" + role.role,
     );
     checkLimits(role, empty, 0);
+    checkGeneration(role, empty, true);
     if (role.role === "summary" || role.role === "alignment")
       requireThat(
         isDeepStrictEqual(summary, [
-          policy.summaryOutputTokens,
-          policy.summaryRetryTokens,
+          g.requestOutputTokens,
+          g.retryRequestOutputTokens,
         ]),
         "S_RETRY_LIMIT",
       );
@@ -123,7 +240,6 @@ export function checkSettings(
 // the memory header and turn context come from the DTO, never from a text guess.
 export function segmentHashes(body: WireCapture["body"]) {
   const parts: {
-    omitted?: string;
     sha256: string;
     bytes: number;
     kind: string;
@@ -139,6 +255,9 @@ export function segmentHashes(body: WireCapture["body"]) {
     });
   }
   for (const [key, value] of Object.entries(body)) {
+    // Pi can leave unset properties on a pre-serialization object.
+    // Only JSON properties present on the wire occupy a Core block.
+    if (value === undefined) continue;
     if (key === "tools") add(value, "tool_definitions");
     else if (key === "instructions") add(value, "system_static");
     else if ((key === "messages" || key === "input") && Array.isArray(value)) {
@@ -161,15 +280,6 @@ export function segmentHashes(body: WireCapture["body"]) {
         } else add(m, "message", index);
       }
     } else add({ [key]: value }, "model_configuration");
-    // pi-ai 0.87 buildParams creates these properties with value undefined.
-    // JSON.stringify omits them on the wire, but Core hashes each as {}.
-    if (key === "stream")
-      for (const omitted of ["prompt_cache_key", "prompt_cache_retention"]) {
-        if (!(omitted in body)) {
-          add({}, "model_configuration");
-          parts.at(-1)!.omitted = omitted;
-        }
-      }
   }
   return parts;
 }
@@ -178,6 +288,7 @@ export function linkRequests(
   calls: DiagnosticsCall[],
   wire: WireCapture[],
 ) {
+  requireThat(validateProfile(p).arm === "secretary", "V3_EXPECTED_SECRETARY");
   const links: {
     seq: number;
     callId: string;
@@ -260,16 +371,12 @@ export function linkRequests(
       "S_WIRE_CHUNKS",
     );
     checkLimits(role, call.budget, w.tools.length ? role.toolReserve : 0);
-    const { maxOutputTokens, summaryOutputTokens, summaryRetryTokens } =
-      p.secretary!;
+    checkGeneration(role, call.budget, false);
     requireThat(
-      (["summary", "alignment"].includes(role.role)
-        ? [summaryOutputTokens, summaryRetryTokens]
-        : [maxOutputTokens]
-      ).includes(call.budget.requested_output_tokens) &&
-        w.maxTokens === call.budget.effective_output_tokens,
+      w.maxTokens === call.budget.effective_output_tokens,
       "S_WIRE_OUTPUT",
     );
+    checkWireGeneration(role, call, w);
     const u = call.usage;
     if (
       u.status === "observed" &&

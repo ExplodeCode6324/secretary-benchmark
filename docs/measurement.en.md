@@ -20,6 +20,16 @@ npm run check
 
 Secretary starts its own isolated PG18 instance. For the other arms, preinstall the [pinned pi runtime](pi-runtime.md#prerequisites-installation-and-clean-verification) and the [licensed ProkBot runtime in a dedicated Lima guest](prokbot-runtime.md#configuration-checkout-independent-reuse-and-cli). Select the pinned local installations used by `measurement/v3/native/profile.ts`: the task-owned default layout under `~/.local/share/secretary-benchmark/issue122-native/` uses `pi/` for the runtime prefix and `prokbot/runtime.json` for the private guest descriptor. The descriptor selects Lima-only transport and contains the guest name, Lima home, binary path and optional cache path. Retain authorization and runtime inputs locally. Keep the [fixed private pack](fix/evidence/issue7-measurement/G.md) manifests and the [LongMemEval](fix/evidence/issue7-measurement/L.md) corpus and answers in the private directories referenced by the config.
 
+### Secretary role budgets
+
+Active measurement v3 requires `request-local-tokenizer-v3`. Set `generation.requestOutputTokens` and `generation.reasoning` (`low` or `off`) for each of the five roles. Only summary and alignment require and accept `generation.retryRequestOutputTokens`. Keep the role ceiling in `outputTokens`. Each tier must fit the role and model limits. Retry must be at least the initial request and fit half the window after safety. The worker checks all 32 settings. Reasoning counts toward total generation. Unknown counts remain null.
+
+For scripted preflight, `secretaryProfile(100000)` sets a 100000 input limit, 4096 tool reserve and 5000 safety. Main uses 8192, Task 4096, summary 8192 → 16384, extraction 4096 and alignment 4096 → 8192. Other scripted windows explicitly set 4096 for each ordinary role and 2048 → 4096 each for summary and alignment. Their input limit is the window minus 4096, with 512 tool reserve and 1024 safety. Each role's ceiling equals its largest tier. Alignment uses off, the other roles low. Freeze #8 separately.
+
+**Measured revision.** Measurement v3 [pins Core K2](fix/evidence/issue189-reader.md) at `ec24400a5b174a86322038fa36574f47fb9fa2eb`. Default F and the isolated worker share this pin. Both Core and Pi pairs were verified recursively against the official remotes. Replay archived bundles with their original commits, settings and data domains.
+
+The default Secretary script has no prompt cache and reports zero hits explicitly. Custom usage is preserved as supplied. Missing counters remain unknown.
+
 ### Run and replay
 
 Start with the [three-arm preflight](../examples/measurement-v3/preflight.json). Its `privateRoot` and `longMemRoot` references must point to local verified packs and the fixed LongMemEval inputs. For [Secretary #125](https://github.com/ExplodeCode6324/Secretary/issues/125), use the [Secretary-only lifecycle calibration](../examples/measurement-v3/calibration.json). Copy any example you need to edit into the checkout’s ignored directory, then launch from a clean checkout to freeze the window, opportunities, runtime and trajectory. Report feasibility by arm and window and check separately whether the lifecycle reached the required pressure.
@@ -61,7 +71,7 @@ Scripted usage and control responses verify the measurement pipeline. The histor
 
 [Plan](fix/fix_20261213_issue125_prokbot.en.md) · [Runs and initial failures](fix/evidence/issue125-calibration/X3.md) · [Extractable settings and sanitized receipts](fix/evidence/issue125-calibration/X3.json) · [H2 / K](fix/evidence/issue125-calibration/local-pr.md)
 
-H2 `af8a328` pins Secretary S2 `a0c0bb3`. Extract one run at a time from [K](fix/evidence/issue125-calibration/K.json) for recovery, dev, paired Secretary or modes. Use the original measured commit for archived replay. Only revised ProkBot qualified for the shared 100k scripted comparison. Keep stock, paired, ultra and continuous evidence separate.
+Historical H2 `af8a328` pinned Secretary S2 `a0c0bb3`. That calibration applies only to the original freeze. Create a new freeze for runs with the K2 budgets above. Extract one run at a time from [K](fix/evidence/issue125-calibration/K.json) for recovery, dev, paired Secretary or modes. Use the original measured commit for archived replay. Only revised ProkBot qualified for the shared 100k scripted comparison. Keep stock, paired, ultra and continuous evidence separate.
 
 Extract one batch's `config` at a time to a new private file in the checkout. Omit `prokbotVariant` for the original. Select `native-budget-v1` explicitly for the revision. Never mix builds in a batch. The revision requires its own `prokbot/native-budget-v1/runtime.json`, cache, image and manifest under the installation described above. Verify local permission and [X1 provenance](fix/evidence/issue125-calibration/X1.md). Stop on unavailability or drift. Never copy the stock descriptor or substitute a tag. Roll back with the stock manifest and matching checkout. Use each historical bundle's recorded commit for replay.
 

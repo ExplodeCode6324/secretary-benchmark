@@ -20,6 +20,16 @@ npm run check
 
 Secretary 启动独立的 PG18 实例。另两臂预先安装[固定版 pi](pi-runtime.md#prerequisites-installation-and-clean-verification)以及[授权的 ProkBot 与专用 Lima 虚拟机](prokbot-runtime.md#configuration-checkout-independent-reuse-and-cli)。`measurement/v3/native/profile.ts` 使用本机固定版布局 `~/.local/share/secretary-benchmark/issue122-native/`，其中 `pi/` 是运行时前缀，`prokbot/runtime.json` 是私有虚拟机描述。描述指定 Lima 传输、虚拟机名、Lima 目录、二进制位置和可选缓存位置。授权及运行材料保留在本机。固定版[私有题包](fix/evidence/issue7-measurement/G.md)清单和 [LongMemEval](fix/evidence/issue7-measurement/L.md) 语料及答案放在配置引用的私有目录。
 
+### Secretary 角色预算
+
+现役 measurement v3 只接受 `request-local-tokenizer-v3`。五个角色逐个设置 `generation.requestOutputTokens` 和 `generation.reasoning`（`low` 或 `off`）。仅摘要和对齐必须再设置 `generation.retryRequestOutputTokens`。角色上限为 `outputTokens`。每档须在角色和模型额度内，重试至少等于首档且不得超过扣除安全预留后的半窗。worker 逐项匹配 32 个变量。推理计入总生成，未知值保持空缺。
+
+`secretaryProfile(100000)` 为脚本预检设置 100000 输入上限、4096 工具预留、5000 安全余量。Main 8192、Task 4096、摘要 8192 → 16384、提取 4096、对齐 4096 → 8192。其他脚本窗逐角色显式设置普通请求 4096、摘要和对齐各 2048 → 4096，输入上限为窗口减 4096，工具和安全分别为 512、1024。各角色上限取本角色最大档，对齐 off，其余 low。上述数据仅用于脚本，正式 #8 须另行冻结。
+
+**受测版本。** measurement v3 [固定 Core K2](fix/evidence/issue189-reader.md)（`ec24400a5b174a86322038fa36574f47fb9fa2eb`）。默认 F 和隔离 worker 使用同一指针。已从官方远端递归核验两套 Core 与 Pi。历史封存使用原提交、原始配置和原数据域重算。
+
+默认 Secretary 脚本没有提示缓存，在模拟用量中显式给出零命中。自定义用量保持原值，缺失仍为未知。
+
 ### 运行与重算
 
 从[三臂预检配置](../examples/measurement-v3/preflight.json)起步。`privateRoot` 和 `longMemRoot` 必须引用本地已核验的题包和固定 LongMemEval 输入。[Secretary #125](https://github.com/ExplodeCode6324/Secretary/issues/125) 使用同一入口的 [Secretary 单臂生命周期校准配置](../examples/measurement-v3/calibration.json)。将需要调整的示例复制到本检出忽略目录，在那里修改窗口、处理机会、运行时和轨迹，再从干净的检出启动。分别报告各臂各窗口的可行性，再核对生命周期是否达到所需压力。
@@ -61,7 +71,7 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
 
 [方案](fix/fix_20261213_issue125_prokbot.md) · [实测和首错](fix/evidence/issue125-calibration/X3.md) · [可提取配置与脱敏回执](fix/evidence/issue125-calibration/X3.json) · [H2 / K](fix/evidence/issue125-calibration/local-pr.md)
 
-H2 `af8a328` 固定 Secretary S2 `a0c0bb3`。停续、dev、配对 Secretary 与模式检查分别从 [K](fix/evidence/issue125-calibration/K.json) 逐批提取配置。历史重算用各自实测提交。100k 脚本共同窗口只适用于预算修订版对照。原版结果及配对、超长、连续输入证据分别保留。
+历史 H2 `af8a328` 固定 Secretary S2 `a0c0bb3`。该校准结果只适用于原冻结。新运行使用上文的 K2 预算，须重新冻结。停续、dev、配对 Secretary 与模式检查分别从 [K](fix/evidence/issue125-calibration/K.json) 逐批提取配置。历史重算用各自实测提交。100k 脚本共同窗口只适用于预算修订版对照。原版结果及配对、超长、连续输入证据分别保留。
 
 每批单独提取一个 `config` 到本检出新的私有文件。原版不填 `prokbotVariant`，修订版必须为 `native-budget-v1`。两者禁止混批。修订版要求在上述安装根有独立的 `prokbot/native-budget-v1/runtime.json`、缓存、镜像和清单，须经本地许可和 [X1 核验](fix/evidence/issue125-calibration/X1.md)。缺失或漂移时停止，不得复制原版描述或换标签。需要原版时使用原版清单和原检出。处理历史封存要按每批记录的提交恢复。
 

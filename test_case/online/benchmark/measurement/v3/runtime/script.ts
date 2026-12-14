@@ -309,11 +309,13 @@ export function budgetCheck(
       status: "UNOBSERVED",
       reason: "NO_OUTPUT_CAP",
     } as const;
-  const limit = profile.secretary
-    ? r.role === "summary" || r.role === "alignment"
-      ? profile.secretary.summaryRetryTokens
-      : profile.secretary.maxOutputTokens
-    : role.outputTokens;
+  const limit =
+    profile.arm === "secretary"
+      ? r.role === "summary" || r.role === "alignment"
+        ? role.generation?.retryRequestOutputTokens
+        : role.generation?.requestOutputTokens
+      : role.outputTokens;
+  requireThat(limit, "V3_GENERATION_TIERS");
   const toolReserve = r.tools.length ? role.toolReserve : 0;
   const usable = usableInput(role, maxTokens, toolReserve);
   const status =
@@ -378,6 +380,11 @@ export function encodeReply(
     reply.usage === undefined
       ? {
           prompt_tokens: prompt,
+          // The local script has no prompt cache. Leave caller-supplied
+          // usage untouched so missing provider counters stay unknown.
+          ...(r.arm === "secretary"
+            ? { prompt_tokens_details: { cached_tokens: 0 } }
+            : {}),
           completion_tokens: output,
           total_tokens: prompt + output,
         }

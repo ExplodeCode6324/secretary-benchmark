@@ -137,6 +137,13 @@ export function sdkUsage(u: Record<string, unknown>, providerPrompt?: number) {
     output,
   };
 }
+// v4 can explicitly mark conflicting or incomplete reasoning evidence unknown.
+function reasoningCount(dto: Call["usage"], output: number, raw?: number) {
+  if (!("reasoning_tokens" in dto)) return null;
+  const n = dto.reasoning_tokens;
+  return count(n) && n <= output && (raw === undefined || n === raw) ? n : null;
+}
+
 /** OpenAI prompt_tokens is inclusive. Missing cache observations are not cache misses. */
 function stats(req: Request) {
   const { wire: w, call: c } = req;
@@ -167,7 +174,7 @@ function stats(req: Request) {
       return missing("CORE_USAGE_CONFLICT");
     return {
       ...sdk,
-      reasoning: null,
+      reasoning: c ? reasoningCount(c.usage, sdk.output) : null,
       validation: c?.usage.validation ?? "sdk_only",
       reason: null,
     };
@@ -214,7 +221,7 @@ function stats(req: Request) {
       read: nullable(cached),
       write: null,
       output: o,
-      reasoning: nullable(reasoning),
+      reasoning: reasoningCount(dto, o, reasoning),
       validation: dto.validation ?? "unknown",
       reason: null,
     };

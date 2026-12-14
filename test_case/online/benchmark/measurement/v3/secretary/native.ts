@@ -95,48 +95,50 @@ export function blockedState(app: App) {
   return { ...first, at: retryNow(app.store) };
 }
 
-export async function pumpRetry(app: App, first: First, deadline: number) {
-  const { store } = app;
-  const now = retryNow(store);
+export function retryRejections(
+  first: First,
+  current: First,
+  now: number,
+  deadline: number,
+) {
   const owner = first.jobs[0];
   const due = Date.parse(owner?.next_attempt_at ?? "");
-  // No other activity can move the branch, the associated backlog or the clock.
-  if (
-    !equal(observation(app), first) ||
-    first.jobs.length !== 1 ||
-    first.state !== "CAPACITY_BLOCKED" ||
-    first.unresolved.length ||
-    first.active.length ||
-    !first.backlog.length ||
-    first.block?.payload.sent !== false ||
-    owner.state !== "FAILED" ||
-    !Number.isFinite(due) ||
-    now < due ||
-    now > due + 5000 ||
-    now >= deadline
-  )
-    throw Error("S_NATIVE_DRIFT");
-  await settle(app);
-  const check = () => store.get<CompactionJob>("CompactionJob", owner.id);
-  // A second ordinary settle is only for a successfully unlocked queue.
-  // Never revisit the failed summary or accept a new input.
-  const middle = observation(app);
-  if (
-    check().state === "COMMITTED" &&
-    middle.state === "IDLE" &&
-    middle.block?.id === first.block.id &&
-    !middle.active.length &&
-    !middle.unresolved.length &&
-    middle.backlog.length &&
-    middle.backlog.every((i) => first.backlog.some((old) => old.id === i.id))
-  )
-    await settle(app);
-  return result(app, first, now, middle);
+  return {
+    observation: Number(!equal(current, first)),
+    count: Number(first.jobs.length !== 1),
+    state: Number(first.state !== "CAPACITY_BLOCKED"),
+    unresolved: Number(!!first.unresolved.length),
+    active: Number(!!first.active.length),
+    backlog: Number(!first.backlog.length),
+    sent: Number(first.block?.payload.sent !== false),
+    owner: Number(owner?.state !== "FAILED"),
+    due: Number(!Number.isFinite(due)),
+    early: Number(now < due),
+    late: Number(now > due + 5000),
+    expired: Number(now >= deadline),
+  };
+}
+export type WorkerTiming = {
+  workerAt: number | null;
+  settleAt: number | null;
+  nativeAt: number | null;
+  starts: number | null;
+  rejected: ReturnType<typeof retryRejections> | null;
+  costMs: number;
+};
+export function workerTiming(): WorkerTiming {
+  return {
+    workerAt: null,
+    settleAt: null,
+    nativeAt: null,
+    starts: null,
+    rejected: null,
+    costMs: 0,
+  };
 }
 
-// Read only. Bind the retry time to Core's event, not to a polling instant.
-export function timerResult(app: App, first: First) {
-  const starts = app.store
+function nativeStarts(app: App, first: First) {
+  return app.store
     .events("consciousness.started")
     .filter(
       (e) =>
@@ -144,6 +146,64 @@ export function timerResult(app: App, first: First) {
         app.store.read<{ job_id: string }>(e.payload).job_id ===
           first.jobs[0].id,
     );
+}
+
+export async function pumpRetry(
+  app: App,
+  first: First,
+  deadline: number,
+  timing = workerTiming(),
+) {
+  const { store } = app;
+  const now = retryNow(store);
+  const owner = first.jobs[0];
+  timing.workerAt = now;
+  // No other activity can move the branch, the associated backlog or the clock.
+  const current = observation(app);
+  const began = performance.now();
+  timing.rejected = retryRejections(first, current, now, deadline);
+  const reject = Object.values(timing.rejected).some(Boolean);
+  timing.costMs += performance.now() - began;
+  try {
+    if (reject) throw Error("S_NATIVE_DRIFT");
+    timing.settleAt = Date.now();
+    await settle(app);
+    const check = () => store.get<CompactionJob>("CompactionJob", owner.id);
+    // A second ordinary settle is only for a successfully unlocked queue.
+    // Never revisit the failed summary or accept a new input.
+    const middle = observation(app);
+    if (
+      check().state === "COMMITTED" &&
+      middle.state === "IDLE" &&
+      middle.block?.id === first.block!.id &&
+      !middle.active.length &&
+      !middle.unresolved.length &&
+      middle.backlog.length &&
+      middle.backlog.every((i) => first.backlog.some((old) => old.id === i.id))
+    )
+      await settle(app);
+    return result(app, first, now, middle);
+  } finally {
+    // Use the actual persisted product event, including on a rejected attempt.
+    // Observation errors must not mask the original refusal.
+    const start = performance.now();
+    try {
+      if (first.block && owner) {
+        const starts = nativeStarts(app, first);
+        timing.starts = starts.length;
+        if (starts.length === 1)
+          timing.nativeAt = Date.parse(starts[0].occurred_at);
+      }
+    } catch {
+      timing.starts = timing.nativeAt = null;
+    }
+    timing.costMs += performance.now() - start;
+  }
+}
+
+// Read only. Bind the retry time to Core's event, not to a polling instant.
+export function timerResult(app: App, first: First) {
+  const starts = nativeStarts(app, first);
   if (starts.length !== 1) throw Error("S_NATIVE_TIMER_START");
   return {
     ...result(app, first, Date.parse(starts[0].occurred_at), observation(app)),

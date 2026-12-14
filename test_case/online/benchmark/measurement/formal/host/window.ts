@@ -51,6 +51,7 @@ import {
   summary,
   work,
   type Context,
+  type ReadArms,
   type Variant,
 } from "./work.ts";
 import { auditArm, stockExclusion } from "./audit.ts";
@@ -98,6 +99,7 @@ function phaseOptions(
   name: "stock" | "pair",
   variant: Variant,
   evidence: string | null,
+  readArms?: ReadArms,
 ): WindowOptions {
   const { batch, route, semanticTime, deadline } = h.config;
   return {
@@ -113,6 +115,7 @@ function phaseOptions(
       variant,
       { name, evidence, input: h.digest, capacity: h.capacity },
       disabledJudge,
+      readArms,
     ),
   };
 }
@@ -377,8 +380,8 @@ async function dispatch(
     "FORMAL_W_SOURCE",
   );
   const [stockId, ...pairIds] = ids(config.batch);
-  const stock = stage(c, "stock", () =>
-    phaseOptions(h, "stock", "original", null),
+  const stock = stage(c, "stock", (readArms) =>
+    phaseOptions(h, "stock", "original", null, readArms),
   );
   contract(stock.schedule, "original", h);
   const status = await work(c, stock, stockId, resuming);
@@ -395,12 +398,13 @@ async function dispatch(
       ...first,
     };
   // A fresh schedule and two untouched domains, even if the original probe happens to pass.
-  const pair = stage(c, "pair", () =>
+  const pair = stage(c, "pair", (readArms) =>
     phaseOptions(
       h,
       "pair",
       first.variant,
       formalDigest(readPin(dir, "admission")),
+      readArms,
     ),
   );
   contract(pair.schedule, first.variant, h);
@@ -442,9 +446,12 @@ const abandoned = new Map([
     ],
   ],
 ]);
-// W03 remains readable on its original P4 checkout. The current host must
-// neither mint another run under that label nor relax load()'s v3 check.
-const retired = new Set([...abandoned.keys(), "issue8-w-20261214-03"]);
+// W03 and W04 remain readable on their P4 and P5 checkouts respectively.
+const retired = new Set([
+  ...abandoned.keys(),
+  "issue8-w-20261214-03",
+  "issue8-w-20261215-04",
+]);
 
 /** A quarantined failed pair can never mint a selection. Verify the original
  * source and independent seal only, without touching or updating host pins. */

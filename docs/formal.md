@@ -1,10 +1,10 @@
 # #8 双臂私题运行手册
 
-[English](formal.en.md) · [P5 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P5 回环](fix/evidence/issue8-formal/P5-B2.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
+[English](formal.en.md) · [P6 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P5 回环](fix/evidence/issue8-formal/P5-B2.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
 
 ## W4 选窗
 
-**W04 范围。** 本轮只授权非评分校准至 W04 验收或封停，下文后续阶段需另行授权。`coreRoot` 必须指向 `codex/benchmark8-p5-summary` 分支的干净检出 `bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81`。内嵌 SUT 只读该外部检出的 `s125-p5-cold`，按 B1 核 closed、配置及报告摘要。不可代用旧封存、中性负载或分离头。
+**W05 范围。** 先在干净候选完成下述 P6 隔离验收。调度验收通过后才可另冻 W05。本轮只授权非评分校准至 W05 验收或封停，下文后续阶段需另行授权。`coreRoot` 必须指向 `codex/benchmark8-p5-summary` 分支的干净检出 `bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81`。内嵌 SUT 只读该外部检出的 `s125-p5-cold`，按 B1 核 closed、配置及报告摘要。不可代用旧封存、中性负载或分离头。
 
 由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [P5 B1](fix/evidence/issue8-formal/P5-B1.md) 的 S、候选清单和 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
 
@@ -24,11 +24,29 @@ BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal window-report --run "$BAT
 ```
 
 - 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。只有原版确实缺少上限、在预留前拒绝且有原始请求和停域封存时，才另冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
-- 128000 是新测起点。仅在维护、采用正常且必要请求仍超窗并有证据时，可追加一个最小支持档并重做 cold、配置锁和受影响整链。压力不足时最多同步增加一次双臂非评分中性负载。换臂、重冻均不重置次数。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01–W03 永久只读，W03 回到原 P4 提交双禁复算。
+- 128000 是新测起点。仅在维护、采用正常且必要请求仍超窗并有证据时，可追加一个最小支持档并重做 cold、配置锁和受影响整链。压力不足时最多同步增加一次双臂非评分中性负载。换臂、重冻均不重置次数。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01–W04 永久只读，W03、W04 分别回到原 P4、P5 提交双禁复算。
 - `status` 在另一终端查看游标、首错、进程所有者、未决动作、请求状态和摘要。只在活动臂使用 `stop`，等动作结束、域已停、状态 PAUSED 才 `resume`。续跑前核原件和宿主效果。断电、未决预留或未证实停域时保留全部目录，双禁下用 H2 的 `formalPrefix` 对账，禁止直接重发。完整或失败的域均不重开。
 - 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、两个来源上界、真实工具、角色、窗口、重启及后续请求。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域后留存的卷。ProkBot 成功停止时先导出再释放本域临时卷，异常域留卷待核。原件和许可材料不得提交。
 
-Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。W04 在 B2 验收后另冻新域、新种子和新台账，禁止复用夹具决定或历史批号。每个受阻动作及其唯一合格作业只允许一次原生到期机会，5 秒只约束启动。再次失败、停滞、待人工裁决或发送与效果不明即停相关链，保留首帧与错误。待人工裁决单列。需要特殊干预时先留证并交 Master 决定。
+Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。W05 在 P6 验收后另冻新域、新种子和新台账，禁止复用夹具决定或历史批号。每个受阻动作及其唯一合格作业只允许一次原生到期机会，5 秒只约束启动。再次失败、停滞、待人工裁决或发送与效果不明即停相关链，保留首帧与错误。待人工裁决单列。需要特殊干预时先留证并交 Master 决定。
+
+### P6 宿主重验及隔离验收
+
+原生到期且原退避回执持久化后，专用线程只读本检出的安装依赖，沿用完整清单与根 `.bin` 排除。宿主同时核 S 其余设置及 P 运行库和镜像。固定入口、空环境和白名单参数限制线程，Node 线程本身无安全隔离保证。宿主核唯一回传、顺序、摘要及正常退出，复核双层租约、输入、日志头、游标、捕捉、效果与活动，再用同一入口重编日程并核来源、身份与冻结。失败即停，不回退。每次实际发送仍独立、同步重验。保留 `pump:false`、原 300 秒退避、到期起算的 5000 ms 启动门限、原总截止和独立流监督。
+
+在专用环境中设置 `H6_CORE_ROOT` 为上述干净 Core 检出。按 P6 逐项验收，单独串行运行，任一意外失败立即封停。所有夹具均禁裁判、无凭据，保留私有原件。每次只指定一种模式。
+
+```sh
+umask 077
+export BENCHMARK_DISABLE_JUDGE=1 H6_CORE_ROOT
+npm run check
+BENCHMARK_H6_RECHECK=1 node --import tsx --test test_case/offline/benchmark/measurement-formal-h6-recheck.test.ts
+BENCHMARK_H6_REHEARSAL="$MODE" node --import tsx --test test_case/offline/benchmark/measurement-formal-h6-rehearsal.test.ts
+```
+
+- `BENCHMARK_H6_RECHECK` 在同候选、相同 58 份脚本回执和原生安装下交替测五对完整宿主重验。串行走同步 current，并行走恢复 current。逐项比对清单、spec 和冻结，记录各阶段及未分解毫秒。结果只覆盖退避落盘至可下令边界，无产品调用、真实等待或身份实测。脚本域仅供计时，不可续跑。
+- `MODE=late` 仅夹具在退避回执写入后实等，须仅迟启拒绝、无新增发送。`MODE=recovery` 用两次独立进程和新域，核普通摘要故障、原排期恢复、唯一后继及停域。`MODE=window` 另做双臂全链。以计划中的分母和实际覆盖逐项验收。
+- 私有 `secretary.native-timing` 在重试命令结束或拒绝后落盘。实钟字段 `due/commandAt/workerAt/settleAt/nativeAt` 分别是原到期、下令、worker 取时、settle 入口和阻断后同作业唯一 `consciousness.started.occurred_at`。另核日志，缺测为 null 或缺项。`spans` 为退避返回后相对单调毫秒区间，有嵌套。`deliveryMs` 含父线程忙等候回调，`exitMs` 到收到正常退出。`costMs`、`workerCostMs` 是计时记录与 worker 观测的局部耗时，不含事后写盘，不从总耗时扣除。列出下令和原生启动余量。所有正例实测原生启动距原门限最小须 ≥250 ms，此项仅作隔离验收，不改运行门限。
 
 ## W 向 R-Core、F 的交接
 

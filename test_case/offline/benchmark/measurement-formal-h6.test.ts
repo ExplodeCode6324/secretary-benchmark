@@ -56,7 +56,7 @@ const example = JSON.parse(
   fs.readFileSync(path.join(repository, "examples/formal/window.json"), "utf8"),
 );
 const tag = () => "t-" + randomUUID();
-test("P5 retires W01–W03 and refuses expired fixture starts before creating a domain", async (t) => {
+test("P6 retires W01–W04 and refuses expired fixture starts before creating a domain", async (t) => {
   const { BENCHMARK_DISABLE_TARGET: target, BENCHMARK_DISABLE_JUDGE: judge } =
     process.env;
   process.env.BENCHMARK_DISABLE_JUDGE = "1";
@@ -85,8 +85,12 @@ test("P5 retires W01–W03 and refuses expired fixture starts before creating a 
     });
     return formalCommand(["stock", "--config", file]);
   };
-  for (const suffix of ["01", "02", "03"]) {
-    const batch = "issue8-w-20261214-" + suffix;
+  for (const batch of [
+    "issue8-w-20261214-01",
+    "issue8-w-20261214-02",
+    "issue8-w-20261214-03",
+    "issue8-w-20261215-04",
+  ]) {
     await assert.rejects(start(batch), /FORMAL_RETIRED_CAMPAIGN/);
     assert.throws(
       () => runWindow({ resume: batch }),

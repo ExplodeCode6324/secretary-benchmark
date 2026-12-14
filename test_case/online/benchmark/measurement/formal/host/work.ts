@@ -36,7 +36,10 @@ import {
   verifyFormal,
 } from "../journal.ts";
 import { prepareFormal, type ExecutionOptions } from "../run.ts";
-import { executeSecretary, secretarySettings } from "../secretary/index.ts";
+import { dependencies, parallelInventory } from "../secretary/inventory.ts";
+import { secretaryInputs } from "../secretary/settings.ts";
+import { timed, type RetryTiming } from "../../v3/secretary/retry-timing.ts";
+import { executeSecretary } from "../secretary/index.ts";
 import { executeProkbot, prokbotSettings } from "../prokbot/index.ts";
 import {
   type Schedule,
@@ -60,9 +63,21 @@ export const controls = {
   idleMs: 120000,
   backoffMs: 1000,
 };
-export function settings(variant: Variant) {
-  const secretary = secretarySettings(selected.window),
-    prokbot = prokbotSettings(variant, selected.window);
+export function settings(variant: Variant, trace?: RetryTiming) {
+  const finish = timed(trace, "secretary", () =>
+    secretaryInputs(selected.window),
+  );
+  const list = timed(trace, "dependencies", dependencies);
+  const secretary = timed(trace, "join", () => finish(list));
+  const prokbot = timed(trace, "prokbot", () =>
+    prokbotSettings(variant, selected.window),
+  );
+  return checkedArms(secretary, prokbot);
+}
+function checkedArms(
+  secretary: Conditions["arms"]["secretary"],
+  prokbot: Conditions["arms"]["prokbot"],
+) {
   const tools = [...UNIFORM_SANDBOX_TOOLS, PAGED_RESOURCE_TOOL_V2].map(
     (t) => t.name,
   );
@@ -75,19 +90,23 @@ export function settings(variant: Variant) {
   );
   return { secretary, prokbot };
 }
+export type ReadArms = (variant: Variant) => Conditions["arms"];
 export function conditions(
   source: string,
   variant: Variant,
   policy: unknown,
   judge: string,
+  readArms: ReadArms = settings,
 ): Conditions {
   const base = path.join(repository, "test_case/online/benchmark");
   return {
     source,
     judge,
-    arms: settings(variant),
+    arms: readArms(variant),
     tooling: formalDigest({
       host: inventory(path.join(base, "measurement/formal")),
+      secretary: inventory(path.join(base, "measurement/v3/secretary")),
+      io: sha(read(path.join(base, "io.ts"))),
       cli: sha(read(path.join(base, "cli.ts"))),
     }),
     policy: formalDigest({
@@ -188,7 +207,7 @@ export function stop(ids: string[]) {
 export function stage(
   c: Context,
   name: string,
-  rebuild: () => ScheduleOptions,
+  rebuild: (readArms?: ReadArms) => ScheduleOptions,
 ) {
   active(c);
   const options = rebuild(),
@@ -201,23 +220,92 @@ export function stage(
   };
   pin(c.dir, filename, manifest);
   const hash = sha(read(path.join(c.dir, filename + ".json")));
-  const current = (id: string) => {
-    active(c);
-    const fresh = compileSchedule(rebuild());
-    // Live H2 independently recomputes the recursive source fingerprint on each refresh.
-    if (options.route.kind === "fixture")
-      check(
-        sourceFingerprint().sha256 === fresh.manifest.conditions.source,
-        "FORMAL_CHECKOUT",
-      );
+  const checkManifest = () =>
     check(
-      fresh.schedule === schedule.schedule &&
-        sha(read(path.join(c.dir, filename + ".json"))) === hash,
+      sha(read(path.join(c.dir, filename + ".json"))) === hash,
       "FORMAL_HOST_SCHEDULE",
     );
+  // Both paths rebuild from the identical closure, including admission, policy
+  // and tool inventory. A prepared pair may be consumed once, at this join only.
+  const current = (id: string, readArms?: ReadArms, trace?: RetryTiming) => {
+    timed(trace, "hostAfter", () => active(c));
+    const inputs = timed(trace, "conditions", () => rebuild(readArms));
+    const fresh = timed(trace, "compile", () => compileSchedule(inputs));
+    // Live H2 independently recomputes the recursive source fingerprint on each refresh.
+    if (options.route.kind === "fixture")
+      timed(trace, "source", () =>
+        check(
+          sourceFingerprint().sha256 === fresh.manifest.conditions.source,
+          "FORMAL_CHECKOUT",
+        ),
+      );
+    timed(trace, "manifest", () => {
+      check(fresh.schedule === schedule.schedule, "FORMAL_HOST_SCHEDULE");
+      checkManifest();
+    });
     return fresh.select(id).spec;
   };
-  return { schedule, current };
+
+  async function retryCurrent(
+    id: string,
+    signal: AbortSignal,
+    trace: RetryTiming,
+  ) {
+    trace.time("hostBefore", () => {
+      active(c);
+      checkManifest();
+    });
+    const variant =
+      schedule.manifest.conditions.arms.prokbot.prokbotBuild?.variant;
+    check(
+      variant === "original" || variant === "native-budget-v1",
+      "FORMAL_HOST_VARIANT",
+    );
+    trace.begin("parallel");
+    let joined;
+    try {
+      joined = await parallelInventory(
+        () => ({
+          finish: trace.time("secretary", () =>
+            secretaryInputs(selected.window),
+          ),
+          prokbot: trace.time("prokbot", () =>
+            prokbotSettings(variant, selected.window),
+          ),
+        }),
+        signal,
+        trace,
+      );
+    } catch (error) {
+      trace.end("parallel", true);
+      throw error;
+    }
+    trace.end("parallel");
+    const { other, list } = joined;
+    const arms = trace.time("join", () =>
+      checkedArms(other.finish(list), other.prokbot),
+    );
+    let used = false;
+    return () => {
+      const spec = current(
+        id,
+        (requested) => {
+          check(!used && requested === variant, "FORMAL_HOST_VARIANT");
+          used = true;
+          return arms;
+        },
+        trace,
+      );
+      check(used, "FORMAL_HOST_JOIN");
+      return spec;
+    };
+  }
+  return {
+    schedule,
+    current: (id: string, trace?: RetryTiming) =>
+      current(id, (variant) => settings(variant, trace), trace),
+    retryCurrent,
+  };
 }
 export type Stage = ReturnType<typeof stage>;
 export type Receipt = {
@@ -251,6 +339,8 @@ export async function work(
   const options = {
     id,
     current: () => s.current(id),
+    retryCurrent: (signal: AbortSignal, trace: RetryTiming) =>
+      s.retryCurrent(id, signal, trace),
     credential: c.credential,
   };
   if (!fs.existsSync(root)) {

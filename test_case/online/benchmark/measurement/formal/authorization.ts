@@ -1,3 +1,4 @@
+import { timed, type RetryTiming } from "../v3/secretary/retry-timing.ts";
 import { execFileSync } from "node:child_process";
 
 import { requireThat, repository, deploymentGuard, sha } from "../../io.ts";
@@ -80,43 +81,60 @@ export function billingIdentity(
     at: raw.at as string,
   };
 }
-export function refresh(options: FormalOptions, expected?: string) {
+export function refresh(
+  options: FormalOptions,
+  expected?: string,
+  trace?: RetryTiming,
+) {
   deploymentGuard(repository);
   const spec = options.current();
   // Validate route before touching credentials. A fixture cannot resolve a key.
-  assertFormalSpec(spec);
-  const live = spec.route.kind === "go";
-  enabled(spec);
-  requireThat(live === !!options.credential, "FORMAL_CREDENTIAL_MODE");
-  if (live) {
-    requireThat(
-      spec.plan.profile.workPolicy === "off-v1",
-      "FORMAL_RETIRED_CAMPAIGN",
-    );
-    requireThat(
-      spec.plan.opportunities.every((o) => Date.now() < Date.parse(o.deadline)),
-      "FORMAL_EXPIRED",
-    );
-    requireThat(
-      process.cwd() === repository &&
-        (!process.env.PWD || process.env.PWD === repository) &&
-        !Object.keys(process.env).some((k) =>
-          /^(SECRETARY_|PG|GIT_|WP6_|DEEPSEEK_|OPENAI_|OPENCODE_|DATABASE_URL|NODE_TLS_REJECT_UNAUTHORIZED|NODE_EXTRA_CA_CERTS|SSL_CERT_|NODE_USE_ENV_PROXY)/.test(
-            k,
-          ),
+  const live = timed(trace, "route", () => {
+    assertFormalSpec(spec);
+    const live = spec.route.kind === "go";
+    enabled(spec);
+    requireThat(live === !!options.credential, "FORMAL_CREDENTIAL_MODE");
+    if (live) {
+      requireThat(
+        spec.plan.profile.workPolicy === "off-v1",
+        "FORMAL_RETIRED_CAMPAIGN",
+      );
+      requireThat(
+        spec.plan.opportunities.every(
+          (o) => Date.now() < Date.parse(o.deadline),
         ),
-      "FORMAL_UNCLEAN_ENV",
+        "FORMAL_EXPIRED",
+      );
+      requireThat(
+        process.cwd() === repository &&
+          (!process.env.PWD || process.env.PWD === repository) &&
+          !Object.keys(process.env).some((k) =>
+            /^(SECRETARY_|PG|GIT_|WP6_|DEEPSEEK_|OPENAI_|OPENCODE_|DATABASE_URL|NODE_TLS_REJECT_UNAUTHORIZED|NODE_EXTRA_CA_CERTS|SSL_CERT_|NODE_USE_ENV_PROXY)/.test(
+              k,
+            ),
+          ),
+        "FORMAL_UNCLEAN_ENV",
+      );
+    }
+    return live;
+  });
+  if (live)
+    timed(trace, "source", () =>
+      requireThat(
+        sourceFingerprint().sha256 === spec.plan.hashes.source,
+        "FORMAL_CHECKOUT",
+      ),
     );
+  const access = live
+    ? timed(trace, "identity", () => authorize(options.credential!))
+    : undefined;
+  const frozen = timed(trace, "freeze", () => {
+    const value = freezeFormal(spec, access?.auth ?? null);
     requireThat(
-      sourceFingerprint().sha256 === spec.plan.hashes.source,
-      "FORMAL_CHECKOUT",
+      expected === undefined || value.freeze === expected,
+      "FORMAL_FREEZE_DRIFT",
     );
-  }
-  const access = live ? authorize(options.credential!) : undefined;
-  const frozen = freezeFormal(spec, access?.auth ?? null);
-  requireThat(
-    expected === undefined || frozen.freeze === expected,
-    "FORMAL_FREEZE_DRIFT",
-  );
+    return value;
+  });
   return { frozen, token: access?.token };
 }

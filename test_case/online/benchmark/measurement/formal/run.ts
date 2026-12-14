@@ -1,4 +1,6 @@
-import { requireThat, sha } from "../../io.ts";
+import { isDeepStrictEqual as equal } from "node:util";
+import type { RetryTiming } from "../v3/secretary/retry-timing.ts";
+import { deploymentGuard, repository, requireThat, sha } from "../../io.ts";
 import type { Checkpoint, ContentRef, EvidenceRef } from "../v3/contract.ts";
 import type {
   EvidenceMeta,
@@ -33,6 +35,11 @@ export type FormalRun = Run & {
 export type ExecutionOptions = FormalOptions & {
   id: string;
   freeze: string;
+  /** H6 joins fresh independent reads and recompiles the same schedule. */
+  retryCurrent?: (
+    signal: AbortSignal,
+    trace: RetryTiming,
+  ) => Promise<() => FormalSpec>;
   /** Optional host gate across resumed and paired domains, before reply release. */
   checkResponse?: (raw: string, stream: boolean) => void;
   /** Host-side check of old process, persisted domain and effect ledger. No target calls here. */
@@ -85,10 +92,12 @@ function controller(
   function fail(error: unknown) {
     if (!h.failure) append({ type: "error", ...failure(error) });
   }
+  let checking = false;
   function verify() {
     active();
     requireThat(!h.failure, "FORMAL_QUARANTINED");
     try {
+      requireThat(!checking, "FORMAL_RETRY_ACTIVITY");
       const receipt = refresh(options, freeze);
       active();
       return receipt;
@@ -96,6 +105,75 @@ function controller(
       fail(error);
       throw error;
     }
+  }
+  // A recovery check never returns a dispatch credential. During the only
+  // asynchronous gap even a separately arriving transport cannot get one.
+  async function checkRetry<T>(
+    signal: AbortSignal,
+    trace: RetryTiming,
+    observe: () => unknown,
+    command: () => Promise<T>,
+  ): Promise<T> {
+    requireThat(!checking, "FORMAL_RETRY_ACTIVITY");
+    checking = true;
+    const boundary = () => {
+      active();
+      signal.throwIfAborted();
+      requireThat(
+        arm === "secretary" &&
+          h.state === "ACTIVE" &&
+          !h.failure &&
+          h.pending &&
+          h.pending === spec.actions[h.cursor]?.key &&
+          [...h.wire.values()].every((w) => w.status === "COMPLETED"),
+        "FORMAL_RETRY_ACTIVITY",
+      );
+      return {
+        journal: structuredClone([
+          h.head,
+          h.cursor,
+          h.pending,
+          h.owners,
+          h.wire,
+        ]),
+        adapter: observe(),
+      };
+    };
+    try {
+      const before = trace.time("before", boundary);
+      if (options.retryCurrent) {
+        deploymentGuard(repository);
+        const fresh = await options.retryCurrent(signal, trace);
+        // Observe cancellations and lease drift before accessing host identity.
+        trace.time("journalAfter", () => {
+          active();
+          signal.throwIfAborted();
+          requireThat(
+            !h.failure && equal(before.journal[0], h.head),
+            "FORMAL_RETRY_ACTIVITY",
+          );
+        });
+        refresh(
+          { current: fresh, credential: options.credential },
+          freeze,
+          trace,
+        );
+      } else {
+        // H3's standalone adapter has only the original synchronous current.
+        // A failed H6 check can never reach this path.
+        refresh(options, freeze, trace);
+      }
+      trace.time("after", () =>
+        requireThat(equal(before, boundary()), "FORMAL_RETRY_ACTIVITY"),
+      );
+    } catch (error) {
+      fail(error);
+      throw error;
+    } finally {
+      checking = false;
+    }
+    // No yielding between the final comparison and the retry command write.
+    return command();
   }
   function save(
     position: Position,
@@ -208,6 +286,7 @@ function controller(
   return {
     run: Object.freeze(run),
     verify,
+    checkRetry,
     append,
     fail,
     h,

@@ -58,6 +58,7 @@ import {
   summary,
   work,
   type Context,
+  type ReadArms,
 } from "./work.ts";
 import { wireAudit, requestPressures } from "./audit.ts";
 
@@ -171,13 +172,14 @@ function fresh(h: Header) {
   );
   check(equal(h.profile, profile), "FORMAL_READER_CHANGED");
 }
-function options(h: Header): PrivateOptions {
+function options(h: Header, readArms?: ReadArms): PrivateOptions {
   const { config: c, gate, seed, root, profile } = h;
   const conditionsNow = conditions(
     gate.source.sha256,
     gate.variant,
     { gate: formalDigest(gate), input: formalDigest(c) },
     formalDigest(profile),
+    readArms,
   );
   check(equal(conditionsNow.arms, gate.arms), "FORMAL_W_ARM_DRIFT");
   return {
@@ -595,7 +597,7 @@ async function execute(
     recheck: () => fresh(h),
   };
   check(equal(sourceFingerprint(), h.gate.source), "FORMAL_PRIVATE_BUILD");
-  const st = stage(context, "work", () => options(h));
+  const st = stage(context, "work", (readArms) => options(h, readArms));
   const { schedule: s } = st;
   if (command === "prepare")
     return {

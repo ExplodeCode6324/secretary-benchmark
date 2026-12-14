@@ -1,3 +1,4 @@
+import type { RetryTiming } from "./retry-timing.ts";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -162,7 +163,12 @@ export function launch(
     interrupted = true;
     if (child.connected) child.send("stop", () => {});
   };
-  async function call(command: string, data: unknown, limit: AbortSignal) {
+  async function call(
+    command: string,
+    data: unknown,
+    limit: AbortSignal,
+    timing?: RetryTiming,
+  ) {
     const deadline = AbortSignal.any([signal, limit]);
     deadline.throwIfAborted();
     let abort: () => void;
@@ -182,12 +188,15 @@ export function launch(
         "S_WORKER_STOPPED",
       );
       const id = randomUUID();
-      child.stdin!.write(JSON.stringify({ id, command, data }) + "\n");
+      const lineOut = JSON.stringify({ id, command, data }) + "\n";
+      if (timing) timing.commandAt = Date.now();
+      child.stdin!.write(lineOut);
       const line = await Promise.race([lines.next(), cancelled]);
       deadline.throwIfAborted();
       requireThat(!line.done, "S_WORKER_EXIT");
       const result = JSON.parse(line.value);
       requireThat(result.id === id, "S_WORKER_PROTOCOL");
+      timing?.receive(result.timing);
       requireThat(!result.failure, "S_WORKER_" + command + "_FAILED");
       return result.data;
     } finally {

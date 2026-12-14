@@ -50,6 +50,7 @@ import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_sec
 import { launch, portNumber } from "./sandbox.ts";
 import { eligibility, awaitRetry, verifyRetry } from "./opportunity.ts";
 import type { First, Retry } from "./native.ts";
+import { RetryTiming } from "./retry-timing.ts";
 import { watchProgress } from "./progress.ts";
 import { closeWorker, stopDomain } from "./shutdown.ts";
 import { host, type FormalRun } from "../../formal/run.ts";
@@ -228,6 +229,7 @@ function adapter(
   async function work(
     command: "advance" | "deliver" | "retry",
     data: unknown = {},
+    timing?: RetryTiming,
   ) {
     const target = child,
       e = endpoint;
@@ -236,17 +238,22 @@ function adapter(
     // streams have independent H2 idle guards in addition to this clock.
     const boundary = cursor;
     commandStart = Math.max(last, ...projections.keys());
+    timing?.begin("monitor");
     const watch = watchProgress(idleMs, boundary, (s) =>
       formal && plan.lifecyclePolicy === pairPolicy
         ? Promise.resolve(boundary)
         : progressCursor(ownerGet(e, s), e.data_domain_id, e.instance_id),
     );
     progress = watch;
+    let failed = true;
     try {
-      return await target.call(command, data, watch.signal);
+      const value = await target.call(command, data, watch.signal, timing);
+      failed = false;
+      return value;
     } finally {
       progress = undefined;
       const activity = watch.finish();
+      timing?.end("monitor", failed);
       if (formal) record("wait", { command, generation, ...activity });
     }
   }
@@ -832,12 +839,15 @@ function adapter(
       "host",
     );
     const initial = record("block-frame", frame, "diagnostic");
-    const settled = () => {
-      h2.verify();
+    const stable = () => {
       (capture as FormalCapture).assertOpen();
+      const state = capture.state();
       requireThat(
         [...h2.h.wire.values()].every((w) => w.status === "COMPLETED") &&
-          capture.capturesSince(0).every((w) => w.complete && w.receipt) &&
+          !state.inFlight &&
+          !state.failures.length &&
+          previous.length + state.captures.length === h2.h.wire.size &&
+          state.captures.every((w) => w.complete && w.receipt) &&
           !frame.issues.some(
             (x) => x === "WIRE_PENDING" || x.startsWith("UNBOUND_HOST_EFFECT"),
           ) &&
@@ -845,6 +855,11 @@ function adapter(
           !frame.wire?.some((w) => w.role === "main"),
         "FORMAL_SECRETARY_NATIVE_UNKNOWN",
       );
+      return state;
+    };
+    const settled = () => {
+      h2.verify();
+      stable();
     };
     try {
       settled();
@@ -862,19 +877,59 @@ function adapter(
       const deadline = Math.min(
         ...plan.opportunities.map((o) => Date.parse(o.deadline)),
       );
+      const proofHead = h2.h.head;
       const waited = await awaitRetry(opportunity.due, deadline, signal);
-      const wait = record(
-        "backoff",
-        { ...opportunity, ...waited, deadline },
-        "runtime",
+      const timing = new RetryTiming(opportunity.due, deadline);
+      const wait = timing.time("backoff", () =>
+        record("backoff", { ...opportunity, ...waited, deadline }, "runtime"),
       );
-      settled();
-      retrying = first;
+      const boundary = () => {
+        const host = ledger.snapshotState();
+        requireThat(
+          h2.h.head.count === proofHead.count + 1 &&
+            generation === frame.generation &&
+            owner === snapshot.identity.data_domain_id &&
+            session === first.session &&
+            isDeepStrictEqual(host.effects, frame.effects) &&
+            isDeepStrictEqual(host.fixtureState, frame.fixtureState) &&
+            isDeepStrictEqual(host.resourceReads, frame.resourceReads) &&
+            child &&
+            !child.interrupted &&
+            active &&
+            !stopped &&
+            !progress &&
+            !retrying &&
+            cursor?.sequence === first.sequence &&
+            cursor.digest === first.digest,
+          "FORMAL_SECRETARY_NATIVE_STATE",
+        );
+        return {
+          captures: stable(),
+          host,
+          cursor: structuredClone(cursor),
+          owner,
+          generation,
+          session,
+          pid: child.pid,
+          last,
+          position: o.position(),
+          projections: [...projections.keys()],
+        };
+      };
       let result: Retry;
+      let measured;
       try {
-        result = await work("retry", { first, deadline });
+        result = await h2.checkRetry(signal, timing, boundary, async () => {
+          retrying = first;
+          try {
+            return await work("retry", { first, deadline }, timing);
+          } finally {
+            retrying = undefined;
+          }
+        });
       } finally {
-        retrying = undefined;
+        // The existing wait receipt has already closed, even on worker refusal.
+        measured = record("native-timing", timing.snapshot(), "diagnostic");
       }
       const next = record("native-result", result, "diagnostic");
       const fresh = await observe({}, input);
@@ -919,6 +974,7 @@ function adapter(
         initial,
         proof,
         wait,
+        measured,
         next,
         confirmation,
       );

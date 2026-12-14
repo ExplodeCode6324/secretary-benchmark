@@ -21,7 +21,14 @@ import {
   summaryOutputBudget,
   type BudgetRole,
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
-import { blockedState, pumpRetry, settle, timerResult } from "./native.ts";
+import {
+  blockedState,
+  pumpRetry,
+  settle,
+  timerResult,
+  workerTiming,
+  type WorkerTiming,
+} from "./native.ts";
 import { deliveryQuiescent } from "../../native-state.ts";
 import type { Profile } from "../contract.ts";
 import { rolePolicy, workerEnvironment } from "./environment.ts";
@@ -160,7 +167,7 @@ async function open(data: any) {
     : await serveCore(app, data.port, undefined, { pump: false });
   return { endpoint: server.endpoint, budgets, containment: true, timer };
 }
-async function handle(command: string, data: any) {
+async function handle(command: string, data: any, timing?: WorkerTiming) {
   if (command === "start") return open(data);
   if (!app || !server) throw Error("S_NOT_STARTED");
   if (command === "blocked") return blockedState(app);
@@ -176,7 +183,8 @@ async function handle(command: string, data: any) {
     };
   }
   if (command === "timer-result" && timer) return timerResult(app, data.first);
-  if (command === "retry") return pumpRetry(app, data.first, data.deadline);
+  if (command === "retry")
+    return pumpRetry(app, data.first, data.deadline, timing);
   if (command === "assembly") {
     const { store } = app;
     if (store.journalDigestAt(data.sequence) !== data.digest)
@@ -227,16 +235,19 @@ async function handle(command: string, data: any) {
 try {
   for await (const line of readline.createInterface({ input: process.stdin })) {
     const { id, command, data } = JSON.parse(line);
+    const timing = command === "retry" ? workerTiming() : undefined;
     try {
-      const result = await handle(command, data);
-      process.stdout.write(JSON.stringify({ id, data: result }) + "\n");
+      const result = await handle(command, data, timing);
+      process.stdout.write(JSON.stringify({ id, data: result, timing }) + "\n");
     } catch (error) {
       console.error(
         error instanceof Error
           ? error.stack?.replace(/[a-f0-9]{64}/g, "[digest]")
           : "S_FAILURE",
       );
-      process.stdout.write(JSON.stringify({ id, failure: true }) + "\n");
+      process.stdout.write(
+        JSON.stringify({ id, failure: true, timing }) + "\n",
+      );
     }
     if (command === "stop") break;
   }

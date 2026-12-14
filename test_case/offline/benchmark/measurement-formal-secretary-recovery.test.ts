@@ -219,6 +219,8 @@ test("a recovery opportunity requires one causal owner, original backlog and no 
     { state: "RECOVERY_BLOCKED" },
     { backlog: [] },
     { jobs: [{ ...first.jobs[0], next_attempt_at: null }] },
+    // A committed owner pending proposal disposition has no scheduled retry.
+    { jobs: [{ ...first.jobs[0], state: "COMMITTED", next_attempt_at: null }] },
   ] as Partial<First>[])
     assert.throws(
       () => eligibility({ ...first, ...patch }, before, input),
@@ -240,6 +242,7 @@ test("a timely start can finish after grace; duplicate inputs, drifting owner, r
   assert.equal(verify(sample()).successor, "n");
   const invalidate: ((s: ReturnType<typeof sample>) => void)[] = [
     (s) => (s.result.started += 5000),
+    (s) => (s.result.job.state = "FAILED"),
     (s) => (s.result.job.retry_generation = 1),
     (s) => (s.result.job.retry_round = 2),
     (s) => (s.result.job.source_end_sequence = 61),

@@ -9,6 +9,7 @@ import {
 import { pairProfile } from "../../v3/pair.ts";
 import { secretaryBudgetEnv } from "../../v3/config.ts";
 import { secretaryRoot } from "../../v3/source.ts";
+import { dependencies } from "./inventory.ts";
 import { formalDigest } from "../contract.ts";
 import type { Conditions } from "../schedule/batch.ts";
 
@@ -17,11 +18,16 @@ import type { Conditions } from "../schedule/batch.ts";
 export function secretarySettings(
   window: number,
 ): Conditions["arms"]["secretary"] {
+  return secretaryInputs(window)(dependencies());
+}
+
+/** The join always hashes the complete entries, in their original position. */
+export function secretaryInputs(window: number) {
   const profile = pairProfile("secretary", window);
   const tools = [...UNIFORM_SANDBOX_TOOLS, PAGED_RESOURCE_TOOL_V2];
   const base = path.join(repository, "test_case/online/benchmark/measurement");
   const product = inventory(path.join(secretaryRoot, "src/pi_secretary/src"));
-  return {
+  const settings = {
     profile,
     tools: tools.map((t) => t.name),
     permissions: [
@@ -59,21 +65,18 @@ export function secretarySettings(
         "native-state.ts",
       ].map((p) => sha(read(path.join(base, p)))),
     ]),
-    runtime: formalDigest({
-      node: [
-        process.version,
-        process.platform,
-        process.arch,
-        sha(read(fs.realpathSync(process.execPath))),
-      ],
-      pg: ["postgres", "initdb", "pg_ctl", "pg_controldata"].map((name) =>
-        sha(read(pgBinary(name))),
-      ),
-      dependencies: inventory(
-        path.join(repository, "node_modules"),
-        new Set([".bin"]),
-      ),
-      product,
-    }),
   };
+  const node = [
+    process.version,
+    process.platform,
+    process.arch,
+    sha(read(fs.realpathSync(process.execPath))),
+  ];
+  const pg = ["postgres", "initdb", "pg_ctl", "pg_controldata"].map((name) =>
+    sha(read(pgBinary(name))),
+  );
+  return (dependencies: ReturnType<typeof inventory>) => ({
+    ...settings,
+    runtime: formalDigest({ node, pg, dependencies, product }),
+  });
 }

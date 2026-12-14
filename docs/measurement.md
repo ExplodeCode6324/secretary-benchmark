@@ -6,6 +6,8 @@
 
 v3 对原生 Secretary、pi + pi-hermes-memory 和 ProkBot 做有限窗口及生命周期预检。各系统在各自独立的数据域运行，由脚本提供应答。单臂通过说明所选适配、实际请求观测和重算在冻结条件下可用。私有题与 LongMemEval 的正式评分批次由 [benchmark #8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) 承接。
 
+参照 [#125 原版校准](fix/evidence/issue125-calibration/verification.md) 和[分批配置](fix/evidence/issue125-calibration/receipts.json)。提取某批的 `config` 到私有目录。仅 Secretary 的 dev 可选 `restartRead: true`，在原问题、维护和观察之后重启同域并单列一次不评分的 Log 检索与切片回读。脚本已知首条会话标识。遇 INTERRUPTED 保存原始前缀，先对账，禁止直接续派。
+
 ### 准备检出
 
 使用 Node.js 22.19+、npm、Git、Python 3，将 PostgreSQL 18 服务端工具加入 PATH。使用干净的非部署检出，检查两套 Secretary gitlink 及递归子模块。输入、运行设施和导出放在有明确归属的 `.local/benchmark/` 目录，私有文件仅属主可读写。源码指纹包含 HEAD。恢复需使用原预检提交、相符运行时及原数据域。
@@ -61,9 +63,31 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
 
 每臂保留计划数、已执行数、可观察数、可判数及结果。区分容量拒绝、运行时缺失、观察缺口、自然压力前提未达、评分合同分歧和供应商故障。dev 导入遇容量阻断时窗口判 REJECTED。因输入无法核验或恢复阻断而提前停止的样本，保留实际前缀并将窗口判 UNKNOWN。pi 缺少维护开始记录时，成功信号没有完成率分母。旧原话退出后 OPEN 承诺仍可留有答案。自然遗漏为零时，修复率不适用。正文退出、是否实际读回原件、是否必须回源及正确使用各自取证。
 
-三臂配置、回读、接入和评分预检已交付，原三臂实跑回执仍为 INCOMPLETE，保留两项容量缺口。ProkBot 在 32,768 的实际请求超限，较大窗口的非审批角色缺输出上限观察，因此共同可行窗口尚未确认。Secretary 的固定 dev 历史在 100,000 的第 22 条导入出现容量阻断。单独的原生 dev 复测完成 46/46 条投递。#125 校准仍需核对相同 ENVIRONMENT 材料在实验窗内的投影、退出和退出后的请求。
+三臂配置、回读、接入和评分预检已交付，原三臂实跑回执仍为 INCOMPLETE，保留两项容量缺口。ProkBot 在 32,768 的实际请求超限，较大窗口的非审批角色缺输出上限观察，因此共同可行窗口尚未确认。Secretary 的固定 dev 历史在 100,000 的第 22 条导入出现容量阻断。单独的原生 dev 复测完成 46/46 条投递。#125 原版校准 E 已在 S 的 100,000 窗口核对相同 ENVIRONMENT 材料、退出及重启后切片回读。原版与预算修订版的后续结果分别见下文。
 
 脚本用量及控制应答用于核对接线。历史 LongMemEval 检索组件有自己的协议。v3 cleaned S 的计划分母保留 6 道 dev 与 50 道 smoke，包含阻断题，预检使用符合条件的 dev 输入。实际样本分母与缺面见[数据和评分证据](fix/evidence/issue7-measurement/L.md)及[组合证据](fix/evidence/issue7-measurement/integration.md)。
+
+### #125 的 100k 扩展
+
+[方案](fix/fix_20261213_issue125_prokbot.md) · [实测和首错](fix/evidence/issue125-calibration/X3.md) · [可提取配置与脱敏回执](fix/evidence/issue125-calibration/X3.json) · [H2 / K](fix/evidence/issue125-calibration/local-pr.md)
+
+H2 `af8a328` 固定 Secretary S2 `a0c0bb3`。停续、dev、配对 Secretary 与模式检查分别从 [K](fix/evidence/issue125-calibration/K.json) 逐批提取配置。历史重算用各自实测提交。100k 脚本共同窗口只适用于预算修订版对照。原版结果及配对、超长、连续输入证据分别保留。
+
+每批单独提取一个 `config` 到本检出新的私有文件。原版不填 `prokbotVariant`，修订版必须为 `native-budget-v1`。两者禁止混批。修订版要求在上述安装根有独立的 `prokbot/native-budget-v1/runtime.json`、缓存、镜像和清单，须经本地许可和 [X1 核验](fix/evidence/issue125-calibration/X1.md)。缺失或漂移时停止，不得复制原版描述或换标签。需要原版时使用原版清单和原检出。处理历史封存要按每批记录的提交恢复。
+
+1. 先提取修订版 `short2` 的配置。仅 `routes` 用已核验的私有题包校验本地工具沙箱，外部服务和正式评分关闭。在第一条运行中 `stop`，核查 `STOPPED`、首封存和资源释放，换进程 `resume`。短演练不判窗口可行。
+2. 新域运行修订版 `synthesis-check-v1`，一次自然等待和同域重启。验证非空提交和重启保留，以 `receipts[0].nextWaitSeconds` 确定原版、修订版两组长样本的 `maxSteps` 与 `maxDurationMs`（秒数乘 1000）。无实证则停止 ProkBot 长跑。
+3. `paired-v1` 固定同一 22 条投递、两次机会，四组分域串行。随后两版各用新域运行 `ultra-v1`。每批用新的 UUID。脚本在回复前按相同规则核算输入加预留，普通请求 4,096，审批 16,000。超 100,000 时返回 422 并锁止。缺预算仍为未知。读取 `report.json` 中 `samples[].observation` 的逐请求预算、维护提交、持久压缩、连续请求退出与恢复，通用压力结果另列。原版、修订版与 U 均不得合并计数。
+4. 连续长输入单列，修订版和原版依次在新域使用 [V.json](fix/evidence/issue125-calibration/V.json) 的两份配置。`continuous-v1` 为 10 批各 2,000 行库存。仅在第 5、10 批后各留一次固定维护机会。逐次核对压缩归档、采用、后续 Main 请求及原生观测的 `budget.batches[].timing`，计时定义及边界见 [V 实测](fix/evidence/issue125-calibration/V.md)。保留此前超窗证据。
+
+遇扩展 ProkBot 的 `INTERRUPTED`，停止、核归属并保全原运行目录及首错。仅在两个派发开关都关闭时取证。首次保留 `proof` 到独立私有记录，第二次以该摘要比对。仅能确认可核验的前缀、未知项与未发后缀，禁止续发、重跑原生失败或当作正常封存。
+
+```sh
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  npm run --silent benchmark -- measure-v3 prefix --run "$RUN"
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  npm run --silent benchmark -- measure-v3 prefix --run "$RUN" --sha256 "$PROOF"
+```
 
 ## Measurement v2
 

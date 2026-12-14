@@ -19,6 +19,7 @@ import {
 } from "../contract.ts";
 import { flattenContent } from "../runtime/index.ts";
 import { readBudget, validateNative } from "./profile.ts";
+import { intervals, retained } from "./synthesis.ts";
 import { prokbot } from "./prokbot.ts";
 import { now, type Driver, type Frame, type Options } from "./types.ts";
 export type { Frame, Options } from "./types.ts";
@@ -68,6 +69,8 @@ export function createAdapter(o: Options) {
     stopped = false,
     prepared = false,
     prior = -1;
+  const extended = arm === "prokbot" && !!plan.lifecyclePolicy;
+  let inputAt: { id: string; at: string; tick: number } | undefined;
   const delivered = new Set<string>(),
     spent = new Set<string>();
   const sourceVersion = profile.policyVersion;
@@ -297,6 +300,19 @@ export function createAdapter(o: Options) {
         prior = d.sequence;
         ledger.onInputDelivered(d.id, d.sequence);
         const before = capture.capturesSince(last).at(-1)?.seq ?? last;
+        capture.assertOpen();
+        if (extended) {
+          inputAt = { id: d.id, at: now(), tick: performance.now() };
+          run.record(
+            {
+              ...o.position(),
+              source: "prokbot.input",
+              sourceVersion,
+              kind: "runtime",
+            },
+            inputAt,
+          );
+        }
         const ack = await driver.deliver(d, route.text);
         return observe({}, { d, route, before, ...ack });
       }),
@@ -318,6 +334,95 @@ export function createAdapter(o: Options) {
             Date.parse(op.deadline),
           );
         let steps = 0;
+        if (extended) {
+          requireThat(inputAt && o.trajectory, "N_NO_LAST_INPUT");
+          const group = intervals(o.trajectory).find(
+            (g) => g.phase === op.phase,
+          );
+          requireThat(
+            group && group.target.id === inputAt.id,
+            "N_WRONG_INTERVAL",
+          );
+          const origin = performance.now(),
+            end = origin + op.maxDurationMs;
+          let checked26 = false;
+          const sample = (kind: string, state: unknown) => {
+            const tick = performance.now();
+            const timing = {
+              phase: op.phase,
+              startedAt,
+              inputAt,
+              tick,
+              steps,
+              kind,
+              at: now(),
+              elapsedMs: tick - origin,
+              sinceInputMs: tick - inputAt!.tick,
+            };
+            run.record(
+              {
+                ...o.position(),
+                source: "prokbot.wait",
+                sourceVersion,
+                kind: "runtime",
+              },
+              { timing, state },
+            );
+            return timing;
+          };
+          // Permit one second per wait step. Budget observation itself, including
+          // the terminal independent snapshot. Never extend a late deadline.
+          while (
+            steps < op.maxSteps &&
+            performance.now() < end - 1200 &&
+            Date.now() < until - 1200
+          ) {
+            const left = Math.min(
+              1000,
+              until - Date.now() - 1200,
+              end - performance.now() - 1200,
+            );
+            const drill = plan.lifecyclePolicy === "synthesis-check-v1";
+            const checkpoint = inputAt.tick + 26000;
+            await delay(
+              Math.max(
+                0,
+                drill && !checked26
+                  ? Math.min(left, checkpoint - performance.now())
+                  : left,
+              ),
+              undefined,
+              { signal },
+            );
+            steps++;
+            if (performance.now() - inputAt.tick < 15000) continue;
+            const snapshot = await driver.snapshot([]);
+            const storage = snapshot.storage as any;
+            const at26 = drill && !checked26 && performance.now() >= checkpoint;
+            if (at26) checked26 = true;
+            const result =
+              storage.state.observer.records.some(
+                (r: any) => r.outcome === "committed" && r.forwarded,
+              ) && retained(storage.memory, group.fact);
+            if (
+              at26 ||
+              result ||
+              storage.state.observer.activeInvocations.length
+            )
+              sample(at26 ? "26s" : "poll", snapshot);
+            if (result) break;
+          }
+          const frame = await observe();
+          const timing = sample("deadline", { storage: frame.storage });
+          frame.advance = {
+            startedAt,
+            steps,
+            quiescent: frame.quiescent,
+            elapsedMs: timing.elapsedMs,
+          };
+          frame.at = timing.at;
+          return frame;
+        }
         // No force, synthetic time or implicit retry. A native turn can schedule a deferred timer even when idle.
         while (steps < op.maxSteps && Date.now() < until) {
           await delay(Math.min(1000, until - Date.now()), undefined, {

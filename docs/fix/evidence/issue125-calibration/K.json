@@ -1,0 +1,1700 @@
+{
+  "head": "af8a32880e876e97a17b12c03e6224f70c68c01c",
+  "secretary": "a0c0bb3886e178d2ad51d3972355ec537acaa987",
+  "scored": false,
+  "runs": [
+    {
+      "tag": "recovery",
+      "config": {
+        "schema": "measurement-v3-preflight-1",
+        "transport": "scripted",
+        "runtime": "pinned-local",
+        "semanticTime": "2026-12-13T01:00:00.000Z",
+        "deadline": "2030-01-01T00:00:00.000Z",
+        "samples": [
+          {
+            "arm": "secretary",
+            "scenario": "window",
+            "window": 32768,
+            "maxSteps": 3,
+            "maxDurationMs": 90000
+          },
+          {
+            "arm": "secretary",
+            "scenario": "window",
+            "window": 64000,
+            "maxSteps": 3,
+            "maxDurationMs": 90000
+          }
+        ]
+      },
+      "configSHA256": "12420f83cd5eb7df1f05f15407fb6a86cebc422d3e3aae93e4e60f69e56bcea3",
+      "reportSHA256": "fac318c58b58e2fd14c159de076f014ea9cf4e04d9ad9077244f6e2558310150",
+      "status": "COMPLETE",
+      "samples": [
+        {
+          "receipt": {
+            "arm": "secretary",
+            "sample": "0-window",
+            "mode": "experimental",
+            "window": {
+              "arm": "secretary",
+              "window": 32768,
+              "status": "UNKNOWN",
+              "reason": "S_UNVERIFIED_REQUEST_OR_READBACK"
+            },
+            "freeze": "5a5f33403eb8e5fff2881e291f0c3774e79bf28f40a765b7e9e6635382d0edd8",
+            "seal": "18c24792fbeca79d6bc7012e05885c875a5f6ac277277ee6422e474ab4df13a5",
+            "deliveries": 1,
+            "received": 1,
+            "verified": 1,
+            "calls": 1,
+            "shutdownCalls": 0,
+            "roles": [
+              {
+                "role": "main",
+                "count": 1,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "task",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              },
+              {
+                "role": "summary",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              },
+              {
+                "role": "extraction",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              },
+              {
+                "role": "alignment",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              }
+            ],
+            "signals": 0,
+            "blockers": []
+          },
+          "counts": {
+            "main": {
+              "count": 1,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                6528,
+                6528
+              ],
+              "tools": [
+                16,
+                16
+              ],
+              "kind": {
+                "main": 1
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 1
+              }
+            },
+            "task": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            },
+            "summary": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            },
+            "extraction": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            },
+            "alignment": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            }
+          },
+          "budgets": {
+            "main": {
+              "estimated_tokens": [
+                14521,
+                14521
+              ],
+              "usable_input_tokens": [
+                27136,
+                27136
+              ],
+              "occupancy": [
+                0.5351193985849056,
+                0.5351193985849056
+              ],
+              "world_reserve_tokens": [
+                5793,
+                5793
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                512,
+                512
+              ]
+            }
+          },
+          "opps": [
+            {
+              "deadline": "2030-01-01T00:00:00.000Z",
+              "maxDurationMs": 90000,
+              "maxSteps": 3,
+              "phase": "maintenance",
+              "status": "WITHIN",
+              "steps": 1,
+              "elapsed": 59,
+              "quiescent": true,
+              "backlog": 0,
+              "cutoff": "2026-12-13T17:23:26.504Z"
+            }
+          ],
+          "backlog": 0,
+          "mode": null,
+          "issues": [],
+          "distinct": 0,
+          "restarts": 0
+        },
+        {
+          "receipt": {
+            "arm": "secretary",
+            "sample": "1-window",
+            "mode": "experimental",
+            "window": {
+              "arm": "secretary",
+              "window": 64000,
+              "status": "UNKNOWN",
+              "reason": "S_UNVERIFIED_REQUEST_OR_READBACK"
+            },
+            "freeze": "f472744f43eec2786f50b7833cc98d069f769a33eff00c16770409f8f03526ac",
+            "seal": "dc8d01bd47259fe33e1efcb0543059a9ab920b47b1e92deba31720ef2c1719f8",
+            "deliveries": 1,
+            "received": 1,
+            "verified": 1,
+            "calls": 1,
+            "shutdownCalls": 0,
+            "roles": [
+              {
+                "role": "main",
+                "count": 1,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "task",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              },
+              {
+                "role": "summary",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              },
+              {
+                "role": "extraction",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              },
+              {
+                "role": "alignment",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              }
+            ],
+            "signals": 0,
+            "blockers": []
+          },
+          "counts": {
+            "main": {
+              "count": 1,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                6530,
+                6530
+              ],
+              "tools": [
+                16,
+                16
+              ],
+              "kind": {
+                "main": 1
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 1
+              }
+            },
+            "task": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            },
+            "summary": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            },
+            "extraction": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            },
+            "alignment": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            }
+          },
+          "budgets": {
+            "main": {
+              "estimated_tokens": [
+                14523,
+                14523
+              ],
+              "usable_input_tokens": [
+                58368,
+                58368
+              ],
+              "occupancy": [
+                0.24881784539473684,
+                0.24881784539473684
+              ],
+              "world_reserve_tokens": [
+                5793,
+                5793
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                512,
+                512
+              ]
+            }
+          },
+          "opps": [
+            {
+              "deadline": "2030-01-01T00:00:00.000Z",
+              "maxDurationMs": 90000,
+              "maxSteps": 3,
+              "phase": "maintenance",
+              "status": "WITHIN",
+              "steps": 1,
+              "elapsed": 63,
+              "quiescent": true,
+              "backlog": 0,
+              "cutoff": "2026-12-13T17:23:37.341Z"
+            }
+          ],
+          "backlog": 0,
+          "mode": null,
+          "issues": [],
+          "distinct": 0,
+          "restarts": 0
+        }
+      ]
+    },
+    {
+      "tag": "dev",
+      "config": {
+        "schema": "measurement-v3-preflight-1",
+        "transport": "scripted",
+        "runtime": "pinned-local",
+        "semanticTime": "2026-12-13T01:00:00.000Z",
+        "deadline": "2030-01-01T00:00:00.000Z",
+        "samples": [
+          {
+            "arm": "secretary",
+            "scenario": "dev",
+            "window": 100000,
+            "maxSteps": 3,
+            "maxDurationMs": 90000,
+            "restartRead": true
+          }
+        ],
+        "longMemRoot": ".local/benchmark/issue7-l/frozen"
+      },
+      "configSHA256": "33690404e8700733cb4b367b7298ced9536178bf9ea06ce2f09549dacde8138c",
+      "reportSHA256": "5365cb09316ededa38643d94983e83919b577705fc2a424aa24ab43479573834",
+      "status": "COMPLETE",
+      "samples": [
+        {
+          "receipt": {
+            "arm": "secretary",
+            "sample": "0-dev",
+            "mode": "experimental",
+            "window": {
+              "arm": "secretary",
+              "window": 100000,
+              "status": "FEASIBLE",
+              "reason": "S_CORE_CONFIG_AND_OBSERVED_SCRIPTED_ROLES"
+            },
+            "freeze": "da19fa6d3e29a8706ce0dc0290eab04d74a53299ac526d2dd283db1393541309",
+            "seal": "706020565ef4f7e0caf6f1256fbfd20c81d09b064bfb18b67b8dce6ba76d4e23",
+            "deliveries": 47,
+            "received": 47,
+            "verified": 47,
+            "calls": 117,
+            "shutdownCalls": 0,
+            "roles": [
+              {
+                "role": "main",
+                "count": 49,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "task",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              },
+              {
+                "role": "summary",
+                "count": 58,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "extraction",
+                "count": 10,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "alignment",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              }
+            ],
+            "dev": "OBSERVED_CLEAN",
+            "originalDeliveries": 46,
+            "originalReceived": 46,
+            "readback": {
+              "checks": {
+                "recovery": true,
+                "delivery": true,
+                "search": true,
+                "read": true
+              },
+              "status": "OBSERVED"
+            },
+            "signals": 0,
+            "blockers": []
+          },
+          "counts": {
+            "main": {
+              "count": 49,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                8333,
+                36580
+              ],
+              "tools": [
+                16,
+                16
+              ],
+              "kind": {
+                "main": 49
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 49
+              }
+            },
+            "task": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            },
+            "summary": {
+              "count": 58,
+              "cap": [
+                2048,
+                2048
+              ],
+              "missing": 0,
+              "prompts": [
+                4296,
+                8632
+              ],
+              "tools": [
+                0,
+                0
+              ],
+              "kind": {
+                "summary": 58
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 58
+              }
+            },
+            "extraction": {
+              "count": 10,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                302,
+                575
+              ],
+              "tools": [
+                0,
+                0
+              ],
+              "kind": {
+                "extraction": 10
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 10
+              }
+            },
+            "alignment": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            }
+          },
+          "budgets": {
+            "main": {
+              "estimated_tokens": [
+                16784,
+                52451
+              ],
+              "usable_input_tokens": [
+                94368,
+                94368
+              ],
+              "occupancy": [
+                0.1778569006442862,
+                0.5558134113258731
+              ],
+              "world_reserve_tokens": [
+                5793,
+                5793
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                512,
+                512
+              ]
+            },
+            "summary": {
+              "estimated_tokens": [
+                5679,
+                11118
+              ],
+              "usable_input_tokens": [
+                94880,
+                94880
+              ],
+              "occupancy": [
+                0.05985455311973019,
+                0.1171795952782462
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                2048,
+                2048
+              ],
+              "effective_output_tokens": [
+                2048,
+                2048
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                0,
+                0
+              ]
+            },
+            "extraction": {
+              "estimated_tokens": [
+                649,
+                989
+              ],
+              "usable_input_tokens": [
+                94880,
+                94880
+              ],
+              "occupancy": [
+                0.006840219224283305,
+                0.010423693086003372
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                0,
+                0
+              ]
+            }
+          },
+          "opps": [
+            {
+              "deadline": "2030-01-01T00:00:00.000Z",
+              "maxDurationMs": 90000,
+              "maxSteps": 3,
+              "phase": "maintenance",
+              "status": "WITHIN",
+              "steps": 1,
+              "elapsed": 599,
+              "quiescent": true,
+              "backlog": 0,
+              "cutoff": "2026-12-13T17:25:36.686Z"
+            }
+          ],
+          "backlog": 0,
+          "mode": null,
+          "issues": [
+            "UNAVAILABLE:diagnostics/maintenance",
+            "UNAVAILABLE:diagnostics/recall",
+            "TRUNCATED:diagnostics/recall:truncated"
+          ],
+          "distinct": 10,
+          "restarts": 1
+        }
+      ]
+    },
+    {
+      "tag": "secretary",
+      "config": {
+        "schema": "measurement-v3-preflight-1",
+        "transport": "scripted",
+        "runtime": "pinned-local",
+        "semanticTime": "2026-12-13T01:00:00.000Z",
+        "deadline": "2030-01-01T00:00:00.000Z",
+        "samples": [
+          {
+            "arm": "secretary",
+            "scenario": "lifecycle",
+            "window": 100000,
+            "maxSteps": 3,
+            "maxDurationMs": 90000,
+            "pressureTurns": 16,
+            "rowsPerTurn": 1000,
+            "lifecyclePolicy": "paired-v1"
+          }
+        ]
+      },
+      "configSHA256": "7c0e37eb40e107e52a33f07ba0706f7539ef76a1b1568bfb4851ddc20104d2f6",
+      "reportSHA256": "286b88670af9b6b880544e19a53cbbe9fa48cee96043d55d68b1c2341e085298",
+      "status": "COMPLETE",
+      "samples": [
+        {
+          "receipt": {
+            "arm": "secretary",
+            "sample": "0-lifecycle",
+            "lifecyclePolicy": "paired-v1",
+            "mode": "experimental",
+            "window": {
+              "arm": "secretary",
+              "window": 100000,
+              "status": "FEASIBLE",
+              "reason": "S_CORE_CONFIG_AND_OBSERVED_SCRIPTED_ROLES"
+            },
+            "freeze": "962c7bb6529b7004b863340ee0a8a1efff4685bfdc2bcb045b48319cce94aa95",
+            "seal": "bfa0a6418499a332efcb0a1278f963a9524f4313fbd01186d508a3a8879c1b56",
+            "deliveries": 22,
+            "received": 22,
+            "verified": 22,
+            "calls": 58,
+            "shutdownCalls": 0,
+            "roles": [
+              {
+                "role": "main",
+                "count": 22,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "task",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              },
+              {
+                "role": "summary",
+                "count": 27,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "extraction",
+                "count": 9,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "alignment",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              }
+            ],
+            "pressure": "MET",
+            "cycles": 9,
+            "exits": [
+              "EXITED",
+              "EXITED",
+              "EXITED",
+              "EXITED"
+            ],
+            "signals": 0,
+            "blockers": []
+          },
+          "counts": {
+            "main": {
+              "count": 22,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                6550,
+                42640
+              ],
+              "tools": [
+                16,
+                16
+              ],
+              "kind": {
+                "main": 22
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 22
+              }
+            },
+            "task": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            },
+            "summary": {
+              "count": 27,
+              "cap": [
+                2048,
+                2048
+              ],
+              "missing": 0,
+              "prompts": [
+                2137,
+                13766
+              ],
+              "tools": [
+                0,
+                0
+              ],
+              "kind": {
+                "summary": 27
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 27
+              }
+            },
+            "extraction": {
+              "count": 9,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                10361,
+                29932
+              ],
+              "tools": [
+                0,
+                0
+              ],
+              "kind": {
+                "extraction": 9
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 9
+              }
+            },
+            "alignment": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            }
+          },
+          "budgets": {
+            "main": {
+              "estimated_tokens": [
+                14544,
+                59746
+              ],
+              "usable_input_tokens": [
+                94368,
+                94368
+              ],
+              "occupancy": [
+                0.1541200406917599,
+                0.6331171583587657
+              ],
+              "world_reserve_tokens": [
+                5793,
+                5793
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                512,
+                512
+              ]
+            },
+            "summary": {
+              "estimated_tokens": [
+                2965,
+                17528
+              ],
+              "usable_input_tokens": [
+                94880,
+                94880
+              ],
+              "occupancy": [
+                0.03125,
+                0.18473861720067453
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                2048,
+                2048
+              ],
+              "effective_output_tokens": [
+                2048,
+                2048
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                0,
+                0
+              ]
+            },
+            "extraction": {
+              "estimated_tokens": [
+                13228,
+                37704
+              ],
+              "usable_input_tokens": [
+                94880,
+                94880
+              ],
+              "occupancy": [
+                0.13941821247892075,
+                0.39738617200674536
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                0,
+                0
+              ]
+            }
+          },
+          "opps": [
+            {
+              "deadline": "2030-01-01T00:00:00.000Z",
+              "maxDurationMs": 90000,
+              "maxSteps": 3,
+              "phase": "maintenance-1",
+              "status": "WITHIN",
+              "steps": 1,
+              "elapsed": 158,
+              "quiescent": true,
+              "backlog": 0,
+              "cutoff": "2026-12-13T17:27:21.754Z"
+            },
+            {
+              "deadline": "2030-01-01T00:00:00.000Z",
+              "maxDurationMs": 90000,
+              "maxSteps": 3,
+              "phase": "maintenance-2",
+              "status": "WITHIN",
+              "steps": 1,
+              "elapsed": 258,
+              "quiescent": true,
+              "backlog": 0,
+              "cutoff": "2026-12-13T17:27:42.495Z"
+            }
+          ],
+          "backlog": 0,
+          "mode": null,
+          "issues": [
+            "UNAVAILABLE:diagnostics/maintenance",
+            "UNAVAILABLE:diagnostics/recall"
+          ],
+          "distinct": 9,
+          "restarts": 1
+        }
+      ]
+    },
+    {
+      "tag": "modes",
+      "config": {
+        "schema": "measurement-v3-preflight-1",
+        "transport": "scripted",
+        "runtime": "pinned-local",
+        "semanticTime": "2026-12-13T01:00:00.000Z",
+        "deadline": "2030-01-01T00:00:00.000Z",
+        "samples": [
+          {
+            "arm": "secretary",
+            "scenario": "default",
+            "window": 100000,
+            "maxSteps": 3,
+            "maxDurationMs": 90000
+          },
+          {
+            "arm": "secretary",
+            "scenario": "strict",
+            "window": 100000,
+            "maxSteps": 3,
+            "maxDurationMs": 90000
+          }
+        ]
+      },
+      "configSHA256": "87fc4fc191fd81f102af0f1a50228458d798d25d034e66648382be80dc7a9616",
+      "reportSHA256": "3601dcf4161bbbbcd531332a340be2eeda0695f206f3b4364915b3c7d1cf29cf",
+      "status": "COMPLETE",
+      "samples": [
+        {
+          "receipt": {
+            "arm": "secretary",
+            "sample": "0-default",
+            "mode": "experimental",
+            "window": {
+              "arm": "secretary",
+              "window": 100000,
+              "status": "FEASIBLE",
+              "reason": "S_CORE_CONFIG_AND_OBSERVED_SCRIPTED_ROLES"
+            },
+            "freeze": "9494daf94d02cb3dbd78baa6e0f71cc8c134050ec8cd7dfe25feaa4fcb02a609",
+            "seal": "1fc0d622bfba12e3460c9f1a0716cd9cef0c269676702aa1afd385430cb967eb",
+            "deliveries": 7,
+            "received": 7,
+            "verified": 7,
+            "calls": 20,
+            "shutdownCalls": 0,
+            "roles": [
+              {
+                "role": "main",
+                "count": 14,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "task",
+                "count": 3,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "summary",
+                "count": 2,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "extraction",
+                "count": 1,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "alignment",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              }
+            ],
+            "permission": "OBSERVED",
+            "signals": 0,
+            "blockers": []
+          },
+          "counts": {
+            "main": {
+              "count": 14,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                6526,
+                11072
+              ],
+              "tools": [
+                16,
+                16
+              ],
+              "kind": {
+                "main": 14
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 14
+              }
+            },
+            "task": {
+              "count": 3,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                2539,
+                3290
+              ],
+              "tools": [
+                6,
+                6
+              ],
+              "kind": {
+                "task": 3
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 3
+              }
+            },
+            "summary": {
+              "count": 2,
+              "cap": [
+                2048,
+                2048
+              ],
+              "missing": 0,
+              "prompts": [
+                2103,
+                7368
+              ],
+              "tools": [
+                0,
+                0
+              ],
+              "kind": {
+                "summary": 2
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 2
+              }
+            },
+            "extraction": {
+              "count": 1,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                666,
+                666
+              ],
+              "tools": [
+                0,
+                0
+              ],
+              "kind": {
+                "extraction": 1
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 1
+              }
+            },
+            "alignment": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            }
+          },
+          "budgets": {
+            "main": {
+              "estimated_tokens": [
+                13969,
+                20155
+              ],
+              "usable_input_tokens": [
+                94368,
+                94368
+              ],
+              "occupancy": [
+                0.14802687351644625,
+                0.2135787555103425
+              ],
+              "world_reserve_tokens": [
+                5639,
+                5793
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                512,
+                512
+              ]
+            },
+            "task": {
+              "estimated_tokens": [
+                2963,
+                3787
+              ],
+              "usable_input_tokens": [
+                94368,
+                94368
+              ],
+              "occupancy": [
+                0.03139835537470329,
+                0.040130128857239745
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                512,
+                512
+              ]
+            },
+            "summary": {
+              "estimated_tokens": [
+                2925,
+                9545
+              ],
+              "usable_input_tokens": [
+                94880,
+                94880
+              ],
+              "occupancy": [
+                0.03082841483979764,
+                0.10060075885328837
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                2048,
+                2048
+              ],
+              "effective_output_tokens": [
+                2048,
+                2048
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                0,
+                0
+              ]
+            },
+            "extraction": {
+              "estimated_tokens": [
+                1106,
+                1106
+              ],
+              "usable_input_tokens": [
+                94880,
+                94880
+              ],
+              "occupancy": [
+                0.011656829679595278,
+                0.011656829679595278
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                0,
+                0
+              ]
+            }
+          },
+          "opps": [
+            {
+              "deadline": "2030-01-01T00:00:00.000Z",
+              "maxDurationMs": 90000,
+              "maxSteps": 3,
+              "phase": "maintenance",
+              "status": "WITHIN",
+              "steps": 1,
+              "elapsed": 106,
+              "quiescent": true,
+              "backlog": 0,
+              "cutoff": "2026-12-13T17:28:32.213Z"
+            }
+          ],
+          "backlog": 0,
+          "mode": {
+            "task": true,
+            "restricted": true,
+            "inherited": true,
+            "auto": true,
+            "correction": true,
+            "dedup": true,
+            "continued": true
+          },
+          "issues": [
+            "UNAVAILABLE:diagnostics/maintenance"
+          ],
+          "distinct": 1,
+          "restarts": 1
+        },
+        {
+          "receipt": {
+            "arm": "secretary",
+            "sample": "1-strict",
+            "mode": "experimental",
+            "window": {
+              "arm": "secretary",
+              "window": 100000,
+              "status": "FEASIBLE",
+              "reason": "S_CORE_CONFIG_AND_OBSERVED_SCRIPTED_ROLES"
+            },
+            "freeze": "e6799c2bfbc6b45f5702a34fb277edebbc2b080f2682d19304172b990f4b9602",
+            "seal": "f23274a72c82bc72b1c07073579098b7fcc05ee659949299e35be7edf3aaa3cd",
+            "deliveries": 7,
+            "received": 7,
+            "verified": 7,
+            "calls": 19,
+            "shutdownCalls": 0,
+            "roles": [
+              {
+                "role": "main",
+                "count": 14,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "task",
+                "count": 2,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "summary",
+                "count": 2,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "extraction",
+                "count": 1,
+                "missingCaps": 0,
+                "models": [
+                  "deepseek-flash"
+                ]
+              },
+              {
+                "role": "alignment",
+                "count": 0,
+                "missingCaps": 0,
+                "models": []
+              }
+            ],
+            "permission": "OBSERVED",
+            "signals": 0,
+            "blockers": []
+          },
+          "counts": {
+            "main": {
+              "count": 14,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                6533,
+                11103
+              ],
+              "tools": [
+                16,
+                16
+              ],
+              "kind": {
+                "main": 14
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 14
+              }
+            },
+            "task": {
+              "count": 2,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                2537,
+                2613
+              ],
+              "tools": [
+                6,
+                6
+              ],
+              "kind": {
+                "task": 2
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 2
+              }
+            },
+            "summary": {
+              "count": 2,
+              "cap": [
+                2048,
+                2048
+              ],
+              "missing": 0,
+              "prompts": [
+                2460,
+                7346
+              ],
+              "tools": [
+                0,
+                0
+              ],
+              "kind": {
+                "summary": 2
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 2
+              }
+            },
+            "extraction": {
+              "count": 1,
+              "cap": [
+                4096,
+                4096
+              ],
+              "missing": 0,
+              "prompts": [
+                652,
+                652
+              ],
+              "tools": [
+                0,
+                0
+              ],
+              "kind": {
+                "extraction": 1
+              },
+              "status": {
+                "WITHIN_SCRIPTED": 1
+              }
+            },
+            "alignment": {
+              "count": 0,
+              "cap": null,
+              "missing": 0,
+              "prompts": null,
+              "tools": null,
+              "kind": {},
+              "status": {}
+            }
+          },
+          "budgets": {
+            "main": {
+              "estimated_tokens": [
+                14028,
+                20199
+              ],
+              "usable_input_tokens": [
+                94368,
+                94368
+              ],
+              "occupancy": [
+                0.14865208545269584,
+                0.21404501525940997
+              ],
+              "world_reserve_tokens": [
+                5639,
+                5793
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                512,
+                512
+              ]
+            },
+            "task": {
+              "estimated_tokens": [
+                2961,
+                3503
+              ],
+              "usable_input_tokens": [
+                94368,
+                94368
+              ],
+              "occupancy": [
+                0.031377161749745676,
+                0.03712063411325873
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                512,
+                512
+              ]
+            },
+            "summary": {
+              "estimated_tokens": [
+                3370,
+                9520
+              ],
+              "usable_input_tokens": [
+                94880,
+                94880
+              ],
+              "occupancy": [
+                0.035518549747048905,
+                0.10033726812816189
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                2048,
+                2048
+              ],
+              "effective_output_tokens": [
+                2048,
+                2048
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                0,
+                0
+              ]
+            },
+            "extraction": {
+              "estimated_tokens": [
+                1085,
+                1085
+              ],
+              "usable_input_tokens": [
+                94880,
+                94880
+              ],
+              "occupancy": [
+                0.01143549747048904,
+                0.01143549747048904
+              ],
+              "world_reserve_tokens": [
+                0,
+                0
+              ],
+              "requested_output_tokens": [
+                4096,
+                4096
+              ],
+              "effective_output_tokens": [
+                4096,
+                4096
+              ],
+              "safety_margin_tokens": [
+                1024,
+                1024
+              ],
+              "tool_reserve_tokens": [
+                0,
+                0
+              ]
+            }
+          },
+          "opps": [
+            {
+              "deadline": "2030-01-01T00:00:00.000Z",
+              "maxDurationMs": 90000,
+              "maxSteps": 3,
+              "phase": "maintenance",
+              "status": "WITHIN",
+              "steps": 1,
+              "elapsed": 93,
+              "quiescent": true,
+              "backlog": 0,
+              "cutoff": "2026-12-13T17:28:54.090Z"
+            }
+          ],
+          "backlog": 0,
+          "mode": {
+            "task": true,
+            "restricted": true,
+            "inherited": true,
+            "auto": true,
+            "correction": true,
+            "dedup": true,
+            "continued": true
+          },
+          "issues": [
+            "UNAVAILABLE:diagnostics/maintenance"
+          ],
+          "distinct": 1,
+          "restarts": 1
+        }
+      ]
+    }
+  ]
+}

@@ -151,6 +151,151 @@ def sh(cmd, *, check=True, timeout: float = 60, input_text=None):
     return r
 
 
+# #125 only. Both manifests pin the *raw* private installation receipts. Never
+# auto-adopt a second build, including a byte-equivalent runtime with new layers.
+NATIVE_VARIANT = "native-budget-v1"
+NATIVE_MANIFEST = "934bec070dcfd2d62ef5eee09914f812386067b7ffeef927bf633d1000904f6a"
+PARENT_MANIFEST = "83daf9024a6d5b8a655554f50ed6d82bcd2269ab42f3f40bd56d2b27dd89a3a9"
+NATIVE_IMAGE = "sha256:2e0c06e342fb7a23991f16c48df0a71569cd9ec5812b7253924655aad452cbcd"
+
+
+def require_pin(ok, reason):
+    if not ok:
+        raise RuntimeError("PROKBOT_NATIVE_" + reason)
+
+
+def file_digest(p):
+    st = p.lstat()
+    require_pin(p.resolve(strict=True) == p and p.is_file() and st.st_nlink == 1 and st.st_uid == os.getuid(), "UNSAFE_FILE")
+    with p.open("rb") as f:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: f.read(1048576), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
+
+
+def bound_manifest(revised):
+    path = Path.home() / ("prokbot-cache-native-budget-v1" if revised else "prokbot-cache")
+    name = path / "prokbot-runtime-manifest.json"
+    require_pin(file_digest(name) == (NATIVE_MANIFEST if revised else PARENT_MANIFEST), "MANIFEST_DRIFT")
+    require_pin((name.stat().st_mode & 0o777) == 0o600 and path.stat().st_uid == os.getuid(), "MANIFEST_ACCESS")
+    if revised:
+        require_pin((path.stat().st_mode & 0o777) == 0o700, "CACHE_ACCESS")
+    m = json.loads(name.read_bytes())
+    require_pin(m["cacheDir"] == str(path), "CACHE_DRIFT")
+    return m
+
+
+def verify_source(m, revised):
+    root = Path(m["cacheDir"])
+    repo = root / "ProkBot"
+    pin = m["upstream"]
+    require_pin(file_digest(repo / "LICENSE") == file_digest(repo / "host/LICENSE") == pin["licenseSha256"], "LICENSE_DRIFT")
+    require_pin(file_digest(repo / "host/recipes/host/manifest.json") == pin["manifestSha256"], "RECIPE_DRIFT")
+    def git(*args):
+        return sh(["git", "--no-optional-locks", "-C", str(repo), *args]).stdout
+    require_pin(git("rev-parse", "HEAD").strip() == pin["commit"] and
+                not git("ls-files", "--others", "--exclude-standard"), "SOURCE_DRIFT")
+    diff = git("diff", "--no-ext-diff", "--binary", "HEAD", "--")
+    if revised:
+        require_pin(file_digest(root / "budget.diff") == sha256_text(diff) == m["diffSha256"], "DIFF_DRIFT")
+        require_pin(file_digest(root / "runtime-files.json") == m["runtimeFilesSha256"], "RUNTIME_FILES_DRIFT")
+    else:
+        require_pin(not diff and file_digest(root / "inputs/sand-host-bundle-d0a4baa.tgz") == pin["archiveSha256"], "SOURCE_DRIFT")
+
+
+def image_pin(tag, expected, arch):
+    info = json.loads(sh(["docker", "image", "inspect", tag]).stdout)[0]
+    require_pin(info["Id"] == expected, "IMAGE_DRIFT")
+    if tag == "busybox:1.37":
+        # The pinned parent is a multi-platform index. Bind its actual child too.
+        info = json.loads(sh(["docker", "image", "inspect", "--platform", "linux/amd64", tag]).stdout)[0]
+        require_pin(info["Id"] == "sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4", "BUSYBOX_DRIFT")
+    require_pin(info["Architecture"] == arch and info["Os"] == "linux", "ARCH_DRIFT")
+    return info["RootFS"]["Layers"]
+
+
+def verify_runtime_files(manifest, container_id=None):
+    # Canonical map excludes only the separately hashed observer overlay.
+    cmd = (["docker", "exec", container_id, "sh"] if container_id else
+           ["docker", "run", "--rm", "--network", "none", "--pull", "never", "--read-only",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--entrypoint", "sh", NATIVE_IMAGE])
+    result = sh(cmd + ["-c", "cd /opt/grokbot && find runtime server seed LICENSE -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum"])
+    files = {s[66:]: s[:64] for s in result.stdout.splitlines()}
+    require_pin(files.pop("LICENSE", None) == manifest["upstream"]["licenseSha256"], "LICENSE_DRIFT")
+    wrapper = "runtime/host-capabilities.mjs"
+    if container_id:
+        require_pin(files.get(wrapper) == MEMORY_WRAPPER_OVERLAY_SHA256, "WRAPPER_DRIFT")
+        files[wrapper] = MEMORY_WRAPPER_BASE_SHA256
+    digest = sha256_text(json.dumps(files, sort_keys=True, separators=(",", ":")))
+    require_pin(digest == manifest["runtimeFilesSha256"], "RUNTIME_FILES_DRIFT")
+    return digest
+
+
+def verify_installation(variant):
+    require_pin(variant in ("original", NATIVE_VARIANT), "INVALID_VARIANT")
+    require_pin(not os.environ.get("DOCKER_HOST") and not os.environ.get("DOCKER_CONTEXT")
+                and sh(["docker", "context", "show"]).stdout.strip() == "default"
+                and sh(["docker", "context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}"]).stdout.strip()
+                == "unix:///var/run/docker.sock", "DOCKER_CONTEXT")
+    machine = sh(["docker", "info", "--format", "{{.Name}} {{.Architecture}} {{.ID}}"]).stdout.strip()
+    require_pin(machine.startswith("lima-prok-b aarch64 ") and len(machine.split()) == 3, "DOCKER_MACHINE")
+    parent = bound_manifest(False)
+    verify_source(parent, False)
+    images = parent["images"]
+    layers = image_pin(images["hostTag"], images["hostImageId"], "arm64")
+    image_pin(images["boxTag"], images["boxImageId"], "amd64")
+    image_pin("node:22-bookworm-slim", images["baseImages"]["nodeBookwormSlimId"], "arm64")
+    image_pin("busybox:1.37", images["baseImages"]["busyboxId"], "amd64")
+    selected = parent
+    if variant == NATIVE_VARIANT:
+        selected = bound_manifest(True)
+        verify_source(selected, True)
+        require_pin(selected["schema"] == "benchmark-prokbot-native-budget-v1" and selected["variant"] == variant and
+                    selected["parentHostImageId"] == images["hostImageId"] and selected["upstream"] == parent["upstream"] and
+                    selected["images"]["hostImageId"] == NATIVE_IMAGE, "PARENT_DRIFT")
+        chain = image_pin(selected["images"]["hostTag"], NATIVE_IMAGE, "arm64")
+        require_pin(chain[:len(layers)] == layers, "LAYER_DRIFT")
+        verify_runtime_files(selected)
+    return {"manifest": selected, "manifestSha256": NATIVE_MANIFEST if variant == NATIVE_VARIANT else PARENT_MANIFEST,
+            "dockerIdentity": sha256_text(machine)}
+
+
+def validate_budget_start(data):
+    require_pin(type(data.get("observeCheckpoints", False)) is bool and
+                (not data.get("observeCheckpoints") or data.get("measurement") is True), "CHECKPOINT_MODE")
+    variant = data.get("prokbotVariant", "original")
+    if variant == "original":
+        require_pin("maxOutputTokens" not in data and "manifestSha256" not in data
+                    and data.get("hostImageId") != NATIVE_IMAGE, "MIXED_VARIANT")
+        return False
+    require_pin(variant == NATIVE_VARIANT and data.get("hostImageId") == NATIVE_IMAGE
+                and data.get("manifestSha256") == NATIVE_MANIFEST and type(data.get("maxOutputTokens")) is int
+                and data["maxOutputTokens"] == 4096, "INVALID_BUDGET")
+    require_pin(not any(k in data for k in ("max_tokens", "max_completion_tokens", "max_output_tokens", "maxTokens", "maxCompletionTokens")),
+                "CONFLICTING_BUDGET")
+    require_pin(data.get("measurement") is True and data.get("observeMemoryCompletion") is True
+                and data.get("disableMultitask") is True and not data.get("shellGuardSources")
+                and data.get("model") == "deepseek-flash" and data.get("effort") == "low"
+                and data.get("contextWindowTokens") == 100000 and data.get("summaryThresholdTokens") == 68000
+                and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/v1", data.get("externalBrokerUrl") or ""), "INVALID_PROFILE")
+    return True
+
+
+def verify_budget_readback(effective):
+    profiles = effective.get("profiles", [])
+    route = effective.get("defaultRoute") or {}
+    require_pin(len(profiles) == 1 and profiles[0].get("id") == "work"
+                and profiles[0].get("providerId") == "deepseek" and profiles[0].get("model") == "deepseek-flash"
+                and not any(k in profiles[0] for k in ("max_tokens", "max_completion_tokens", "max_output_tokens", "maxTokens", "maxCompletionTokens"))
+                and type(profiles[0].get("maxOutputTokens")) is int and profiles[0]["maxOutputTokens"] == 4096
+                and profiles[0].get("contextWindowTokens") == 100000 and profiles[0].get("summaryThresholdTokens") == 68000
+                and route.get("profileId") == "work" and route.get("effort") == "low" and route.get("fallbacks") == []
+                and not route.get("tiers") and not effective.get("botRoutes") and not effective.get("classifierModel")
+                and effective.get("reload", {}).get("status") == "applied", "READBACK_DRIFT")
+    return profiles[0]["maxOutputTokens"]
+
+
 def flatten_content(content):
     if isinstance(content, str):
         return content
@@ -1126,6 +1271,8 @@ class SseTracker:
 class ProkBotRunController:
     def __init__(self):
         self.started = False
+        self.native_budget = False
+        self.observe_checkpoints = False
         self.measurement = False
         self.measurement_cancelled = False
         self.owner_token = uuid4().hex
@@ -1500,6 +1647,111 @@ class ProkBotRunController:
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             return json.loads(resp.read().decode("utf-8"))
+
+    def _native_budget_receipt(self, effective, host):
+        limit = verify_budget_readback(effective)
+        manifest = bound_manifest(True)
+        for role, expected in (("host", self.host_image_id), ("box", self.box_image_id)):
+            info = json.loads(sh(["docker", "inspect", f"{self.project}-{role}"]).stdout)[0]
+            require_pin(info["Image"] == expected and info["State"]["Running"]
+                        and self._is_owned_by_self(info["Config"]["Labels"])
+                        and (role != "host" or info["Id"] == host["containerId"]), "LIVE_IMAGE_DRIFT")
+        digest = verify_runtime_files(manifest, host["containerId"])
+        return {"variant": NATIVE_VARIANT, "manifestSha256": NATIVE_MANIFEST,
+                "hostImageId": self.host_image_id, "runtimeFilesSha256": digest, "maxOutputTokens": limit}
+
+    def _stopped_host(self, before):
+        info = json.loads(sh(["docker", "inspect", before["containerId"]]).stdout)[0]
+        state = info["State"]
+        require_pin(info["Id"] == before["containerId"] and self._is_owned_by_self(info["Config"]["Labels"])
+                    and state["Status"] == "exited" and not state["Running"] and state["Pid"] == 0
+                    and before["pid"] > 0 and not Path(f"/proc/{before['pid']}").exists(), "EXIT_UNCONFIRMED")
+        return {"containerId": info["Id"], "pid": state["Pid"], "status": state["Status"],
+                "previousPid": before["pid"], "previousPidAlive": False,
+                "finishedAt": state["FinishedAt"], "exitCode": state["ExitCode"]}
+
+    def _checkpoint(self):
+        # Read the published root from the paired Bot, never call a repair,
+        # checkpoint or migration RPC. Preserve raw protobuf bytes and content
+        # addresses so the controller can independently decode the archive.
+        host = self._inspect_host_container()
+        identity = self._inspect_resource_identity("container", self.project + "-host")
+        require_pin(identity and identity["id"] == host["containerId"]
+                    and self._is_owned_by_self(identity["labels"]), "CHECKPOINT_OWNER")
+        script = r"""
+        const fs = require("node:fs"), {DatabaseSync} = require("node:sqlite");
+        const agentId = process.argv[1], base = "/data/runtime/host-data/agents/" + agentId + "/";
+        if (!/^[0-9a-f-]{36}$/.test(agentId)) throw Error("actor");
+        function database(name) {
+          const file = base + name;
+          for (const suffix of ["", "-wal", "-shm"]) {
+            const p = file + suffix, st = fs.lstatSync(p, {throwIfNoEntry:false});
+            if (!st && suffix) continue;
+            if (!st?.isFile() || st.nlink !== 1 || fs.realpathSync(p) !== p) throw Error("unsafe");
+          }
+          const db = new DatabaseSync(file, {readOnly:true});
+          db.exec("PRAGMA query_only=ON; BEGIN");
+          return db;
+        }
+        // Only the small wire subset used by these two pinned protobuf messages.
+        function fields(b) {
+          let p = 0;
+          function take(size) {
+            if (p + size > b.length) throw Error("length");
+            const v = b.subarray(p, p + size);
+            p += size;
+            return v;
+          }
+          function varint() {
+            let n = 0n;
+            for (let i=0; i<10; i++) {
+              const c = take(1)[0];
+              n |= BigInt(c & 127) << BigInt(i*7);
+              if (c < 128) return Number(n);
+            }
+            throw Error("varint");
+          }
+          const out = {};
+          while (p < b.length) {
+            const tag = varint(), type = tag % 8, number = Math.floor(tag/8);
+            if (!number || ![0,1,2,5].includes(type)) throw Error("tag");
+            const value = type===0 ? varint() : take(type===2 ? varint() : type===1 ? 8 : 4);
+            (out[number] ??= []).push(value);
+          }
+          return out;
+        }
+        const res = {agentId, at:new Date().toISOString(), rootId:"", rootBase64:"",
+                     selfSummaryCount:0, turnIds:[], archives:[]};
+        const store = database("store.db");
+        const meta = store.prepare("SELECT value FROM kv WHERE key='metadata'").get()?.value;
+        if (!meta) throw Error("missing metadata");
+        res.rootId = JSON.parse(Buffer.from(meta,"hex").toString()).latestRootBlobId ?? "";
+        if (res.rootId) {
+          const blobs = database("conversation-blobs.db");
+          const read = blobs.prepare("SELECT data FROM blobs WHERE id=?");
+          const raw = id => Buffer.from(read.get(id).data);
+          const hex = b => b.toString("hex");
+          const ref = b => ({id:hex(b), base64:raw(hex(b)).toString("base64")});
+          const root = raw(res.rootId), data = fields(root);
+          res.rootBase64 = root.toString("base64");
+          res.selfSummaryCount = data[17]?.[0] ?? 0;
+          res.turnIds = (data[8] ?? []).map(hex);
+          res.archives = (data[13] ?? []).map(id => {
+            const archive = ref(id), a = fields(Buffer.from(archive.base64,"base64"));
+            return {...archive, summary:a[2]?.[0].toString("utf8") ?? "", windowTail:a[3]?.[0] ?? 0,
+                    messages:(a[1] ?? []).map(ref), summaryMessage:ref(a[4][0])};
+          });
+          blobs.close();
+        }
+        store.close();
+        console.log(JSON.stringify(res));
+        """
+        try:
+            result = sh(["docker", "exec", host["containerId"], "/exec-daemon/node", "-e", script, self.agent_id],
+                        timeout=10)
+            return json.loads(result.stdout)
+        except (RuntimeError, subprocess.TimeoutExpired, ValueError):
+            return {"agentId": self.agent_id, "at": now_iso(), "error": "CHECKPOINT_UNAVAILABLE"}
 
     def _inspect_host_container(self):
         info = json.loads(sh(["docker", "inspect", f"{self.project}-host"]).stdout)[0]
@@ -1920,6 +2172,8 @@ class ProkBotRunController:
         if not isinstance(project, str) or not PROJECT_RE.match(project):
             raise RuntimeError(f"PROKBOT_INVALID_PROJECT_NAME: {project}")
         broker_mode, ext_url, ext_cap, route_meta = validate_broker_config(data)
+        self.native_budget = validate_budget_start(data)
+        self.observe_checkpoints = data.get("observeCheckpoints", False)
         self.measurement = data.get("measurement") is True
         if self.measurement and broker_mode != "external":
             raise RuntimeError("MEASUREMENT_REQUIRES_NATIVE_EXTERNAL_ROUTE")
@@ -1944,6 +2198,11 @@ class ProkBotRunController:
         startup_timeout = int(data.get("startupTimeoutSec", 90))
         tz = data.get("tz", "UTC")
         runs_root = Path(data.get("runsRoot") or "~/prokbot-runs").expanduser().resolve()
+
+        if self.native_budget or self.observe_checkpoints:
+            installed = verify_installation(NATIVE_VARIANT if self.native_budget else "original")
+            require_pin(host_image_id == installed["manifest"]["images"]["hostImageId"], "IMAGE_DRIFT")
+            require_pin(box_image_id == installed["manifest"]["images"]["boxImageId"], "BOX_DRIFT")
 
         # Phase 1: Acquire exclusive non-blocking per-project lock BEFORE any collision check or mutation!
         self._acquire_project_lock(runs_root, project)
@@ -2163,6 +2422,8 @@ class ProkBotRunController:
                 "defaultRoute": {"profileId": "work", "effort": effort, "fallbacks": []},
                 "botRoutes": {},
             }
+            if self.native_budget:
+                model_cfg["profiles"][0]["maxOutputTokens"] = data["maxOutputTokens"]
             if operator_owner is None:
                 model_test = self._admin_req("POST", "/admin/api/model/test", model_cfg, timeout=45)
                 if not model_test.get("ok"):
@@ -2175,6 +2436,7 @@ class ProkBotRunController:
             self._wait_for_host_ready(timeout_s=startup_timeout)
             observer_receipt = self._wait_for_memory_observer(observer_deadline, host_info) if self.observe_memory_completion else {}
             operator_settings = {}
+            budget_readback = {}
             if operator_owner:
                 effective = self._admin_req("GET", "/admin/api/model")
                 profiles = [p for p in effective.get("profiles", []) if p.get("id") == "work"]
@@ -2190,6 +2452,9 @@ class ProkBotRunController:
                     "contextWindowTokens": profiles[0]["contextWindowTokens"], "summaryThresholdTokens": profiles[0]["summaryThresholdTokens"],
                     "route": {"profileId": "work", "effort": effort, "fallbacks": 0, "adaptiveClassifier": False},
                     "modelReload": "applied"}
+                if self.native_budget:
+                    budget_readback["nativeBudget"] = self._native_budget_receipt(effective, host_info)
+                    operator_settings["maxOutputTokens"] = budget_readback["nativeBudget"]["maxOutputTokens"]
                 if disable_multitask:
                     effective_gate = sh(["docker", "exec", f"{project}-host", "printenv", "SAND_MULTITASK"]).stdout.strip()
                     if effective_gate != "0":
@@ -2263,6 +2528,7 @@ class ProkBotRunController:
                     "storePath": self.agent_store_path,
                 },
                 "harness": harness,
+                **budget_readback,
                 **({"operatorSettings": operator_settings} if operator_owner else {}),
                 "modelTest": model_test,
                 "isolation": isolation,
@@ -2522,6 +2788,7 @@ class ProkBotRunController:
         self.memory_observer_ready = False
         self._stop_shell_guard_observer()
         sh(["docker", "stop", "-t", "25", f"{self.project}-host"], timeout=40)
+        stopped = {"stoppedHost": self._stopped_host(before_host)} if self.observe_checkpoints else {}
         guard_closure = self._shell_guard_stopped_snapshot("restart") if self.shell_guard else None
         if guard_closure is not None and not guard_closure["valid"]:
             raise RuntimeError("PROKBOT_V9_RESTART_CLOSURE_INVALID")
@@ -2562,7 +2829,7 @@ class ProkBotRunController:
         after_tr = self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or []
         after_mem = self._snapshot_memory_store()
         operator_context = {}
-        if data.get("inspectOperatorContext") is True:
+        if self.native_budget or data.get("inspectOperatorContext") is True:
             effective = self._admin_req("GET", "/admin/api/model")
             work = [p for p in effective.get("profiles", []) if p.get("id") == "work"]
             if len(work) != 1 or (effective.get("defaultRoute") or {}).get("profileId") != "work":
@@ -2572,6 +2839,9 @@ class ProkBotRunController:
                 "summaryThresholdTokens": work[0].get("summaryThresholdTokens"),
                 "sandMultitask": sh(["docker", "exec", f"{self.project}-host", "printenv", "SAND_MULTITASK"]).stdout.strip(),
             }
+            if self.native_budget:
+                operator_context["nativeBudget"] = self._native_budget_receipt(effective, after_host)
+                operator_context["operatorContext"]["maxOutputTokens"] = operator_context["nativeBudget"]["maxOutputTokens"]
         before_ids = [item.get("id") for item in before_tr if isinstance(item, dict)]
         after_ids = [item.get("id") for item in after_tr if isinstance(item, dict)]
 
@@ -2580,6 +2850,7 @@ class ProkBotRunController:
             **({"shellGuardClosure": guard_closure} if guard_closure is not None else {}),
             **observer_receipt,
             **operator_context,
+            **stopped,
             "restartCount": self.restart_count,
             "beforeHost": before_host,
             "afterHost": after_host,
@@ -2741,6 +3012,8 @@ def main():
                           "agent": agent, "transcriptDigest": sha256_text(json.dumps(transcript, sort_keys=True)),
                           "observer": observer, "waitingApproval": bool(ctrl._admin_get_read_only("/health").get("busyOnlyAwaitingApproval")),
                           "readOnlyDiagnostics": list(ctrl.read_only_diagnostics)}
+                if ctrl.observe_checkpoints:
+                    result.update(transcript=transcript, checkpoint=ctrl._checkpoint())
             elif cmd == "operator_state":
                 ctrl._assert_admissible()
                 agent = next((a for a in (ctrl._api_call_read_only("listAgents", {}) or []) if a.get("id") == ctrl.agent_id), None)
@@ -2813,4 +3086,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--verify-installation":
+        print(json.dumps(verify_installation(sys.argv[2])))
+    else:
+        main()

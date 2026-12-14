@@ -48,6 +48,14 @@ export function validateProfile(input: unknown): Profile {
     "V3_REQUIRED_ROLES",
   );
   const main = roles.find((b) => b.role === "main")!;
+  if (input.prokbotVariant)
+    requireThat(
+      arm === "prokbot" &&
+        mode === "experimental" &&
+        main.effectiveWindow === 100000 &&
+        summaryThreshold === 68000,
+      "V3_VARIANT_PROFILE",
+    );
   if (mode === "experimental")
     requireThat(
       candidates.some((n) => n === main.effectiveWindow),
@@ -146,6 +154,43 @@ export function validatePlan(input: unknown): Plan {
       : reset.trigger === "never" && !reset.carry.length,
     "V3_RESET_POLICY",
   );
+  const { lifecyclePolicy: policy, prokbotBuild: build } = input;
+  if (policy || profile.prokbotVariant || build) {
+    const prok = arm === "prokbot";
+    requireThat(
+      profile.mode === "experimental" &&
+        profile.roles.every((b) => b.effectiveWindow === 100000) &&
+        input.transport === "scripted" &&
+        (policy === undefined || policy === "paired-v1" || prok) &&
+        (policy !== "synthesis-check-v1" || !!profile.prokbotVariant) &&
+        (prok
+          ? !!build &&
+            build.variant === (profile.prokbotVariant ?? "original") &&
+            build.fingerprint === input.hashes.runtime &&
+            profile.summaryThreshold === 68000 &&
+            profile.roles.every(
+              (b) =>
+                b.provider === "deepseek" &&
+                b.model === "deepseek-flash" &&
+                b.servedModel === b.model &&
+                b.catalogWindow === 1000000 &&
+                b.catalogOutput === 384000 &&
+                b.outputTokens === (b.role === "helper" ? 16000 : 4096) &&
+                !b.toolReserve &&
+                !b.safetyTokens,
+            )
+          : !build),
+      "V3_EXPERIMENT_DRIFT",
+    );
+    if (policy)
+      requireThat(
+        opportunities.map((o) => o.phase).join(",") ===
+          (policy === "synthesis-check-v1"
+            ? "maintenance-1"
+            : "maintenance-1,maintenance-2"),
+        "V3_OPPORTUNITY_POLICY",
+      );
+  }
   assertInstant(semanticTime);
   requireThat(
     new Set(opportunities.map((o) => o.phase)).size === opportunities.length,

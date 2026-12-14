@@ -46,7 +46,7 @@ export type FormalCaptureOptions = Pick<
 > & {
   run: FormalRun;
   /** Host monotonic activity clock. Never a provider or scoring signal. */
-  onProgress?: () => void;
+  onProgress?: (active: { sequence: number; seq: number; kind?: string }) => void;
   /** Supply the bound business slot when available. Otherwise the same
    * normalized body in one action is conservatively treated as a replay. */
   requestKey?: (request: ScriptRequest) => string;
@@ -216,6 +216,7 @@ async function transmit(
       value,
       mediaType,
     );
+  let progress: (() => void) | undefined;
   let reserved = false;
   let attempt: Attempt | undefined;
   let final: "REJECTED" | "UNKNOWN" | "UNSENT" = "UNSENT";
@@ -263,10 +264,19 @@ async function transmit(
     record.requestedModel = body.model;
     checkCommon(body);
     if (work) {
-      work.onProgress?.();
       const { request, budget } = workload(spec, record.seq, body);
       record.role = request.role;
       record.kind = request.kind;
+      if (work.onProgress) {
+        const notify = work.onProgress;
+        const active = Object.freeze({
+          sequence: action.sequence,
+          seq: record.seq,
+          kind: request.kind,
+        });
+        progress = () => notify(active);
+        progress();
+      }
       record.tools = request.tools;
       record.maxTokens = budget.cap;
       record.liveBudget = { ...budget, status: "UNOBSERVED" };
@@ -314,7 +324,7 @@ async function transmit(
       event("RESERVED");
       attempt = { status: 0, mediaType: "", chunks: [], unsent: false };
       final = "UNSENT";
-      work?.onProgress?.();
+      progress?.();
       const { token } = verify();
       secret = token;
       const endpoint =
@@ -337,7 +347,7 @@ async function transmit(
           attempt,
           signal,
           spec.idleMs,
-          work?.onProgress,
+          progress,
         );
         break;
       } catch (error) {
@@ -456,7 +466,7 @@ async function transmit(
     record.finishedAt = now();
     const { body, ...receipt } = record;
     record.receipt = save("receipt", receipt);
-    work?.onProgress?.();
+    progress?.();
   }
 }
 export const forwardWork = (options: WorkRequest) =>

@@ -2,17 +2,23 @@
 
 [English](fix_20261214_issue8_formal.en.md) · [索引](README.md) · [验收原文](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [总排期](https://github.com/ExplodeCode6324/Secretary/issues/119) · [#125 最新移交](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-## P7 · 保留正式准入，另开诊断跑批（R10 已修订待回审）
+## P7 · 保留正式准入，另开诊断跑批（R11 计划通过，待 CI）
 
 2026-12-15 HKT，Master 指定修复 #8 预检硬阻断、重新冻结并交原会话续跑。benchmark `codex/issue8-p7-diagnostic` 从 [#15](https://github.com/ExplodeCode6324/secretary-benchmark/pull/15) 的 `78cf64d5ff429d75dd8a2582be79c3a7ccc4f5e8` 建独立检出，含 `main@c8fd7e7`。Core `codex/benchmark8-p7-feedback` 继承 `bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81`。两仓目标 `main`，保留当前主线和前序历史。P7 已在本地以 `fcf59d66312d95e5bd47095679264a4f99d35213` 纳入独立复核 PASS_PENDING_CI 的 [P6 CI 安装修订](evidence/issue8-formal/P6-ci.md) `3c9ec47936dacd8f3cbceb329d61ac34d17f0f4f`，保留两仓 PR 暂缓合并的决定。下文 P6 及更早状态均为当时记录。此提交仅方案。调度送未参与调度或编写的本机 Claude Code 审两仓准确提交、中英文方案与索引，记录意见、处置与回审，通过后按已获授权实施。实施后准确 HEAD 复核、CI、终审、合并、实测和关闭分开登记。
 
 **证据基线。** W01–06 永久只读。W05 的 benchmark 同域诊断 GET 首错底层原因仍未知。W06 原版 ProkBot 首请求缺 cap，benchmark 预留前拒发，0 发送。Secretary 完成 9/34，模型 #11 在同段缺必填字段且新项两条约束均缺匹配出处并非逐字，#14 仍有后者。Core 先报结构首错，维护停在 65，Main 本地拒发 124510 > 109312。原生实际启动 +3711 ms，benchmark 允许的一次机会耗尽。动作 10 已交付、效果 UNKNOWN。原严格宿主封停，修订 P 未启，完整链 0/2，INCOMPLETE、不可续，无选窗，正式执行与评分每臂各 0/108。不能推定反馈是唯一原因、上游超窗、P 能力失败或两臂成绩。
 
+### R11 · PASS_PENDING_CI（仅计划）
+
+独立本机 Claude Code 回审 Core `8fb77bf319a9d7db147e6f4575f77b440ec4926f`、benchmark `6a39c8a36957bf9de82b6327fcbc8d484a53cdc1`，原文 SHA-256 `3dce8e18f4f632cfac84812f4dcadb87825b5bc509385f6c1e38759acaa70503`。R10 处置通过。仅审所给方案差异与流程说明，未验证实现、测试、封存、P5/P6 证据、计数、上限或 #15 CI。准确实现复核与 CI 另行登记。
+
+三项建议均采纳。仅对 R10 称英文缺少条款这一描述持异议，`52cddac` 英文 B7.2 第 16 行已有“If both were attempted, read their results only.”，双语修订后明写零新增。B7.1 补独立新域，证据增加两份方案回链。
+
 ### B7 · 诊断入口、隔离与计量
 
 以下源码路径相对 `test_case/online/benchmark/measurement/`。在 `formal/host/{index,store,window,work,audit,gate,campaign,judge,bundle}.ts` 的正常入口接入独立诊断模块，按需扩展 `formal/{schedule,grading,secretary,prokbot}`、H2 封存证明和测试。复用 H1–H6，保留严格验证器及旧版双禁回放。升级计划见 Core `docs/fix/fix_20261214_issue125_integration.md` P7。
 
-1. **一次新 W，先走严格入口。** `npm run benchmark -- formal stock --config …` → `status` → `resume`，禁裁判；双禁 `window-report --run … --sha256 …` 独立复算决定或失败封存。严格正式路径保持原义。I7 在任何新派发前分别冻结原版 P 与 `native-budget-v1` 的构建、配置、许可、镜像、清单及规则摘要。先核原版。原版合格即固定原版。仅本批同档原始请求确缺 cap、预留前拒绝、全臂零发送且停域和封存可核，才确定性选用已冻的 `native-budget-v1`（工作 4096、原生审批 16000），其余异常即停。运行时只绑定决定、证据和预冻变体，不改包、不临时调参、不重开 W。切换不改变双臂材料和机会，逐臂验 34 动作、29 投递与绑定、两段各 12 来源、维护、自然退出、后继、角色、工具、容量、重启和停域。只有实发无缺口的 SELECTED 及独立 selectionHash 经调度验收才进原 R-Core。保留同 S 的九项逐项验收、真实 liveCold、无阻断、R-B 与 H6、E1 全部检查和 ready。正式资格失败保持失败，夹具永不生成实发凭证。
+1. **一次新 W，先走严格入口。** `npm run benchmark -- formal stock --config …` → `status` → `resume`，禁裁判；双禁 `window-report --run … --sha256 …` 独立复算决定或失败封存。严格正式路径保持原义。I7 在任何新派发前分别冻结原版 P 与 `native-budget-v1` 的构建、配置、许可、镜像、清单及规则摘要。先核原版。原版合格即固定原版。仅本批同档原始请求确缺 cap、预留前拒绝、全臂零发送且停域和封存可核，才确定性选用已冻的 `native-budget-v1`（工作 4096、原生审批 16000），其余异常即停。运行时只绑定决定、证据和预冻变体，不改包、不临时调参、不重开 W。切换后在独立新域执行。切换不改变双臂材料和机会，逐臂验 34 动作、29 投递与绑定、两段各 12 来源、维护、自然退出、后继、角色、工具、容量、重启和停域。只有实发无缺口的 SELECTED 及独立 selectionHash 经调度验收才进原 R-Core。保留同 S 的九项逐项验收、真实 liveCold、无阻断、R-B 与 H6、E1 全部检查和 ready。正式资格失败保持失败，夹具永不生成实发凭证。
 2. **单向交接。** 若首臂能力失败，先让原入口按原判封停。另开显式 `diagnostic` 跑批，在独立批号、配置、台账、状态、报告及导出中标明用途和父证据。建议正常命令前缀 `npm run benchmark -- formal diagnostic`，提供 `window`、`status/stop/resume`、`window-report`、`reader-check`、`preflight`、`prepare/run`、`grade`、`export/report`，同步 `docs/formal{,.en}.md` 及 `examples/formal/` 的无密钥模板和实际参数。只读核本轮严格 W 的 header、原版决定、双臂日程、首错及各已有独立封存。未发臂必须证明零交付、零预留、无运行域或在途，才按同冻结条件在独立新域执行一次。已运行臂原位引用，不重开、不补写、不重发。**两臂均已尝试时只读复核两臂封存，新增 W 为零，两臂均不再派发。** 不得对旧批、夹具、异版或缺证封存启动实发诊断。
 3. **不可互换。** 冻结用途和版本、父批及独立摘要、源码和锁、配置、同版模拟 cold、材料、时点和截止、种子、变体、账户和路由、实际服务身份、日程、条件、机会、顺序和域。新诊断阶段使用新编号和新种子。以宿主租约、追加式唯一后继和逻辑槽位登记防止严格与诊断双派，跨进程重启重验，先占位后发，冲突、悬空占位或不明派发即停。以类型、严格字段、摘要和入口互拒防止删标签、换名、换批、伪父或复制封存混用。诊断只读引用真实前序证据，绝不签发或代填 SELECTED、selectionHash、九项 accepted、liveCold 或 ready。每个正式门槛列原始判定、来源、证据和缺口，实测失败标 FAIL，受阻标 BLOCKED，未执行标 NOT_TESTED。诊断成功仍不可晋升。
 4. **共用放行判据。** 每次转臂、转单元、转阶段及恢复都重放实际封存，检查原输入、版本、身份、租约、不可变序号和父链、全部成员及引用、首错、游标、终态和已注册后继。新鲜核验与逐发同步检查不减。仅允许证实局限于单域的能力或系统失败，例如输出不合格、原生纠错后维护仍受阻、有效待审、完整封存的压力或观测不足。保留原判并永久隔离失败域。不得仅按错误字符串、`unknown.length`、HTTP 成功、已有 seal 或 owner 清零放行。未知类别默认阻断。大量连续失败按同冻结的动作、请求槽、臂次列长度、相邻成功与共同原因，集中时暂停报 Master，不另设弃样或重发阈值。

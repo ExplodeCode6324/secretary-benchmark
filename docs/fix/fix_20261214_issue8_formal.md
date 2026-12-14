@@ -2,7 +2,7 @@
 
 [English](fix_20261214_issue8_formal.en.md) · [索引](README.md) · [验收原文](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [总排期](https://github.com/ExplodeCode6324/Secretary/issues/119) · [#125 最新移交](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-14，`secretary-benchmark`，`codex/issue8-formal` → `main`，基线 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`。**P 计划，待独立复核。** 本页不证明已构建、实发、评分或通过验收。关联 Secretary 当轮 `docs/fix/fix_20261214_issue125_integration.md`。阶段字母仅用于本轮，旧 #122 F 能力分析、G 组合复测由本轮 E、G、D 交付。
+2026-12-14，`secretary-benchmark`，`codex/issue8-formal` → `main`，基线 `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf`。**P 计划，R1 要求修改，修订后待回审（§8）。** 本页不证明已构建、实发、评分或通过验收。关联 Secretary 当轮 `docs/fix/fix_20261214_issue125_integration.md`。阶段字母仅用于本轮，旧 #122 F 能力分析、G 组合复测由本轮 E、G、D 交付。
 
 ## 1. 先核对什么
 
@@ -17,15 +17,17 @@
 
 | 包 | 输入与边界 | 可验交付 |
 | --- | --- | --- |
-| P → R-B | 两仓计划复核后取得 S 和 #125 配置 | 同步 `sut/secretary-v3`、`sut.v3.lock.json`、`measurement/v3/source.ts`、`measurement-v3-f.test.ts`。保持 v2 及递归锁，未发布 S 用本地对象，保留规范远端及清洁检查，发布依赖前验证全新递归取回。由 §4 新配置走 #7 正常预检（含 dev[0] 的 45 条历史和问题、同材料长链及恢复），向 R-Core 交逐角色窗口/压力、启动恢复、路由及限制作证，收回 S 同链产品验收 |
+| P → R-Core 准备 → R-B | 两仓计划复核后取得 S 和 #125 配置 | 同步 `sut/secretary-v3`、`sut.v3.lock.json`、`measurement/v3/source.ts`、`measurement-v3-f.test.ts`。保持 v2 及递归锁，未发布 S 用本地对象，保留规范远端及清洁检查，发布依赖前验证全新递归取回。由 §4 新配置走脚本 #7 正常预检（含 dev[0] 的 45 条历史和问题、同材料长链及恢复），向 R-Core 交逐角色窗口/压力、启动恢复、路由及限制作证，交 W 候选配置，尚不决定共同窗 |
 | H1 | P 后，独立于 R 的只读恢复 | 按 §3 核私包和公共清单，列逐题资格、能力/条件覆盖、预定重复、修订前后差异 |
 | H2 | P 后，先定新版本合同和共享接口 | 在 `test_case/online/benchmark/measurement/` 隔离新增正式运行、冻结、封存、恢复及实发传输。冻结结构和伪端点通过漂移、重复派发和故障测试 |
-| H3S / H3N | H2 接口及 R-B 相关适配文件移交后分开 | Secretary 和 pi/ProkBot 分文件并行实现 §4–5 的正常输入、工具、观测、预算与恢复。每臂由独立接收记录验证 |
+| H3S / H3N | H2 接口及 R-B 相关适配文件移交后分开 | 先交 W 最小实发入口，再补齐全程。Secretary 和 pi/ProkBot 分文件并行实现 §4–5 的正常输入、工具、观测、预算与恢复。每臂由独立接收记录验证 |
+| W | R-B、H2 和 H3S/N 最小实发集成通过隔离、逐发核验、停续与封存测试 | 三臂少量非评分实发选窗，提交 §4 逐窗决策、逐角色请求、同链压力、降级和未测。窗口未定不启动 R-Core 实测 |
+| R-Core 实测 | W 已确定三方配置，S 不变 | 同一窗口、角色和材料条件下交 Core 九项矩阵及原始证据关联。只说明具备进入 F 的条件 |
 | H4 / H5 | H1+H2，分别负责排程和评分 | H4 编译两轨、长轨迹和截止合同，逐键核分母。H5 独立执行者交 §6 盲评、准入、重评、聚合与离线重算，双禁派发验证 |
-| H6 → F | H3S/N、H4/5 汇合后单人整合 CLI、示例和双语手册。F 还须 R-Core、R-B 完成交接 | §7 测试及预检，提交逐臂配置、真实压力和可冻结结论，再独立封存正式清单 |
+| H6 → F | H3S/N、H4/5 汇合后单人整合 CLI、示例和双语手册。F 还须 W、R-Core 实测、R-B 完成交接 | §7 测试及预检，提交逐臂配置、真实压力和可冻结结论，与 W 一致才独立封存正式清单 |
 | E → G → D | 只读 F，E 全部计划有终态和封存后 G 才看答案 | E 正式调度与证据，G 独立评分和双轨分析，D 复算、分流、归档、独立终审与 #126 交接 |
 
-H1、H2 可和 R 并行，H4/H5 与 H3 满足依赖后可并行。各包独立检出。R-B、H3 不并写适配器，CLI/共享 schema 单人整合。共用 Lima、PG 域、控制锁、运行提交及制造 dirty 的测试互斥。正式臂按轮换次序串行，目标与裁判错开。R 未就绪只准备 H，禁止正式冻结。
+H1、H2 可和 R 并行，H4/H5 与 H3 满足依赖后可并行。各包独立检出。R-B、H3 不并写适配器，CLI/共享 schema 单人整合。共用 Lima、PG 域、控制锁、运行提交及制造 dirty 的测试互斥。正式臂按轮换次序串行，目标与裁判错开。W 持有独立已提交的最小实发快照，H4/5 可继续离线，W 和 R-Core 实测串行。F 之前不正式冻结。
 
 ## 3. 固定分母与材料
 
@@ -45,10 +47,22 @@ H1、H2 可和 R 并行，H4/H5 与 H3 满足依赖后可并行。各包独立�
 
 [现行入口](../measurement.md) 的 v3 [runner](../../test_case/online/benchmark/measurement/v3/runner.ts) 只收 scripted、选 dev[0]；`runtime/capture.ts`、`secretary/index.ts`、`native/index.ts`、`lifecycle/index.ts` 有脚本限制，`longmem/compiler.ts` 只产 dev 投递，`longmem/scoring.ts` 只读 dev gold 和脚本控制。contract 接受 live 不表示已经可跑。[v2](../issue122-stage-d/operator.md) 的旧 SUT 与容量策略仅供参考。H 保持历史命令与重算，复用 v2 排程/传输/台账和 v3 校验/观测，新增版本化正式入口及 smoke 投递、评分，不删除旧保护来放行。
 
-1. R-B 显式增加 OpenCode 等效校准配置，覆盖 v3 的 `secretary/budget.ts`、`native/profile.ts`、`config.ts`、`native/variant.ts` 及运行时路由、重启和报告断言。现值 `deepseek/deepseek-flash` 不作实发身份。F 通过本机 Hermes 配置的 OpenCode API 用 `opencode-go/deepseek-v4.1-flash`，逐角色核日期、端点、请求/公布/实际返回身份、版本、采样及回退，严禁静默换模。探针、工作、评分分账。
-2. 先试 #189 C 与 [#13](evidence/issue125-calibration/X1.md) 修订版 100,000。核原版 32,768 约束，必要时再验 64,000、32,768。Secretary 主/任务/摘要/提取/对齐初档 8192/4096/8192/4096/4096，摘要/对齐重试 16384/8192，前四 low，对齐 off，100k 安全 5000、有工具预留 4096，核 Main World 预留。pi 核主/助手/压缩，ProkBot 核主/审批/压缩/合成，修订版非审批 4096、审批 16000、阈值 68000。逐请求核目录、部署窗、输入上限、来源、原生估计、工具及安全余量、策略档、requested、allowed（角色上限和业务/provider 约束分别记录）、effective、缩减原因、实际 wire、停止原因、usage。沿 `request-local-tokenizer-v3` 和 policy 1 核算。推理模式、effort、数值支持、降级、未知和关闭分列，已含推理的生成量只计一次，同名 effort 不推定等价。
-3. 核 pi 原版与 pi-hermes-memory 固定运行时，ProkBot 核许可适用范围、Host/Box 镜像、实际加载文件、独立清单及专用无挂载 Lima。优先核实原版能否同条件证明 cap；原版缺证时在已许可研究范围用明确标注的 `native-budget-v1` 作实验第三臂。核原版缺 cap、修订版路由预算差异，保留原生策略。不得改标签、混排或外发受限构建。若正式用途超出许可、须改策略或换系统，交 Master 决定。实际三方共同窗须 F 验证；不足则先修接线/材料并重冻，仍受阻列失败及可比子集，不按得分选窗。
-4. 冻结所有提交、锁、递归依赖、镜像/运行库、工具权限与范围、提示和材料、原生维护/重置触发与携带、初始状态、来源/纠正/撤回时点、处理间隔与恢复机会、证据格式、评分代码、模型/控制、重复/重评条件及逐键清单。签出、启动、恢复和每次发送比对，漂移停发。短题不刻意缩窗，不强制 compact、new_session 或跳时模拟闲置。#167/#168 闲置软退出留 Rust，首轮 NOT_TESTED。
+1. R-B 显式增加 OpenCode 等效校准配置，覆盖 v3 的 `secretary/budget.ts`、`native/profile.ts`、`config.ts`、`native/variant.ts` 及运行时路由、重启和报告断言。现值 `deepseek/deepseek-flash` 不作实发身份。W、R-Core、F、E 通过本机 Hermes 配置的 OpenCode API 用 `opencode-go/deepseek-v4.1-flash`，逐角色核日期、端点、请求/公布/实际返回身份、版本、采样及回退，严禁静默换模。探针、工作、评分分账。操作方提供隔离测试凭据和同一 Hermes Go 账户的有效账务确认（Core 现行 control.ts 的测试 key 及 billing 合同）；仅批准的宿主传输读取自己的私有测试凭据，agent 不读取 Hermes 私有配置。
+2. 三个候选的各角色输入上限均显式取部署窗，仍扣实际生成、工具和安全余量。Secretary Main/Task/摘要/提取/对齐首档 8192/4096/8192/4096/4096，前四 low、对齐 off，有工具预留 4096，无工具 0，Main World 剩余至 6144 计入估值一次。末档即角色上限（无重试取首档）。pi 主/助手/压缩均 4096，安全 4096；ProkBot 主/压缩/合成要求可证 ≤4096、审批 ≤16000，安全 0；两对照额外工具预留 0，工具内容计实际请求。配置取 [原版校准](evidence/issue125-calibration/verification.md) 和 [#13](evidence/issue125-calibration/X1.md)，不是已证实的 wire 值。
+
+| 部署窗 | Secretary 安全 / 摘要重试 / 对齐重试 | pi / 原版 ProkBot 摘要阈值 | 修订版阈值 |
+| --- | --- | --- | --- |
+| 100000 | 5000 / 16384 / 8192 | 68000 / 68000 | 68000 |
+| 64000 | 3200 / 16384 / 8192 | 43520 / 51000 | 不支持 |
+| 32768 | 2048 / 15360 / 8192 | 24000 / 24000 | 不支持 |
+
+安全为 max(2048, ceil(窗 × 5%))，32768 摘要重试按扣安全后半窗明确请求 15360，满足 v3 严格校验。逐请求核目录、部署窗、输入上限、来源、原生估计、工具及安全余量、策略档、requested、allowed（角色上限和业务/provider 约束分别记录）、effective、缩减原因、实际 wire、停止原因、usage。沿 `request-local-tokenizer-v3` 和 policy 1 核算。推理模式、effort、数值支持、降级、未知和关闭分列，已含推理的生成量只计一次，同名 effort 不推定等价。
+
+3. **W 决策。** 原版 pi + pi-hermes-memory 与原版 ProkBot 为默认。核许可、版本、Host/Box 镜像、加载文件、独立清单及专用无挂载 Lima。按 100000 → 64000 → 32768 逐一验证原版共同条件，取第一个可核的可行窗，不看成绩。每窗先核配置支持，再用隔离新域按同材料和机会实发一条代表长链及必要的角色探针，覆盖工具、维护、重启与后续请求。用 §5 两个不同来源边界验证自然压力和余量。五角色及对照实际角色查 wire 和回执，七档另做边界试算，未自然触发的重试不冒充实发。缺 cap 或观察、超窗、真实压力不足或不支持即记录原因与范围，未证实的窗不可选。先修可控接线、观察或材料缺陷，重新冻结受影响检查。不得为测量改原生策略。
+
+   Master 于 2026-12-14 明确决定“允许，优先原版，无法核实时用修订版并披露差异”。仅当原版无法核实任何共同窗时，方可按 [X3](evidence/issue125-calibration/X3.md) 另冻并单列 `native-budget-v1` 100000，重新通过三臂 W 才可作正式第三臂。保留原版实证与缺 cap、修订版路由/生成上限、实际构建和许可边界，禁止混排、改标签、公开受限材料或按表现切换。若仍不可行则封存阻断，处理可修问题，超范围交 Master。F 必须在完整驱动与题包上复核 W；若改窗、配置、生效版本或条件，退回受影响准备并重新 W，重做 Core 计划实测第 2–4 项及其他受影响项，重新验收后再 F，禁止提前正式冻结。
+
+4. 冻结所有提交、锁、递归依赖、镜像/运行库、工具权限与范围、提示和材料、原生维护/重置触发与携带、初始状态、来源/纠正/撤回时点、处理间隔与恢复机会、证据格式、评分代码、模型/控制、重复/重评条件及逐键清单。签出、启动、恢复和每次实际发送前比对（含工具续调、重试和评分），漂移停发。短题不刻意缩窗，不强制 compact、new_session 或跳时模拟闲置。#167/#168 闲置软退出留 Rust，首轮 NOT_TESTED。
 
 ## 5. 独立证据与判据
 
@@ -59,7 +73,7 @@ H1、H2 可和 R 并行，H4/H5 与 H3 满足依赖后可并行。各包独立�
 
 ## 6. 评分和分析
 
-H5 独立执行者使用隔离本机 Hermes 新会话，按 [历史 reader](../../test_case/online/benchmark/measurement/v2/reader.py) 核 `97a9ae8…`、`ultra` 请求和 thinking enabled 的实际映射。沿本次 OpenCode DeepSeek V4.1 Flash，固定可用干净 revision、解释器、适配、推理级、wire 和返回身份；校准与正式相同。变更重新准入，不混旧版。禁目标、工具、记忆、其他答案和系统标识；仅给匿名当前题/原答、当时有效参考和规则；控制不带预期。分离工作和裁判传输与私有凭据引用。披露同模型偏差及开发可见材料。
+H5 独立执行者使用隔离本机 Hermes 新会话，按 [历史 reader](../../test_case/online/benchmark/measurement/v2/reader.py) 核 `97a9ae8…`、`ultra` 请求和 thinking enabled 的实际映射。沿本次 OpenCode DeepSeek V4.1 Flash，固定可用干净 revision、解释器、适配、推理级、wire 和返回身份；校准与正式相同。变更重新准入，不混旧版。禁目标、工具、记忆、其他答案和系统标识；仅给匿名当前题/原答、当时有效参考和规则；控制不带预期。分离工作和裁判传输与私有凭据引用。披露同模型偏差及开发可见材料。 H5 区分 reader 加载的 opencode-zen 插件与实际服务。分别记工作及评分 endpoint，校验均为操作方确认的 OpenCode Go `https://opencode.ai/inference/go/openai/v1/chat/completions`，核父进程出站、模型/推理和服务回执，禁回退。Hermes reader 无密钥、会话数据库或直接网络。
 
 - 私题全 36 控制/42 项按序逐项准入，保留 C2、atomic、确定性检查、宿主效果及机制。动作以台账为准，分歧单列不择优。公共题另立 `longmemeval-cleaned-s-system-subset-live-v1`，锁上游五模板、15 正反/拒答/注入控制、摘要及严格单值 yes/no/unresolved 解析，访问正文指标另列。逐轨全部控制合格后才评分；失败隔离，身份漂移停批。控制、dev、预检不计正式分。限定子集，非官方榜单。
 - 评分先持久化预留及原答摘要，仅可核清的传输/格式错误允许一次追加复核；未决不重发。原评、首错及派生 grade 分开，按键继承有效判定。能力 FAIL、有效 UNRESOLVED、控制判错或语义分歧不重抽。
@@ -79,6 +93,8 @@ npm run verify
 npm run benchmark -- measure-v3 preflight --config "$R_CONFIG"
 ```
 
+W 先用拟新增 `npm run benchmark -- formal window --config "$W_CONFIG"` 和独立工作清单，不加载评分器。F 以 W、E1 和 dev 实测分臂更新工期及限流预测。smoke 原清单 2430 会话 × 9 = 21870 个计划历史导入轮，按逐题审计扣整题阻断的全部会话，再加预计 396 次提问和 324 私有臂次。分别按各系统导入/问答/分支的实测中位及高分位耗时、额外工具和维护、启动关停、评分吞吐及 429/Retry-After 等待估算串行时间范围和服务速率，缺证记 UNKNOWN。分批更新，无运行上限或放行门槛。
+
 H6 补局部 correctness，覆盖全路由、错配/泄漏、容量缺面、自然压力反例、控制失败、篡改、断电、并发恢复、已写超时、身份漂移和断网离线复算。F 在同提交跑停续演练、代表私题、全 dev、受控长链、实际角色与双轨准入，分开脚本及真实模型，不启动 smoke。首错和未测保留。预检合格才独立冻结；以下为**拟新增**命令合同，现版本不可执行。
 
 ```sh
@@ -93,3 +109,10 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 - 新入口另支持 `status|stop|resume --run`、`grade --run … --resume-grade …` 与显式 `--regrades`。持久化逐动作/请求预留、证据、封存和游标，独占锁；停止在安全边界。核归属、旧进程退出、域、效果、清单、代码与冻结一致，恢复仅派已证 UNSENT。中断/未知保留前缀、查账、隔离，不直接重发。可证未投的瞬态故障按冻结退避恢复；供应商限制及无进展以预检固定的每阶段活动信号、空闲时限及原因处置。正常推进不设累计调用、token、费用或整场时长上限。配置/合同变更新候选；失败与 INCOMPLETE 仍独立导出、复算。
 - D 核全部成员与独立摘要，双禁派发逐字节重建。按授权将已停且归属明确的允许证据含源 run、首错、原评/复评、清单及恢复说明本地打包 tar.gz，核私有 NAS 挂载、回读哈希、隔离恢复复算后再按范围清理。保留活动、混合、未知、凭据及受限材料在原授权域。公开仅脱敏计数、相对引用及摘要。
 - 对 #8 验收 1–10 顺序提交证据矩阵：①S 与历史链 ②完整系统和子集 ③共同窗预算 ④布局/闲置边界 ⑤Task/World ⑥观察关联 ⑦周期退出使用 ⑧三臂双轨实测评分 ⑨统一报告 ⑩旧批隔离、分流及 [#126](https://github.com/ExplodeCode6324/Secretary/issues/126) G0–G4 交接。逐项列证据、状态、首错、未测、风险。缺陷按题/轨迹和复现分派，产品归 Secretary，适配/题目/观察/评分归本仓，扩展研究交 #130。同步中英操作与索引，核差异、隐私、链接、必要 CI。此仓无 docs:check，Core 单独执行。独立复核后交 Master 终审；合并、部署、清理、关闭分别登记。
+
+## 8. 独立复核
+
+2026-12-14 本机 Claude Code 独立计划复核 R1，CHANGES_REQUIRED。读取 Core `d0934d8` 与本仓 `3877f3e` 两份完整双语计划及索引、Core AGENTS 与开发/复核工作流、issue125 计划/驱动/凭据与账务合同、#7 L、#189 X、#125 X3/V 决策段、v2 reader 和测试及 LongMemEval 文件清单。复核者只读，未独立确认 benchmark HEAD，执行者已核本地基线。待回审。
+
+- B1、B2 采纳。§2/4 将 W 前移，要求 F 条件变化回验。原版优先，修订版按 Master 本轮追加决定处理。
+- 建议 1–3 采纳。§4 说明凭据归属，§6 核双端点，§7 估时及限流。建议 4 核数一致，保留分母，更新索引。建议 5 统一每次实发前比对。建议 6 确认原模拟入口与测试范围，Core 负责新 profile。其余无异议项保留。

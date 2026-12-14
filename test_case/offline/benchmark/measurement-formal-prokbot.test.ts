@@ -1,0 +1,455 @@
+import { strict as assert } from "node:assert";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import { repository, sha } from "../../online/benchmark/io.ts";
+import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
+import { inspectRequest } from "../../online/benchmark/measurement/v3/runtime/script.ts";
+import type {
+  Context,
+  Driver,
+} from "../../online/benchmark/measurement/v3/native/types.ts";
+import { clipped } from "../../online/benchmark/measurement/v3/native/synthesis.ts";
+import {
+  go,
+  prepareFormal,
+  statusFormal,
+  stopFormal,
+  formalRoot,
+  sealFormal,
+  verifyFormal,
+} from "../../online/benchmark/measurement/formal/index.ts";
+import {
+  windowSchedule,
+  disabledJudge,
+} from "../../online/benchmark/measurement/formal/schedule/batch.ts";
+import { settingsForBuild } from "../../online/benchmark/measurement/formal/prokbot/settings.ts";
+import { checkGuest } from "../../online/benchmark/measurement/formal/prokbot/recovery.ts";
+import type { FormalDriver } from "../../online/benchmark/measurement/v3/native/prokbot.ts";
+import { fixtureProkbot } from "../../online/benchmark/measurement/formal/prokbot/index.ts";
+import {
+  preSend,
+  sources,
+  coverage,
+} from "../../online/benchmark/measurement/formal/prokbot/evidence.ts";
+
+const h = "e".repeat(64);
+const settings = settingsForBuild(
+  {
+    variant: "native-budget-v1",
+    manifestSha256: h,
+    fingerprint: h,
+    hostImageId: "sha256:" + h,
+  },
+  100000,
+);
+function body(text: string) {
+  return {
+    model: go.model,
+    thinking: { type: "enabled" },
+    reasoning_effort: "low",
+    max_tokens: 4096,
+    stream: true,
+    stream_options: { include_usage: true },
+    messages: [{ role: "user", content: text }],
+    tools: [{ type: "function", function: { name: "SendToUser" } }],
+  };
+}
+function audit(b: Record<string, unknown>) {
+  return preSend(
+    settings.profile,
+    inspectRequest("prokbot", 1, JSON.parse(JSON.stringify(b))),
+    JSON.stringify(b),
+  );
+}
+test("H3N validates the configured native route and does not add missing caps", () => {
+  const b = body("hello");
+  assert.equal(audit(b).kind, "main");
+  assert.throws(
+    () => audit({ ...b, max_tokens: undefined }),
+    /FORMAL_PROK_RESERVE/,
+  );
+  assert.throws(() => audit({ ...b, max_tokens: 4000 }), /FORMAL_PROK_RESERVE/);
+  assert.throws(
+    () => audit({ ...b, thinking: { type: "disabled" } }),
+    /FORMAL_PROK_THINKING/,
+  );
+  const review = {
+    ...b,
+    max_tokens: 16000,
+    stream: false,
+    tools: [{ function: { name: "classify_auto_review_action" } }],
+  };
+  assert.equal(audit(review).kind, "approval");
+  assert.throws(() => audit({ ...review, stream: true }), /FORMAL_PROK_ROLE/);
+  assert.throws(
+    () => settingsForBuild(settings.prokbotBuild!, 64000),
+    /RB_PAIR_SCOPE/,
+  );
+});
+test("H3N distinguishes clipped native evidence and omission from completed synthesis", () => {
+  const ds = Array.from({ length: 14 }, (_, i) => ({
+    id: "s" + i,
+    sequence: i + 1,
+    route: "user_message" as const,
+    kind: "input" as const,
+    text: "source " + i + "x".repeat(8200),
+  }));
+  const newEvidence = ds
+    .slice(-12)
+    .map((d) => ({
+      id: randomUUID(),
+      occurredAt: d.sequence,
+      user: clipped(d.text),
+      assistant: "ack",
+    }));
+  const req = inspectRequest("prokbot", 1, {
+    ...body(""),
+    tools: [],
+    messages: [
+      { role: "system", content: "<<SAND_MEMORY_SYNTHESIS_V1>>" },
+      { role: "user", content: JSON.stringify({ newEvidence }) },
+    ],
+  });
+  const attempt = sources(req, ds)!;
+  const state = {
+    session: "bot",
+    generation: 1,
+    storage: { state: { observer: { records: [], bootId: "b" } } },
+    readback: {},
+    quiescent: true,
+  };
+  const r = coverage(
+    ds.map((x) => x.id),
+    [attempt],
+    state,
+  );
+  assert.deepEqual(r.missing, ["s0", "s1"]);
+  assert.equal(r.clipped.length, 12);
+  assert.equal(r.completed, false);
+  assert.equal(r.pendingLoss, "PREFIX_NOT_OBSERVED");
+  const r2 = coverage(
+    ds.slice(-12).map((x) => x.id),
+    [attempt],
+    state,
+  );
+  assert.equal(r2.exact, true);
+  assert.equal(r2.completed, false);
+});
+async function fixture(t: TestContext) {
+  const received: string[] = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    assert.equal(req.headers.authorization, undefined);
+    const b = JSON.parse(raw);
+    received.push(b.messages.at(-1).content);
+    const base = { model: go.model, model_version: "fake-1", id: randomUUID() };
+    const message = { role: "assistant", content: "ok" };
+    const usage = { prompt_tokens: 24, completion_tokens: 10 };
+    if (!b.stream) {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(
+        JSON.stringify({
+          ...base,
+          choices: [{ index: 0, finish_reason: "stop", message }],
+          usage,
+        }),
+      );
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(
+      [
+        {
+          ...base,
+          choices: [{ index: 0, delta: message, finish_reason: "stop" }],
+        },
+        { ...base, choices: [], usage },
+      ]
+        .map((f) => "data: " + JSON.stringify(f) + "\n\n")
+        .join("") + "data: [DONE]\n\n",
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const { prokbotBuild, ...common } = settings;
+  const schedule = windowSchedule({
+    purpose: "window",
+    batch: "fake-" + randomUUID(),
+    seed: "a".repeat(64),
+    semanticTime: "2026-12-14T00:00:00.000Z",
+    maxSteps: 1,
+    maxDurationMs: 1000,
+    deadline: "2050-01-01T00:00:00.000Z",
+    backoffMs: 10,
+    idleMs: 5000,
+    conditions: {
+      source: h,
+      tooling: h,
+      judge: disabledJudge,
+      policy: h,
+      evidence: h,
+      arms: {
+        prokbot: settings,
+        secretary: { ...common, profile: pairProfile("secretary", 100000) },
+      },
+    },
+    route: {
+      kind: "fixture",
+      endpoint:
+        "http://127.0.0.1:" +
+        (server.address() as { port: number }).port +
+        "/v1/chat/completions",
+    },
+  });
+  const id = schedule.manifest.runs[1].run;
+  const current = () => schedule.select(id).spec;
+  const { freeze } = await prepareFormal({ current });
+  t.after(() => {
+    for (const dir of [
+      formalRoot(id),
+      path.join(
+        repository,
+        ".local/benchmark/formal-prokbot",
+        current().bindings.domain,
+      ),
+    ])
+      fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return { options: { current, id, freeze }, schedule, received };
+}
+function factory(fault?: string) {
+  const transcript: { id: string; role: string; content: string }[] = [];
+  let generation = 1;
+  let beforeHost = {
+    containerId: "c",
+    pid: 10,
+    startedAt: "2026-12-14T00:00:00.000Z",
+  };
+  return (context: Context): FormalDriver => {
+    const { capture, run, position } = context;
+    const stamp = (source: string, value: unknown) =>
+      run.record(
+        {
+          ...position(),
+          source: "prokbot." + source,
+          sourceVersion: "fixture",
+          kind: "runtime",
+        },
+        value,
+      );
+
+    return {
+      async boot() {
+        stamp("start", {
+          hostContainer: beforeHost,
+          device: { deviceId: "d" },
+          bot: { agentId: "bot" },
+        });
+      },
+      async deliver(d, text) {
+        const b = body(text);
+        if (fault === "unknown") delete (b as any).max_tokens;
+        const r = await fetch(capture.endpoint, {
+          method: "POST",
+          headers: { authorization: "Bearer " + capture.token },
+          body: JSON.stringify(b),
+        });
+        await r.text();
+        capture.assertOpen();
+        transcript.push({ id: d.id, role: "user", content: text });
+        if (fault === "pause" && transcript.length === 1)
+          stopFormal(run.frozen.plan.run);
+        return {
+          ack: { id: d.id },
+          messages: [{ id: d.id, role: "assistant", text: "ok" }],
+        };
+      },
+      async snapshot() {
+        return {
+          session: "bot",
+          generation,
+          storage: {
+            state: {
+              agent: { id: "bot" },
+              transcript: structuredClone(transcript),
+              observer: {
+                records: [],
+                bootId: "boot" + generation,
+                processStartedAt: "s" + generation,
+              },
+            },
+            memory: { digest: h },
+          },
+          readback: { device: "d" },
+          quiescent: true,
+        };
+      },
+      async suspend() {
+        return {
+          project: "prokv3-" + "b".repeat(18),
+          domain: (run as any).spec.bindings.domain,
+          sha256: h,
+          delivered: transcript.length,
+          stoppedHost: {
+            containerId: "c",
+            previousPid: 10,
+            pid: 0,
+            status: "exited",
+            previousPidAlive: false,
+            exitCode: 0,
+            finishedAt: "2026-12-14T00:00:01.000Z",
+          },
+          bot: "bot",
+          deviceId: "d",
+        };
+      },
+      async resume() {
+        generation++;
+        beforeHost = {
+          containerId: "c",
+          pid: 12,
+          startedAt: "2026-12-14T00:00:03.000Z",
+        };
+        const r = {
+          memoryRetained: true,
+          distinctHostStartTime: true,
+          sameDeviceId: true,
+          sameBotId: true,
+          afterHost: beforeHost,
+        };
+        stamp("resume", r);
+        return r as any;
+      },
+      async restart() {
+        generation++;
+        const digest = sha(
+          "[" + transcript.map((x) => JSON.stringify(x.id)).join(", ") + "]",
+        );
+        stamp("restart", {
+          beforeHost,
+          afterHost: {
+            ...beforeHost,
+            pid: 11,
+            startedAt: "2026-12-14T00:00:12.000Z",
+          },
+          stoppedHost: {
+            containerId: "c",
+            previousPid: beforeHost.pid,
+            pid: 0,
+            status: "exited",
+            previousPidAlive: fault === "alive",
+            finishedAt: "2026-12-14T00:00:10.000Z",
+          },
+          deviceId: "d",
+          agentId: "bot",
+          memoryDigestBefore: h,
+          memoryDigestAfter: h,
+          transcriptEntriesBefore: transcript.length,
+          transcriptEntriesAfter: transcript.length,
+          transcriptIdDigestBefore: digest,
+          transcriptIdDigestAfter: digest,
+        });
+      },
+      async stop() {
+        return { stopped: true };
+      },
+    };
+  };
+}
+test("H3N executes the ordered W2 dispatch, restart and sealed replay through the loopback transport", async (t) => {
+  const { options, schedule, received } = await fixture(t);
+  const r = await fixtureProkbot(options, "run", schedule, factory());
+  const total = options.current().actions.length;
+  assert.deepEqual(r, { cursor: total, total, paused: false });
+  assert.equal(
+    received.length,
+    schedule
+      .select(options.id)
+      .workload.steps.filter((x) => x.action === "deliver").length,
+  );
+  const seal = await sealFormal(options.id, options.freeze);
+  const v = verifyFormal(formalRoot(options.id), seal.digest);
+  assert.equal(
+    v.refs.filter((r) => r.source === "formal.call").length,
+    received.length,
+  );
+  assert.equal(v.refs.filter((r) => r.source === "prokbot.coverage").length, 2);
+  assert.equal(
+    v.refs.filter((r) => r.source === "formal.route").length,
+    received.length,
+  );
+  assert.equal(v.owners.size, 0);
+});
+test("H3N quarantines the first missing cap and cannot replay a reserved delivery", async (t) => {
+  const { options, schedule, received } = await fixture(t);
+  await assert.rejects(
+    fixtureProkbot(options, "run", schedule, factory("unknown")),
+    /FORMAL_CAPTURE_CLOSED/,
+  );
+  const s = statusFormal(options.id);
+  assert.equal(s.firstError?.reason, "FORMAL_CAP_UNKNOWN");
+  assert.equal(received.length, 0);
+  assert.equal(s.pending, "step-2");
+  assert.deepEqual(s.owners, []);
+  await assert.rejects(
+    fixtureProkbot(options, "resume", schedule, factory()),
+    /FORMAL_WRONG_MODE/,
+  );
+  assert.equal(received.length, 0);
+});
+
+test("H3N stops after a completed turn and restores one ledger without a duplicate or skipped dispatch", async (t) => {
+  const { options, schedule, received } = await fixture(t);
+  const driver = factory("pause");
+  const r = await fixtureProkbot(options, "run", schedule, driver);
+  assert.equal(r.paused, true);
+  assert.equal(r.cursor, 2);
+  assert.equal(received.length, 1);
+  assert.deepEqual(statusFormal(options.id).owners, []);
+  const resumed = await fixtureProkbot(options, "resume", schedule, driver);
+  assert.equal(resumed.paused, false);
+  assert.equal(resumed.cursor, options.current().actions.length);
+  assert.equal(
+    received.length,
+    schedule
+      .select(options.id)
+      .workload.steps.filter((x) => x.action === "deliver").length,
+  );
+  assert.equal(received.filter((x) => x === received[0]).length, 1);
+  const seal = await sealFormal(options.id, options.freeze);
+  assert.equal(seal.refs.filter((x) => x.source === "prokbot.pause").length, 1);
+  assert.equal(
+    seal.refs.filter((x) => x.source === "prokbot.attached").length,
+    1,
+  );
+});
+test("H3N pause proof rejects a foreign volume and a still-running Host", () => {
+  const project = "prokv3-" + "b".repeat(18),
+    owner = "c".repeat(32);
+  const scope = { project, ownerToken: owner, managed: true };
+  const guest = { project, stoppedHost: { containerId: "c" } } as any;
+  const inv = {
+    projectLocks: {},
+    containers: ["host", "box"].map((x) => ({
+      ...scope,
+      id: "c",
+      name: project + "-" + x,
+      status: "exited",
+      running: false,
+    })),
+    volumes: [scope, scope, { ...scope }],
+    networks: [scope, scope],
+  } as any;
+  checkGuest(inv, guest, owner);
+  inv.volumes[2].ownerToken = "other";
+  assert.throws(() => checkGuest(inv, guest, owner), /NOT_STOPPED/);
+  inv.volumes[2].ownerToken = owner;
+  inv.containers[0].running = true;
+  assert.throws(() => checkGuest(inv, guest, owner), /NOT_STOPPED/);
+});

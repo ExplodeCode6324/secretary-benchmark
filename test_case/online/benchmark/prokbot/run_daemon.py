@@ -1274,6 +1274,8 @@ class ProkBotRunController:
     def __init__(self):
         self.started = False
         self.native_budget = False
+        self.formal_domain = None
+        self.detached = False
         self.observe_checkpoints = False
         self.measurement = False
         self.measurement_cancelled = False
@@ -2206,6 +2208,15 @@ class ProkBotRunController:
             require_pin(host_image_id == installed["manifest"]["images"]["hostImageId"], "IMAGE_DRIFT")
             require_pin(box_image_id == installed["manifest"]["images"]["boxImageId"], "BOX_DRIFT")
 
+        domain = data.get("formalDomain")
+        if domain is not None:
+            require_pin(self.measurement and self.observe_checkpoints and observer_source and operator_owner
+                        and disable_multitask and model_id == "deepseek-v4.1-flash"
+                        and not data.get("runsRoot") and not data.get("shellGuardSources")
+                        and re.fullmatch(r"[0-9a-f]{64}", domain)
+                        and re.fullmatch(r"prokv3-[0-9a-f]{18}", project), "FORMAL_SCOPE")
+            self.formal_domain = domain
+
         # Phase 1: Acquire exclusive non-blocking per-project lock BEFORE any collision check or mutation!
         self._acquire_project_lock(runs_root, project)
 
@@ -2434,6 +2445,11 @@ class ProkBotRunController:
                 # This would be an inference call outside the shared broker epoch.
                 model_test = {"status": "NOT_SENT", "reason": "operator gates first inference on event admission"}
             self._admin_req("PUT", "/admin/api/model", model_cfg)
+            if self.formal_domain:
+                # The credential is a disposable tunnel capability. Never checkpoint it.
+                self.formal_config = {**model_cfg, "providers": [
+                    {k: v for k, v in model_cfg["providers"][0].items() if k not in ("apiKey", "baseUrl")}]}
+
             observer_deadline = time.monotonic() + startup_timeout
             self._wait_for_host_ready(timeout_s=startup_timeout)
             observer_receipt = self._wait_for_memory_observer(observer_deadline, host_info) if self.observe_memory_completion else {}
@@ -2796,6 +2812,9 @@ class ProkBotRunController:
         guard_closure = self._shell_guard_stopped_snapshot("restart") if self.shell_guard else None
         if guard_closure is not None and not guard_closure["valid"]:
             raise RuntimeError("PROKBOT_V9_RESTART_CLOSURE_INVALID")
+        return self._reconnect(data, before_host, before_tr, before_mem, saved_cursor, stopped, guard_closure)
+
+    def _reconnect(self, data, before_host, before_tr, before_mem, saved_cursor, stopped, guard_closure, route=None):
         sh(["docker", "start", f"{self.project}-host"], timeout=30)
         self.restart_count += 1
 
@@ -2812,6 +2831,10 @@ class ProkBotRunController:
             raise RuntimeError("PROKBOT_HOST_RESTART_HTTP_NOT_READY")
 
         self._admin_req("POST", "/admin/api/login", {"password": self.admin_password})
+        if route:
+            # Rebind only the temporary authenticated loopback address and capability.
+            provider = {**self.formal_config["providers"][0], "baseUrl": self.effective_broker_url, "apiKey": route}
+            self._admin_req("PUT", "/admin/api/model", {**self.formal_config, "providers": [provider]})
         startup_timeout = int(data.get("startupTimeoutSec", 90))
         observer_deadline = time.monotonic() + startup_timeout
         self._wait_for_host_ready(timeout_s=startup_timeout)
@@ -2883,6 +2906,118 @@ class ProkBotRunController:
             "memoryDigestAfter": after_mem["digest"],
             "memoryRetained": before_mem["digest"] == after_mem["digest"],
         }
+
+    def _formal_inventory(self, snapshot, stopped):
+        for kind, suffixes in (("container", ["-host", "-box"]), ("volume", ["_host-data", "_box-home", "_box-workspace"]),
+                               ("network", ["_exec", "_broker"])):
+            entries = snapshot["owned_" + kind + "s"]
+            require_pin(sorted(e["name"] for e in entries) == sorted(self.project + s for s in suffixes), "FORMAL_INVENTORY")
+            for entry in entries:
+                row = self._inspect_resource_identity(kind, entry["name"])
+                require_pin(row and self._is_owned_by_self(row["labels"]) and
+                            row["id"] == (entry["name"] if kind == "volume" else entry["id"]), "FORMAL_OWNER")
+                if kind == "container":
+                    info = json.loads(sh(["docker", "inspect", entry["id"]]).stdout)[0]
+                    image = snapshot["host_image_id" if entry["name"].endswith("-host") else "box_image_id"]
+                    state = info["State"]
+                    require_pin(info["Image"] == image and
+                                (state["Status"] == "exited" and not state["Running"] and state["Pid"] == 0 if stopped
+                                 else state["Status"] == "running" and state["Pid"] > 0), "FORMAL_PROCESS")
+                if kind == "network":
+                    net = json.loads(sh(["docker", "network", "inspect", entry["id"]]).stdout)[0]
+                    require_pin(net["Internal"] and (not stopped or not net["Containers"]), "FORMAL_NETWORK")
+
+    def handle_formal_suspend(self, data):
+        self._assert_admissible()
+        require_pin(self.formal_domain and data.get("domain") == self.formal_domain and
+                    data.get("delivered") == len(self.observations), "FORMAL_SUSPEND")
+        state = self._read_memory_observer()
+        agents = self._api_call_read_only("listAgents", {}) or []
+        require_pin(any(a.get("id") == self.agent_id and not a.get("isRunning") for a in agents) and
+                    state.get("activeInvocations") == [] and not self._admin_get_read_only("/health").get("busyOnlyAwaitingApproval"),
+                    "FORMAL_BUSY")
+        fields = ("project", "formal_domain", "formal_config", "measurement_model", "agent_id", "agent_store_path",
+                  "device_id", "memory_observer_sha256", "memory_observer_boot", "owned_containers", "owned_networks",
+                  "owned_volumes", "observations", "restart_count", "host_image_id", "box_image_id", "native_budget")
+        snapshot = {k: getattr(self, k) for k in fields}
+        self._formal_inventory(snapshot, False)
+        before = self._inspect_host_container()
+        snapshot.update(before=before, transcript=self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or [],
+                        memory=self._snapshot_memory_store(), cursor=self.sse.status()["lastEventId"], owner=sha256_text(self.owner_token))
+        self.sse.close()
+        self.sse = None
+        self.forwarder.close()
+        self.forwarder = None
+        sh(["docker", "stop", "-t", "25", self.project + "-host", self.project + "-box"], timeout=70)
+        self._formal_inventory(snapshot, True)
+        snapshot["stoppedHost"] = self._stopped_host(before)
+        raw = json.dumps(snapshot, sort_keys=True)
+        digest = sha256_text(raw)
+        target = self.run_dir / ("formal-" + digest + ".json")
+        with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        self.detached = True
+        self._release_project_lock()
+        return {"project": self.project, "domain": self.formal_domain, "sha256": digest, "delivered": len(self.observations),
+                "stoppedHost": snapshot["stoppedHost"], "deviceId": self.device_id, "bot": self.agent_id}
+
+    def handle_formal_resume(self, data):
+        project, owner, domain, digest = [data.get(k, "") for k in ("project", "owner", "domain", "sha256")]
+        require_pin(not self.has_owned_resources() and re.fullmatch(r"prokv3-[0-9a-f]{18}", project)
+                    and re.fullmatch(r"[0-9a-f]{32}", owner) and re.fullmatch(r"[0-9a-f]{64}", domain)
+                    and re.fullmatch(r"[0-9a-f]{64}", digest), "FORMAL_RESUME")
+        mode, url, capability, meta = validate_broker_config(data)
+        require_pin(mode == "external" and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/v1", url)
+                    and meta["model"] == "deepseek-v4.1-flash" and meta["effort"] == "low", "FORMAL_ROUTE")
+        root = Path("~/prokbot-runs").expanduser().resolve()
+        self._acquire_project_lock(root, project)
+        self.project, self.owner_token = project, owner
+        directory = root / project
+        require_pin(directory.is_dir() and directory.resolve() == directory and directory.stat().st_uid == os.getuid()
+                    and directory.stat().st_mode & 0o777 == 0o700, "FORMAL_DIRECTORY")
+        def private(name):
+            file = directory / name
+            st = file.lstat()
+            require_pin(not file.is_symlink() and file.is_file() and st.st_nlink == 1 and st.st_uid == os.getuid()
+                        and st.st_mode & 0o777 == 0o600, "FORMAL_FILE")
+            return file.read_text("utf-8")
+        raw = private("formal-" + digest + ".json")
+        require_pin(sha256_text(raw) == digest and json.loads(private("owner.json"))["ownerToken"] == owner, "FORMAL_HASH")
+        s = json.loads(raw)
+        require_pin(s["project"] == project and s["owner"] == sha256_text(owner) and s["formal_domain"] == domain
+                    and s["device_id"] == data["deviceId"] and s["agent_id"] == data["bot"]
+                    and len(s["observations"]) == data["delivered"] and s["measurement_model"] == meta["model"], "FORMAL_BINDING")
+        self._formal_inventory(s, True)
+        images = verify_installation(NATIVE_VARIANT if s["native_budget"] else "original")["manifest"]["images"]
+        require_pin(s["host_image_id"] == images["hostImageId"] and s["box_image_id"] == images["boxImageId"], "FORMAL_IMAGES")
+        device = json.loads(private("device-credentials.json"))
+        require_pin(device["deviceId"] == s["device_id"], "FORMAL_DEVICE")
+        self.admin_password, self.device_token = private("admin-password.secret").strip(), device["token"]
+        self.admin_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.run_dir, self.owns_run_dir = directory, True
+        for key in ("formal_domain", "formal_config", "measurement_model", "agent_id", "agent_store_path", "device_id",
+                    "memory_observer_sha256", "memory_observer_boot", "owned_containers", "owned_networks", "owned_volumes",
+                    "observations", "restart_count", "host_image_id", "box_image_id", "native_budget"):
+            setattr(self, key, s[key])
+        self.measurement = self.observe_memory_completion = self.observe_checkpoints = True
+        self.measurement_seen_ids = {m.get("id") for m in s["transcript"]}
+        self.broker_mode, self.route_metadata = mode, meta
+        self.route_metadata["externalForwardedViaInternalGateway"] = True
+        net = json.loads(sh(["docker", "network", "inspect", project + "_broker"]).stdout)[0]
+        gateway = net["IPAM"]["Config"][0]["Gateway"]
+        self.forwarder = LoopbackTcpForwarder(gateway, "127.0.0.1", urllib.parse.urlsplit(url).port)
+        self.effective_broker_url = f"http://{gateway}:{self.forwarder.port}/v1"
+        sh(["docker", "start", project + "-box"], timeout=30)
+        result = self._reconnect({"inspectOperatorContext": True}, s["before"], s["transcript"], s["memory"], s["cursor"],
+                                 {"stoppedHost": s["stoppedHost"]}, None, capability)
+        result["isolation"] = self._inspect_box_mounts_and_isolation()
+        require_pin(all(result["isolation"][k] for k in ("boxReadOnlyMemoryEnforced", "boxNoHostSecretsOrDockerSocket",
+                    "boxInternetBlocked", "boxBrokerBlocked", "hostInternetBlocked")), "FORMAL_ISOLATION")
+        self.started = True
+        os.rename(directory / ("formal-" + digest + ".json"), directory / ("consumed-" + digest + ".json"))
+        return result
 
     def handle_stop(self, data):
         if self.sse:
@@ -3003,6 +3138,10 @@ def main():
                 }
             elif cmd == "start":
                 result = ctrl.handle_start(data)
+            elif cmd == "formal_suspend":
+                result = ctrl.handle_formal_suspend(data)
+            elif cmd == "formal_resume":
+                result = ctrl.handle_formal_resume(data)
             elif cmd == "deliver":
                 result = ctrl.handle_deliver(data)
             elif cmd == "wait_memory":
@@ -3086,14 +3225,14 @@ def main():
             active.start()
             continue
         dispatch(req_id, cmd, data)
-        if cmd in ("stop", "guarded_stop"):
+        if cmd in ("stop", "guarded_stop") or ctrl.detached:
             break
     if active is not None:
         active.join(timeout=5 if ctrl.shell_guard or ctrl.measurement else None)
     # Clean up ONLY resources actually owned by this controller on unexpected stdin EOF!
-    if ctrl.has_owned_resources():
+    if ctrl.has_owned_resources() and not ctrl.detached:
         try:
-            ctrl.handle_stop({"removeVolumes": True, "removeRunDir": True})
+            ctrl.handle_stop({"removeVolumes": not ctrl.formal_domain, "removeRunDir": not ctrl.formal_domain})
         except Exception:
             pass
 

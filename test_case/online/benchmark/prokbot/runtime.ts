@@ -60,7 +60,18 @@ export function prokBotMemoryObserverSourceDigests(shellGuard = false, measureme
 type MemoryObserverReadyReceipt = Pick<NativeMemoryObservation,
   "schema" | "bootId" | "pid" | "processStartedAt" | "readiness" | "digests">;
 
+export interface FormalSuspend {
+  project:string;
+  domain:string;
+  sha256:string;
+  delivered:number;
+  stoppedHost:NonNullable<ProkBotRestartReceipt["stoppedHost"]>;
+  deviceId:string;
+  bot:string;
+}
+
 export interface ProkBotStartOptions {
+  formalDomain?:string;
   measurement?: boolean;
   observeCheckpoints?: boolean;
   prokbotVariant?: ProkBotVariant;
@@ -415,6 +426,7 @@ export class ProkBotRuntimeSession {
         {
           project,
           measurement: this.measurement,
+          ...(options.formalDomain ? { formalDomain: options.formalDomain } : {}),
           ...(options.observeCheckpoints ? { observeCheckpoints: true } : {}),
           ...(revised ? { prokbotVariant: options.prokbotVariant, maxOutputTokens: options.maxOutputTokens,
             manifestSha256: options.manifestSha256 } : {}),
@@ -535,6 +547,26 @@ export class ProkBotRuntimeSession {
       { startupTimeoutSec, inspectOperatorContext: params.inspectOperatorContext },
       (startupTimeoutSec + 45) * 1000,
     );
+  }
+
+  async formalSuspend(domain:string, delivered:number):Promise<FormalSuspend> {
+    requireThat(this.measurement && this.executor.mode==="lima", "FORMAL_PROK_NOT_LIMA");
+    const receipt=await this.rpc<FormalSuspend>("formal_suspend",{domain,delivered},120000);
+    await this.disposeProcessOnly();
+    return receipt;
+  }
+
+  async formalResume(witness:FormalSuspend, owner:string, externalBrokerUrl:string, externalBrokerCapability:string) {
+    requireThat(this.executor.mode==="lima" && !this.proc, "FORMAL_PROK_NOT_LIMA");
+    this.measurement=true;
+    const route={brokerMode:"external",model:"deepseek-v4.1-flash",effort:"low",externalBrokerUrl,externalBrokerCapability};
+    validateBrokerRouteConfig(route);
+    try {
+      return await this.rpc<ProkBotRestartReceipt>("formal_resume",{...witness,owner,...route},180000);
+    } catch (error) {
+      await this.disposeProcessOnly();
+      throw error;
+    }
   }
 
   async measurementState(): Promise<any> { return this.rpc("measurement_state", {}, 60_000); }

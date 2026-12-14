@@ -32,6 +32,7 @@ import {
 } from "../schedule/index.ts";
 import {
   area,
+  singleHeader,
   create,
   disabled,
   fields,
@@ -46,12 +47,16 @@ import {
   exists,
   readPin,
   stage,
-  summary,
   work,
   type ReadArms,
-  type Receipt,
 } from "./work.ts";
-import { diagnostic, link, openBatch, untouched } from "./registry.ts";
+import {
+  diagnostic,
+  link,
+  openBatch,
+  untouched,
+  untouchedSuffix,
+} from "./registry.ts";
 import { contained, reconcile } from "./continuation.ts";
 import {
   checkedWindow,
@@ -147,8 +152,9 @@ export function readInput(file: string) {
   return c;
 }
 export function loadDiagnostic(batch: string) {
-  const dir = folder(batch),
-    h = readPin<Diagnostic>(dir, "diagnostic-campaign");
+  const dir = folder(batch);
+  singleHeader(dir, "diagnostic-campaign");
+  const h = readPin<Diagnostic>(dir, "diagnostic-campaign");
   fields(h, ["file", "input", "config", "gate", "profile", "root", "seed"]);
   check(
     !exists(dir, "campaign") &&
@@ -549,7 +555,7 @@ export function admission(h: Diagnostic) {
 }
 export function diagnosticStatus(batch: string, stop: boolean) {
   const h = loadDiagnostic(batch);
-  const value = campaignStatus(batch, stop);
+  const value = campaignStatus(batch, stop, () => savedDiagnostic(h));
   const dir = folder(batch);
   if ("ready" in value) {
     const { ready, ...status } = value;
@@ -613,6 +619,12 @@ async function execute(
     const from = location(h, s, run);
     if (!exists(from, run + "-seal")) {
       check(from === dir, "DIAGNOSTIC_PREFIX_CHANGED");
+      // No later execution may predate this slot. A prepared, frozen, active
+      // or even already sealed suffix is a conflict, including after restart.
+      untouchedSuffix(
+        dir,
+        s.manifest.runs.slice(rows.length + 1).map((r) => r.run),
+      );
       const group = clusters(rows).at(-1);
       if (group && !group.next && group.length > 1) {
         const hash = formalDigest({ batch, group });

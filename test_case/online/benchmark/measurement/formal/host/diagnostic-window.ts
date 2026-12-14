@@ -9,6 +9,7 @@ import { formalRoot } from "../journal.ts";
 import { sourceFingerprint } from "../../v3/source.ts";
 import {
   area,
+  singleHeader,
   create,
   disabled,
   external,
@@ -246,6 +247,7 @@ type Basis = ReturnType<typeof strict>["basis"];
 type Header = { file: string; config: Input; basis: Basis };
 export function windowHeader(batch: string) {
   const dir = folder(batch);
+  singleHeader(dir, "diagnostic-window");
   const header = readPin<Header>(dir, "diagnostic-window");
   fields(header, ["file", "config", "basis"]);
   check(
@@ -334,7 +336,10 @@ export function diagnosticWindowStatus(batch: string, requestStop: boolean) {
   const h = windowHeader(batch),
     dir = folder(batch);
   const id = batch + "-diag.window.W-prokbot";
-  if (requestStop) return stop(h.basis.missing.length ? [id] : []);
+  if (requestStop) {
+    openBatch(batch);
+    return stop(h.basis.missing.length ? [id] : []);
+  }
   return {
     version: diagnostic,
     batch,

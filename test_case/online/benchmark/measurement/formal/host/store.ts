@@ -67,6 +67,16 @@ export function pin(dir: string, name: string, value: unknown) {
   else writeJSON(file, value);
   return sha(read(file));
 }
+type Kind = "window" | "campaign" | "diagnostic-window" | "diagnostic-campaign";
+export function singleHeader(dir: string, expected: Kind) {
+  const names = fs.readdirSync(dir);
+  check(
+    ["window", "campaign", "diagnostic-window", "diagnostic-campaign"].every(
+      (n) => names.includes(n + ".json") === (n === expected),
+    ),
+    "FORMAL_HOST_MIXED_HEADERS",
+  );
+}
 export function disabled() {
   check(
     process.env.BENCHMARK_DISABLE_TARGET === "1" &&
@@ -96,6 +106,7 @@ export type Config = {
   route: FormalSpec["route"];
   credential?: CredentialRef;
   coreRoot: string;
+  choiceDigest?: string;
   semanticTime: string;
   deadline: string;
 };
@@ -116,11 +127,15 @@ export function validate(c: Config) {
     "semanticTime",
     "deadline",
     ...(live ? ["credential"] : []),
+    ...("choiceDigest" in c ? ["choiceDigest"] : []),
   ]);
   fields(c.route, live ? ["kind"] : ["kind", "endpoint"]);
   check(
     c.version === version &&
       c.purpose === "window" &&
+      (!("choiceDigest" in c) ||
+        (typeof c.choiceDigest === "string" &&
+          /^[a-f0-9]{64}$/.test(c.choiceDigest))) &&
       c.workload === windowVersion &&
       c.window === selected.window &&
       equal(c.candidates, candidates) &&

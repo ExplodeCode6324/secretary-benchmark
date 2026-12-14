@@ -1,6 +1,6 @@
 import { reply } from "../secretary/witness.ts";
 import { framesOf } from "../secretary/lifecycle.ts";
-import { link, openBatch } from "./registry.ts";
+import { link, openBatch, untouchedSuffix } from "./registry.ts";
 import { inspectIsolation } from "./isolation.ts";
 import { contained, reconcile } from "./continuation.ts";
 /** Private work lanes. The W entry point never imports this module. */
@@ -33,7 +33,7 @@ import {
   type ReaderPaths,
   type JudgeProfile,
 } from "../grading/profile.ts";
-import { formalRoot, verifyFormal } from "../journal.ts";
+import { formalRoot, verifyFormal, replay } from "../journal.ts";
 import type { Observation } from "../grading/source.ts";
 import {
   historical,
@@ -43,6 +43,7 @@ import {
 } from "./gate.ts";
 import {
   area,
+  singleHeader,
   create,
   disabled,
   fields,
@@ -143,6 +144,7 @@ export function offline<T>(f: () => T) {
 }
 export function loadBatch(batch: string) {
   const dir = folder(batch);
+  singleHeader(dir, "campaign");
   const h = readPin<Header>(dir, "campaign");
   check(
     h.config.batch === batch &&
@@ -224,7 +226,11 @@ export function savedWork(h: Header) {
       p.options.conditions.source === h.gate.source.sha256 &&
       equal(p.options.conditions.arms, h.gate.arms) &&
       p.options.conditions.judge === formalDigest(h.profile) &&
-      p.options.route.kind === "go",
+      p.options.route.kind === "go" &&
+      equal(
+        p.options,
+        options(h, () => h.gate.arms),
+      ),
     "FORMAL_PRIVATE_MANIFEST",
   );
   return s;
@@ -374,8 +380,9 @@ export function measure(
   served: string,
   isolation = inspectIsolation(v, s),
   root?: string,
+  prefix = false,
 ) {
-  checkKeys(v, s);
+  const keys = checkKeys(v, s, prefix);
   const { arm, run } = v.frozen.spec.plan;
   const deliveries = s
     .select(run)
@@ -439,7 +446,33 @@ export function measure(
     containment,
     phases,
     actions: v.cursor,
-    keys: s.select(run).row.keys.length,
+    keys,
+    plannedKeys: s.select(run).row.keys.length,
+    blockedAction: v.pending,
+    reservationStates: [...v.wire.values()].map((w) => w.status),
+    wire: calls.map((c) => ({
+      seq: c.seq,
+      step: c.step,
+      request: c.request,
+      response: c.response,
+      version: c.version,
+      role: c.role,
+      used: c.usage,
+      cap: c.budget.cap,
+      remaining: c.remaining,
+      started: c.at,
+      ended: c.finished ?? null,
+      firstByte: c.firstByte ?? null,
+      tools: c.tools.length,
+    })),
+    cost: null,
+    containmentClass: !isolation.safe
+      ? "UNRESOLVED"
+      : v.failure
+        ? "CONTAINED_FAILURE"
+        : "STOPPED",
+    protection: isolation.retry ? "LOCAL_MAIN_REJECTION" : null,
+    attribution: v.failure ? "UNKNOWN" : arm,
     digest: v.digest,
     result: v.seal.result,
     validWaits,
@@ -584,6 +617,7 @@ export function qualify(
   seal: string,
 ) {
   disabled();
+  check(equal(loadBatch(h.config.batch), h), "FORMAL_PRIVATE_CHANGE");
   const terminal = proof(h, savedWork(h));
   preflightWork(terminal);
   check(
@@ -700,7 +734,12 @@ async function execute(
       "FORMAL_USE_RESUME",
     );
   const arrivals = new Set<string>();
-  for (const r of s.manifest.runs) {
+  for (const [i, r] of s.manifest.runs.entries()) {
+    if (!exists(dir, r.run + "-seal"))
+      untouchedSuffix(
+        dir,
+        s.manifest.runs.slice(i + 1).map((later) => later.run),
+      );
     const v = await work(
       {
         ...context,
@@ -757,8 +796,14 @@ export function campaign(
     }
   });
 }
-export function campaignStatus(batch: string, requestStop = false) {
+export function campaignStatus(
+  batch: string,
+  requestStop = false,
+  diagnosticSchedule?: () => Schedule,
+) {
   const dir = folder(batch);
+  const h = diagnosticSchedule ? null : loadBatch(batch);
+  if (requestStop) openBatch(batch);
   if (!exists(dir, "work-manifest"))
     return {
       version,
@@ -766,19 +811,31 @@ export function campaignStatus(batch: string, requestStop = false) {
       status: "INCOMPLETE",
       first: exists(dir, "first-error") ? readPin(dir, "first-error") : null,
     };
-  const saved = readPin<{ manifest: Schedule["manifest"] }>(
-    dir,
-    "work-manifest",
-  );
+  const saved = diagnosticSchedule ? diagnosticSchedule() : savedWork(h!);
   const domains = saved.manifest.runs.map((r) => r.run);
   const judges = fs
     .readdirSync(dir)
     .filter((n) => /^judge-.*-freeze\.json$/.test(n))
     .map((n) => {
       const name = n.slice(0, -"-freeze.json".length);
+      const frozen = readPin<FrozenFormal>(dir, n.slice(0, -5));
+      const phase = name.slice(6);
+      const prefix =
+        phase === "controls"
+          ? "calibration"
+          : phase === "control-review"
+            ? "controls-regrade"
+            : phase;
+      const id = "h5-" + prefix + "-" + saved.batch;
+      check(
+        ["controls", "control-review", "grade", "regrade"].includes(phase) &&
+          frozen.spec.plan.run === id &&
+          equal(replay(formalRoot(id), true).frozen, frozen),
+        "FORMAL_JUDGE_BASIS",
+      );
       return {
-        phase: name.slice(6),
-        id: readPin<FrozenFormal>(dir, n.slice(0, -5)).spec.plan.run,
+        phase,
+        id,
         sealed: exists(dir, name + "-seal"),
         reported: exists(dir, name + "-report"),
         first: exists(dir, name + "-failure")
@@ -790,7 +847,17 @@ export function campaignStatus(batch: string, requestStop = false) {
     ...domains.filter((id) => !exists(dir, id + "-seal")),
     ...judges.filter((j) => !j.sealed).map((j) => j.id),
   ].filter((id) => fs.existsSync(formalRoot(id)));
-  if (requestStop) return stop(active);
+  if (requestStop) {
+    for (const id of active.filter((id) => domains.includes(id))) {
+      const frozen = replay(formalRoot(id), true).frozen;
+      check(
+        equal(frozen.spec, saved.select(id).spec) &&
+          equal(frozen, readPin(dir, id + "-freeze")),
+        "FORMAL_HOST_FREEZE",
+      );
+    }
+    return stop(active);
+  }
   return {
     version,
     batch,

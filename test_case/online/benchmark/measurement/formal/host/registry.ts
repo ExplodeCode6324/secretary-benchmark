@@ -49,12 +49,24 @@ export function openBatch(batch: string) {
 }
 const slot = (run: string) => "slot-" + formalDigest({ run });
 export function untouched(dir: string, id: string) {
-  check(
-    !fs.existsSync(file(slot(id))) &&
-      !fs.existsSync(formalRoot(id)) &&
-      !fs.readdirSync(dir).some((n) => n.startsWith(id + "-")),
-    "FORMAL_ALREADY_ATTEMPTED",
-  );
+  untouchedSuffix(dir, [id]);
+}
+// Snapshot under the single host lease. Directory entries include even
+// dangling links or interrupted publications that existsSync would miss.
+export function untouchedSuffix(dir: string, ids: string[]) {
+  if (!ids.length) return;
+  const base = path.dirname(formalRoot(ids[0]));
+  const ledger = new Set(fs.readdirSync(area));
+  const domains = new Set(fs.existsSync(base) ? fs.readdirSync(base) : []);
+  const pins = fs.readdirSync(dir);
+  for (const id of ids) {
+    check(
+      !ledger.has(slot(id) + ".json") &&
+        !domains.has(id) &&
+        !pins.some((n) => n.startsWith(id + "-")),
+      "FORMAL_ALREADY_ATTEMPTED",
+    );
+  }
 }
 function reservation(
   dir: string,

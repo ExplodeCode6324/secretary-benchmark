@@ -14,6 +14,8 @@
 
 **新测默认。** ProkBot 从原版 128000/87040 开始，摘要阈值为 `floor(68 × W / 100)`。按 [P4-ProkBot](fix/evidence/issue8-formal/P4-ProkBot.md) 分别核许可、镜像及运行文件摘要、回读、重启与原始 wire。两臂共用 `off-v1`。Secretary 五个工作角色关闭思考，ProkBot 主、摘要、提取等使用原生 `none/disabled`。唯一例外 `native-auto-review-low-v1` 限可绑定分类工具和提案的原生自动审批，按 `low/enabled` 逐次单列，含请求、响应、上限及可得用量。禁止由代理改写。独立 H5 保持 ultra → max。
 
+首笔实发前，在干净集成检出运行 `BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal variants`。独立保管四项摘要。在私有 W 配置增加 `choiceDigest`，取回执原值 `digest`。实发入口重读两套本机构建，缺少摘要或摘要不符均拒绝。仅本机回环允许省略该字段，stock 和 resume 仍核对两套构建。以下命令获授权后才能执行。
+
 ```sh
 umask 077
 export BENCHMARK_DISABLE_JUDGE=1

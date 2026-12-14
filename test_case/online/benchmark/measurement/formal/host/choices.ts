@@ -51,3 +51,14 @@ export function verifyChoice(
     "FORMAL_VARIANT_DRIFT",
   );
 }
+
+export function checkDigest(
+  choices: Choices,
+  config: Pick<import("./store.ts").Config, "choiceDigest" | "route">,
+) {
+  check(
+    (config.route.kind === "fixture" && config.choiceDigest === undefined) ||
+      config.choiceDigest === choices.digest,
+    "FORMAL_VARIANT_DIGEST",
+  );
+}

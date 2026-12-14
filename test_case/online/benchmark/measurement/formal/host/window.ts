@@ -1,7 +1,7 @@
-import { freezeChoices, verifyChoice } from "./choices.ts";
+import { freezeChoices, verifyChoice, checkDigest } from "./choices.ts";
 import { contained, reconcile } from "./continuation.ts";
 import { inspectIsolation } from "./isolation.ts";
-import { openBatch } from "./registry.ts";
+import { openBatch, untouchedSuffix } from "./registry.ts";
 import { selected, candidates } from "./core.ts";
 import {
   workPolicy,
@@ -36,6 +36,7 @@ import {
 import { capacities, checkSelection, core } from "./core.ts";
 import {
   area,
+  singleHeader,
   create,
   disabled,
   external,
@@ -67,10 +68,12 @@ function begin(file: string) {
   const source = sourceFingerprint();
   check(source.v3.commit === core, "FORMAL_HOST_CORE");
   const capacity = capacities(input.config.coreRoot);
+  const choices = freezeChoices();
+  checkDigest(choices, input.config);
   const dir = create(input.config.batch);
   const header = {
     ...input,
-    choices: freezeChoices(),
+    choices,
     source,
     capacity,
     seed: randomBytes(32).toString("hex"),
@@ -81,12 +84,18 @@ function begin(file: string) {
 export type WindowHeader = ReturnType<typeof begin>;
 export function load(batch: string) {
   const dir = folder(batch);
+  singleHeader(dir, "window");
   const header = readPin<WindowHeader>(dir, "window");
   const cfg = validate(header.config);
+  if (header.choices) checkDigest(header.choices, cfg);
   check(
     cfg.batch === batch &&
       header.digest === formalDigest(cfg) &&
-      header.source.v3.commit === core,
+      (header.source.v3.commit === core ||
+        (!header.choices &&
+          retired.has(batch) &&
+          header.source.v3.commit ===
+            "bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81")),
     "FORMAL_HOST_HEADER",
   );
   return header;
@@ -413,6 +422,7 @@ async function dispatch(
     phaseOptions(h, "stock", "original", null, readArms),
   );
   contract(stock.schedule, "original", h);
+  if (!exists(dir, stockId + "-seal")) untouchedSuffix(dir, pairIds);
   const status = await work(c, stock, stockId, resuming);
   if (!status) return { batch: config.batch, status: "PAUSED", id: stockId };
   if (status.failure?.reason === "FORMAL_QUOTA_BLOCKED")
@@ -445,7 +455,8 @@ async function dispatch(
     pair.schedule.materials === stock.schedule.materials,
     "FORMAL_W_MATERIALS",
   );
-  for (const id of pairIds) {
+  for (const [i, id] of pairIds.entries()) {
+    if (!exists(dir, id + "-seal")) untouchedSuffix(dir, pairIds.slice(i + 1));
     const sealed = await work(c, pair, id, resuming);
     if (!sealed) return { batch: config.batch, status: "PAUSED", id };
     if (sealed.seal.result !== "COMPLETE")
@@ -571,7 +582,11 @@ export function windowStatus(batch: string, requestStop = false) {
   const h = load(batch),
     dir = folder(batch);
   const domainIds = ids(batch);
-  if (requestStop) return stop(domainIds);
+  if (requestStop) {
+    check(h.choices && !retired.has(batch), "FORMAL_RETIRED_CAMPAIGN");
+    openBatch(batch);
+    return stop(domainIds);
+  }
   return {
     batch,
     source: h.source.benchmark,

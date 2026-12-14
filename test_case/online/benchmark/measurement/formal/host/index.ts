@@ -97,6 +97,22 @@ export async function formalCommand(argv: string[]) {
       );
     }
   }
+  if (command === "variants") {
+    fields(opts, []);
+    disabled();
+    const { freezeChoices } = await import("./choices.ts");
+    const { formalDigest } = await import("../contract.ts");
+    return lease(area, async () => {
+      const choices = freezeChoices();
+      return {
+        status: "PREFROZEN",
+        digest: choices.digest,
+        original: formalDigest(choices.original),
+        revised: formalDigest(choices["native-budget-v1"]),
+        rule: formalDigest(choices.rule),
+      };
+    });
+  }
   if (command === "window" || command === "stock") {
     fields(opts, ["--config"]);
     return runWindow({

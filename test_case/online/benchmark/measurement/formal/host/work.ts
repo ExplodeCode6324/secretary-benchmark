@@ -49,7 +49,7 @@ import {
   compileSchedule,
   version,
 } from "../schedule/index.ts";
-import { area, privateJSON, pin, safe } from "./store.ts";
+import { area, privateJSON, pin, safe, fields } from "./store.ts";
 
 export type Variant = "original" | "native-budget-v1";
 export type Context = {
@@ -319,6 +319,11 @@ export type Receipt = {
 };
 export function recorded(dir: string, id: string, schedule: Schedule) {
   const r = readPin<Receipt>(dir, id + "-seal");
+  fields(r, ["id", "digest", "result", "freeze"]);
+  check(
+    typeof r.digest === "string" && /^[a-f0-9]{64}$/.test(r.digest),
+    "FORMAL_HOST_DIGEST",
+  );
   const v = verifyFormal(formalRoot(id), r.digest);
   const frozen = readPin<FrozenFormal>(dir, id + "-freeze");
   check(

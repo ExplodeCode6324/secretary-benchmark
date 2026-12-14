@@ -14,6 +14,8 @@ The live `go` route takes two owned 0600 files under the checkout’s ignored 07
 
 **New test defaults.** ProkBot starts on stock at 128000/87040, with summary threshold `floor(68 × W / 100)`. Check each license, image, runtime digest, readback, restart and native wire per [P4-ProkBot](fix/evidence/issue8-formal/P4-ProkBot.md). Both arms use `off-v1`. All five Secretary work roles disable thinking. ProkBot main, compaction, extraction and other work use native `none/disabled`. Only native approval bound to the classifier and proposal uses `native-auto-review-low-v1` at `low/enabled`. Report each such request, response, cap and available usage separately. Never rewrite native traffic. Independent H5 remains ultra → max.
 
+Before the first live request, run `BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal variants` on the clean integrated checkout. Save all four hashes independently. Add `choiceDigest` to the private W config with the exact returned `digest`. The live entry re-reads both local builds and rejects an absent or different pin. A synthetic loopback may omit this field and still validates the two builds at stock and resume. Run the following commands only after authorization.
+
 ```sh
 umask 077
 export BENCHMARK_DISABLE_JUDGE=1

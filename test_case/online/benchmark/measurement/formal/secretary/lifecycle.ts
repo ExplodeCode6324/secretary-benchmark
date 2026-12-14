@@ -6,7 +6,7 @@ import { cyclesAt, maintenance } from "../../v3/lifecycle/maintenance.ts";
 import { requests } from "../../v3/lifecycle/requests.ts";
 import { binding, auditPoint } from "../../v3/lifecycle/exit.ts";
 import type { Trajectory } from "../../v3/lifecycle/types.ts";
-import { flattenContent } from "../../v3/runtime/script.ts";
+import { estimate, flattenContent } from "../../v3/runtime/script.ts";
 import { mapRoute } from "../../v3/grading/routes.ts";
 import type { Workload } from "../schedule/workload.ts";
 import type { Schedule } from "../schedule/batch.ts";
@@ -183,7 +183,11 @@ export function lifecycle(frozen: FrozenPlan, w: Workload, frames: Frames) {
       call?.request_evidence.semantic?.blocks.map((x) => x.kind) ?? [];
     const memory = blocks.indexOf("working_memory"),
       turn = blocks.indexOf("dynamic_turn_context");
-    const first = frames.find((f) => f.sequence === frame)?.received;
+    const observed = frames.find((f) => f.sequence === frame);
+    const first = observed?.received;
+    const assembly = observed?.assembly?.find(
+      (a) => a.id === call?.id && a.context === call?.context_id,
+    )?.budget;
     const layout =
       call?.role !== "main"
         ? null
@@ -222,6 +226,12 @@ export function lifecycle(frozen: FrozenPlan, w: Workload, frames: Frames) {
       window: b?.effective_context_window ?? null,
       usable: b?.usable_input_tokens ?? null,
       world: b?.world_reserve_tokens ?? null,
+      nativeEstimate: b?.estimated_tokens ?? null,
+      assemblyEstimate: assembly?.estimated_tokens ?? null,
+      assemblyMethod: assembly?.count_method ?? null,
+      assemblySource: assembly?.count_source ?? null,
+      toolReserve: b?.tool_reserve_tokens ?? null,
+      serializedCl100k: w.body ? estimate(JSON.stringify(w.body)) : null,
       remainingEstimate: b ? b.usable_input_tokens - b.estimated_tokens : null,
       remainingPrompt:
         b && typeof prompt === "number" ? b.usable_input_tokens - prompt : null,
@@ -279,7 +289,7 @@ export function lifecycle(frozen: FrozenPlan, w: Workload, frames: Frames) {
   });
   return {
     cuts,
-    originals:originals(frames,ordered),
+    originals: originals(frames, ordered),
     pressure,
     points,
     disclosures,

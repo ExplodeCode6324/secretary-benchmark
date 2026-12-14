@@ -28,7 +28,7 @@ Active measurement v3 requires `request-local-tokenizer-v3`. Set `generation.req
 
 For scripted preflight, `secretaryProfile(100000)` sets a 100000 input limit, 4096 tool reserve and 5000 safety. Main uses 8192, Task 4096, summary 8192 → 16384, extraction 4096 and alignment 4096 → 8192. Other windows on that entry point explicitly set 4096 for each ordinary role and 2048 → 4096 each for summary and alignment. Their input limit is the window minus 4096, with 512 tool reserve and 1024 safety. Each role's ceiling equals its largest tier. Alignment uses off, the other roles low. Freeze #8 separately.
 
-**Measured revision.** Measurement v3 and its isolated worker [pin Core S for #8](fix/evidence/issue8-formal/P5-B1.md) at `bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81`. Local recursive verification used local objects and canonical remotes. A fresh recursive checkout from the canonical remotes remains required before publishing the dependency. Replay historical [K2](fix/evidence/issue189-reader.md) and other bundles with their original commits, settings and domains.
+**Measured revision.** Measurement v3 and its isolated worker [pin Core S for #8](fix/evidence/issue8-formal/P7-integration.md) at `6bdadd114f67d3af1aee37414e048da6bf2cb7a1`. Local recursive verification used local objects and canonical remotes. A fresh recursive checkout from the canonical remotes remains required before publishing the dependency. Replay historical [K2](fix/evidence/issue189-reader.md) and other bundles with their original commits, settings and domains.
 
 ### ProkBot defaults and lessons for new tests
 

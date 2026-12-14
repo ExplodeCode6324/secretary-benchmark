@@ -4,9 +4,9 @@
 
 ## W4 选窗
 
-**P7 范围。** W01–06 已永久封停。仅获授权的新 W 可使用本入口。B7 离线开发沿用旧 Core 锁，实发重冻前须由 I7 绑定获验收的 S 提交、干净分支、七档和同版模拟 cold。`coreRoot` 使用 I7 交接指定的封存检出规范路径。此手册不授权任何实发。
+**P7 范围。** W01–06 已永久封停。仅获授权的新 W 可使用本入口。I7 已绑定 S 提交、干净分支、七档和同版模拟 cold。实发重冻前须重核。`coreRoot` 使用 I7 交接指定的封存检出规范路径。此手册不授权任何实发。
 
-由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [P5 B1](fix/evidence/issue8-formal/P5-B1.md) 的 S、候选清单和 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
+由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [I7](fix/evidence/issue8-formal/P7-integration.md) 的 S、候选清单和 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
 
 在本检出的 `.local/benchmark/` 下新建 0700 目录，将模板复制为 0600 普通文件。把 `batch` 换成从未使用过的 1–38 位小写字母、数字和连字符，首位不能为连字符。把 `coreRoot` 换成拥有当前候选档封存的干净 S 检出的规范绝对路径。保留时点和截止，实际等待最多 180 步、180 秒。出站无进展 120 秒停止，明确未连接时退避 1 秒。两臂配置、材料和处理机会由程序生成并冻结。运行中保持代码、安装、配置和身份引用不变。
 
@@ -25,7 +25,7 @@ npm run benchmark -- formal resume --run "$BATCH"
 BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal window-report --run "$BATCH" --sha256 "$DECISION"
 ```
 
-- 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。先将两版构建、配置、镜像和切换规则写入 window.json 的 choices，核对 status 的 switchDigest。仅当原版确实缺少上限、在预留前拒绝、全臂零发送且有原始请求和停域封存时，才切换至已冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
+- 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。先将两版构建、配置、镜像和切换规则写入 window.json 的 choices，逐字核对 `variants.digest`、配置 `choiceDigest` 和 `status.switchDigest` 相同。仅当原版确实缺少上限、在预留前拒绝、全臂零发送且有原始请求和停域封存时，才切换至已冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
 - P7 保持 128000 和原负载。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01–W06 永久只读，W03、W04 分别回到原 P4、P5 提交双禁复算。
 - `status` 在另一终端查看游标、首错、进程所有者、未决动作、请求状态和摘要。只在活动臂使用 `stop`，等动作结束、域已停、状态 PAUSED 才 `resume`。续跑前核原件和宿主效果。断电、未决预留或未证实停域时保留全部目录，双禁下用 H2 的 `formalPrefix` 对账，禁止直接重发。完整或失败的域均不重开。
 - 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、两个来源上界、真实工具、角色、窗口、重启及后续请求。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域后留存的卷。ProkBot 成功停止时先导出再释放本域临时卷，异常域留卷待核。原件和许可材料不得提交。
@@ -98,6 +98,8 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 - BUNDLE 在 `.local/benchmark/exports/` 下使用全新目录名。GRADE 为最后的实际原评或复评编号，可省略，未完成导出时省略。另存输出 sha256，指向 bundle.json 原始字节。包包含私有 G、条件、计划、已封存的连续工作前缀、裁判封存和原评/复评表。双禁 report 不依赖凭据、产品或服务。重编计划、核验原字节和 H2 封存，再逐表重算。未封存的当前域必须另保留原目录、首错和对账摘要。
 - INCOMPLETE 保留实际分母和首错。REBUILT 表示已复算，仍按行区分执行缺失、评分缺失和能力失败。逐臂列计划、已执行、可判及通过数，分列同批可比交集和已证同版交集。交集为空不排名。缺版本 UNKNOWN。注意 SP 先行 72 次、PS 先行 36 次，顺序与重复相关。披露同模型、开发可见控制与题面线索的限制。pi-hermes 和 LongMemEval 均为 DEFERRED。本次只交阶段结论。只发布脱敏汇总。
+
+严格与诊断评分均重核原截止和控制见证。到期后不得新增评分调用。准备评分后若 H2 目录存在但宿主冻结丢失，保全原件并停在 `FORMAL_DANGLING_SLOT`，禁止重建冻结或重发。完整响应审计或解析失败计 `meters.invalid`，部分或无响应计 `meters.unresolved`。两者均阻断，均不计入已核调用。
 
 ## P7 诊断续跑
 

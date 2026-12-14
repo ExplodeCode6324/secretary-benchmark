@@ -4,7 +4,7 @@
 
 ## P7 · 保留正式准入，另开诊断跑批（R11 计划通过，待 CI）
 
-**B7 实施记录。** [宿主与定向回归](evidence/issue8-formal/P7-host.md) · [停域对账与 W06 只读计量](evidence/issue8-formal/P7-isolation.md) · [故障注入](evidence/issue8-formal/P7-fault.md)。初次实施复核 CHANGES_REQUIRED，B1 与隔离意见已修，见 `72ffec2`、`55bab0e`，待准确头复核及 I7。以下方案与 R11 为原计划记录。
+**B7 实施记录。** [宿主与定向回归](evidence/issue8-formal/P7-host.md) · [停域对账与 W06 只读计量](evidence/issue8-formal/P7-isolation.md) · [故障注入](evidence/issue8-formal/P7-fault.md)。初次实施复核 CHANGES_REQUIRED，B1 与隔离意见已修，见 `72ffec2`、`55bab0e`，B7 回审已通过，待 CI。[I7 集成与补验](evidence/issue8-formal/P7-integration.md) 已锁定 S，待原生验收。以下方案与 R11 为原计划记录。
 
 2026-12-15 HKT，Master 指定修复 #8 预检硬阻断、重新冻结并交原会话续跑。benchmark `codex/issue8-p7-diagnostic` 从 [#15](https://github.com/ExplodeCode6324/secretary-benchmark/pull/15) 的 `78cf64d5ff429d75dd8a2582be79c3a7ccc4f5e8` 建独立检出，含 `main@c8fd7e7`。Core `codex/benchmark8-p7-feedback` 继承 `bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81`。两仓目标 `main`，保留当前主线和前序历史。P7 已在本地以 `fcf59d66312d95e5bd47095679264a4f99d35213` 纳入独立复核 PASS_PENDING_CI 的 [P6 CI 安装修订](evidence/issue8-formal/P6-ci.md) `3c9ec47936dacd8f3cbceb329d61ac34d17f0f4f`，保留两仓 PR 暂缓合并的决定。下文 P6 及更早状态均为当时记录。此提交仅方案。调度送未参与调度或编写的本机 Claude Code 审两仓准确提交、中英文方案与索引，记录意见、处置与回审，通过后按已获授权实施。实施后准确 HEAD 复核、CI、终审、合并、实测和关闭分开登记。
 

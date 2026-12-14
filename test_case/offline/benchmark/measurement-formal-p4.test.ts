@@ -156,12 +156,20 @@ test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action seq
     assert.throws(() => checkSelection({ ...receipt, ...delta }));
   }
 });
-test("P5 requires the sealed branch even at the pinned S commit", () => {
-  assert.equal(core, "bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81");
-  assert.equal(selected.label, "s125-p5-cold");
+test("P7 requires the sealed branch even at the pinned S commit", () => {
+  assert.equal(core, "6bdadd114f67d3af1aee37414e048da6bf2cb7a1");
+  assert.equal(selected.label, "s125-p7-cold");
   assert.equal(
     selected.closed,
-    "6e8e29bcddf53dc853d18446e299bbc769afd99c0c098af0dee0d28e047dce46",
+    "482f1a05a5c38f221744ce58e119340d71d662b37374fd00d94670d220fca079",
+  );
+  assert.equal(
+    selected.configuration,
+    "f919e231360ed1b2ebc0824992dffa671f7f6d8772039e42be6d2f5d56192a10",
+  );
+  assert.equal(
+    selected.report,
+    "53d40fda30fbb3686241e73490ab0ca9749e7da8213fddf9a3bacb6ffa4c869f",
   );
   // The recursive SUT is a detached reader, not the branch holding the seal.
   assert.throws(() => capacities(secretaryRoot), /FORMAL_CORE_CHECKOUT/);

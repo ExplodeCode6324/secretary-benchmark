@@ -1,0 +1,317 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { sha } from "../../online/benchmark/io.ts";
+import {
+  pairProfile,
+  workPolicy,
+  opportunityPolicy,
+  pairPolicy,
+  windowVersion,
+  approvalPolicy,
+} from "../../online/benchmark/measurement/v3/pair.ts";
+import { validateProfile } from "../../online/benchmark/measurement/v3/config.ts";
+import {
+  inspectRequest,
+  encodeReply,
+} from "../../online/benchmark/measurement/v3/runtime/script.ts";
+import {
+  go,
+  formalDigest,
+  assertFormalSpec,
+  type FormalSpec,
+} from "../../online/benchmark/measurement/formal/contract.ts";
+import {
+  parseResponse,
+  workload,
+} from "../../online/benchmark/measurement/formal/wire.ts";
+import { quotaFailure } from "../../online/benchmark/measurement/formal/transport.ts";
+import {
+  windowSchedule,
+  disabledJudge,
+  windowWorkloadV3,
+  windowWorkloadV4,
+} from "../../online/benchmark/measurement/formal/schedule/index.ts";
+import { validate } from "../../online/benchmark/measurement/formal/host/store.ts";
+import {
+  resident,
+  candidateOrder,
+} from "../../online/benchmark/measurement/formal/host/sizing.ts";
+import {
+  core,
+  selected,
+  candidates,
+  checkSelection,
+} from "../../online/benchmark/measurement/formal/host/core.ts";
+
+const h = sha("P4 synthetic");
+const timing = {
+  semanticTime: "2026-12-14T00:00:00.000Z",
+  deadline: "2099-01-01T00:00:00.000Z",
+  maxSteps: 180,
+  maxDurationMs: 180000,
+};
+const config = { seed: h, ...timing };
+const common = {
+  tools: ["sandbox_mail", "sandbox_task_registry"],
+  permissions: ["isolated"],
+  runtime: h,
+  initial: h,
+  prompts: h,
+  adapter: h,
+};
+const schedule = windowSchedule({
+  ...config,
+  batch: "synthetic",
+  purpose: "window",
+  route: { kind: "go" },
+  idleMs: 120000,
+  backoffMs: 1000,
+  conditions: {
+    source: h,
+    tooling: h,
+    judge: disabledJudge,
+    evidence: h,
+    policy: h,
+    arms: {
+      secretary: { ...common, profile: pairProfile("secretary", 128000) },
+      prokbot: {
+        ...common,
+        profile: pairProfile("prokbot", 128000, "native-budget-v1"),
+        prokbotBuild: {
+          variant: "native-budget-v1",
+          manifestSha256: h,
+          fingerprint: h,
+          hostImageId: "sha256:" + h,
+        },
+      },
+    },
+  },
+});
+const spec = (arm: "secretary" | "prokbot") =>
+  structuredClone(schedule.select("synthetic.window.W-" + arm).spec);
+test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action sequence and checks the same selection in S", () => {
+  const prior = windowWorkloadV3(config),
+    now = windowWorkloadV4(config);
+  assert.deepEqual(now.steps, prior.steps);
+  assert.notEqual(now.sha256, prior.sha256);
+  assert.deepEqual(
+    now.cuts.map((c) => c.sources.length),
+    [12, 12],
+  );
+  assert.equal(schedule.manifest.approvalPolicy, approvalPolicy);
+  const p = spec("prokbot");
+  const receipt = {
+    version: pairPolicy,
+    purpose: "W",
+    track: "private",
+    run: "synthetic",
+    core,
+    benchmark: "e".repeat(40),
+    configuration: selected.configuration,
+    window: selected.window,
+    variant: "native-budget-v1",
+    servedVersion: "UNKNOWN",
+    materials: schedule.materials,
+    opportunities: formalDigest(p.plan.opportunities),
+    decision: h,
+    evidence: { secretary: sha("S"), prokbot: sha("P") },
+    excluded: [
+      { window: selected.window, reason: "FORMAL_CAP_UNKNOWN", evidence: h },
+    ],
+    coreCapacity: { label: selected.label, closed: selected.closed },
+    workload: windowVersion,
+    workPolicy,
+    opportunityPolicy,
+    deadline: timing.deadline,
+    identity: h,
+    candidates,
+    expansion: null,
+  };
+  assert.equal(checkSelection(receipt), sha(JSON.stringify(receipt)));
+  for (const delta of [
+    { workPolicy: "low" },
+    { deadline: "2098-01-01T00:00:00.000Z" },
+    { identity: null },
+    { excluded: [] },
+    { candidates: [128000, 128001] },
+  ]) {
+    assert.throws(() => checkSelection({ ...receipt, ...delta }));
+  }
+});
+test("P4 rejects unpinned windows, old dispatch, wrong cap, policy or deadline drift before dispatch", () => {
+  const c = JSON.parse(readFileSync("examples/formal/window.json", "utf8"));
+  validate(c);
+  for (const change of [
+    { window: 128001 },
+    { window: 100000 },
+    { approvalPolicy: "low" },
+    { candidates: [128000, 128001] },
+    { workPolicy: null },
+    { opportunityPolicy: "old" },
+    { version: "issue8-private-pair-v1" },
+    { workload: "issue8-private-window-v3" },
+  ])
+    assert.throws(() => validate({ ...c, ...change }));
+  for (const change of [
+    (p: FormalSpec) => delete p.plan.windowVersion,
+    (p: FormalSpec) => delete p.plan.lifecyclePolicy,
+    (p: FormalSpec) => p.plan.opportunities[0].maxSteps--,
+    (p: FormalSpec) =>
+      (p.plan.opportunities[1].deadline = "2098-01-01T00:00:00.000Z"),
+    (p: FormalSpec) => (p.plan.profile.roles[0].generation!.reasoning = "low"),
+  ]) {
+    const p = spec("secretary");
+    change(p);
+    assert.throws(() => assertFormalSpec(p));
+  }
+  assert.equal(spec("prokbot").plan.profile.summaryThreshold, 87040);
+  assert.throws(() =>
+    validateProfile({
+      ...spec("prokbot").plan.profile,
+      summaryThreshold: 68000,
+    }),
+  );
+});
+test("P4 counts complete requests through adoption with no extra World or reasoning charge", () => {
+  const estimate = resident({
+    arm: "secretary",
+    native: 104637,
+    assembly: 104630,
+    serialized: 25000,
+    prompt: null,
+    tools: 4096,
+    cap: 8192,
+    window: 128000,
+  });
+  assert.deepEqual(
+    [estimate.x, estimate.lowerBound, estimate.headroom],
+    [116925, 123079, 4675],
+  );
+  const rows = [79698, 70277].map((serialized) =>
+    resident({
+      arm: "prokbot",
+      window: 128000,
+      serialized,
+      native: null,
+      assembly: null,
+      prompt: null,
+      cap: 4096,
+      tools: 0,
+    }),
+  );
+  assert.deepEqual(
+    rows.map((r) => r.x),
+    [83794, 74373],
+  );
+  assert.equal(resident({ ...estimate, prompt: 109312 }).headroom, 0);
+  assert.throws(() =>
+    resident({ ...estimate, native: null, assembly: null, serialized: null }),
+  );
+  const expansion = {
+    reason: "HEALTHY_CAPACITY_OVERFLOW" as const,
+    arm: "secretary" as const,
+    x: 121601,
+    limit: 1000000,
+    evidence: h,
+  };
+  assert.deepEqual(candidateOrder(expansion), [128000, 128002]);
+  for (const delta of [
+    { reason: "maintenance_stalled" },
+    { x: estimate.x },
+    { limit: 128001 },
+    { evidence: "unknown" },
+  ])
+    assert.throws(() =>
+      candidateOrder({ ...expansion, ...delta } as typeof expansion),
+    );
+});
+const disabled = { type: "disabled" },
+  enabled = { type: "enabled" };
+const base = {
+  model: go.model,
+  stream: true,
+  stream_options: { include_usage: true },
+  messages: [{ role: "user", content: "test" }],
+  thinking: disabled,
+};
+test("P4 off requests forbid reasoning frames and positive counters, actual classifier alone keeps low", () => {
+  const s = spec("secretary"),
+    p = spec("prokbot");
+  const prok = {
+    ...base,
+    tools: [{ name: "SendToUser" }],
+    reasoning_effort: "none",
+    max_tokens: 4096,
+  };
+  const body = { ...base, max_tokens: 8192 };
+  workload(s, 1, body);
+  workload(p, 1, prok);
+  assert.throws(
+    () =>
+      workload(s, 1, { ...body, thinking: enabled, reasoning_effort: "low" }),
+    /CORE_THINKING/,
+  );
+  assert.throws(
+    () =>
+      workload(p, 1, { ...prok, thinking: enabled, reasoning_effort: "low" }),
+    /PROK_THINKING/,
+  );
+  const review = {
+    model: go.model,
+    stream: false,
+    tools: [{ function: { name: "classify_sand_auto_review_action" } }],
+    messages: [
+      {
+        role: "user",
+        content: JSON.stringify({ proposed_tool_call: { action: "mcp" } }),
+      },
+    ],
+    thinking: enabled,
+    reasoning_effort: "low",
+    max_tokens: 16000,
+  };
+  assert.equal(workload(p, 1, review).budget.kind, "approval");
+  for (const delta of [
+    { messages: base.messages },
+    { stream: true },
+    { max_tokens: 4096 },
+    { tools: [...review.tools, ...prok.tools] },
+    { thinking: disabled },
+    { reasoning_effort: "none" },
+  ])
+    assert.throws(() => workload(p, 1, { ...review, ...delta }));
+  const reply = encodeReply(go.model, inspectRequest("secretary", 1, body), {
+    text: "ok",
+  }).bytes.toString();
+  assert(!reply.includes("reasoning_content"));
+  parseResponse(reply, true, true);
+  for (const v of [
+    { completion_tokens_details: { reasoning_tokens: 1 } },
+    { opencode: { tokens: { reasoning: 1 } } },
+  ]) {
+    const bad = encodeReply(go.model, inspectRequest("secretary", 1, body), {
+      text: "ok",
+      usage: v,
+    }).bytes.toString();
+    assert.throws(() => parseResponse(bad, true, true), /UNEXPECTED_REASONING/);
+  }
+  const r = encodeReply(go.model, inspectRequest("prokbot", 1, review), {
+    text: "ok",
+  }).bytes.toString();
+  parseResponse(r, false, false);
+  assert.throws(() => parseResponse(r, false, true), /UNEXPECTED_REASONING/);
+});
+test("real provider quota blocks do not become retryable rate limits or answer-text matches", () => {
+  const error = JSON.stringify({ error: { code: "insufficient_quota" } });
+  assert(quotaFailure(402, ""));
+  assert(quotaFailure(429, error));
+  assert(quotaFailure(200, "data: " + error + "\n\n"));
+  assert(!quotaFailure(429, '{"error":{"code":"rate_limit"}}'));
+  assert(
+    !quotaFailure(
+      200,
+      '{"choices":[{"message":{"content":"error: insufficient quota"}}]}',
+    ),
+  );
+});

@@ -53,7 +53,7 @@ const example = JSON.parse(
   fs.readFileSync(path.join(repository, "examples/formal/window.json"), "utf8"),
 );
 const tag = () => "t-" + randomUUID();
-test("W3 configuration accepts one private route and rejects extra credentials, stale arms and malformed CLI", async () => {
+test("W4 configuration accepts one private route and rejects extra credentials, stale arms and malformed CLI", async () => {
   assert.ok(validate(example));
   assert.throws(() =>
     validate({
@@ -123,7 +123,7 @@ test("W3 configuration accepts one private route and rejects extra credentials, 
     fs.rmSync(dir, { recursive: true });
   }
 });
-test("W3 served version is independent of fingerprints, rejects conflict inside SSE", () => {
+test("W4 served version is independent of fingerprints, rejects conflict inside SSE", () => {
   assert.equal(
     serviceVersion('{"system_fingerprint":"test"}', false),
     "UNKNOWN",
@@ -188,10 +188,10 @@ test("native stock cap omission is rejected before reservation, sealed as incomp
       policy: h,
       evidence: h,
       arms: {
-        secretary: { ...common, profile: pairProfile("secretary", 100000) },
+        secretary: { ...common, profile: pairProfile("secretary", 128000) },
         prokbot: {
           ...common,
-          profile: pairProfile("prokbot", 100000),
+          profile: pairProfile("prokbot", 128000),
           prokbotBuild: {
             variant: "original",
             fingerprint: h,
@@ -224,6 +224,8 @@ test("native stock cap omission is rejected before reservation, sealed as incomp
               model: go.model,
               stream: true,
               messages: [{ role: "user", content: "test" }],
+              thinking: { type: "disabled" },
+              reasoning_effort: "none",
               tools: [{ name: "SendToUser" }],
             }),
           });
@@ -289,10 +291,10 @@ test("W01 double-disabled CLI replays an independently quarantined fixture seal,
     policy: h,
     evidence: h,
     arms: {
-      secretary: { ...common, profile: pairProfile("secretary", 100000) },
+      secretary: { ...common, profile: pairProfile("secretary", 128000) },
       prokbot: {
         ...common,
-        profile: pairProfile("prokbot", 100000),
+        profile: pairProfile("prokbot", 128000),
         prokbotBuild: {
           variant: "original" as const,
           fingerprint: h,

@@ -9,7 +9,7 @@ import {
 } from "../test_case/online/benchmark/io.ts";
 import { go } from "../test_case/online/benchmark/measurement/formal/contract.ts";
 import {
-  compileSchedule,
+  replayP3,
   disabledJudge,
   type ScheduleOptions,
   type Workload,
@@ -115,10 +115,10 @@ export function workload(root: string) {
   let resource = "";
   const known = new Map<string, ReturnType<typeof describe>>();
   const tables = (["window", "preflight", "formal"] as const).map((purpose) => {
-    const schedule = compileSchedule(fixture(purpose, root));
+    const schedule = replayP3(fixture(purpose, root));
     check(schedule.schedule === pins[purpose], "CAPACITY_H4");
     const rows = schedule.manifest.runs.map(({ run, arm, branch, repeat, inputs }) => {
-      const w = schedule.select(run).workload;
+      const w = schedule.work(run);
       check(inputs === w.sha256, "CAPACITY_INPUTS");
       if (branch.startsWith("BR-X01-")) {
         const r = w.steps.find((s) => s.action === "resource");

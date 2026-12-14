@@ -1,3 +1,9 @@
+import { candidates, selected } from "./core.ts";
+import {
+  workPolicy,
+  approvalPolicy,
+  opportunityPolicy,
+} from "../../v3/pair.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -81,6 +87,11 @@ export type Config = {
   version: typeof version;
   purpose: "window";
   workload: typeof windowVersion;
+  window: number;
+  candidates: number[];
+  workPolicy: typeof workPolicy;
+  opportunityPolicy: typeof opportunityPolicy;
+  approvalPolicy: typeof approvalPolicy;
   batch: string;
   route: FormalSpec["route"];
   credential?: CredentialRef;
@@ -94,6 +105,11 @@ export function validate(c: Config) {
     "version",
     "purpose",
     "workload",
+    "window",
+    "candidates",
+    "workPolicy",
+    "approvalPolicy",
+    "opportunityPolicy",
     "batch",
     "route",
     "coreRoot",
@@ -106,6 +122,11 @@ export function validate(c: Config) {
     c.version === version &&
       c.purpose === "window" &&
       c.workload === windowVersion &&
+      c.window === selected.window &&
+      equal(c.candidates, candidates) &&
+      c.workPolicy === workPolicy &&
+      c.opportunityPolicy === opportunityPolicy &&
+      c.approvalPolicy === approvalPolicy &&
       typeof c.batch === "string" &&
       typeof c.coreRoot === "string" &&
       path.isAbsolute(c.coreRoot) &&

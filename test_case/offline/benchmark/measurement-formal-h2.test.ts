@@ -757,7 +757,7 @@ test("wire parser checks all frames, terminal marker, role, disabled reasoning, 
     /DUPLICATE_MEMBER/,
   );
 });
-test("billing attestation must match the fixed account, endpoint, model and UTC date without persisting names", async () => {
+test("identity must match the fixed account, endpoint, model and UTC date without persisting names", async () => {
   const { billingIdentity } =
     await import("../../online/benchmark/measurement/formal/authorization.ts");
   const ref = { key: "test.key", billing: "test.json" };
@@ -776,6 +776,17 @@ test("billing attestation must match the fixed account, endpoint, model and UTC 
     model: go.model,
   };
   const auth = billingIdentity(ref, raw, hash);
+  const { balance, quota, useBalance, reason, fundsConfirmed, ...identity } =
+    raw;
+  assert.deepEqual(auth, billingIdentity(ref, identity, hash));
+  assert.deepEqual(
+    auth,
+    billingIdentity(
+      ref,
+      { ...raw, fundsConfirmed: false, reason: "", quota: "changed" },
+      hash,
+    ),
+  );
   assert(!JSON.stringify(auth).includes("account-label"));
   assert(!JSON.stringify(auth).includes("test.key"));
   for (const invalid of [
@@ -783,7 +794,8 @@ test("billing attestation must match the fixed account, endpoint, model and UTC 
     { sameHermesGo: false },
     { model: "other" },
     { endpoint: unused },
-    { reason: "" },
+    { source: "" },
+    { workspace: " UNKNOWN " },
     { account: "UNKNOWN" },
   ])
     assert.throws(

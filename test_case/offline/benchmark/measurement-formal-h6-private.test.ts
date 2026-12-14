@@ -209,7 +209,7 @@ test("E1 rejects early exits, missing pause, missing waits, unbound routes and h
     bound: 12,
     planned: 12,
     validWaits: true,
-    minimumHeadroom: 0,
+    minimumHeadroom: 1,
     result: "COMPLETE",
     resumed: i === 0,
   }));
@@ -229,6 +229,7 @@ test("E1 rejects early exits, missing pause, missing waits, unbound routes and h
     { bound: 11 },
     { validWaits: false },
     { minimumHeadroom: null },
+    { minimumHeadroom: 0 },
     { minimumHeadroom: -1 },
     { result: "INCOMPLETE" },
   ])
@@ -263,10 +264,10 @@ test(
       "UNKNOWN",
     );
     const arms = {
-      secretary: { ...common, profile: pairProfile("secretary", 100000) },
+      secretary: { ...common, profile: pairProfile("secretary", 128000) },
       prokbot: {
         ...common,
-        profile: pairProfile("prokbot", 100000),
+        profile: pairProfile("prokbot", 128000),
         prokbotBuild: {
           variant: "original" as const,
           fingerprint: h,

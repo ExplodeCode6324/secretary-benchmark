@@ -210,8 +210,11 @@ export function historical(batch: string, prior: Prerequisites) {
     variant: result.variant as Variant,
     served: result.servedVersion,
     arms: pair.options.conditions.arms,
-    account: readPin<{ auth: { account: string } }>(dir, "work-account").auth
-      .account,
+    auth: readPin<{
+      auth: NonNullable<import("../contract.ts").FrozenFormal["auth"]>;
+    }>(dir, "work-account").auth,
+    deadline: h.config.deadline,
+    semanticTime: h.config.semanticTime,
     cold,
     matrix: formalDigest(m),
     decision: w.decision,

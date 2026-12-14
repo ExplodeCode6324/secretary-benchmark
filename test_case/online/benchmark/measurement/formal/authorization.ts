@@ -94,6 +94,10 @@ export function refresh(options: FormalOptions, expected?: string) {
       "FORMAL_RETIRED_CAMPAIGN",
     );
     requireThat(
+      spec.plan.opportunities.every((o) => Date.now() < Date.parse(o.deadline)),
+      "FORMAL_EXPIRED",
+    );
+    requireThat(
       process.cwd() === repository &&
         (!process.env.PWD || process.env.PWD === repository) &&
         !Object.keys(process.env).some((k) =>

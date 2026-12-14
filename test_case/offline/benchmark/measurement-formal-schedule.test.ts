@@ -1,3 +1,4 @@
+import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -15,6 +16,7 @@ import {
   compileSchedule,
   replayWindowV1,
   replayWindowV2,
+  replayWindowV3,
   windowVersion,
   disabledJudge,
   verifySchedule,
@@ -43,7 +45,10 @@ import type {
 import type { LifecycleFrame } from "../../online/benchmark/measurement/v3/lifecycle/types.ts";
 
 const root = process.env.V3_PRIVATE_PACK;
-function fixture(purpose: ScheduleOptions["purpose"]): ScheduleOptions {
+function fixture(
+  purpose: ScheduleOptions["purpose"],
+  historical = false,
+): ScheduleOptions {
   const h = "e".repeat(64);
   const secretary = secretaryProfile(100000),
     prokbot = nativeProfile("prokbot", 100000);
@@ -73,10 +78,13 @@ function fixture(purpose: ScheduleOptions["purpose"]): ScheduleOptions {
     evidence: h,
     judge: purpose === "window" ? disabledJudge : h,
     arms: {
-      secretary: { ...settings, profile: secretary },
+      secretary: {
+        ...settings,
+        profile: historical ? secretary : pairProfile("secretary", 128000),
+      },
       prokbot: {
         ...settings,
-        profile: prokbot,
+        profile: historical ? prokbot : pairProfile("prokbot", 128000),
         prokbotBuild: {
           variant: "original" as const,
           manifestSha256: h,
@@ -99,8 +107,8 @@ function fixture(purpose: ScheduleOptions["purpose"]): ScheduleOptions {
     backoffMs: 100,
     semanticTime: "2026-01-01T00:00:00.000Z",
     deadline: "2030-01-01T00:00:00.000Z",
-    maxDurationMs: 90000,
-    maxSteps: 90,
+    maxDurationMs: historical ? 90000 : 180000,
+    maxSteps: historical ? 90 : 180,
   };
 }
 
@@ -596,16 +604,25 @@ test("first Main bytes, channel and step must independently bind to a route", ()
   );
 });
 
-test("Only W3 dispatches and both retired schedules replay at their original digests", () => {
+test("Only W4 dispatches and three retired schedules replay at their original digests", () => {
   const o = fixture("window");
   assert(o.purpose === "window");
-  const old = replayWindowV1(o);
+  const historical = fixture("window", true);
+  assert(historical.purpose === "window");
+  const old = replayWindowV1(historical);
+  const v3 = replayWindowV3(historical);
+  assert.equal(
+    v3.schedule,
+    "390f568a7fa04e8a8528638bd2a787f2b0b9f7299c8a70e494c3b85b7288a91f",
+  );
+  assert(!("select" in v3));
+  assert.throws(() => compileSchedule(historical), /POLICY_DRIFT/);
   const w = compileSchedule(o);
   assert.equal(
     old.schedule,
     "659cc180a639b9c57b8022e5e6341721a32bcc87ac6a92d39ab7d2e93c14f9ac",
   );
-  const v2 = replayWindowV2(o);
+  const v2 = replayWindowV2(historical);
   assert.equal(
     v2.schedule,
     "c50b4a3c402ed9b96a2803e20e9277d53f6041ffde22f00b5f409bd84972fc3e",

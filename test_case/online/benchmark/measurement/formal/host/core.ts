@@ -10,27 +10,45 @@ import {
 import { secretaryRoot } from "../../v3/source.ts";
 
 export const core = "665f8d355b039b28d64da56e4b352468c9f7fdc2";
-const pins = [
-  {
-    window: 100000,
-    label: "s125-cold",
-    closed: "cf2779c7ef47f9ed919e113f5eb00918b2d3d0ebb5daf254d82afad7355c1f2c",
-  },
-  {
-    window: 64000,
-    label: "s125-64000",
-    closed: "36e3a4eaf78e113d2a4e45a6af4b7e56020b45909b6f58d7e429e2ec7578caf7",
-  },
-  {
-    window: 32768,
-    label: "s125-32768",
-    closed: "760bb2c24f219c40a59ab395c7465eecccd56c879fbebc7f116651e84e39f38c",
-  },
-];
-export type Capacity = (typeof pins)[number] & {
+import { candidateOrder, type Expansion } from "./sizing.ts";
+import {
+  firstWindow,
+  workPolicy,
+  opportunityPolicy,
+  pairPolicy,
+  windowVersion,
+} from "../../v3/pair.ts";
+
+// A candidate is a measured S pin, never a caller-supplied window override.
+// Append at most one newly sealed cold and its independently checked cause.
+type ColdPin = {
+  window: number;
+  label: string;
+  closed: string;
   configuration: string;
   report: string;
-  blocked: string | null;
+  expansion: Expansion | null;
+};
+const pins: ColdPin[] = [
+  {
+    window: firstWindow,
+    label: "s125-p4-cold",
+    closed: "656a9be89a6e67ec2d9a560462dc4317f753287e1465cc74bc7702cf6e6e373c",
+    configuration:
+      "f919e231360ed1b2ebc0824992dffa671f7f6d8772039e42be6d2f5d56192a10",
+    report: "37cc57f547357671806724416cd72c298773127aa6eaa9789d6461db4f0b0c0f",
+    expansion: null,
+  },
+];
+export const selected = pins.at(-1)!;
+export const candidates = candidateOrder(selected.expansion);
+check(
+  pins.length === candidates.length &&
+    pins.every((p, i) => p.window === candidates[i]),
+  "FORMAL_W_CANDIDATE_ORDER",
+);
+export type Capacity = ColdPin & {
+  peak: { headroom: number; lowerBound: number; x: number };
 };
 function stoppedReader(script: string, input: unknown) {
   const output = execFileSync(
@@ -52,7 +70,7 @@ function stoppedReader(script: string, input: unknown) {
 }
 export function capacities(root: string): Capacity[] {
   deploymentGuard(root);
-  for (const p of pins) noLinks(path.join(root, ".local/issue125-v2", p.label));
+  for (const p of pins) noLinks(path.join(root, ".local/issue125-v3", p.label));
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", root, ...args], {
       encoding: "utf8",
@@ -60,6 +78,7 @@ export function capacities(root: string): Capacity[] {
     }).trim();
   check(
     git("rev-parse", "HEAD") === core &&
+      git("branch", "--show-current") === "codex/benchmark8-p4-window" &&
       git("rev-parse", "--show-toplevel") === root &&
       !git(
         "status",
@@ -73,19 +92,34 @@ export function capacities(root: string): Capacity[] {
     `
 import {report} from "./test_case/online/issue125/report.ts";
 import {matrix} from "./test_case/online/issue125/plan.ts";
-import {checkCapacity} from "./test_case/online/issue125/selection.ts";
+import {checkCapacity,checkCandidates} from "./test_case/online/issue125/selection.ts";
 import {digest} from "./test_case/online/issue145/common.ts";
 import assert from "node:assert/strict";
 console.log(JSON.stringify(payload.pins.map(p=>{
-  const v = report(payload.root+"/.local/issue125-v2/"+p.label,p.closed);
+  const v = report(payload.root+"/.local/issue125-v3/"+p.label,p.closed);
   const configuration = digest(matrix(p.window));
   assert(v.head===payload.core && v.window===p.window && v.configuration===configuration && v.scenario==="cold" && !v.live);
-  if(p.window===100000) checkCapacity({...p,configuration,core:payload.core},v);
-  else assert(v.status==="INCOMPLETE" && v.interrupted?.includes("CAPACITY_BLOCKED"));
-  return {...p,configuration,report:digest(v),blocked:v.interrupted??null};
+  const m=matrix(p.window);
+  checkCandidates({...p,candidates:payload.candidates.slice(0,payload.pins.indexOf(p)+1)});
+  checkCapacity({...p,configuration,core:payload.core},v);
+  assert(configuration===p.configuration && digest(v)===p.report);
+  assert(m.workPolicy===payload.workPolicy && m.opportunityPolicy===payload.opportunityPolicy &&
+    m.campaign===payload.pairPolicy && m.workload===payload.windowVersion);
+  const {headroom,lowerBound,x}=v.pressure.peak;
+  assert(headroom===p.window-m.safety-x && headroom>0);
+  return {...p,peak:{headroom,lowerBound,x}};
 })));
 `,
-    { root, pins, core },
+    {
+      root,
+      pins,
+      core,
+      candidates,
+      workPolicy,
+      opportunityPolicy,
+      pairPolicy,
+      windowVersion,
+    },
   );
 }
 export function checkSelection(selection: unknown) {
@@ -114,7 +148,7 @@ export function liveCold(
     /^[a-z0-9][a-z0-9-]{0,48}$/.test(label) && /^[a-f0-9]{64}$/.test(closed),
     "FORMAL_R_CORE_LABEL",
   );
-  const location = path.join(root, ".local/issue125-v2", label);
+  const location = path.join(root, ".local/issue125-v3", label);
   deploymentGuard(root);
   noLinks(location);
   return stoppedReader(
@@ -125,10 +159,20 @@ import {digest} from "./test_case/online/issue145/common.ts";
 import assert from "node:assert/strict";
 const v=report(payload.location,payload.closed);
 assert(v.status==="REVIEW_REQUIRED"&&v.live===true&&v.head===payload.core&&v.scenario==="cold"&&
-  v.windowReceipt===payload.selectionHash&&v.windowRun===payload.windowRun&&v.variant===payload.variant&&v.window===100000&&
-  v.configuration===digest(matrix(100000))&&v.starts.length>=2&&v.projection.actualBoundaries.length>=2);
+  v.windowReceipt===payload.selectionHash&&v.windowRun===payload.windowRun&&v.variant===payload.variant&&v.window===payload.window&&v.workPolicy===payload.workPolicy&&
+  v.pressure?.peak?.headroom>0&&!v.pressure.blocked.some(b=>!b.recovered)&&
+  v.configuration===digest(matrix(payload.window))&&v.starts.length>=2&&v.projection.actualBoundaries.length>=2);
 console.log(JSON.stringify({report:digest(v),roles:v.roleTotals,windowReceipt:v.windowReceipt}));
 `,
-    { location, closed, selectionHash, windowRun, variant, core },
+    {
+      location,
+      closed,
+      selectionHash,
+      windowRun,
+      variant,
+      core,
+      window: selected.window,
+      workPolicy,
+    },
   );
 }

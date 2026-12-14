@@ -1,3 +1,9 @@
+import { selected } from "./core.ts";
+import {
+  workPolicy,
+  approvalPolicy,
+  opportunityPolicy,
+} from "../../v3/pair.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -55,8 +61,8 @@ export const controls = {
   backoffMs: 1000,
 };
 export function settings(variant: Variant) {
-  const secretary = secretarySettings(100000),
-    prokbot = prokbotSettings(variant, 100000);
+  const secretary = secretarySettings(selected.window),
+    prokbot = prokbotSettings(variant, selected.window);
   const tools = [...UNIFORM_SANDBOX_TOOLS, PAGED_RESOURCE_TOOL_V2].map(
     (t) => t.name,
   );
@@ -91,6 +97,9 @@ export function conditions(
       go,
       controls,
       resources: "resource-pages-v2",
+      workPolicy,
+      approvalPolicy,
+      opportunityPolicy,
       task: "default",
     }),
     evidence: formalDigest({

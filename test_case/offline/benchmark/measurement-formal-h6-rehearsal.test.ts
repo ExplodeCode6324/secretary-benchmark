@@ -36,7 +36,7 @@ import { category } from "../../online/benchmark/measurement/v3/runtime/reserve.
 import { pairReply } from "../../online/benchmark/measurement/v3/pair-workload.ts";
 const mode = process.env.BENCHMARK_H6_REHEARSAL;
 if (mode === "stock" || mode === "window")
-  test("W3 native CLI rehearsal with stock rejection before any provider send", async (t) => {
+  test("W4 native CLI rehearsal with stock rejection before any provider send", async (t) => {
     const batch = "w-" + randomUUID(),
       dir = folder(batch),
       file = path.join(repository, ".local/benchmark", batch + ".json");
@@ -98,7 +98,7 @@ if (mode === "stock" || mode === "window")
         res
           .writeHead(200, { "content-type": mediaType })
           .end(
-            r.role === "alignment"
+            body.thinking?.type === "disabled"
               ? bytes
                   .toString()
                   .replace(',"reasoning_content":"Scripted fixture."', "")
@@ -166,7 +166,7 @@ if (mode === "stock" || mode === "window")
     assert.equal(stock.variant, "native-budget-v1");
     assert.deepEqual(
       stock.excluded.map((r: { window: number }) => r.window),
-      [100000, 64000, 32768],
+      [128000],
     );
     assert.equal(stock.rejection.sent, 0);
     assert.equal(counts.stock, 0);

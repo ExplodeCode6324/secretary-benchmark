@@ -59,7 +59,7 @@ import {
   work,
   type Context,
 } from "./work.ts";
-import { wireAudit } from "./audit.ts";
+import { wireAudit, requestPressures } from "./audit.ts";
 
 type Config = {
   version: typeof version;
@@ -156,8 +156,7 @@ function fresh(h: Header) {
   const dir = folder(c.batch);
   if (exists(dir, "work-account"))
     check(
-      readPin<{ auth: { account: string } }>(dir, "work-account").auth
-        .account === gate.account,
+      equal(readPin<{ auth: unknown }>(dir, "work-account").auth, gate.auth),
       "FORMAL_PRIVATE_ACCOUNT",
     );
   check(
@@ -314,6 +313,9 @@ function measure(
   const audit = v.seal.result === "COMPLETE" ? wireAudit(v) : null;
   if (audit) check(audit.returned === served, "FORMAL_SERVICE_VERSION_DRIFT");
   const calls = audit?.calls ?? [];
+  const capacity = audit
+    ? requestPressures(v, s.select(run).workload, calls)
+    : null;
   const bound = routes.filter((r, i) => {
     check("value" in r.content, "FORMAL_PRIVATE_ROUTE");
     const row = v.json(r.content.value) as {
@@ -358,9 +360,10 @@ function measure(
     ...runClock(v),
     calls: calls.length,
     roles: audit?.roles ?? [],
-    minimumHeadroom: calls.length
-      ? Math.min(...calls.map((c) => c.remaining))
-      : null,
+    minimumHeadroom:
+      capacity && !capacity.missing.length ? capacity.peak.headroom : null,
+    capacity,
+    approvals: audit?.approvals ?? [],
     tools: calls.reduce((n, c) => n + c.tools.length, 0),
     maintenance: calls.filter((c) =>
       ["summary", "extraction", "alignment"].includes(c.role),
@@ -429,8 +432,7 @@ export function proof(h: Header, s: Schedule) {
   const runs = s.manifest.runs.map((r) => {
     const v = recorded(dir, r.run, s);
     check(
-      v.frozen.auth?.account === h.gate.account &&
-        equal(v.frozen.auth, identity.auth),
+      equal(v.frozen.auth, h.gate.auth) && equal(v.frozen.auth, identity.auth),
       "FORMAL_PRIVATE_ACCOUNT",
     );
     for (const id of v.ids) {
@@ -479,7 +481,7 @@ export function preflightWork(terminal: {
           r.planned === r.bound &&
           r.validWaits &&
           r.minimumHeadroom !== null &&
-          r.minimumHeadroom >= 0,
+          r.minimumHeadroom > 0,
       ),
     "FORMAL_PREFLIGHT_BLOCKED",
   );
@@ -516,6 +518,12 @@ async function begin(file: string, purpose: Config["purpose"]) {
   const c = config(file);
   check(c.purpose === purpose, "FORMAL_PRIVATE_PHASE");
   const gate = offline(() => historical(c.batch, c.prior));
+  check(
+    gate.deadline === c.deadline &&
+      gate.semanticTime === c.semanticTime &&
+      Date.parse(c.deadline) > Date.now(),
+    "FORMAL_PRIVATE_TIMING",
+  );
   const h: Header = {
     config: c,
     file,
@@ -613,7 +621,7 @@ async function execute(
       (!prior ||
         c.purpose === "preflight" ||
         row.unknown.length ||
-        /SERVICE|MODEL|HTTP|CREDENTIAL|NETWORK|DRIFT/.test(
+        /SERVICE|MODEL|HTTP|CREDENTIAL|NETWORK|DRIFT|QUOTA|EXPIRED|THINKING|APPROVAL/.test(
           row.failure?.reason ?? "",
         ))
     )

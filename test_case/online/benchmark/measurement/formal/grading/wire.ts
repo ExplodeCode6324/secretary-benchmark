@@ -4,7 +4,7 @@ import type { EvidenceRef } from "../../v3/contract.ts";
 import { formalDigest, go, isJudge } from "../contract.ts";
 import type { verifyFormal } from "../journal.ts";
 import type { FormalWire } from "../transport.ts";
-import { parseObject, parseResponse, checkCommon } from "../wire.ts";
+import { parseObject, parseResponse, checkCommon, workload } from "../wire.ts";
 import { version } from "./profile.ts";
 
 export type Store = ReturnType<typeof verifyFormal>;
@@ -167,6 +167,20 @@ export function readCalls(v: Store, expected: string) {
           "FORMAL_CAPTURE_MISSING",
         );
         checkCommon(body);
+        if (!judge && plan.profile.workPolicy === "off-v1") {
+          const { request, budget } = workload(v.frozen.spec, w.seq, body);
+          check(
+            request.kind === w.kind &&
+              request.role === w.role &&
+              w.maxTokens === budget.cap,
+            "FORMAL_WORK_POLICY",
+          );
+          parseResponse(
+            bytes(v, w.response).toString(),
+            w.stream,
+            request.kind !== "auto_review",
+          );
+        }
         parsed = inspectService(
           bytes(v, w.response).toString(),
           w.stream,
@@ -195,7 +209,11 @@ export function readCalls(v: Store, expected: string) {
         arm: judge ? "judge" : plan.arm,
         purpose: v.frozen.spec.purpose,
         seq: w.seq,
-        role: judge ? "judge" : (w.role ?? "unknown"),
+        role: judge
+          ? "judge"
+          : w.kind === "auto_review"
+            ? "approval"
+            : (w.role ?? "unknown"),
         complete: w.complete,
         endpoint,
         announced: w.announced,

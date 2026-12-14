@@ -1,3 +1,4 @@
+import { selected } from "../formal/host/core.ts";
 /** Scripted complete-system preflights only. No live transport, smoke dispatch or external judge. */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -323,11 +324,17 @@ function privateInputs(directory: string) {
   };
 }
 export function compileInputs(config: Config, run: string) {
-  // Preserve W1 reports but refuse new dispatches or resumes under the dropped-source schedule.
+  // Keep old manifests readable. No dispatch or resume on a retired workload.
   requireThat(
     !config.pairSeed || config.windowVersion === windowVersion,
     "RB_RETIRED_WINDOW",
   );
+  if (config.pairSeed)
+    requireThat(
+      config.samples.every((s) => s.window === selected.window) &&
+        Date.now() < Date.parse(config.deadline),
+      "RB_FROZEN_WINDOW",
+    );
   const p = config.privateRoot ? privateInputs(config.privateRoot) : null;
   const l = config.longMemRoot ? loadLongMem(local(config.longMemRoot)) : null;
   function subset() {

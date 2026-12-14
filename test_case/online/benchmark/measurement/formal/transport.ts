@@ -192,6 +192,39 @@ export function wireRecord(run: FormalRun, seq: number): FormalWire {
 }
 const decode = (bytes: Buffer) =>
   new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+// Never probe account limits. Classify only an actual provider error, not
+// an ordinary rate limit or words in a model answer. Preserve HTTP hashes.
+export function quotaFailure(status: number, raw: string) {
+  if (status === 402) return true;
+  for (const row of raw.trimStart().startsWith("data:")
+    ? raw
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5))
+    : [raw]) {
+    if (!row.includes("error") && status === 200) continue;
+    let record;
+    try {
+      record = JSON.parse(row);
+    } catch {
+      continue;
+    }
+    const e = record?.error ?? (status === 200 ? null : record);
+    const detail =
+      typeof e === "string"
+        ? e
+        : [e?.code, e?.type, e?.message]
+            .filter((x) => typeof x === "string")
+            .join(" ");
+    if (
+      /(?:insufficient|exhausted|exceeded|depleted|no)[_ -]+(?:available[_ -]+)?(?:quota|balance|funds|credit)|(?:quota|balance|credits?)[_ -]+(?:exceeded|exhausted|depleted)|billing[_ -]+hard[_ -]+limit|余额不足|额度不足/i.test(
+        detail,
+      )
+    )
+      return true;
+  }
+  return false;
+}
 async function transmit(
   run: FormalRun,
   record: FormalWire,
@@ -390,6 +423,8 @@ async function transmit(
         retryAfter: record.retryAfter ?? null,
       });
       if (attempt.status === 429) final = "REJECTED";
+      if (quotaFailure(attempt.status, bytes.toString("utf8")))
+        throw Error("FORMAL_QUOTA_BLOCKED");
       throw Error("FORMAL_HTTP_" + attempt.status);
     }
     requireThat(
@@ -399,6 +434,7 @@ async function transmit(
     );
     record.response = save("response", bytes, attempt.mediaType);
     const response = decode(bytes);
+    if (quotaFailure(200, response)) throw Error("FORMAL_QUOTA_BLOCKED");
     const parsed = parseResponse(
       response,
       record.stream,

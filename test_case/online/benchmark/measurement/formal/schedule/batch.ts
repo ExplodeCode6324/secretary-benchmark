@@ -94,9 +94,17 @@ export function replayWindowV2(o: WindowOptions) {
   const { manifest, schedule, batch } = buildWindowSchedule(o, 2);
   return { manifest, schedule, batch };
 }
+export function replayTable(s: Schedule) {
+  const { manifest, schedule, batch } = s;
+  return {
+    manifest,
+    schedule,
+    batch,
+    work: (run: string) => s.select(run).workload,
+  };
+}
 export function replayWindowV3(o: WindowOptions) {
-  const { manifest, schedule, batch } = buildWindowSchedule(o, 3);
-  return { manifest, schedule, batch };
+  return replayTable(buildWindowSchedule(o, 3));
 }
 export const priorDisabledJudge = formalDigest({
   version: priorPairPolicy,

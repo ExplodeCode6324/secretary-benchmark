@@ -1,7 +1,11 @@
 import { requireThat as check } from "../../../io.ts";
 import { formalDigest } from "../contract.ts";
-import { privateSchedule } from "./private.ts";
-import { windowSchedule, type ScheduleOptions } from "./batch.ts";
+import { privateSchedule, replayPrivate } from "./private.ts";
+import {
+  windowSchedule,
+  replayWindowV3,
+  type ScheduleOptions,
+} from "./batch.ts";
 
 export {
   windowSchedule,
@@ -35,6 +39,12 @@ export {
   type Cut,
 } from "./workload.ts";
 
+/** Historical material projection only. Never return a dispatch handle. */
+export function replayP3(options: ScheduleOptions) {
+  return options.purpose === "window"
+    ? replayWindowV3(options)
+    : replayPrivate(options);
+}
 export function compileSchedule(options: ScheduleOptions) {
   check(
     ["window", "preflight", "formal"].includes(options.purpose),

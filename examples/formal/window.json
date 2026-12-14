@@ -2,9 +2,21 @@
   "version": "issue8-private-pair-v2",
   "purpose": "window",
   "workload": "issue8-private-window-v4",
+  "window": 128000,
+  "candidates": [
+    128000
+  ],
+  "workPolicy": "off-v1",
+  "opportunityPolicy": "issue8-native-recovery-v1",
+  "approvalPolicy": "native-auto-review-low-v1",
   "batch": "replace-with-fresh-label",
-  "route": { "kind": "go" },
-  "credential": { "key": "work.key", "billing": "work-before.json" },
+  "route": {
+    "kind": "go"
+  },
+  "credential": {
+    "key": "work.key",
+    "billing": "work-before.json"
+  },
   "coreRoot": "/replace/with/verified/core-checkout",
   "semanticTime": "2026-12-14T11:00:00.000Z",
   "deadline": "2030-01-01T00:00:00.000Z"

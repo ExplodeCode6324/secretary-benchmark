@@ -21,7 +21,7 @@ import {
 } from "../../online/benchmark/measurement/v3/config.ts";
 import {
   pairProfile,
-  pairPolicy,
+  priorPairPolicy,
 } from "../../online/benchmark/measurement/v3/pair.ts";
 import { pairReply } from "../../online/benchmark/measurement/v3/pair-workload.ts";
 import { checkReadback } from "../../online/benchmark/measurement/v3/native/variant.ts";
@@ -79,6 +79,7 @@ test("R-B binds the unscored H4 workload, tools, cuts, routes and restart on bot
     workload(old, sample).work.cuts.map((c) => c.sources.length),
     [14, 11],
   );
+  assert.throws(() => compileInputs(cfg, randomUUID()), /RB_RETIRED_WINDOW/);
   const a = workload(cfg, sample),
     b = workload(cfg, native);
   assert.deepEqual(a, b);
@@ -108,7 +109,7 @@ test("R-B binds the unscored H4 workload, tools, cuts, routes and restart on bot
   );
   for (const row of [sample, native]) {
     const { plan } = frozen(row);
-    assert.equal(plan.lifecyclePolicy, pairPolicy);
+    assert.equal(plan.lifecyclePolicy, priorPairPolicy);
     assert.equal(plan.profile.roles[0].model, go.model);
     assert.deepEqual(plan.opportunities, a.work.opportunities);
     for (const change of [
@@ -155,7 +156,7 @@ test("R-B refuses cross-track, mixed opportunities, legacy overrides and unappro
 });
 
 test("R-B three windows match Core #125, including all seven tiers and the distinct counting method", () => {
-  for (const window of candidates) {
+  for (const window of [...candidates, 128000]) {
     const p = pairProfile("secretary", window);
     const env = workerEnvironment(p, secretaryBudgetEnv(p));
     const probe = JSON.parse(
@@ -167,7 +168,7 @@ test("R-B three windows match Core #125, including all seven tiers and the disti
           "--input-type=module",
           "-e",
           `
-    import {matrix,model} from "./sut/secretary-v3/test_case/online/issue125/plan.ts";
+    import {readMatrix as matrix,model} from "./sut/secretary-v3/test_case/online/issue125/plan.ts";
     import {requestBudget} from "./sut/secretary-v3/src/pi_secretary/src/budget.ts";
     const m=matrix(${window});
     const rows=Object.entries(m.roles).flatMap(([role,b])=>(b.retry?["initial","retry"]:["initial"]).map(tier=>requestBudget(model,[],{role,tier})));

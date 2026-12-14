@@ -1,3 +1,9 @@
+import { selected, candidates } from "./core.ts";
+import {
+  workPolicy,
+  approvalPolicy,
+  opportunityPolicy,
+} from "../../v3/pair.ts";
 import { compareWSource } from "./lineage.ts";
 import fs from "node:fs";
 import { formalRoot, replay, verifyFormal } from "../journal.ts";
@@ -51,6 +57,8 @@ import { auditArm, stockExclusion } from "./audit.ts";
 
 function begin(file: string) {
   const input = external(file);
+  check(!abandoned.has(input.config.batch), "FORMAL_RETIRED_CAMPAIGN");
+  check(Date.parse(input.config.deadline) > Date.now(), "FORMAL_EXPIRED");
   const source = sourceFingerprint();
   check(source.v3.commit === core, "FORMAL_HOST_CORE");
   const capacity = capacities(input.config.coreRoot);
@@ -120,7 +128,13 @@ function contract(s: Schedule, variant: Variant, h: WindowHeader) {
       equal(m.route, h.config.route) &&
       p.prokbotBuild?.variant === variant &&
       p.permissions.includes("resource-pages-v2") &&
-      p.profile.roles[0].effectiveWindow === 100000 &&
+      m.workPolicy === workPolicy &&
+      m.approvalPolicy === approvalPolicy &&
+      m.opportunityPolicy === opportunityPolicy &&
+      m.timing.deadline === h.config.deadline &&
+      m.timing.maxDurationMs === controls.maxDurationMs &&
+      m.timing.maxSteps === controls.maxSteps &&
+      p.profile.roles[0].effectiveWindow === selected.window &&
       m.runs.every(
         (r) =>
           r.actions.length === 34 &&
@@ -177,23 +191,24 @@ function admission(h: WindowHeader, dir: string, stock: Schedule) {
   );
   const rejection = stockExclusion(v);
   const variant: Variant = rejection ? "native-budget-v1" : "original";
-  const excluded = rejection
-    ? [
-        {
-          window: 100000,
-          reason: rejection.reason,
-          evidence: rejection.evidence,
-        },
-        ...h.capacity.slice(1).map((c) => {
-          check(c.blocked?.includes("CAPACITY_BLOCKED"), "FORMAL_W_CAPACITY");
-          return {
-            window: c.window,
-            reason: "CORE_CAPACITY_BLOCKED",
-            evidence: c.closed,
-          };
-        }),
-      ]
-    : [];
+  const excluded: { window: number; reason: string; evidence: string }[] =
+    selected.expansion
+      ? [
+          {
+            window: candidates[0],
+            reason: selected.expansion.reason,
+            evidence: selected.expansion.evidence,
+          },
+        ]
+      : [];
+  if (rejection) {
+    check(rejection.window === selected.window, "FORMAL_STOCK_WINDOW");
+    excluded.push({
+      window: rejection.window,
+      reason: rejection.reason,
+      evidence: rejection.evidence,
+    });
+  }
   return { variant, excluded, rejection, digest: v.digest };
 }
 function snapshot<T>(v: T): T {
@@ -232,7 +247,10 @@ export function windowReport(
     recorded(dir, row.run, pair),
   );
   const live = config.route.kind === "go";
-  const account = readPin<{ auth: unknown }>(dir, "work-account").auth;
+  const account = readPin<{ auth: FrozenFormal["auth"] }>(
+    dir,
+    "work-account",
+  ).auth;
   check(
     !!account === live &&
       verified.every((v) => equal(v.frozen.auth, account)) &&
@@ -253,6 +271,12 @@ export function windowReport(
   const decision = snapshot({
     version,
     workload: windowVersion,
+    workPolicy,
+    approvalPolicy,
+    opportunityPolicy,
+    candidates,
+    expansion: selected.expansion,
+    deadline: config.deadline,
     batch,
     source,
     live,
@@ -275,17 +299,25 @@ export function windowReport(
     variant: first.variant,
     servedVersion,
     live,
+    window: selected.window,
+    candidates,
+    workPolicy,
+    approvalPolicy,
+    opportunityPolicy,
     issues,
     arms: arms.map((a) => ({
       arm: a.arm,
       digest: a.digest,
       routes: a.routes,
       calls: a.calls.length,
+      approvals: a.approvals,
+      peak: a.capacity.peak,
+      missing: a.capacity.missing,
       roles: a.roles,
     })),
   };
   if (!accepted) return result;
-  const { label, closed, configuration } = h.capacity[0];
+  const { label, closed, configuration } = h.capacity.at(-1)!;
   const selection = {
     version,
     purpose: "W",
@@ -294,7 +326,14 @@ export function windowReport(
     core,
     benchmark: source.benchmark,
     configuration,
-    window: 100000,
+    window: selected.window,
+    workload: windowVersion,
+    workPolicy,
+    opportunityPolicy,
+    identity: account!.identity,
+    deadline: config.deadline,
+    candidates,
+    expansion: selected.expansion,
     variant: first.variant,
     servedVersion,
     materials: pair.materials,
@@ -319,6 +358,7 @@ async function dispatch(
   stockOnly: boolean,
 ) {
   const { config } = h;
+  check(Date.parse(config.deadline) > Date.now(), "FORMAL_EXPIRED");
   const dir = folder(config.batch);
   const c: Context = {
     dir,
@@ -379,11 +419,55 @@ async function dispatch(
     delete process.env.BENCHMARK_DISABLE_TARGET;
   }
 }
+/** The two abandoned W3 domains have independently published stock and
+ * failed-pair seal pins. No private config, credential, controller or S
+ * checkout is needed to inspect them. No manifest or dispatch handle escapes. */
+const abandoned = new Map([
+  [
+    "issue8-w-20261214-01",
+    [
+      "49d5140afde31ad63b48485a779f3d98b88eefeac39dff2c4586c39e47da8802",
+      "51df4f976f3ddbaf2db76551aa15803dd1f67a01c47c422c500e2b35750b594b",
+    ],
+  ],
+  [
+    "issue8-w-20261214-02",
+    [
+      "3322664be5d1fffcc683ccdef454df9c6f13aa315e39a6b18f2d183766c8d992",
+      "c7ececcee1c7c7b2f437ae70f600c846f415582ee7b6e8c5ca8eeaf04dbef8e5",
+    ],
+  ],
+]);
 /** A quarantined failed pair can never mint a selection. Verify the original
  * source and independent seal only, without touching or updating host pins. */
 export function readWindow(batch: string, expected: string) {
   disabled();
   const dir = folder(batch);
+  const prior = abandoned.get(batch);
+  if (prior) {
+    const [stock, id] = ids(batch);
+    check(expected === prior[1], "FORMAL_W_PIN");
+    const a = verifyFormal(formalRoot(stock), prior[0]),
+      b = verifyFormal(formalRoot(id), expected);
+    check(
+      a.frozen.spec.plan.run === stock &&
+        b.frozen.spec.plan.run === id &&
+        equal(a.frozen.auth, b.frozen.auth) &&
+        stockExclusion(a)?.sent === 0 &&
+        b.state === "FAILED" &&
+        b.seal.result === "INCOMPLETE" &&
+        b.frozen.spec.plan.profile.roles[0].effectiveWindow === 100000,
+      "FORMAL_W_FAILED_SCOPE",
+    );
+    return {
+      version: "issue8-private-pair-v1",
+      batch,
+      status: "INCOMPLETE",
+      resumable: false,
+      ...summary(id),
+      recovery: b.seal.recovery,
+    };
+  }
   for (const id of ids(batch).slice(1)) {
     const root = formalRoot(id);
     if (!exists(root, "seal")) continue;
@@ -454,6 +538,8 @@ export function runWindow(
       !process.env.BENCHMARK_DISABLE_TARGET,
     "FORMAL_HOST_LANE",
   );
+  if ("resume" in input)
+    check(!abandoned.has(input.resume), "FORMAL_RETIRED_CAMPAIGN");
   return lease(area, async (owner) => {
     const h = "file" in input ? begin(input.file) : load(input.resume);
     const dir = folder(h.config.batch);

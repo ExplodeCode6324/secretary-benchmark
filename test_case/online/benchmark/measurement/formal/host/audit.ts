@@ -1,3 +1,4 @@
+import { resident } from "./sizing.ts";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check, sha } from "../../../io.ts";
 import { extractAssistantToolCallsFromResponseText } from "../../v2/wire-forwarder.ts";
@@ -9,7 +10,11 @@ import { formalDigest, go } from "../contract.ts";
 import { formalRoot, type verifyFormal } from "../journal.ts";
 import { parseObject, parseResponse, checkCommon, workload } from "../wire.ts";
 import type { FormalWire } from "../transport.ts";
-import { secretaryEvidence } from "../secretary/lifecycle.ts";
+import {
+  secretaryEvidence,
+  framesOf,
+  lifecycle,
+} from "../secretary/lifecycle.ts";
 import { replayProkbot } from "../prokbot/observations.ts";
 import { auditProkbotMemory } from "../prokbot/audit.ts";
 import type { Schedule } from "../schedule/batch.ts";
@@ -65,6 +70,15 @@ export function stockExclusion(v: Verified) {
   const body = parseObject(raw.toString());
   checkCommon(body);
   const request = inspectRequest("prokbot", r.seq, body);
+  try {
+    workload(v.frozen.spec, r.seq, body);
+    throw Error("FORMAL_STOCK_CAP");
+  } catch (error) {
+    check(
+      error instanceof Error && error.message === "FORMAL_CAP_UNKNOWN",
+      "FORMAL_STOCK_CAP",
+    );
+  }
   check(
     outputCap(body) === null &&
       ![...v.wire.values()].some((w) => w.request === sha(raw)) &&
@@ -75,7 +89,7 @@ export function stockExclusion(v: Verified) {
     "FORMAL_STOCK_CAP",
   );
   return {
-    window: 100000,
+    window: plan.profile.roles[0].effectiveWindow,
     reason: "FORMAL_CAP_UNKNOWN",
     evidence: v.digest,
     request: sha(raw),
@@ -180,9 +194,9 @@ export function wireAudit(v: Verified) {
       finished: w.finishedAt,
       firstByte: w.firstByteAt,
       finish: w.finish,
-      budget: w.liveBudget,
-      usage: w.usage,
-      remaining: budget.usable - p,
+      budget: { ...budget, status: expectedStatus },
+      usage: result.usage!,
+      remaining: budget.usable - Math.max(p, budget.estimateTokens),
       tools: toolCalls.map((t) => ({ id: t.id, name: t.name })),
     };
   });
@@ -195,12 +209,26 @@ export function wireAudit(v: Verified) {
     calls.every((c) => c.version === returned),
     "FORMAL_SERVICE_VERSION_DRIFT",
   );
-  return { calls, roles, returned };
+  const approvals = calls
+    .filter((c) => c.kind === "approval")
+    .map((c) => ({
+      seq: c.seq,
+      request: c.request,
+      response: c.response,
+      effort: c.budget.reasoning,
+      thinking: c.budget.thinking,
+      cap: c.budget.cap,
+      reasoning:
+        c.usage?.completion_tokens_details?.reasoning_tokens ??
+        c.usage?.opencode?.tokens?.reasoning ??
+        null,
+    }));
+  return { calls, roles, returned, approvals };
 }
 export function checkW(v: Verified, task: string) {
   const { plan } = v.frozen.spec;
   const { rows } = evidence(v);
-  const { calls, roles, returned } = wireAudit(v);
+  const { calls, roles, returned, approvals } = wireAudit(v);
   const routes = rows<{
     delivery: string;
     status: string;
@@ -230,6 +258,7 @@ export function checkW(v: Verified, task: string) {
       ),
   );
   const issues: string[] = [];
+  if (calls.some((c) => c.remaining <= 0)) issues.push("HEADROOM");
   if (
     !roles.every((r) => r.calls > 0) ||
     (plan.arm === "prokbot" &&
@@ -270,10 +299,87 @@ export function checkW(v: Verified, task: string) {
     returned,
     issues,
     routes: routes.length,
+    approvals,
     waits,
     toolCalls: status.map((e) => e.toolCallId),
   };
 }
+/** Reconstruct every complete request in order. The native S estimate already
+ * counts remaining World. A summary response never discounts another call. */
+export function requestPressures(
+  v: Verified,
+  w: import("../schedule/workload.ts").Workload,
+  calls = wireAudit(v).calls,
+  diagnostics?: ReturnType<typeof lifecycle>["calls"],
+) {
+  const { plan, route } = v.frozen.spec;
+  const arm = plan.arm;
+  check(arm === "secretary" || arm === "prokbot", "FORMAL_W_ROLE");
+  const rows =
+    arm === "secretary"
+      ? (diagnostics ??
+        lifecycle({ plan, freeze: v.frozen.freeze }, w, framesOf(v)).calls)
+      : [];
+  check(
+    arm !== "secretary" || rows.length === calls.length,
+    "FORMAL_W_DIAGNOSTICS",
+  );
+  const requests = calls.map((r, i) => {
+    const d = rows[i],
+      b = r.budget;
+    if (arm === "secretary")
+      check(
+        d?.seq === r.seq &&
+          d.role === r.role &&
+          d.cap === b.cap &&
+          d.window === b.window &&
+          d.toolReserve === b.toolReserve &&
+          d.serializedCl100k === b.estimateTokens,
+        "FORMAL_W_DIAGNOSTICS",
+      );
+    const data = resident({
+      arm,
+      window: b.window,
+      assembly: d?.assemblyEstimate ?? null,
+      native: d?.nativeEstimate ?? null,
+      serialized: b.estimateTokens,
+      prompt: route.kind === "go" ? (r.usage!.prompt_tokens as number) : null,
+      tools: b.toolReserve,
+      cap: b.cap,
+    });
+    return {
+      ...data,
+      seq: r.seq,
+      step: r.step,
+      role: r.role,
+      kind: r.kind,
+      phase: r.phase,
+      world: d?.world ?? null,
+      method: d?.method ?? null,
+      source: d?.countSource ?? null,
+      assemblyMethod: d?.assemblyMethod ?? null,
+      assemblySource: d?.assemblySource ?? null,
+    };
+  });
+  const peak = requests.reduce((a, b) => (a.x >= b.x ? a : b));
+  return {
+    requests,
+    peak,
+    missing: requests
+      .filter(
+        (r) =>
+          arm === "secretary" &&
+          (r.assembly === null ||
+            r.native === null ||
+            !r.source ||
+            !r.method ||
+            !r.assemblySource ||
+            !r.assemblyMethod),
+      )
+      .map((r) => r.seq),
+  };
+}
+
 export function auditArm(v: Verified, s: Schedule) {
   const { plan } = v.frozen.spec;
   const selected = s.select(plan.run),
@@ -310,17 +416,20 @@ export function auditArm(v: Verified, s: Schedule) {
           !c.call ||
           !c.method ||
           !c.countSource ||
-          c.window !== 100000 ||
+          c.window !== plan.profile.roles[0].effectiveWindow ||
           c.remainingEstimate === null ||
-          c.remainingEstimate < 0 ||
+          c.remainingEstimate <= 0 ||
           c.remainingPrompt === null ||
-          c.remainingPrompt < 0 ||
+          c.remainingPrompt <= 0 ||
           c.cap !== a.calls[c.seq - 1]?.budget?.cap ||
           (c.layout && !c.layout.observed),
       )
     )
       a.issues.push("SECRETARY_DIAGNOSTICS");
-    return { ...a, digest, arm: plan.arm, life };
+    const capacity = requestPressures(v, w, a.calls, life.calls);
+    if (capacity.peak.headroom <= 0 || capacity.missing.length)
+      a.issues.push("SECRETARY_CAPACITY");
+    return { ...a, digest, arm: plan.arm, life, capacity };
   }
   const life = replayProkbot(v, w),
     memory = auditProkbotMemory(root, digest);
@@ -342,5 +451,12 @@ export function auditArm(v: Verified, s: Schedule) {
     )
   )
     a.issues.push("PROKBOT_PRESSURE");
-  return { ...a, digest, arm: plan.arm, life, memory };
+  return {
+    ...a,
+    digest,
+    arm: plan.arm,
+    life,
+    memory,
+    capacity: requestPressures(v, w, a.calls),
+  };
 }

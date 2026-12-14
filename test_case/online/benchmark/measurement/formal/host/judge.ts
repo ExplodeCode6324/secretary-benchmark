@@ -209,6 +209,15 @@ export function grade(batch: string, phase: Phase, resume?: string) {
       digest: v.digest,
       result: v.seal.result,
     } satisfies Receipt);
+    if (v.failure?.reason === "FORMAL_QUOTA_BLOCKED")
+      return {
+        batch,
+        id,
+        phase,
+        status: "INCOMPLETE",
+        reason: v.failure.reason,
+        seal: v.digest,
+      };
     const report = offline(() =>
       rebuildGrading(current(), { root, digest: v.digest }),
     );

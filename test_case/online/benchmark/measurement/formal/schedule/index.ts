@@ -1,0 +1,56 @@
+import { requireThat as check } from "../../../io.ts";
+import { formalDigest } from "../contract.ts";
+import { privateSchedule } from "./private.ts";
+import { windowSchedule, type ScheduleOptions } from "./batch.ts";
+
+export {
+  windowSchedule,
+  disabledJudge,
+  type ScheduleOptions,
+  type Conditions,
+  type Manifest,
+  type Schedule,
+  type Selected,
+  type PrivateOptions,
+  type WindowOptions,
+} from "./batch.ts";
+export { windowWorkload } from "./window.ts";
+export {
+  version,
+  type Workload,
+  type WorkStep,
+  type Timing,
+  type WindowInput,
+  type Cut,
+} from "./workload.ts";
+
+export function compileSchedule(options: ScheduleOptions) {
+  check(
+    ["window", "preflight", "formal"].includes(options.purpose),
+    "H4_PURPOSE",
+  );
+  return options.purpose === "window"
+    ? windowSchedule(options)
+    : privateSchedule(options);
+}
+
+/** Rebuild from current files and settings, without trusting a serialized schedule. */
+export function verifySchedule(
+  o: ScheduleOptions,
+  manifest: unknown,
+  expected: string,
+) {
+  const result = compileSchedule(o);
+  check(
+    formalDigest(manifest) === expected && expected === result.schedule,
+    "H4_SCHEDULE_DRIFT",
+  );
+  return result;
+}
+export {
+  bindWorkload,
+  reconcileRuns,
+  auditOpportunity,
+  type WorkAdapter,
+} from "./execute.ts";
+export { routeEvidence } from "./route.ts";

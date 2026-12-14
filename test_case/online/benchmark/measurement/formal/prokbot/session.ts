@@ -74,6 +74,7 @@ export function session(
     h.recordOwnWrite,
     undefined,
     run.spec.bindings.domain,
+    "resource-pages-v2",
   );
   let driver: FormalDriver | undefined;
   let release: (() => void) | undefined;
@@ -83,6 +84,17 @@ export function session(
   const attempts: NonNullable<ReturnType<typeof sources>>[] = [];
   let group: string[] = [];
   let returnedVersion: string | undefined;
+  const pendingReceipts = new Map<number, ReturnType<typeof postSend>>();
+  function checkedReceipt(wire: Parameters<typeof postSend>[1]) {
+    const receipt = pendingReceipts.get(wire.seq) ?? postSend(run, wire);
+    check(
+      !returnedVersion || returnedVersion === receipt.returnedVersion,
+      "FORMAL_PROK_SERVICE_DRIFT",
+    );
+    returnedVersion = receipt.returnedVersion;
+    pendingReceipts.set(wire.seq, receipt);
+    return receipt;
+  }
   const record = (source: string, value: unknown) =>
     run.record(
       { ...h.position(), source, kind: "host", sourceVersion: version },
@@ -120,13 +132,9 @@ export function session(
     ];
     const delivered = beforeStep(w, pos.sequence);
     for (const x of wire) {
-      const receipt = postSend(run, x);
-      check(
-        x.seq === last + 1 &&
-          (!returnedVersion || returnedVersion === receipt.returnedVersion),
-        "FORMAL_PROK_SERVICE_DRIFT",
-      );
-      returnedVersion = receipt.returnedVersion;
+      check(x.seq === last + 1, "FORMAL_PROK_CALL_ORDER");
+      const receipt = checkedReceipt(x);
+      pendingReceipts.delete(x.seq);
       const ref = record("prokbot.call", receipt);
       evidence.push(ref);
       const source = sources(
@@ -233,6 +241,10 @@ export function session(
     async guard() {
       check(driver && !stopped, "FORMAL_PROK_DOMAIN");
       await driver.guard?.();
+      // Same-turn tool continuations can precede the next delivery checkpoint.
+      // Block dispatch if any already completed reply changed serving identity.
+      for (const x of capture.capturesSince(last))
+        if (x.complete && x.receipt) checkedReceipt(x);
     },
     async suspend() {
       check(

@@ -88,7 +88,7 @@ if (process.argv[4] === '--resource-read') {
 }
 
 // The host injects only the frozen tool declaration, never a resource or cursor.
-if (process.argv[4] === '--resource-pages-v1') {
+if (['--resource-pages-v1', '--resource-pages-v2'].includes(process.argv[4])) {
   const { name, description, parameters } = JSON.parse(Buffer.from(process.argv[5], 'base64url').toString('utf8'));
   if (name !== 'sandbox_resource_read' || typeof description !== 'string' ||
       parameters?.properties?.cursor?.type !== 'string' || parameters?.additionalProperties !== false)

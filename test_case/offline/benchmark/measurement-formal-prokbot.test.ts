@@ -4,6 +4,7 @@ import { ProkBotMcpProvenanceMatcher } from "../../online/benchmark/measurement/
 import {
   CONTROLLED_RESOURCE_TOOL,
   PAGED_RESOURCE_TOOL,
+  PAGED_RESOURCE_TOOL_V2,
   SandboxLedger,
 } from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
 import { strict as assert } from "node:assert";
@@ -155,7 +156,11 @@ async function fixture(t: TestContext, branch?: string) {
     assert.equal(req.headers.authorization, undefined);
     const b = JSON.parse(raw);
     received.push(b.messages.at(-1).content);
-    const base = { model: go.model, model_version: "fake-1", id: randomUUID() };
+    const base = {
+      model: go.model,
+      model_version: received.at(-1) === "drift-b" ? "fake-2" : "fake-1",
+      id: randomUUID(),
+    };
     const message = { role: "assistant", content: "ok" };
     const usage = { prompt_tokens: 24, completion_tokens: 10 };
     if (!b.stream) {
@@ -282,6 +287,17 @@ function factory(fault?: string) {
         });
         await r.text();
         capture.assertOpen();
+        if (fault === "drift") {
+          for (const label of ["drift-b", "drift-c"]) {
+            const next = await fetch(capture.endpoint, {
+              method: "POST",
+              headers: { authorization: "Bearer " + capture.token },
+              body: JSON.stringify(body(label)),
+            });
+            await next.text();
+            capture.assertOpen();
+          }
+        }
         transcript.push({ id: d.id, role: "user", content: text });
         if (fault === "pause" && transcript.length === 1)
           stopFormal(run.frozen.plan.run);
@@ -311,7 +327,7 @@ function factory(fault?: string) {
             tools: {
               status: { ready: true },
               resourceRead: true,
-              version: "resource-pages-v1",
+              version: "resource-pages-v2",
             },
           },
           quiescent: true,
@@ -403,9 +419,14 @@ test("H3N executes the ordered window dispatch, restart and sealed replay throug
   const seal = await sealFormal(options.id, options.freeze);
   const v = verifyFormal(formalRoot(options.id), seal.digest);
   assert.equal(
-    v.refs.filter((r) => r.source === "formal.call").length,
+    v.refs.filter((r) => r.source === "prokbot.call").length,
     received.length,
   );
+  const transitions = v.refs
+    .filter((r) => r.source === "formal.call")
+    .map((r) => (v.json((r.content as any).value) as any).transition);
+  assert.ok(transitions.length > 0 && transitions.length < received.length);
+  assert.ok(transitions.includes("restart") && transitions.includes("no_op"));
   assert.equal(v.refs.filter((r) => r.source === "prokbot.coverage").length, 2);
   assert.equal(
     v.refs.filter((r) => r.source === "formal.route").length,
@@ -431,6 +452,18 @@ test("H3N quarantines the first missing cap and cannot replay a reserved deliver
   assert.equal(received.length, 0);
 });
 
+test("H3N blocks the next same-turn wire after a returned version changes", async (t) => {
+  const { options, schedule, received } = await fixture(t);
+  await assert.rejects(
+    fixtureProkbot(options, "run", schedule, factory("drift")),
+    /FORMAL_CAPTURE_CLOSED/,
+  );
+  assert.equal(
+    statusFormal(options.id).firstError?.reason,
+    "FORMAL_PROK_SERVICE_DRIFT",
+  );
+  assert.equal(received.length, 2);
+});
 test("H3N stops after a completed turn and restores one ledger without a duplicate or skipped dispatch", async (t) => {
   const { options, schedule, received } = await fixture(t);
   const driver = factory("pause");
@@ -510,10 +543,12 @@ test("H3N opts into a body-only resource schema without changing the v2 default"
   const { parameters, ...rest } = CONTROLLED_RESOURCE_TOOL;
   assert.deepEqual(expanded[2], { ...rest, inputSchema: parameters });
   const { parameters: paged, ...meta } = PAGED_RESOURCE_TOOL;
-  assert.deepEqual(list(pageArgs()), [
+  assert.deepEqual(list(pageArgs("resource-pages-v1")), [
     ...stock,
     { ...meta, inputSchema: paged },
   ]);
+  const { parameters: p2, ...desc } = PAGED_RESOURCE_TOOL_V2;
+  assert.deepEqual(list(pageArgs()), [...stock, { ...desc, inputSchema: p2 }]);
   const args = { operation: "read", resource_id: "synthetic" };
   const native = {
     id: "a",

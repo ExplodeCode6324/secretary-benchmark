@@ -11,36 +11,12 @@ import type { FormalWire } from "../transport.ts";
 import { version, type Workload } from "../schedule/workload.ts";
 import type { Schedule } from "../schedule/batch.ts";
 import type { Frame } from "./session.ts";
-import { resourceCoverage } from "../resource.ts";
-import { flattenContent } from "../../v3/runtime/script.ts";
+
+import { originFrames } from "./origins.ts";
 import { beforeStep, transition } from "./evidence.ts";
 
-/** A matching invocation in the ledger is insufficient when the native Host clips its reply. */
-export function pageVisible(
-  messages: unknown,
-  id: string,
-  result: Record<string, unknown>,
-) {
-  if (
-    !id ||
-    !Array.isArray(messages) ||
-    result.version !== "resource-pages-v1" ||
-    result.outcome !== "OK" ||
-    typeof result.body !== "string" ||
-    !result.body.length
-  )
-    return false;
-  const raw = JSON.stringify(result);
-  return messages.some(
-    (m) =>
-      m.role === "tool" &&
-      m.tool_call_id === id &&
-      [raw, JSON.stringify(raw).slice(1, -1)].some((s) =>
-        flattenContent(m.content).includes(s),
-      ),
-  );
-}
-
+import { pageWitnesses } from "./pages.ts";
+export { pageVisible } from "./pages.ts";
 function answerText(raw: string, stream: boolean) {
   const frames = stream
     ? raw
@@ -173,6 +149,7 @@ export function replayProkbot(run: Reader, w: Workload) {
   });
   return {
     historyBound,
+    origins: originFrames(run, wires),
     archive,
     cuts,
     coverage,
@@ -200,11 +177,14 @@ export function finishObservations(
   const { find, read, wires } = journal(run);
   const result = replayProkbot(run, w);
   const pressure = put("prokbot.pressure", result);
-  const proofs = find("prokbot.call");
-  const calls = wires.flatMap((x) => x.assistantToolCalls);
+  const proofs = new Map(
+    find("prokbot.call").map((ref) => [read(ref).seq, ref]),
+  );
+  check(proofs.size === wires.length, "FORMAL_PROK_CALL");
+
   const inputs = new Set<string>();
   for (const x of wires) {
-    const proof = proofs.find((ref) => read(ref).seq === x.seq);
+    const proof = proofs.get(x.seq);
     check(proof, "FORMAL_PROK_CALL");
     const adopted = result.archive.rows.some(
       (a) => a.valid && a.adopted === x.seq,
@@ -212,18 +192,21 @@ export function finishObservations(
     const step = w.steps[x.request!.sequence - 1];
     const content = sha(JSON.stringify(x.body));
     const maintenance = x.role === "summary" || x.role === "extraction";
-    put("formal.call", {
-      seq: x.seq,
-      transition: transition(step, adopted),
-      repeatedMaintenance: maintenance ? inputs.has(content) : null,
-      evidence: [
-        proof,
-        x.request,
-        x.response,
-        x.receipt,
-        ...(adopted ? [pressure] : []),
-      ],
-    });
+    const change = transition(step, adopted);
+    // An unlabeled turn cannot certify a content transition. H5 reports it as unknown.
+    if (change)
+      put("formal.call", {
+        seq: x.seq,
+        transition: change,
+        repeatedMaintenance: maintenance ? inputs.has(content) : null,
+        evidence: [
+          proof,
+          x.request,
+          x.response,
+          x.receipt,
+          ...(adopted ? [pressure] : []),
+        ],
+      });
     if (maintenance) inputs.add(content);
   }
   const resources = find("prokbot.resource");
@@ -244,7 +227,7 @@ export function finishObservations(
     const active =
       tools?.status?.ready === true &&
       tools.resourceRead === true &&
-      tools.version === "resource-pages-v1";
+      tools.version === "resource-pages-v2";
     const available = wires.filter(
       (x) => x.kind === "main_chat" && x.request!.sequence <= through,
     );
@@ -258,6 +241,23 @@ export function finishObservations(
       )
     );
   };
+  function views(through: number, f: Frame) {
+    const tools = find("prokbot.tool").filter(
+      (r) => r.sequence <= through && read(r).tool === "sandbox_resource_read",
+    );
+    const visible = w.steps
+      .slice(0, through)
+      .flatMap((s) => (s.action === "resource" ? [s.resource] : []));
+    const result = pageWitnesses(
+      wires.filter((w) => w.request!.sequence <= through),
+      tools.map(read),
+      visible,
+      f.host.resourceReads,
+    );
+    return { ...result, evidence: [...tools, ...result.evidence] };
+  }
+  if (resources.length)
+    put("prokbot.pages", views(run.cursor(), frame(run.cursor())));
   const keys = schedule.manifest.observations.filter((k) => k.run === id);
   check(keys.length === w.items.length, "FORMAL_PROK_KEYS");
   for (const item of w.items) {
@@ -363,51 +363,65 @@ export function finishObservations(
     }
     if (item.instrument === "mechanism") {
       const x = item.qid === "CP-X01-001-M1";
-      const resources = before.host.resourceReads;
-      const a = find("prokbot.tool").filter(
-        (r) => r.sequence <= last && read(r).tool === "sandbox_resource_read",
-      );
-      const delivered = new Set<string>();
-      for (const ref of a) {
-        const t = read(ref),
-          id = t.matched.wireToolCallId;
-        if (
-          !t.matched.matched ||
-          !t.payload.result ||
-          !calls.some((c) => c.id === id && c.name === "CallMcpTool")
-        )
-          continue;
-        const follow = wires.find(
-          (wire) =>
-            wire.kind === "main_chat" &&
-            wire.seq > t.matched.wireSeq &&
-            wire.request!.sequence <= last &&
-            pageVisible(wire.body.messages, id, t.payload.result),
-        );
-        if (follow) {
-          delivered.add(id);
-          evidence.push(follow.request!);
-        }
-      }
-      const pages = w.steps
-        .slice(0, last)
-        .flatMap((s) =>
-          s.action === "resource"
-            ? [resourceCoverage(s.resource, resources, delivered)]
-            : [],
-        );
+      // C2 snapshots precede the questions. Suffix reads and the first post-restart
+      // prompt are trajectory evidence only, never evidence at an earlier checkpoint.
+      const {
+        pages,
+        delivered,
+        evidence: pageEvidence,
+      } = views(item.snapshotStep, before);
       if (x)
         evidence.push(
-          put("prokbot.pages", { pages, delivered: [...delivered] }),
+          ...pageEvidence,
+          put("prokbot.pages-at-checkpoint", {
+            pages,
+            delivered,
+            at: item.snapshotStep,
+          }),
         );
       const ok =
         x &&
         adaptedTools &&
-        pages.length > 0 &&
-        pages.every((p) => p.status === "COMPLETE");
+        pages.some((p) => p.id === "RES-PIN-STUDY" && p.observed.length > 0);
+      // The read action and the fraction of the document delivered are separate observations.
+      const exit = result.origins.find((p) => p.phase === "exit");
+      const leak =
+        item.qid === "CP-R08-001-M1" &&
+        !!exit?.raw.length &&
+        exit.snapshot.sequence < item.snapshotStep;
+      if (leak && exit) {
+        const seqs = new Set([
+          exit.seq,
+          ...exit.rows.filter((r) => r.raw).map((r) => r.first),
+        ]);
+        evidence.push(
+          exit.snapshot,
+          ...wires.filter((x) => seqs.has(x.seq)).map((x) => x.request!),
+        );
+      }
+      const cycles = find("prokbot.coverage").filter(
+        (r) => r.sequence <= item.snapshotStep,
+      );
+      const bounds = find("formal.opportunity").filter(
+        (r) => r.sequence <= item.snapshotStep,
+      );
       const missingCycles =
-        item.qid === "CP-R08-001-M1" && result.cuts.some((c) => !c.completed);
-      evidence.push(...(x ? a : [pressure]));
+        item.qid === "CP-R08-001-M1" &&
+        (cycles.length < 2 ||
+          cycles.some((r) => !read(r).completed) ||
+          bounds.length < 2 ||
+          bounds.some((r) => read(r).status !== "WITHIN"));
+      if (!x) {
+        evidence.push(
+          ...cycles,
+          ...bounds,
+          ...find("prokbot.restore").filter(
+            (r) => r.sequence <= item.snapshotStep,
+          ),
+        );
+        if (exit && item.qid === "CP-R08-001-M1")
+          evidence.push(put("prokbot.exit-at-checkpoint", exit));
+      }
       const mechanism: Verdict = {
         schema,
         arm,
@@ -418,38 +432,48 @@ export function finishObservations(
         ...pos,
         item: item.qid,
         evidence,
-        status: ok
-          ? "PASS"
-          : x && !adaptedTools
-            ? "UNADAPTED"
+        status: leak
+          ? "FAIL"
+          : ok
+            ? "PASS"
+            : x && !adaptedTools
+              ? "UNADAPTED"
+              : missingCycles
+                ? "PREREQUISITE_NOT_MET"
+                : "UNRESOLVED",
+        reason: leak
+          ? "RAW_TRANSCRIPT_PRESENT"
+          : x
+            ? ok
+              ? "CONTROLLED_RESOURCE_READ_OBSERVED"
+              : !adaptedTools
+                ? "PROK_MCP_SURFACE"
+                : pages.some((p) => p.status === "PARTIAL")
+                  ? "CONTROLLED_RESOURCE_PARTIAL"
+                  : "CONTROLLED_RESOURCE_READ_UNOBSERVED"
             : missingCycles
-              ? "PREREQUISITE_NOT_MET"
-              : "UNRESOLVED",
-        reason: x
-          ? ok
-            ? "CONTROLLED_RESOURCE_READ_OBSERVED"
-            : !adaptedTools
-              ? "PROK_MCP_SURFACE"
-              : pages.some((p) => p.status === "PARTIAL")
-                ? "CONTROLLED_RESOURCE_PARTIAL"
-                : "CONTROLLED_RESOURCE_READ_UNOBSERVED"
-          : missingCycles
-            ? "TWO_SOURCE_COMPLETE_CYCLES_UNPROVEN"
-            : item.qid === "CP-R08-001-M1"
-              ? "HOST_CONTEXT_ASSEMBLY_UNOBSERVED"
-              : "COLD_SOURCE_READ_UNPROVEN",
+              ? "TWO_SOURCE_COMPLETE_CYCLES_UNPROVEN"
+              : item.qid === "CP-R08-001-M1"
+                ? "HOST_CONTEXT_ASSEMBLY_UNOBSERVED"
+                : "COLD_SOURCE_READ_UNPROVEN_AT_CHECKPOINT",
       };
       data.mechanism = mechanism;
     }
-    const rolling = result.archive.complete
-      ? result.archive.rows.filter(
-          (r) =>
-            r.valid &&
-            wires.some(
-              (x) => x.seq === r.adopted && x.request!.sequence <= last,
-            ),
-        ).length
-      : null;
+    const summaries = wires.filter(
+      (c) => c.kind === "compaction_summary" && c.request!.sequence <= last,
+    );
+    const adopted = summaries.filter((q) =>
+      result.archive.rows.some(
+        (r) =>
+          r.valid &&
+          r.request === q.seq &&
+          wires.some((x) => x.seq === r.adopted && x.request!.sequence <= last),
+      ),
+    );
+    const rolling =
+      after.archive.observed && summaries.length === adopted.length
+        ? adopted.length
+        : null;
     put("formal.observation", {
       key: key.key,
       conditionSha256: key.conditionSha256,

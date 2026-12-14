@@ -6,7 +6,7 @@
 
 ## P6 · Complete host verification within the native launch deadline
 
-[Host changes](evidence/issue8-formal/P6-host.md) · [Isolated acceptance](evidence/issue8-formal/P6-isolated.md) · FIXTURE_ONLY. Five full pairs, one late rejection, two recoveries and one paired rehearsal passed. Minimum measured native spare 1430 ms. W05 remains unsent pending scheduler acceptance and a fresh freeze.
+[Host changes](evidence/issue8-formal/P6-host.md) · [Isolated acceptance](evidence/issue8-formal/P6-isolated.md) · [P6 CI](evidence/issue8-formal/P6-ci.md) · FIXTURE_ONLY. Five full pairs, one late rejection, two recoveries and one paired rehearsal passed. Minimum measured native spare 1430 ms. W05 remains unsent pending scheduler acceptance and a fresh freeze.
 
 ### W04 stop and offline timing receipt
 

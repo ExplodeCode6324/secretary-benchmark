@@ -6,7 +6,7 @@
 
 ## P6 · 在原生启动时限内完成宿主复核
 
-[宿主修复](evidence/issue8-formal/P6-host.md) · [隔离验收](evidence/issue8-formal/P6-isolated.md) · FIXTURE_ONLY。五对完整重验、迟启负例、两次恢复和成对全链通过。原生启动最小实测余量 1430 ms。W05 未发，待调度验收后另冻。
+[宿主修复](evidence/issue8-formal/P6-host.md) · [隔离验收](evidence/issue8-formal/P6-isolated.md) · [P6 CI](evidence/issue8-formal/P6-ci.md) · FIXTURE_ONLY。五对完整重验、迟启负例、两次恢复和成对全链通过。原生启动最小实测余量 1430 ms。W05 未发，待调度验收后另冻。
 
 ### W04 封停与离线计时回执
 

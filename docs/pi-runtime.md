@@ -25,7 +25,7 @@ Native SQLite note: `better-sqlite3@13.2.0` bundles prebuilt `.node` binaries fo
 In a pristine checkout without any pre-populated `.local/` directory or operator setup, ordinary verification prepares the pinned runtime once (lock-protected under `pi-install.lock`) and executes all offline native regressions with zero skips:
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 npm run verify
 ```
 

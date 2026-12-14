@@ -11,7 +11,7 @@ Secretary、pi + pi-hermes-memory 和 ProkBot 的有限窗口与生命周期预�
 
 交付范围是 **benchmark 可运行、证据可追溯、报告可复现、测量限制明确**。结果为 ADVISORY / NOT_HUMAN_QUALIFIED；本仓库不宣布 Secretary 性能达标，也不设置验收阈值。
 
-安装 Node.js 22.19+、Python 3、Git 和 PostgreSQL 18 服务端工具后，递归克隆仓库，运行 `npm ci` 与 `npm run verify`。测试不需要 API 凭据，也不调用真实模型；PG 集群由测试自行隔离创建。详见 [英文快速开始](README.md) 和 [操作说明](test_case/online/benchmark/README.md)。
+安装 Node.js 22.19+、Python 3、Git 和 PostgreSQL 18 服务端工具后，递归克隆仓库，运行 `npm ci --ignore-scripts` 与 `npm run verify`。测试不需要 API 凭据，也不调用真实模型；PG 集群由测试自行隔离创建。详见 [英文快速开始](README.md) 和 [操作说明](test_case/online/benchmark/README.md)。
 
 代码、当前验证结果与本地私有材料属于本仓库；`.local/` 不提交。禁止使用部署实例或敏捷实例的数据/凭据。两套 SUT 的提交、递归子模块与清洁状态均须通过检查。
 

@@ -1,7 +1,7 @@
 {
-  "version": "issue8-private-pair-v1",
+  "version": "issue8-private-pair-v2",
   "purpose": "window",
-  "workload": "issue8-private-window-v3",
+  "workload": "issue8-private-window-v4",
   "batch": "replace-with-fresh-label",
   "route": { "kind": "go" },
   "credential": { "key": "work.key", "billing": "work-before.json" },

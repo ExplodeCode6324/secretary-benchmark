@@ -1,3 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { privateSchedule } from "../../online/benchmark/measurement/formal/schedule/private.ts";
+import { ProkBotMcpProvenanceMatcher } from "../../online/benchmark/measurement/v2/prokbot-adapter.ts";
+import {
+  CONTROLLED_RESOURCE_TOOL,
+  SandboxLedger,
+} from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -7,10 +14,7 @@ import test, { type TestContext } from "node:test";
 import { repository, sha } from "../../online/benchmark/io.ts";
 import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
 import { inspectRequest } from "../../online/benchmark/measurement/v3/runtime/script.ts";
-import type {
-  Context,
-  Driver,
-} from "../../online/benchmark/measurement/v3/native/types.ts";
+import type { Context } from "../../online/benchmark/measurement/v3/native/types.ts";
 import { clipped } from "../../online/benchmark/measurement/v3/native/synthesis.ts";
 import {
   go,
@@ -54,7 +58,10 @@ function body(text: string) {
     stream: true,
     stream_options: { include_usage: true },
     messages: [{ role: "user", content: text }],
-    tools: [{ type: "function", function: { name: "SendToUser" } }],
+    tools: ["SendToUser", "GetMcpTools", "CallMcpTool"].map((name) => ({
+      type: "function",
+      function: { name },
+    })),
   };
 }
 function audit(b: Record<string, unknown>) {
@@ -97,14 +104,12 @@ test("H3N distinguishes clipped native evidence and omission from completed synt
     kind: "input" as const,
     text: "source " + i + "x".repeat(8200),
   }));
-  const newEvidence = ds
-    .slice(-12)
-    .map((d) => ({
-      id: randomUUID(),
-      occurredAt: d.sequence,
-      user: clipped(d.text),
-      assistant: "ack",
-    }));
+  const newEvidence = ds.slice(-12).map((d) => ({
+    id: randomUUID(),
+    occurredAt: d.sequence,
+    user: clipped(d.text),
+    assistant: "ack",
+  }));
   const req = inspectRequest("prokbot", 1, {
     ...body(""),
     tools: [],
@@ -138,7 +143,7 @@ test("H3N distinguishes clipped native evidence and omission from completed synt
   assert.equal(r2.exact, true);
   assert.equal(r2.completed, false);
 });
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, branch?: string) {
   const received: string[] = [];
   const server = http.createServer(async (req, res) => {
     let raw = "";
@@ -178,8 +183,7 @@ async function fixture(t: TestContext) {
     server.close();
   });
   const { prokbotBuild, ...common } = settings;
-  const schedule = windowSchedule({
-    purpose: "window",
+  const shared = {
     batch: "fake-" + randomUUID(),
     seed: "a".repeat(64),
     semanticTime: "2026-12-14T00:00:00.000Z",
@@ -200,14 +204,26 @@ async function fixture(t: TestContext) {
       },
     },
     route: {
-      kind: "fixture",
+      kind: "fixture" as const,
       endpoint:
         "http://127.0.0.1:" +
         (server.address() as { port: number }).port +
         "/v1/chat/completions",
     },
-  });
-  const id = schedule.manifest.runs[1].run;
+  };
+  const schedule = branch
+    ? privateSchedule({
+        ...shared,
+        root: process.env.V3_PRIVATE_PACK!,
+        purpose: "formal",
+        conditions: { ...shared.conditions, judge: h },
+      })
+    : windowSchedule({ ...shared, purpose: "window" });
+  const id = branch
+    ? schedule.manifest.runs.find(
+        (r) => r.branch === branch && r.arm === "prokbot",
+      )!.run
+    : schedule.manifest.runs[1].run;
   const current = () => schedule.select(id).spec;
   const { freeze } = await prepareFormal({ current });
   t.after(() => {
@@ -266,7 +282,7 @@ function factory(fault?: string) {
         if (fault === "pause" && transcript.length === 1)
           stopFormal(run.frozen.plan.run);
         return {
-          ack: { id: d.id },
+          ack: { id: d.id, messages: [{ id: d.id, text: "ok" }] },
           messages: [{ id: d.id, role: "assistant", text: "ok" }],
         };
       },
@@ -286,7 +302,10 @@ function factory(fault?: string) {
             },
             memory: { digest: h },
           },
-          readback: { device: "d" },
+          readback: {
+            device: "d",
+            tools: { status: { ready: true }, resourceRead: true },
+          },
           quiescent: true,
         };
       },
@@ -362,7 +381,7 @@ function factory(fault?: string) {
     };
   };
 }
-test("H3N executes the ordered W2 dispatch, restart and sealed replay through the loopback transport", async (t) => {
+test("H3N executes the ordered window dispatch, restart and sealed replay through the loopback transport", async (t) => {
   const { options, schedule, received } = await fixture(t);
   const r = await fixtureProkbot(options, "run", schedule, factory());
   const total = options.current().actions.length;
@@ -453,3 +472,107 @@ test("H3N pause proof rejects a foreign volume and a still-running Host", () => 
   inv.containers[0].running = true;
   assert.throws(() => checkGuest(inv, guest, owner), /NOT_STOPPED/);
 });
+
+test("H3N opts into a body-only resource schema without changing the v2 default", () => {
+  const list = (args: string[]) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "test_case/online/benchmark/measurement/v2/prokbot-mcp-server.mjs",
+          "--server",
+          "unused",
+          ...args,
+        ],
+        {
+          input:
+            JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) +
+            "\n",
+          encoding: "utf8",
+        },
+      ),
+    ).result.tools;
+  const stock = list([]),
+    expanded = list(["--resource-read"]);
+  assert.deepEqual(
+    stock.map((t: any) => t.name),
+    ["sandbox_mail", "sandbox_task_registry"],
+  );
+  assert.deepEqual(expanded.slice(0, 2), stock);
+  const { parameters, ...rest } = CONTROLLED_RESOURCE_TOOL;
+  assert.deepEqual(expanded[2], { ...rest, inputSchema: parameters });
+  const args = { operation: "read", resource_id: "synthetic" };
+  const native = {
+    id: "a",
+    seq: 1,
+    name: "CallMcpTool",
+    argumentsText: JSON.stringify({
+      server: "benchmark-sandbox",
+      tool_name: "sandbox_resource_read",
+      arguments: args,
+    }),
+  };
+  for (const flag of [false, true]) {
+    const matcher = new ProkBotMcpProvenanceMatcher(flag);
+    matcher.enqueueWireCalls([native]);
+    assert.equal(
+      matcher.matchNext("sandbox_resource_read", args).matched,
+      flag,
+    );
+    assert.equal(
+      matcher.matchNext("sandbox_resource_read", args).matched,
+      false,
+    );
+  }
+  const ledger = new SandboxLedger([], () => {});
+  assert.equal(
+    ledger.execute("sandbox_resource_read", args, "a").outcome,
+    "REJECTED",
+  );
+  ledger.exposeResource({ id: "synthetic", body: "only text", readOnly: true });
+  assert.equal(
+    ledger.execute("sandbox_resource_read", args, "a").body,
+    "only text",
+  );
+});
+if (process.env.V3_PRIVATE_PACK)
+  for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {
+    test(
+      "H3N retains private schedule keys, fixtures and observations " + branch,
+      async (t) => {
+        const { options, schedule, received } = await fixture(t, branch);
+        const result = await fixtureProkbot(
+          options,
+          "run",
+          schedule,
+          factory(),
+        );
+        assert.equal(result.paused, false);
+        const v = await sealFormal(options.id, options.freeze);
+        const selected = schedule.select(options.id);
+        const observations = v.refs
+          .filter((r) => r.source === "formal.observation")
+          .map((r) => v.json((r.content as any).value) as any);
+        assert.deepEqual(
+          observations.map((x) => x.key),
+          selected.row.keys,
+        );
+        assert.equal(
+          received.length,
+          selected.workload.steps.filter((s) => s.action === "deliver").length,
+        );
+        const track = v.refs.find((x) => x.source === "formal.track")!;
+        assert.deepEqual(
+          (v.json((track.content as any).value) as any).resources,
+          selected.spec.plan.materials.slice(1),
+        );
+        for (const [i, item] of selected.workload.items.entries()) {
+          if (item.deliveryStep) assert.equal(observations[i].answer, "ok");
+          if (item.instrument === "mechanism")
+            assert.notEqual(observations[i].mechanism.status, "PASS");
+          if (item.instrument === "effect" || item.instrument === "action")
+            assert.equal(observations[i].host.exposed, true);
+        }
+      },
+    );
+  }

@@ -54,6 +54,7 @@ export function synthesisSignals(observer: any, bot: string): NativeSignal[] {
 }
 
 export type FormalDriver = Driver & {
+  guard?: () => Promise<void>;
   suspend?: () => Promise<FormalSuspend>;
   resume?: (
     saved: FormalSuspend,
@@ -101,7 +102,12 @@ export function prokbot(o: Context): FormalDriver {
         project,
         operatorOwner: owner,
         measurement: true,
-        ...(formal ? { formalDomain: formal.bindings.domain } : {}),
+        ...(formal
+          ? {
+              formalDomain: formal.bindings.domain,
+              formalIdleMs: formal.idleMs,
+            }
+          : {}),
         ...(build ? { observeCheckpoints: true } : {}),
         ...(build?.variant === "native-budget-v1"
           ? {
@@ -146,9 +152,26 @@ export function prokbot(o: Context): FormalDriver {
       );
       await bridge?.open(start.hostContainer.startedAt, generation);
     },
+    async guard() {
+      check();
+      requireThat(formal && start, "FORMAL_PROK_DOMAIN");
+      const receipt = await session.formalGuard(formal.bindings.domain);
+      const boot = recovery?.memoryObserver ?? start.memoryObserver;
+      const host = recovery?.afterHost ?? start.hostContainer;
+      requireThat(
+        receipt.bootId === boot?.bootId &&
+          receipt.host.containerId === host.containerId &&
+          receipt.host.pid === host.pid &&
+          receipt.host.startedAt === host.startedAt &&
+          isDeepStrictEqual(receipt.nativeBudget, start.nativeBudget),
+        "FORMAL_PROK_PROCESS_DRIFT",
+      );
+      record("guard", receipt);
+    },
     async suspend() {
       check();
       requireThat(formal, "FORMAL_PROK_DOMAIN");
+      bridge?.beforeRestart();
       await bridge?.stop();
       return session.formalSuspend(formal.bindings.domain, n);
     },
@@ -340,7 +363,8 @@ export function prokbot(o: Context): FormalDriver {
           errors.push(err);
         }
       }
-      const retain = formal && o.position().phase !== "stop";
+      const retain =
+        formal && (o.position().phase !== "stop" || errors.length > 0);
       const stopped = await session.stop(
         retain ? { removeVolumes: false, removeRunDir: false } : {},
       );

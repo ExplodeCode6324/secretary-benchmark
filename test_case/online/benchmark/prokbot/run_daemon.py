@@ -2216,6 +2216,9 @@ class ProkBotRunController:
                         and re.fullmatch(r"[0-9a-f]{64}", domain)
                         and re.fullmatch(r"prokv3-[0-9a-f]{18}", project), "FORMAL_SCOPE")
             self.formal_domain = domain
+            idle_ms = data.get("formalIdleMs")
+            require_pin(type(idle_ms) == int and idle_ms > 0, "FORMAL_IDLE")
+            self.formal_idle_s = idle_ms / 1000
 
         # Phase 1: Acquire exclusive non-blocking per-project lock BEFORE any collision check or mutation!
         self._acquire_project_lock(runs_root, project)
@@ -2604,7 +2607,7 @@ class ProkBotRunController:
         event_id = data.get("id") or f"ev-{seq}"
         if not isinstance(text, str) or seq != len(self.observations) + 1:
             raise RuntimeError("TARGET_EVENT_SEQUENCE")
-        timeout_s = 900 if self.measurement else float(data.get("timeoutSec", 90))
+        timeout_s = self.formal_idle_s if self.formal_domain else (900 if self.measurement else float(data.get("timeoutSec", 90)))
         blocked = data.get("blockedSubstrings") or []
 
         if self.broker:
@@ -2639,9 +2642,9 @@ class ProkBotRunController:
                 observer = self._read_memory_observer()
                 signature = sha256_text(json.dumps([cur_tr, observer.get("completedInvocations"), observer.get("activeInvocations")], sort_keys=True))
                 health = self._admin_get_read_only("/health")
-                if signature != progress or health.get("busyOnlyAwaitingApproval"):
+                if signature != progress or (not self.formal_domain and health.get("busyOnlyAwaitingApproval")):
                     progress = signature
-                    deadline = time.monotonic() + 900
+                    deadline = time.monotonic() + timeout_s
             has_new_reply = any(
                 isinstance(item, dict)
                 and item.get("id") not in pre_ids
@@ -2927,6 +2930,30 @@ class ProkBotRunController:
                     net = json.loads(sh(["docker", "network", "inspect", entry["id"]]).stdout)[0]
                     require_pin(net["Internal"] and (not stopped or not net["Containers"]), "FORMAL_NETWORK")
 
+    def handle_formal_guard(self, data):
+        self._assert_admissible()
+        require_pin(self.formal_domain and data.get("domain") == self.formal_domain, "FORMAL_SCOPE")
+        host = self._inspect_host_container()
+        observer = self._read_memory_observer(host["containerId"])
+        require_pin(self._memory_observer_ready_reason(observer, host) is None and
+                    observer["bootId"] == self.memory_observer_boot, "FORMAL_OBSERVER")
+        effective = self._admin_req("GET", "/admin/api/model")
+        profile = self.formal_config["profiles"][0]
+        profiles = effective.get("profiles", [])
+        route = effective.get("defaultRoute") or {}
+        require_pin(len(profiles) == 1 and all(profiles[0].get(k) == profile[k] for k in
+                    ("id", "model", "providerId", "contextWindowTokens", "summaryThresholdTokens"))
+                    and route.get("profileId") == "work" and route.get("effort") == "low"
+                    and route.get("fallbacks") == [] and not route.get("tiers")
+                    and not effective.get("botRoutes") and not effective.get("classifierModel")
+                    and effective.get("reload", {}).get("status") == "applied", "FORMAL_ROUTE")
+        receipt = {"bootId": observer["bootId"], "host": host}
+        if self.native_budget:
+            receipt["nativeBudget"] = self._native_budget_receipt(effective, host)
+        else:
+            self._formal_inventory(vars(self), False)
+        return receipt
+
     def handle_formal_suspend(self, data):
         self._assert_admissible()
         require_pin(self.formal_domain and data.get("domain") == self.formal_domain and
@@ -2936,7 +2963,7 @@ class ProkBotRunController:
         require_pin(any(a.get("id") == self.agent_id and not a.get("isRunning") for a in agents) and
                     state.get("activeInvocations") == [] and not self._admin_get_read_only("/health").get("busyOnlyAwaitingApproval"),
                     "FORMAL_BUSY")
-        fields = ("project", "formal_domain", "formal_config", "measurement_model", "agent_id", "agent_store_path",
+        fields = ("project", "formal_domain", "formal_idle_s", "formal_config", "measurement_model", "agent_id", "agent_store_path",
                   "device_id", "memory_observer_sha256", "memory_observer_boot", "owned_containers", "owned_networks",
                   "owned_volumes", "observations", "restart_count", "host_image_id", "box_image_id", "native_budget")
         snapshot = {k: getattr(self, k) for k in fields}
@@ -2997,7 +3024,7 @@ class ProkBotRunController:
         self.admin_password, self.device_token = private("admin-password.secret").strip(), device["token"]
         self.admin_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.run_dir, self.owns_run_dir = directory, True
-        for key in ("formal_domain", "formal_config", "measurement_model", "agent_id", "agent_store_path", "device_id",
+        for key in ("formal_domain", "formal_idle_s", "formal_config", "measurement_model", "agent_id", "agent_store_path", "device_id",
                     "memory_observer_sha256", "memory_observer_boot", "owned_containers", "owned_networks", "owned_volumes",
                     "observations", "restart_count", "host_image_id", "box_image_id", "native_budget"):
             setattr(self, key, s[key])
@@ -3138,6 +3165,8 @@ def main():
                 }
             elif cmd == "start":
                 result = ctrl.handle_start(data)
+            elif cmd == "formal_guard":
+                result = ctrl.handle_formal_guard(data)
             elif cmd == "formal_suspend":
                 result = ctrl.handle_formal_suspend(data)
             elif cmd == "formal_resume":
@@ -3216,7 +3245,7 @@ def main():
             continue
         if ctrl.measurement and cmd == "stop":
             ctrl.measurement_cancelled = True
-        if active is not None and not mutating_done.is_set() and not (ctrl.measurement and cmd == "stop") and cmd not in ("operator_evidence", "shell_guard", "measurement_state") and not (ctrl.measurement and cmd == "export") and not (cmd == "guarded_stop" and ctrl.shell_guard):
+        if active is not None and not mutating_done.is_set() and not (ctrl.measurement and cmd == "stop") and cmd not in ("operator_evidence", "shell_guard", "measurement_state", "formal_guard") and not (ctrl.measurement and cmd == "export") and not (cmd == "guarded_stop" and ctrl.shell_guard):
             reply({"id": req_id, "protocol": 1, "error": "PROKBOT_OPERATOR_DELIVERY_IN_PROGRESS"})
             continue
         if cmd in ("deliver", "compact") and data.get("observeWhileRunning") is True:

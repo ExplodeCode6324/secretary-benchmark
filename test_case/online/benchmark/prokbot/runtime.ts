@@ -72,6 +72,7 @@ export interface FormalSuspend {
 
 export interface ProkBotStartOptions {
   formalDomain?:string;
+  formalIdleMs?:number;
   measurement?: boolean;
   observeCheckpoints?: boolean;
   prokbotVariant?: ProkBotVariant;
@@ -426,7 +427,7 @@ export class ProkBotRuntimeSession {
         {
           project,
           measurement: this.measurement,
-          ...(options.formalDomain ? { formalDomain: options.formalDomain } : {}),
+          ...(options.formalDomain ? { formalDomain: options.formalDomain, formalIdleMs: options.formalIdleMs } : {}),
           ...(options.observeCheckpoints ? { observeCheckpoints: true } : {}),
           ...(revised ? { prokbotVariant: options.prokbotVariant, maxOutputTokens: options.maxOutputTokens,
             manifestSha256: options.manifestSha256 } : {}),
@@ -549,6 +550,11 @@ export class ProkBotRuntimeSession {
     );
   }
 
+  async formalGuard(domain:string) {
+    requireThat(this.measurement && this.executor.mode==="lima", "FORMAL_PROK_NOT_LIMA");
+    return this.rpc<{bootId:string, host:ProkBotStartReceipt["hostContainer"],nativeBudget?:NativeBudgetReceipt}>("formal_guard",{domain},60_000);
+  }
+
   async formalSuspend(domain:string, delivered:number):Promise<FormalSuspend> {
     requireThat(this.measurement && this.executor.mode==="lima", "FORMAL_PROK_NOT_LIMA");
     const receipt=await this.rpc<FormalSuspend>("formal_suspend",{domain,delivered},120000);
@@ -562,7 +568,9 @@ export class ProkBotRuntimeSession {
     const route={brokerMode:"external",model:"deepseek-v4.1-flash",effort:"low",externalBrokerUrl,externalBrokerCapability};
     validateBrokerRouteConfig(route);
     try {
-      return await this.rpc<ProkBotRestartReceipt>("formal_resume",{...witness,owner,...route},180000);
+      const r=await this.rpc<ProkBotRestartReceipt & Pick<ProkBotStartReceipt, "isolation">>("formal_resume",{...witness,owner,...route},180000);
+      const mounts=validateExecutorMounts(witness.project, r.isolation.boxMounts);
+      return {...r,isolation:{...r.isolation,verifiedSubpaths:mounts.verifiedSubpaths}};
     } catch (error) {
       await this.disposeProcessOnly();
       throw error;

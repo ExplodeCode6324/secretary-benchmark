@@ -1,0 +1,174 @@
+/** Opt-in, exclusive Lima rehearsal. The only responder is an owned loopback fixture.
+ * It has no provider configuration, private questions, scoring materials or key. */
+import { strict as assert } from "node:assert";
+import { randomBytes, randomUUID } from "node:crypto";
+import http from "node:http";
+import test from "node:test";
+import {
+  go,
+  prepareFormal,
+  sealFormal,
+  statusFormal,
+  stopFormal,
+  formalRoot,
+  verifyFormal,
+} from "../../online/benchmark/measurement/formal/index.ts";
+import {
+  executeProkbot,
+  prokbotSettings,
+  replayProkbot,
+} from "../../online/benchmark/measurement/formal/prokbot/index.ts";
+import {
+  disabledJudge,
+  windowSchedule,
+  type WindowOptions,
+} from "../../online/benchmark/measurement/formal/schedule/batch.ts";
+import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
+import { pairReply } from "../../online/benchmark/measurement/v3/pair-workload.ts";
+import {
+  defaultReply,
+  encodeReply,
+  inspectRequest,
+} from "../../online/benchmark/measurement/v3/runtime/script.ts";
+import { category } from "../../online/benchmark/measurement/v3/runtime/reserve.ts";
+import { sha } from "../../online/benchmark/io.ts";
+
+if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
+  test("H3N native-budget-v1 isolated W3 fixture with a real stopped VM workload and fresh attachment", async (t) => {
+    let n = 0,
+      task = "",
+      id = "",
+      requested = false;
+    const roles: Record<string, number> = {};
+    const server = http.createServer(async (req, res) => {
+      try {
+        assert.equal(req.headers.authorization, undefined);
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(Buffer.from(c));
+        const r = inspectRequest(
+          "prokbot",
+          ++n,
+          JSON.parse(Buffer.concat(chunks).toString()),
+        );
+        const kind = category(r);
+        roles[kind] = (roles[kind] ?? 0) + 1;
+        let reply = pairReply(r, "tool", task) ?? defaultReply(r);
+        if (kind === "extraction") {
+          const input = JSON.parse(r.lastUser);
+          const item = input.newEvidence[0];
+          reply = {
+            text: JSON.stringify({
+              changes: [
+                {
+                  action: "create",
+                  kind: "profile",
+                  content:
+                    "The archive group tracks inventory item " +
+                    sha(item.id).slice(0, 14) +
+                    ".",
+                  sourceEvidenceIds: [item.id],
+                },
+              ],
+            }),
+          };
+        }
+        if (kind === "approval" && !requested) {
+          stopFormal(id);
+          requested = true;
+        }
+        if (n === 1 || n % 10 === 0 || kind !== "main")
+          t.diagnostic(JSON.stringify({ n, kind }));
+        const response = encodeReply(go.model, r, reply);
+        res
+          .writeHead(200, { "content-type": response.mediaType })
+          .end(response.bytes);
+      } catch {
+        res.writeHead(400).end();
+      }
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const settings = prokbotSettings("native-budget-v1", 100000);
+    const { prokbotBuild, ...other } = settings;
+    const h = sha("unscored isolated Lima fixture only");
+    const config: WindowOptions = {
+      batch: "h3n-" + randomUUID(),
+      purpose: "window",
+      seed: randomBytes(32).toString("hex"),
+      semanticTime: "2026-12-14T00:00:00.000Z",
+      maxSteps: 30,
+      maxDurationMs: 36000,
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      idleMs: 120000,
+      backoffMs: 1000,
+      route: {
+        kind: "fixture",
+        endpoint:
+          "http://127.0.0.1:" +
+          (server.address() as { port: number }).port +
+          "/v1/chat/completions",
+      },
+      conditions: {
+        source: h,
+        tooling: h,
+        policy: h,
+        evidence: h,
+        judge: disabledJudge,
+        arms: {
+          prokbot: settings,
+          secretary: { ...other, profile: pairProfile("secretary", 100000) },
+        },
+      },
+    };
+    const schedule = windowSchedule(config);
+    id = schedule.manifest.runs[1].run;
+    task = schedule.select(id).workload.fixtures[0].task_id!;
+    const current = () => schedule.select(id).spec;
+    const { freeze } = await prepareFormal({ current });
+    const options = { id, current, freeze };
+    t.diagnostic(JSON.stringify({ id, freeze }));
+    const paused = await executeProkbot(options, "run", schedule);
+    assert.ok(requested && paused.paused);
+    assert.deepEqual(statusFormal(id).owners, []);
+    const final = await executeProkbot(options, "resume", schedule);
+    assert.equal(final.cursor, final.total);
+    const { digest } = await sealFormal(id, freeze);
+    const v = verifyFormal(formalRoot(id), digest);
+    const proof = replayProkbot(v, schedule.select(id).workload);
+    const count = (source: string) =>
+      v.refs.filter((r) => r.source === source).length;
+    t.diagnostic(
+      JSON.stringify({
+        n,
+        roles,
+        digest,
+        paused,
+        final,
+        pressure: proof.pressure,
+        coverage: proof.coverage.map((c) => ({
+          completed: c.completed,
+          missing: c.missing.length,
+          clipped: c.clipped.length,
+        })),
+        archives: proof.archive.count,
+        requested: proof.archive.requested,
+        exits: proof.cuts.map((c) => c.rawExit),
+        tools: count("prokbot.tool"),
+      }),
+    );
+    assert.ok(proof.historyBound);
+    assert.equal(count("prokbot.pause"), 1);
+    assert.equal(count("prokbot.attached"), 1);
+    assert.equal(count("prokbot.restore"), 1);
+    assert.equal(count("formal.call"), n);
+    assert.equal(count("formal.route"), 29);
+    assert.equal(count("prokbot.tool"), 1);
+    assert.equal(v.owners.size, 0);
+    assert.equal(v.seal.result, "COMPLETE");
+  });
+}

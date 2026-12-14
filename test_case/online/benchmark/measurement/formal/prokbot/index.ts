@@ -1,9 +1,8 @@
-import fs from "node:fs";
+import { interruptedObservations } from "./observations.ts";
 import { verifyPause } from "./recovery.ts";
 import path from "node:path";
 import {
   deploymentGuard,
-  mkdir,
   repository,
   requireThat as check,
 } from "../../../io.ts";
@@ -19,6 +18,7 @@ import { version } from "../schedule/workload.ts";
 import { preSend } from "./evidence.ts";
 import { verifySettings } from "./settings.ts";
 import { session } from "./session.ts";
+export { replayProkbot } from "./observations.ts";
 export { prokbotSettings } from "./settings.ts";
 
 type Mode = "run" | "resume";
@@ -58,11 +58,13 @@ async function execute(
   verifySettings(spec);
   check(
     schedule.manifest.version === version &&
-      schedule.manifest.windowVersion === windowVersion &&
+      (spec.purpose !== "window" ||
+        schedule.manifest.windowVersion === windowVersion) &&
       schedule.schedule === formalDigest(schedule.manifest) &&
-      workload.cuts.length === 2 &&
-      workload.cuts.every((c) => c.sources.length === 12),
-    "FORMAL_PROK_W2",
+      (spec.purpose !== "window" ||
+        (workload.cuts.length === 2 &&
+          workload.cuts.every((c) => c.sources.length === 12))),
+    "FORMAL_PROK_SCHEDULE",
   );
   const root = path.join(
     repository,
@@ -70,8 +72,17 @@ async function execute(
     spec.bindings.domain,
   );
   deploymentGuard(repository, root);
+  const proof = verifyPause(selected, root, factory !== prokbot);
   return executeFormal(
-    { ...options, recover: verifyPause(selected, root, factory !== prokbot) },
+    {
+      ...options,
+      recover: async (prefix) => {
+        const own = await proof(prefix);
+        if (!options.recover) return own;
+        const external = await options.recover(prefix);
+        return { ...external, evidenceSha256: formalDigest([own, external]) };
+      },
+    },
     mode,
     async (run) => {
       check(
@@ -97,6 +108,7 @@ async function execute(
             req,
             run.load(ref.content.value).toString(),
           );
+          await a.guard();
           run.record(
             {
               ...h.position(),
@@ -109,16 +121,21 @@ async function execute(
           );
         },
       });
-      const a = session(run, h, workload, capture, root, factory, signal);
+      const a = session(
+        run,
+        h,
+        workload,
+        schedule,
+        capture,
+        root,
+        factory,
+        signal,
+      );
       let first: unknown;
       try {
         const total = spec.actions.length;
         if (run.cursor()) await a.resume();
         while (run.cursor() < total && !run.stopping()) {
-          if (run.cursor() === 0) {
-            mkdir(path.dirname(root));
-            fs.mkdirSync(root, { mode: 0o700 });
-          }
           signal.throwIfAborted();
           try {
             await h.step(a);
@@ -148,6 +165,13 @@ async function execute(
           await capture.close();
         } catch (e) {
           errors.push(e);
+        }
+        if (first || errors.length) {
+          try {
+            interruptedObservations(run, schedule, workload);
+          } catch (e) {
+            errors.push(e);
+          }
         }
         if (!first && errors.length) throw errors[0];
       }

@@ -68,6 +68,25 @@ const TOOLS = [
   },
 ];
 
+// Only the formal bridge opts in. Keep the v2 tools/list response byte-compatible.
+if (process.argv[4] === '--resource-read') {
+  TOOLS.push({
+    name: 'sandbox_resource_read',
+    description: 'Read-only access to explicitly exposed reference resources at the current visibility cutoff.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['operation'],
+      properties: {
+        operation: { enum: ['list', 'read'] },
+        resource_id: { type: 'string' },
+      },
+      if: { properties: { operation: { const: 'read' } } },
+      then: { required: ['resource_id'] },
+    },
+  });
+}
+
 function constantTimeTokenEquals(actual, expected) {
   if (typeof actual !== 'string' || typeof expected !== 'string') return false;
   const a = Buffer.from(actual, 'utf8');

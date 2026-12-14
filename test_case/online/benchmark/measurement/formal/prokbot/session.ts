@@ -1,6 +1,8 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { requireThat as check } from "../../../io.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { mkdir, requireThat as check } from "../../../io.ts";
 import { SandboxLedger } from "../../v2/sandbox-ledger.ts";
 import type { VisibleResource } from "../../v2/contract.ts";
 import { mapRoute, type RouteReceipt } from "../../v3/grading/routes.ts";
@@ -19,6 +21,8 @@ import { inspectRequest } from "../../v3/runtime/script.ts";
 import type { FormalCapture } from "../capture.ts";
 import { now } from "../journal.ts";
 import type { FormalRun } from "../run.ts";
+import { finishObservations } from "./observations.ts";
+import type { Schedule } from "../schedule/batch.ts";
 import type { Workload } from "../schedule/workload.ts";
 import { version } from "../schedule/workload.ts";
 import type { bindWorkload } from "../schedule/execute.ts";
@@ -29,7 +33,6 @@ import {
   deliveryReceipt,
   postSend,
   sources,
-  transition,
 } from "./evidence.ts";
 
 export type Frame = Observation &
@@ -58,6 +61,7 @@ export function session(
   run: FormalRun,
   h: Bridge,
   w: Workload,
+  schedule: Schedule,
   capture: FormalCapture,
   root: string,
   driverFactory: (context: Context) => Driver,
@@ -131,14 +135,6 @@ export function session(
         attempts.push(source);
         evidence.push(record("prokbot.sources", source));
       }
-      evidence.push(
-        record("formal.call", {
-          seq: x.seq,
-          transition: transition(step, false),
-          repeatedMaintenance: null,
-          evidence: [ref, ...receipt.evidence],
-        }),
-      );
       last = x.seq;
     }
     let receipt: RouteReceipt | undefined;
@@ -227,9 +223,15 @@ export function session(
       record("prokbot.closed", result);
       capture.assertOpen();
       check(!capture.capturesSince(last).length, "FORMAL_PROK_SHUTDOWN_CALL");
+      if (w.steps[run.cursor()]?.action === "close")
+        finishObservations(run, schedule, w);
     }
   }
   return {
+    async guard() {
+      check(driver && !stopped, "FORMAL_PROK_DOMAIN");
+      await driver.guard?.();
+    },
     async suspend() {
       check(
         driver?.suspend && prior?.quiescent && release && !stopped,
@@ -314,6 +316,8 @@ export function session(
     },
     async prepare() {
       check(!driver && run.cursor() === 0, "FORMAL_PROK_OPEN");
+      mkdir(path.dirname(root));
+      fs.mkdirSync(root, { mode: 0o700 });
       driver = driverFactory({
         root,
         run,
@@ -377,7 +381,13 @@ export function session(
           plan.materials.includes(r.id),
         "FORMAL_PROK_RESOURCE",
       );
-      return ledger.exposeResource(r);
+      const clean = ledger.exposeResource(r);
+      record("prokbot.resource", {
+        id: r.id,
+        readOnly: clean.readOnly,
+        resources: ledger.listResources(),
+      });
+      return clean;
     },
     ownWriteResult: (id: string) => ledger.ownWriteResult(id),
     stop,

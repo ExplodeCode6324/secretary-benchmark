@@ -13,6 +13,9 @@ const inputs = [
   "evidence.ts",
   "session.ts",
   "recovery.ts",
+  "observations.ts",
+  "../../v3/native/archives.ts",
+  "../../v3/native/synthesis.ts",
   "../../v3/native/prokbot.ts",
   "../../v3/native/mcp.ts",
   "../../v3/native/variant.ts",
@@ -46,7 +49,11 @@ export function settingsForBuild(
     ),
   );
   check(equal(loaded, files()), "FORMAL_PROK_SOURCE_DRIFT");
-  const tools = ["sandbox_mail", "sandbox_task_registry"];
+  const tools = [
+    "sandbox_mail",
+    "sandbox_task_registry",
+    "sandbox_resource_read",
+  ];
   return {
     prokbotBuild,
     profile,
@@ -88,7 +95,7 @@ export function verifySettings(s: FormalSpec) {
       !p.reset.maxCount &&
       p.taskMode === "default" &&
       s.track === "private" &&
-      s.purpose === "window",
+      ["window", "preflight", "formal"].includes(s.purpose),
     "FORMAL_PROK_SCOPE",
   );
   const expected = settingsForBuild(

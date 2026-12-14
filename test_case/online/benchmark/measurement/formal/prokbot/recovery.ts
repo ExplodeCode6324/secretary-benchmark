@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { isDeepStrictEqual as equal } from "node:util";
 import { readJSON, requireThat as check, sha } from "../../../io.ts";
 import {
@@ -68,7 +69,7 @@ export function verifyPause(
     let evidenceSha256 = formalDigest({ cursor, empty: true });
     if (!cursor)
       check(
-        !refs.length && !checkpoints.length,
+        !refs.length && !checkpoints.length && !fs.existsSync(root),
         "FORMAL_PROK_RECOVERY_REQUIRED",
       );
     else {
@@ -103,7 +104,18 @@ export function verifyPause(
       check(
         frame.session === guest.bot &&
           frame.quiescent &&
-          equal(frame.host, ledger.snapshotState()),
+          equal(
+            frame.host,
+            JSON.parse(JSON.stringify(ledger.snapshotState())),
+          ) &&
+          equal(
+            ledger.archive().resources,
+            workload.steps
+              .slice(0, cursor)
+              .flatMap((s) =>
+                s.action === "resource" ? [[s.resource.id, s.resource]] : [],
+              ),
+          ),
         "FORMAL_PROK_EFFECTS",
       );
       const calls = refs

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check, sha } from "../../../io.ts";
 import { PROKBOT_NATIVE_MEMORY_TIMERS as timers } from "../../../prokbot/pin.ts";
-import type { Delivery, EvidenceRef, Profile } from "../../v3/contract.ts";
+import type { Delivery, Profile } from "../../v3/contract.ts";
 import { mapRoute } from "../../v3/grading/routes.ts";
 import { category, reserve } from "../../v3/runtime/reserve.ts";
 import {
@@ -63,7 +63,11 @@ export function preSend(p: Profile, request: ScriptRequest, raw: string) {
       body.model === go.model &&
       kind !== "unknown" &&
       request.kind !== "model_test" &&
-      (kind !== "approval" || !stream) &&
+      (kind === "approval"
+        ? !stream
+        : stream &&
+          (body.stream_options as { include_usage?: boolean })
+            ?.include_usage === true) &&
       ((kind !== "main" && kind !== "summary") ||
         (stream && tools.some((t) => t.name === "SendToUser"))),
     "FORMAL_PROK_ROLE",

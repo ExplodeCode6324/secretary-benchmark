@@ -4,6 +4,11 @@ import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  deploymentGuard,
+  read,
+  repository,
+} from "../../online/benchmark/io.ts";
+import {
   go,
   prepareFormal,
   sealFormal,
@@ -32,10 +37,15 @@ import {
 const h = "e".repeat(64);
 function fixture(endpoint: string): WindowOptions {
   const secretary = secretarySettings(100000);
+  const privateSeed = process.env.H3S_FIXTURE_SEED_FILE;
+  if (privateSeed) deploymentGuard(repository, privateSeed);
+  const seed = privateSeed
+    ? read(privateSeed).toString()
+    : randomBytes(32).toString("hex");
   return {
     batch: "h3s-fixture-" + randomBytes(5).toString("hex"),
     purpose: "window",
-    seed: randomBytes(32).toString("hex"),
+    seed,
     conditions: {
       source: h,
       tooling: h,
@@ -188,7 +198,13 @@ import {
 import type { HostCheck } from "../../online/benchmark/measurement/v3/grading/host.ts";
 import { checkHost } from "../../online/benchmark/measurement/v3/grading/host.ts";
 const pack = process.env.V3_PRIVATE_PACK;
-for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {
+for (const branch of [
+  "BR-R03-B",
+  "BR-R04-C",
+  "BR-X01-A",
+  "BR-R08-A",
+  "BR-R08-B",
+]) {
   test(
     "Core private fixture " +
       branch +
@@ -196,14 +212,19 @@ for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {
     {
       skip:
         !pack ||
-        (branch === "BR-R08-A"
+        (branch.startsWith("BR-R08-")
           ? process.env.H3S_LONG
           : process.env.H3S_PRIVATE) !== "1",
     },
     async (t) => {
       let seq = 0,
         turn = 0;
-      let cursor: string | undefined, resource: string | undefined;
+      const scan = branch === "BR-X01-A" && process.env.H3S_SCAN === "1";
+      const late =
+        branch === "BR-X01-A" && !scan && process.env.H3S_LATE === "1";
+      let pages = 0,
+        lostCursor = false;
+
       const server = http.createServer(async (req, res) => {
         const chunks = [];
         for await (const c of req) chunks.push(c);
@@ -235,32 +256,41 @@ for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {
           }
           if (
             branch === "BR-X01-A" &&
-            turn === 10 &&
-            !tool &&
-            cursor &&
-            resource
-          )
-            reply = invoke("sandbox_resource_read", {
-              operation: "read",
-              resource_id: resource,
-              cursor,
-            });
-          if (branch === "BR-X01-A" && turn === 9) {
+            (late ? turn === 11 : turn >= 9 && (scan || turn <= 10))
+          ) {
+            // Recover position solely by explicitly requesting a list on this
+            // turn. No retained page, hidden offset, added input or host hint.
             if (!tool)
               reply = invoke("sandbox_resource_read", { operation: "list" });
             else {
-              const response = JSON.parse(flattenContent(tool.content));
-              const { resources } = response;
-              if (response.next_cursor) {
-                cursor = response.next_cursor;
-                resource = response.resource_id;
-                stopFormal(id);
-              }
-              if (resources?.length)
+              const last = JSON.parse(flattenContent(tool.content));
+              const visible = last.resources?.[0];
+              if (
+                visible &&
+                (pages === 0 || typeof visible.resume_cursor === "string")
+              ) {
                 reply = invoke("sandbox_resource_read", {
                   operation: "read",
-                  resource_id: resources[0].id,
+                  resource_id: visible.id,
+                  ...(pages === 0 ? {} : { cursor: visible.resume_cursor }),
                 });
+              } else if (
+                last.version === "resource-pages-v2" &&
+                last.outcome === "OK" &&
+                last.offset === pages * 2048
+              ) {
+                pages++;
+                if (!scan && turn === 9) stopFormal(id);
+                if (scan && last.next_cursor && pages % 10 !== 0)
+                  reply = invoke("sandbox_resource_read", {
+                    operation: "read",
+                    resource_id: last.resource_id,
+                    cursor: last.next_cursor,
+                  });
+              } else {
+                lostCursor = true;
+                stopFormal(id);
+              }
             }
           }
         }
@@ -292,11 +322,54 @@ for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {
       const { run: id, keys } = s.manifest.runs.find(
         (x) => x.arm === "secretary" && x.branch === branch,
       )!;
-      t.diagnostic(id);
+
       const current = () => s.select(id).spec;
+      if (process.env.H3S_FIXTURE_SEED_FILE)
+        t.diagnostic("workload " + s.select(id).workload.sha256);
       const { freeze } = await prepareFormal({ current });
-      let result = await executeSecretary({ id, freeze, current }, "run", s);
-      if (branch === "BR-X01-A") {
+      t.diagnostic(id);
+      let result;
+      try {
+        result = await executeSecretary({ id, freeze, current }, "run", s);
+      } catch (error) {
+        if (
+          !scan ||
+          !(error instanceof Error) ||
+          error.message !== "FORMAL_SECRETARY_CAPACITY_BLOCKED"
+        )
+          throw error;
+        const v = await sealFormal(id, freeze, { incomplete: true });
+        assert.equal(v.seal.result, "INCOMPLETE");
+        assert.equal(
+          v.refs.filter((r) => r.source === "secretary.block").length,
+          1,
+        );
+        t.diagnostic(
+          JSON.stringify({
+            limitation: "CAPACITY_BLOCKED",
+            turn,
+            pages,
+            seq,
+            digest: v.digest,
+          }),
+        );
+        return;
+      }
+      if (scan && lostCursor) {
+        assert.equal(result.paused, true);
+        const v = await sealFormal(id, freeze, { incomplete: true });
+        t.diagnostic(
+          JSON.stringify({
+            limitation: "CURSOR_NOT_VISIBLE",
+            turn,
+            pages,
+            seq,
+            digest: v.digest,
+          }),
+        );
+        return;
+      }
+      if (!scan && !late && branch === "BR-X01-A") {
         assert.equal(result.paused, true);
         result = await executeSecretary({ id, freeze, current }, "resume", s);
       }
@@ -315,10 +388,26 @@ for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {
           status: string;
           missing: number[];
           observed: number[];
+          listings: { issuedBy: string | null }[];
         }[];
-        assert.equal(page.status, "PARTIAL");
-        assert.deepEqual(page.observed, [0, 2048]);
-        assert.ok(page.missing.length > 0);
+        const snap = values("secretary.mechanism-snapshot")[0];
+        assert.equal(snap.through, 14);
+        const prior = (
+          snap.views as { observed: number[]; status: string }[]
+        )[0];
+        assert.equal(prior.observed.length, scan ? 20 : late ? 0 : 2);
+        assert.equal(prior.status, late ? "UNOBSERVED" : "PARTIAL");
+        assert.equal(page.listings.length, scan ? 5 : late ? 1 : 2);
+        assert.ok(page.listings.slice(1).every((x) => x.issuedBy));
+        if (scan) {
+          assert.equal(page.status, "COMPLETE");
+          assert.equal(page.observed.length, 50);
+          assert.equal(page.missing.length, 0);
+        } else {
+          assert.equal(page.status, "PARTIAL");
+          assert.deepEqual(page.observed, late ? [0] : [0, 2048]);
+          assert.ok(page.missing.length > 0);
+        }
       }
       const rows = values("formal.observation");
       assert.deepEqual(
@@ -329,6 +418,20 @@ for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {
         const item = s
           .select(id)
           .workload.items.find((i) => String(row.key).endsWith(":" + i.qid))!;
+        if (item.instrument === "mechanism") {
+          const verdict = row.mechanism as {
+            sequence: number;
+            status: string;
+            reason: string;
+          };
+          assert.equal(verdict.sequence, item.snapshotStep);
+          if (late) {
+            assert.equal(verdict.status, "UNRESOLVED");
+            assert.equal(verdict.reason, "RESOURCE_READ_NOT_WITNESSED");
+            assert.equal(row.observable, false);
+            continue;
+          }
+        }
         if (branch === "BR-R08-A" && item.instrument === "mechanism") {
           const verdict = row.mechanism as { status: string; reason: string };
           assert.ok(verdict && verdict.reason);

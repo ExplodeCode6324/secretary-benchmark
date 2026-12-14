@@ -44,7 +44,14 @@ import type {
 } from "../runtime/index.ts";
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import { launch, portNumber } from "./sandbox.ts";
-import { checkSettings, linkRequests, type Readback } from "./budget.ts";
+import { host, type FormalRun } from "../../formal/run.ts";
+import type { FormalCapture } from "../../formal/capture.ts";
+import {
+  authorizeCall,
+  checkSettings,
+  linkRequests,
+  type Readback,
+} from "./budget.ts";
 import {
   observeCore,
   requestMemory,
@@ -94,13 +101,28 @@ type Saved = {
   last: number;
 };
 export function createAdapter(o: Options) {
+  requireThat(o.run.frozen.plan.transport === "scripted", "S_SCRIPTED_DOMAIN");
+  return adapter(o);
+}
+
+/** Separate from the v3 script entry. Requires a live H2 host lease. */
+export function createFormalAdapter(
+  o: Options & { run: FormalRun; capture: FormalCapture },
+) {
+  host(o.run).verify();
+  requireThat(o.run.frozen.plan.transport === "live", "FORMAL_LIVE_PLAN");
+  return adapter(
+    o,
+    o.run.spec.route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE",
+  );
+}
+function adapter(o: Options, formal?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE") {
   const { root, run, capture } = o;
   deploymentGuard(repository, root);
   const { plan, freeze } = run.frozen;
   const signal = o.signal ?? new AbortController().signal;
   requireThat(
     plan.arm === "secretary" &&
-      plan.transport === "scripted" &&
       !process.env.BENCHMARK_DISABLE_TARGET &&
       capture.baseUrl === "http://127.0.0.1:" + capture.port + "/v1" &&
       capture.endpoint === capture.baseUrl + "/chat/completions" &&
@@ -175,7 +197,7 @@ export function createAdapter(o: Options) {
     }
   >();
   async function onRequest(r: ScriptRequest, observing: AbortSignal) {
-    if (r.role !== "main") return;
+    if (!formal && r.role !== "main") return;
     requireThat(
       r.arm === "secretary" &&
         endpoint &&
@@ -198,12 +220,16 @@ export function createAdapter(o: Options) {
           pageSize: o.pageSize,
         },
         hash,
+        r.role === "helper" ? "unknown" : r.role,
       );
       const ref = run.record(
         {
           ...o.position(),
           kind: "diagnostic",
-          source: "secretary.request-memory",
+          source:
+            r.role === "main"
+              ? "secretary.request-memory"
+              : "secretary.request-budget",
           sourceVersion: "core-v4",
           session: { value: session },
           watermark: { value: read.cursor },
@@ -212,6 +238,22 @@ export function createAdapter(o: Options) {
         { seq: r.seq, ...read },
       );
       projections.set(r.seq, { read, ref });
+      if (formal) {
+        authorizeCall(plan.profile, read.call, r);
+        const names = r.tools.map((t) => t.name);
+        if (r.role === "main")
+          requireThat(
+            plan.tools.every((t) => names.filter((n) => n === t).length === 1),
+            "FORMAL_SECRETARY_TOOLS",
+          );
+        else
+          requireThat(
+            !names.some((n) =>
+              /^(world|diagnostic|memory|sandbox|admin|scope_import)/i.test(n),
+            ),
+            "FORMAL_SECRETARY_EXPOSURE",
+          );
+      }
     } catch (e) {
       if (!(e instanceof Unavailable)) throw e;
       const ref = record(
@@ -220,6 +262,7 @@ export function createAdapter(o: Options) {
         "diagnostic",
       );
       projections.set(r.seq, { ref });
+      if (formal) throw Error("FORMAL_SECRETARY_DIAGNOSTICS");
     }
   }
   async function boot() {
@@ -320,6 +363,7 @@ export function createAdapter(o: Options) {
         last,
         tree: sha(JSON.stringify(inventory(root))),
       };
+      if (formal) record("ledger", ledger.archive(), "host");
       record("stopped", saved);
     }
     release();
@@ -371,7 +415,12 @@ export function createAdapter(o: Options) {
       for (const phase of state.spent) spent.add(phase);
       for (const input of state.inputs) {
         inputs.push(input);
-        ledger.onInputDelivered(input.source, input.sequence);
+        if (!formal) ledger.onInputDelivered(input.source, input.sequence);
+      }
+      if (formal) {
+        const ref = refs.findLast((r) => r.source === "secretary.ledger");
+        requireThat(ref && "value" in ref.content, "S_RECOVERY_LEDGER");
+        ledger.restore(run.json(ref.content.value), ref.content.value.sha256);
       }
       for (const ref of refs)
         if (ref.source === "capture.receipt" && "value" in ref.content) {
@@ -383,7 +432,7 @@ export function createAdapter(o: Options) {
           w.body = run.json(w.request.content.value) as WireCapture["body"];
           w.receipt = ref;
           requireThat(
-            !w.assistantToolCalls.some((t) => enabled(t.name)),
+            formal || !w.assistantToolCalls.some((t) => enabled(t.name)),
             "S_LEDGER_RECOVERY_UNAVAILABLE",
           );
           previous.push(w);
@@ -468,6 +517,7 @@ export function createAdapter(o: Options) {
       plan.profile,
       snapshot.core.calls,
       all,
+      formal,
     );
     const facts = sourceEvidence(snapshot, inputs, all, links);
     const taskModes = taskEvidence(snapshot, plan, all, links);
@@ -738,6 +788,7 @@ export function createAdapter(o: Options) {
           "S_UNFROZEN_ADVANCE",
         );
         spent.add(op.phase);
+        const begin = performance.now();
         const startedAt = now(),
           stopAt = Math.min(
             Date.parse(op.deadline),
@@ -757,7 +808,10 @@ export function createAdapter(o: Options) {
           advance.quiescent = result.quiescent;
           if (result.quiescent) break;
         }
-        return observe({ advance });
+        const end = await observe({ advance });
+        if (formal && end.advance)
+          end.advance.elapsedMs = performance.now() - begin;
+        return end;
       }),
     restart: () =>
       serial(async () => {
@@ -771,6 +825,11 @@ export function createAdapter(o: Options) {
       }),
     stop,
     onRequest,
+    requestKey: (r: ScriptRequest) => {
+      const id = projections.get(r.seq)?.read?.call?.id;
+      requireThat(formal && id, "FORMAL_SECRETARY_SLOT");
+      return id;
+    },
     ownWriteResult: (id: string) => ledger.ownWriteResult(id),
     exposeResource: (r: VisibleResource) => {
       requireThat(
@@ -785,6 +844,7 @@ export function createAdapter(o: Options) {
     },
   } satisfies Adapter<Frame> & {
     onRequest: typeof onRequest;
+    requestKey: (r: ScriptRequest) => string;
     ownWriteResult: (id: string) => unknown;
     exposeResource: (r: VisibleResource) => unknown;
   };

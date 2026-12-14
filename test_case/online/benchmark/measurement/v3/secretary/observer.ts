@@ -572,7 +572,12 @@ export function observeCore(get: Reader, options: ReaderOptions) {
 }
 /** Read while R is holding the response. Do not attach post-turn revisions to
  * a Main call whose working-memory projection predates maintenance. */
-export function requestMemory(get: Reader, o: ReaderOptions, digest: string) {
+export function requestMemory(
+  get: Reader,
+  o: ReaderOptions,
+  digest: string,
+  role: D.DiagnosticsCall["role"] = "main",
+) {
   return consistent(async () => {
     const { core, issues, pages, same, finish } = await beginRead(get, o);
     const memory = await pages<D.DiagnosticsMemory>(
@@ -582,7 +587,7 @@ export function requestMemory(get: Reader, o: ReaderOptions, digest: string) {
     );
     const calls = await pages<D.DiagnosticsCalls>(
       "DiagnosticsCalls",
-      "diagnostics/calls?role=main",
+      "diagnostics/calls?role=" + safe(role),
       "items",
     );
     const rows = calls.flatMap((p) => p.items);
@@ -590,7 +595,7 @@ export function requestMemory(get: Reader, o: ReaderOptions, digest: string) {
     const cursor = await finish();
     const matches = rows.filter(
       (c) =>
-        c.role === "main" &&
+        c.role === role &&
         c.request_evidence.reference?.content_version === digest,
     );
     return {

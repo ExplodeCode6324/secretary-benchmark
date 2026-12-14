@@ -1,6 +1,6 @@
 # Native measurement
 
-[#8 private pair and W3 operator guide](formal.en.md)
+[#8 private pair and W4 operator guide](formal.en.md)
 
 [中文](measurement.md) · [Repository README](../README.md) · [Plans and evidence](fix/README.md)
 
@@ -28,9 +28,29 @@ Active measurement v3 requires `request-local-tokenizer-v3`. Set `generation.req
 
 For scripted preflight, `secretaryProfile(100000)` sets a 100000 input limit, 4096 tool reserve and 5000 safety. Main uses 8192, Task 4096, summary 8192 → 16384, extraction 4096 and alignment 4096 → 8192. Other windows on that entry point explicitly set 4096 for each ordinary role and 2048 → 4096 each for summary and alignment. Their input limit is the window minus 4096, with 512 tool reserve and 1024 safety. Each role's ceiling equals its largest tier. Alignment uses off, the other roles low. Freeze #8 separately.
 
-**Measured revision.** Measurement v3 and its isolated worker [pin Core S for #8](fix/evidence/issue8-formal/R-B.md) at `c9b6a988172ec8b435a9ca8bdeaea06734b8b112`. Local recursive verification used local objects and canonical remotes. A fresh recursive checkout from the canonical remotes remains required before publishing the dependency. Replay historical [K2](fix/evidence/issue189-reader.md) and other bundles with their original commits, settings and domains.
+**Measured revision.** Measurement v3 and its isolated worker [pin Core S for #8](fix/evidence/issue8-formal/P4.md) at `665f8d355b039b28d64da56e4b352468c9f7fdc2`. Local recursive verification used local objects and canonical remotes. A fresh recursive checkout from the canonical remotes remains required before publishing the dependency. Replay historical [K2](fix/evidence/issue189-reader.md) and other bundles with their original commits, settings and domains.
 
-For the #8 private pair, run `measure-v3 preflight` with the R-B `scenario: "pair"` settings above. Use the same private seed and `issue8-private-window-v3` on both arms. No dev[0], LongMemEval or grading is required. W1 and W2 are replay only. Set each of the five role inputs to the deployment window per the [P3 matrix](fix/fix_20261214_issue8_formal.en.md), deducting actual tool and generation reserves. Verify OpenCode Go's `count_method` and `count_source` per request. Scripted counts are calibration only.
+### ProkBot defaults and lessons for new tests
+
+Create a private configuration from the [new ProkBot template](../examples/measurement-v3/prokbot-default.json). Use `measure-v3 preflight`, `scenario=pair` and `issue8-private-window-v4`. The new template omits the ProkBot window. Parsing materializes stock at 128000 with summary threshold 87040 before freezing. For a paired rehearsal add Secretary at the same explicit window. Share the private seed, semantic time, deadline, 180 steps and 180000 ms. Check each Secretary role’s headroom after actual tool and output reserves, with `count_source` and `count_method` per request. No dev[0], LongMemEval or grading is needed. W1 through W3 remain read-only. Other scenarios, explicit configurations and prior freezes retain their settings.
+
+Native approval selects from the global capabilities. Advertising only none omits approval fields and cannot establish disabled thinking. Per the [P4 observations](fix/evidence/issue8-formal/P4-ProkBot.md), work requests require both `reasoning_effort=none` and `thinking.type=disabled`. Only native approval tied to a classifier and proposal may use `low/enabled`. Report its count, usage and cap separately. Check license, pinned image and manifest, readback, restart and native requests on each build. Start on stock. A missing cap requires pre-dispatch refusal and sealing, then a separate freeze of `prokbotVariant=native-budget-v1` with the same seed and caps of 4096 for work and 16000 for approval. Do not mix builds, rewrite requests or redispatch automatically. Scripted evidence covers calibration only. Qualify any shared window using the [formal guide](formal.en.md).
+
+This example runs a controlled local rehearsal during an exclusive Lima slot. The private seed stays in an owned file.
+
+```sh
+umask 077
+mkdir -p .local/benchmark
+P_CONFIG="$(mktemp .local/benchmark/prokbot-p4.XXXXXXXX)"
+node --input-type=module - "$P_CONFIG" <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+const config = JSON.parse(readFileSync('examples/measurement-v3/prokbot-default.json', 'utf8'))
+config.pairSeed = randomBytes(32).toString('hex')
+writeFileSync(process.argv[2], JSON.stringify(config))
+JS
+npm run benchmark -- measure-v3 preflight --config "$P_CONFIG"
+```
 
 The default Secretary script has no prompt cache and reports zero hits explicitly. Custom usage is preserved as supplied. Missing counters remain unknown.
 

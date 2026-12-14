@@ -1,6 +1,6 @@
 # 原生测量
 
-[#8 双臂私题与 W3 正式运行手册](formal.md)
+[#8 双臂私题与 W4 正式运行手册](formal.md)
 
 [English](measurement.en.md) · [仓库首页](../README.zh-CN.md) · [计划与证据](fix/README.md)
 
@@ -28,9 +28,29 @@ Secretary 启动独立的 PG18 实例。另两臂预先安装[固定版 pi](pi-r
 
 `secretaryProfile(100000)` 为脚本预检设置 100000 输入上限、4096 工具预留、5000 安全余量。Main 8192、Task 4096、摘要 8192 → 16384、提取 4096、对齐 4096 → 8192。该入口的其他脚本窗逐角色显式设置普通请求 4096、摘要和对齐各 2048 → 4096，输入上限为窗口减 4096，工具和安全分别为 512、1024。各角色上限取本角色最大档，对齐 off，其余 low。上述数据仅用于脚本，正式 #8 须另行冻结。
 
-**受测版本。** measurement v3 与隔离 worker 固定 [Core S 和 #8 配对校准](fix/evidence/issue8-formal/R-B.md) 的 `c9b6a988172ec8b435a9ca8bdeaea06734b8b112`。本地递归核验使用规范远端和本地对象。发布依赖前仍须从规范远端全新递归检出。历史 [K2](fix/evidence/issue189-reader.md) 和其他封存用各自原提交、原配置和原域复算。
+**受测版本。** measurement v3 与隔离 worker 固定 [Core S 和 #8 配对校准](fix/evidence/issue8-formal/P4.md) 的 `665f8d355b039b28d64da56e4b352468c9f7fdc2`。本地递归核验使用规范远端和本地对象。发布依赖前仍须从规范远端全新递归检出。历史 [K2](fix/evidence/issue189-reader.md) 和其他封存用各自原提交、原配置和原域复算。
 
-#8 双臂私题的本地脚本入口为 `measure-v3 preflight`，使用上文 R-B 的 `scenario: "pair"` 配置。两臂使用同一私有种子和 `issue8-private-window-v3`，无需 dev[0]、LongMemEval 或裁判。W1 和 W2 仅供复算。依 [P3 配置表](fix/fix_20261214_issue8_formal.md) 将五角色输入设为部署窗，按实际工具与生成扣除预留。OpenCode Go 逐请求核 `count_method` 和 `count_source`。脚本值仅用于校准。
+### ProkBot 新测默认与经验
+
+从 [ProkBot 新测模板](../examples/measurement-v3/prokbot-default.json) 创建私有配置。使用 `measure-v3 preflight`、`scenario=pair` 和 `issue8-private-window-v4`。新模板仅省略 ProkBot 窗口，解析后冻结原版 128000，摘要阈值为 87040。与 Secretary 配对时两臂使用相同私有种子、语义时间、截止、180 步和 180000 ms。Secretary 样本显式指定相同窗口，五角色按实际工具和生成预留计算余量，逐请求核 `count_source` 和 `count_method`。无需 dev[0]、LongMemEval 或裁判。W1 至 W3 只读。其他场景、显式配置和旧冻结保留其原有含义。
+
+原生审批从全局能力列表取值。只声明 none 会使审批缺字段，不能证明已关闭。按 [P4 实验记录](fix/evidence/issue8-formal/P4-ProkBot.md)，工作路由要求 `reasoning_effort=none` 与 `thinking.type=disabled` 同时出现。唯一例外是与分类工具及提案绑定的原生审批，要求 `low/enabled`，单列次数、用量及上限。两版均核许可、固定镜像与清单、设置回读、重启和实际请求。先验证原版，缺 cap 时在出站前拒绝并封存，再用相同种子另冻 `prokbotVariant=native-budget-v1`，工作 4096、审批 16000。禁止混用、代理改写和自动重派。脚本结论仅限校准，共同窗口须按 [正式运行手册](formal.md) 复验。
+
+本例只生成并运行受控本地回环，须在分配的专用 Lima 时段执行。种子写入私有文件且不回显。
+
+```sh
+umask 077
+mkdir -p .local/benchmark
+P_CONFIG="$(mktemp .local/benchmark/prokbot-p4.XXXXXXXX)"
+node --input-type=module - "$P_CONFIG" <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+const config = JSON.parse(readFileSync('examples/measurement-v3/prokbot-default.json', 'utf8'))
+config.pairSeed = randomBytes(32).toString('hex')
+writeFileSync(process.argv[2], JSON.stringify(config))
+JS
+npm run benchmark -- measure-v3 preflight --config "$P_CONFIG"
+```
 
 默认 Secretary 脚本没有提示缓存，在模拟用量中显式给出零命中。自定义用量保持原值，缺失仍为未知。
 

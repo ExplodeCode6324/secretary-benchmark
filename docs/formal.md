@@ -1,28 +1,32 @@
 # #8 双臂私题运行手册
 
-[English](formal.en.md) · [P3 计划](fix/fix_20261214_issue8_formal.md) · [H6 回执](fix/evidence/issue8-formal/H6.md) · [W 配置模板](../examples/formal/window.json)
+[English](formal.en.md) · [P4 计划](fix/fix_20261214_issue8_formal.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
 
-## W3 选窗
+## W4 选窗
 
-由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [R-B](fix/evidence/issue8-formal/R-B.md) 的 S 与三份 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
+由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [P4](fix/evidence/issue8-formal/P4.md) 的 S、候选清单和每档 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
 
-在本检出的 `.local/benchmark/` 下新建 0700 目录，将模板复制为 0600 普通文件。把 `batch` 换成从未使用过的 1–38 位小写字母、数字和连字符，首位不能为连字符。把 `coreRoot` 换成拥有三份封存的干净 S 检出的规范绝对路径。保留时点和截止，实际等待最多 180 步、180 秒。出站无进展 120 秒停止，明确未连接时退避 1 秒。两臂配置、材料和处理机会由程序生成并冻结。运行中保持代码、安装、配置和账务原件不变。
+在本检出的 `.local/benchmark/` 下新建 0700 目录，将模板复制为 0600 普通文件。把 `batch` 换成从未使用过的 1–38 位小写字母、数字和连字符，首位不能为连字符。把 `coreRoot` 换成拥有当前候选档封存的干净 S 检出的规范绝对路径。保留时点和截止，实际等待最多 180 步、180 秒。出站无进展 120 秒停止，明确未连接时退避 1 秒。两臂配置、材料和处理机会由程序生成并冻结。运行中保持代码、安装、配置和身份引用不变。
 
-实发路由 `go` 仅取配置中的两个文件名，指向本检出 Git 忽略的 `.local/test-credentials/`，权限 0700/0600。由宿主验证工作密钥和同一 Hermes Go 账户的[有效账务确认](fix/evidence/issue8-formal/H2.md)。不读取 Hermes 私有配置。使用清洁终端，不导出模型密钥或 PG、Secretary、Git 覆盖项。回环验证时删除整个 `credential`，把 `route` 改成含 `kind=fixture` 和本机专属 `endpoint=http://127.0.0.1:PORT/v1/chat/completions` 的对象。回环服务必须由测试者控制。夹具不会生成选窗收据。
+实发路由 `go` 仅取配置中的两个文件名，指向本检出 Git 忽略的 `.local/test-credentials/`，权限 0700/0600。`billing` 沿用原文件名，核验既有工作区、账户、来源、时点、同一 Hermes Go 身份、端点及模型。身份摘要绑定工作密钥摘要，评分另用同账户不同密钥。工作和评分均不查余额或额度，无需资金确认或刷新账单。额度或余额错误实际阻断时立即暂停相关派发，保留原件并通知 Master。不读取 Hermes 私有配置。使用清洁终端，不导出模型密钥或 PG、Secretary、Git 覆盖项。回环验证时删除整个 `credential`，把 `route` 改成含 `kind=fixture` 和本机专属 `endpoint=http://127.0.0.1:PORT/v1/chat/completions` 的对象。回环服务必须由测试者控制。夹具不会生成选窗收据。
+
+**新测默认。** ProkBot 从原版 128000/87040 开始，摘要阈值为 `floor(68 × W / 100)`。按 [P4-ProkBot](fix/evidence/issue8-formal/P4-ProkBot.md) 分别核许可、镜像及运行文件摘要、回读、重启与原始 wire。两臂共用 `off-v1`。Secretary 五个工作角色关闭思考，ProkBot 主、摘要、提取等使用原生 `none/disabled`。唯一例外 `native-auto-review-low-v1` 限可绑定分类工具和提案的原生自动审批，按 `low/enabled` 逐次单列，含请求、响应、上限及可得用量。禁止由代理改写。独立 H5 保持 ultra → max。
 
 ```sh
 umask 077
 export BENCHMARK_DISABLE_JUDGE=1
-npm run benchmark -- formal window --config "$W_CONFIG"
+npm run benchmark -- formal stock --config "$W_CONFIG"
 npm run benchmark -- formal status --run "$BATCH"
-npm run benchmark -- formal stop --run "$BATCH"
 npm run benchmark -- formal resume --run "$BATCH"
 BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal window-report --run "$BATCH" --sha256 "$DECISION"
 ```
 
-- `window` 一次完成。也可先用 `stock --config "$W_CONFIG"`，在原版核查后停下，再用 `resume`。两种入口二选一。原版 100000 先单独核原生 ProkBot。只有实际缺 cap、拒绝发生在出站预留之前、原始请求与停域封存可核，才结合 64000 和 32768 的 S 容量失败排除三窗。其他故障保留并停止。原版通过时选原版复验。两种分支都另冻两臂新域，保持相同私有种子和机会。修订版固定 `native-budget-v1`、100000，显式工作上限 4096、审批 16000。不得按成绩切换。
+- 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。只有原版确实缺少上限、在预留前拒绝且有原始请求和停域封存时，才另冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
+- 128000 是新测起点。仅在维护、采用正常且必要请求仍超窗并有证据时，可追加一个最小支持档并重做 cold、配置锁和受影响整链。压力不足时最多同步增加一次双臂非评分中性负载。换臂、重冻均不重置次数。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01/W02 永久只读。
 - `status` 在另一终端查看游标、首错、进程所有者、未决动作、请求状态和摘要。只在活动臂使用 `stop`，等动作结束、域已停、状态 PAUSED 才 `resume`。续跑前核原件和宿主效果。断电、未决预留或未证实停域时保留全部目录，双禁下用 H2 的 `formalPrefix` 对账，禁止直接重发。完整或失败的域均不重开。
 - 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、两个来源上界、真实工具、角色、窗口、重启及后续请求。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域卷，原件和许可材料不得提交。
+
+优先按日常服务定时机制实测。Secretary 受控 worker 在 `7814e1e` 使用 `pump:false`，退避后由驱动调用 settle。单列该试验与自主定时触发的差异。需要特殊干预时先留证并交 Master 决定。
 
 ## W 向 R-Core、F 的交接
 
@@ -30,8 +34,8 @@ W 已结束且双禁复算为 SELECTED 后，调度者核实工作 S、原始 be
 
 | JSON 对象 | 必需字段和约束 |
 | --- | --- |
-| 共用身份 | 总表及九份单项均有 `version` 值 `issue8-private-pair-v1`、`core` 值 S 完整提交、`benchmark` 值 W 实发的完整 40 位提交、`selectionHash` 值选窗收据的 64 位摘要。 |
-| 总表 | 除共用身份外仅有布尔 `accepted`、`cold`、`matrix`。仅调度者在查验九份文件、首错及各自必要链后确认 `accepted=true`。 `cold` 仅含真实 cold 的 `label`、独立保管的 `closed` 摘要。宿主离线复验同一 W、100000 窗、配置、重启与实际边界。 |
+| 共用身份 | 总表及九份单项均有 `version` 值 `issue8-private-pair-v2`、`core` 值 S 完整提交、`benchmark` 值 W 实发的完整 40 位提交、`selectionHash` 值选窗收据的 64 位摘要。 |
+| 总表 | 除共用身份外仅有布尔 `accepted`、`cold`、`matrix`。仅调度者在查验九份文件、首错及各自必要链后确认 `accepted=true`。 `cold` 仅含真实 cold 的 `label`、独立保管的 `closed` 摘要。宿主离线复验同一 W、所选共同窗、配置、重启与实际边界。 |
 | matrix | 恰好九行，`item` 按 1 至 9 的整数排序。每行另有 `status`、`file` 和 `proof`。file 为同一 0700 目录内各自不同的 0600 JSON 基名，proof 为其原字节 SHA-256。禁用链接。 |
 | 单项 | 共用身份、与总表一致的 `item` 和 `status`、非空字符串 `coverage`、字符串数组 `notTested` 和 `blocking`。可增加可追溯的封存编号、首错与能力结果。coverage 须说明实际覆盖面和可复核的证据位置。 |
 | 状态 | PASS 要求两数组均空。PASS_WITH_GAPS 限额外覆盖缺口，notTested 逐条写明未测，blocking 必须为空。必要链未测、生命周期或计量受阻、证据不足以归因时用 NOT_TESTED 或 BLOCKED，写明原因，保持 accepted=false。能力题答错保留原判，单项判断针对设施和可归因性。 |
@@ -40,7 +44,7 @@ W 已结束且双禁复算为 SELECTED 后，调度者核实工作 S、原始 be
 
 ## F 预检与 E 工作
 
-使用[预检模板](../examples/formal/preflight.json)及[正式模板](../examples/formal/formal.json)。配置、材料、账务和导出均私有。将 H1 完整 G 的 74 个文件独立复制到 `.local/benchmark/issue8-materials/G` 并核实 [H1](fix/evidence/issue8-formal/H1.md)。核对 H2 现有已验证引用。工作与裁判用同一账户的不同测试密钥。遇到真实服务拒绝保留现场并报告调度者。宿主不查询余额。
+使用[预检模板](../examples/formal/preflight.json)及[正式模板](../examples/formal/formal.json)。配置、材料、身份引用和导出均私有。将 H1 完整 G 的 74 个文件独立复制到 `.local/benchmark/issue8-materials/G` 并核实 [H1](fix/evidence/issue8-formal/H1.md)。核对 H2 现有已验证引用。工作与裁判用同一账户的不同测试密钥。遇到真实服务拒绝保留现场并报告调度者。宿主不查询余额。
 
 - 指定干净的 Hermes `97a9ae8ee55d31bebce49f1fb6b5ef775323976a` 检出与绝对 Python 解释器路径。双禁 `reader-check` 用空 HOME 和内置回复观察实际请求，输出 READER_ONLY。macOS 读者子进程另禁网络。将完整 defaults 原样写回两份配置。示例使用本次离线实测的 ultra → max 映射。实测仍由独立 H5 检查。配置准备后不可修改。
 - 预检和正式使用不同的新编号，相同的时间、凭据引用、reader、W 与 R-Core 交接。每次运行或恢复复验条件，每次发送用当前来源重编。PG18 与两版专用运行库须可核验。滚动压力、工具效果、角色和恢复另核验同候选受控长链。仅在调度验收 W、R-Core、R-B 和安排独占后开始。

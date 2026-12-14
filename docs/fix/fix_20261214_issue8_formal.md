@@ -10,6 +10,8 @@
 
 [W01](evidence/issue8-formal/W01.md) · [W02](evidence/issue8-formal/W02.md) · [Capacity](evidence/issue8-formal/Capacity.md) · [H6](evidence/issue8-formal/H6.md) · [X1](evidence/issue125-calibration/X1.md) · [ProkBot](evidence/issue125-calibration/verification.md)
 
+**Master 后续指示。** 本节获准本地实施。[P4 宿主回执](evidence/issue8-formal/P4.md) 记录当前设置及实测范围。新工作请求关闭思考，唯一例外为 ProkBot 原生自动审批 low，逐笔披露。独立评分配置不变。这取代下文沿用 P3 工作推理策略的条款及早于例外冻结的 S 回执中双臂全关的表述。W02 #29 按原配置归因。后续 ProkBot 新测默认从原版 128000/87040 开始，固定镜像，核验实发前的原始请求和上限。共同窗仍须凭证据选定。
+
 按 Master 的新要求，本节取代 P3 的三档顺序、修订版仅限 100000、首次容量阻断即封停以及相关固定断言。下文 P3、R3 与旧回执保留原适用范围。除下列账户要求调整外，其余要求继续执行。仅交方案，尚无共同窗。先由独立 Claude Code 复核两仓中英文，按本轮授权实施。各包独立会话，调度只验收，实发、共享 PG / Lima、控制锁和集成提交串行。
 
 **账户与额度。** Master 的指示覆盖 Core R 第 1 项、benchmark §4.1 及对应预检和更新流程中有关资金与当前账务确认的要求。运行前及运行中（含评分）均不主动查询余额或额度，不要求更新账务证明，不以资金确认作为放行条件。沿用已验证身份和已配置私有引用，保留工作区、账户、路由、凭据及冻结完整性核验。禁止伪造任何值或确认。仅在额度或余额错误实际阻断请求时，立即暂停相关派发、保留回执并通知 Master 处理。

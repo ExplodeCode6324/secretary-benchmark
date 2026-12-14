@@ -81,3 +81,16 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 - 同一检出升级后，双禁下 `window-report --run "$BATCH" --sha256 "$FAILED_SEAL"` 重算已失败的工作臂，使用其已对账 H2 封存摘要。预期返回原提交、INCOMPLETE、不可恢复并退出 1。未封存前缀仍走 H2 只读核验。
 - 宿主按真实请求、预留、响应进度和适配器已核实的活动重置空闲计时。普通维护机会、启动与关停独立核算。S 产品每次模型调用仍有原生 120 秒超时，真实上游缓慢时可能早于空闲门限停止。出现未知预留时保留原件，禁止重发。
+
+## Secretary 闭合后的来源补证
+
+如切面诊断只列出部分来源，在保留原域的非部署检出中，使用独立记录的 H2 run 和 seal 复算。保持 `.local/benchmark/formal-v1/<run>/`、`.local/benchmark/secretary-formal/<domain>/home/core/journal.jsonl` 与同级 `objects/`。域号取封存 spec 的 `bindings.domain`。复算不需要 PG 数据库、配置、密钥或运行中的服务。另检出复算时，只复制上述闭合证据至同名空位置，保持目录 0700、文件 0600，按相对路径逐文件校验长度和 SHA-256，留存清单。副本仅供只读复核，不可启动。
+
+```sh
+umask 077
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  H3S_SOURCE_SEALS='[["<run>","<seal>"]]' \
+  node --import tsx --test test_case/offline/benchmark/measurement-formal-secretary-sources.test.ts
+```
+
+仅适用于有来源切面的纯文本、无撤回、单宿主周期、正常停域的 COMPLETE 工作臂。可含计划内 Core 重启，不支持暂停后重新接管。双禁读者按 H2 切面水位核日志链，按事件所在事务核早于完成证明，逐条核投递、处理、维护清单和提取键。逐切面保留原判、补证摘要及独立提取键数。处理范围不能证明语义采用，补证不改变原判或选窗门禁。缺少原件、格式不符、校验失败或超出适用范围时保留缺口，不回填证据。

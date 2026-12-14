@@ -81,3 +81,16 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 - After a checkout upgrade, double-disabled `window-report --run "$BATCH" --sha256 "$FAILED_SEAL"` replays a failed work arm using its reconciled H2 seal. Expect the original commit, INCOMPLETE, disabled resume and exit 1. Inspect unsealed prefixes with the read-only H2 API.
 - The host tracks real requests, reservations, response progress and verified native activity to refresh idle clocks. Maintenance opportunities, startup and shutdown have separate checks. S retains its native 120-second timeout per model call, so a slow provider may stop before host inactivity. Keep uncertain reservations and never resend them.
+
+## Supplemental Secretary source checks after shutdown
+
+When diagnostics show only part of a cut, use the independently recorded H2 run and seal in the non-deployment checkout retaining the closed domain. Preserve `.local/benchmark/formal-v1/<run>/`, `.local/benchmark/secretary-formal/<domain>/home/core/journal.jsonl` and its sibling `objects/`. Take the domain from `bindings.domain` in the sealed spec. This check needs no PG database, configuration, key or running service. For independent replay, copy only that closed evidence into empty locations with the same names. Use 0700 directories and 0600 files. Retain a manifest and verify lengths and SHA-256 by relative path. Never launch from this partial copy.
+
+```sh
+umask 077
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  H3S_SOURCE_SEALS='[["<run>","<seal>"]]' \
+  node --import tsx --test test_case/offline/benchmark/measurement-formal-secretary-sources.test.ts
+```
+
+Use only for gracefully stopped COMPLETE arms with source cuts, text inputs, no withdrawals and one host lifetime. Planned Core restarts are supported. Pause and reattachment are outside scope. With both lanes disabled, the reader verifies the journal against each H2 watermark, maps source events to transactions preceding completion, then checks deliveries, handling, maintenance manifests and extraction keys. Retain the original result, proof digest and count of inputs with extraction keys per cut. Processing coverage cannot establish semantic adoption. The supplement never changes the original result or window gate. Report missing originals, unsupported shapes and failed checks as gaps.

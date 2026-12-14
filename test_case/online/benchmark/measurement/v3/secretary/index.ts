@@ -22,6 +22,7 @@ import {
   startSandboxToolServer,
   UNIFORM_SANDBOX_TOOLS,
   CONTROLLED_RESOURCE_TOOL,
+  PAGED_RESOURCE_TOOL,
   type SandboxToolServer,
 } from "../../v2/sandbox-ledger.ts";
 import {
@@ -117,12 +118,14 @@ export function createFormalAdapter(
     o,
     o.run.spec.route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE",
     o.run.spec.purpose === "window",
+    o.run.spec.bindings.domain,
   );
 }
 function adapter(
   o: Options,
   formal?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE",
   windowProbe = false,
+  pageDomain?: string,
 ) {
   const { root, run, capture } = o;
   deploymentGuard(repository, root);
@@ -146,9 +149,10 @@ function adapter(
   const dbFile = path.join(root, "database-private.json");
   const forbidden = path.join(root, "canary");
   const enabled = (name: string) => plan.tools.includes(name);
-  const tools = [...UNIFORM_SANDBOX_TOOLS, CONTROLLED_RESOURCE_TOOL].filter(
-    (t) => enabled(t.name),
-  );
+  const tools = [
+    ...UNIFORM_SANDBOX_TOOLS,
+    pageDomain ? PAGED_RESOURCE_TOOL : CONTROLLED_RESOURCE_TOOL,
+  ].filter((t) => enabled(t.name));
   requireThat(tools.length === plan.tools.length, "S_TOOL_SET");
   const ledger = new SandboxLedger(
     structuredClone(o.fixtures ?? []),
@@ -157,6 +161,7 @@ function adapter(
       sandbox_mail: enabled("sandbox_mail"),
       sandbox_task_registry: enabled("sandbox_task_registry"),
     },
+    pageDomain,
   );
   const inputs: SourceRequest[] = [];
   const spent = new Set<string>();

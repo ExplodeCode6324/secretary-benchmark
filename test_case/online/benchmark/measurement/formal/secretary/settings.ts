@@ -4,7 +4,7 @@ import { inventory, read, repository, sha } from "../../../io.ts";
 import { pgBinary } from "../../../postgres.ts";
 import {
   UNIFORM_SANDBOX_TOOLS,
-  CONTROLLED_RESOURCE_TOOL,
+  PAGED_RESOURCE_TOOL,
 } from "../../v2/sandbox-ledger.ts";
 import { pairProfile } from "../../v3/pair.ts";
 import { secretaryBudgetEnv } from "../../v3/config.ts";
@@ -18,7 +18,7 @@ export function secretarySettings(
   window: number,
 ): Conditions["arms"]["secretary"] {
   const profile = pairProfile("secretary", window);
-  const tools = [...UNIFORM_SANDBOX_TOOLS, CONTROLLED_RESOURCE_TOOL];
+  const tools = [...UNIFORM_SANDBOX_TOOLS, PAGED_RESOURCE_TOOL];
   const base = path.join(repository, "test_case/online/benchmark/measurement");
   const product = inventory(path.join(secretaryRoot, "src/pi_secretary/src"));
   return {
@@ -34,6 +34,7 @@ export function secretarySettings(
     initial: formalDigest({
       env: secretaryBudgetEnv(profile),
       domain: "fresh",
+      resourcePolicy: "resource-pages-v1",
       pump: false,
       tools,
     }),
@@ -48,6 +49,7 @@ export function secretarySettings(
       ].map((p) => inventory(path.join(base, p))),
       ...[
         "v2/sandbox-ledger.ts",
+        "formal/resource.ts",
         "v2/routes.ts",
         "v3/config.ts",
         "v3/pair.ts",

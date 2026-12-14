@@ -1,3 +1,4 @@
+import { secretaryRoot } from "../../online/benchmark/measurement/v3/source.ts";
 import { recoveredBlocks } from "../../online/benchmark/measurement/formal/host/recovery.ts";
 import {
   parseConfig,
@@ -46,6 +47,7 @@ import {
 import {
   core,
   selected,
+  capacities,
   candidates,
   checkSelection,
 } from "../../online/benchmark/measurement/formal/host/core.ts";
@@ -136,6 +138,15 @@ test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action seq
   };
   assert.equal(checkSelection(receipt), sha(JSON.stringify(receipt)));
   for (const delta of [
+    { core: "665f8d355b039b28d64da56e4b352468c9f7fdc2" },
+    { coreCapacity: { ...receipt.coreCapacity, label: "s125-p4-cold" } },
+    {
+      coreCapacity: {
+        ...receipt.coreCapacity,
+        closed:
+          "656a9be89a6e67ec2d9a560462dc4317f753287e1465cc74bc7702cf6e6e373c",
+      },
+    },
     { workPolicy: "low" },
     { deadline: "2098-01-01T00:00:00.000Z" },
     { identity: null },
@@ -144,6 +155,16 @@ test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action seq
   ]) {
     assert.throws(() => checkSelection({ ...receipt, ...delta }));
   }
+});
+test("P5 requires the sealed branch even at the pinned S commit", () => {
+  assert.equal(core, "bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81");
+  assert.equal(selected.label, "s125-p5-cold");
+  assert.equal(
+    selected.closed,
+    "6e8e29bcddf53dc853d18446e299bbc769afd99c0c098af0dee0d28e047dce46",
+  );
+  // The recursive SUT is a detached reader, not the branch holding the seal.
+  assert.throws(() => capacities(secretaryRoot), /FORMAL_CORE_CHECKOUT/);
 });
 test("P4 rejects unpinned windows, old dispatch, wrong cap, policy or deadline drift before dispatch", () => {
   const c = JSON.parse(readFileSync("examples/formal/window.json", "utf8"));

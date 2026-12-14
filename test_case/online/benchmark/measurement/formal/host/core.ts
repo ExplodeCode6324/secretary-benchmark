@@ -9,7 +9,7 @@ import {
 } from "../../../io.ts";
 import { secretaryRoot } from "../../v3/source.ts";
 
-export const core = "665f8d355b039b28d64da56e4b352468c9f7fdc2";
+export const core = "bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81";
 import { candidateOrder, type Expansion } from "./sizing.ts";
 import {
   firstWindow,
@@ -32,11 +32,11 @@ type ColdPin = {
 const pins: ColdPin[] = [
   {
     window: firstWindow,
-    label: "s125-p4-cold",
-    closed: "656a9be89a6e67ec2d9a560462dc4317f753287e1465cc74bc7702cf6e6e373c",
+    label: "s125-p5-cold",
+    closed: "6e8e29bcddf53dc853d18446e299bbc769afd99c0c098af0dee0d28e047dce46",
     configuration:
       "f919e231360ed1b2ebc0824992dffa671f7f6d8772039e42be6d2f5d56192a10",
-    report: "37cc57f547357671806724416cd72c298773127aa6eaa9789d6461db4f0b0c0f",
+    report: "aed7cc05fa3abbc5a4b51dd2fc200431a3b3a066da37ee7cb5fbd87fc814cf32",
     expansion: null,
   },
 ];
@@ -78,7 +78,7 @@ export function capacities(root: string): Capacity[] {
     }).trim();
   check(
     git("rev-parse", "HEAD") === core &&
-      git("branch", "--show-current") === "codex/benchmark8-p4-window" &&
+      git("branch", "--show-current") === "codex/benchmark8-p5-summary" &&
       git("rev-parse", "--show-toplevel") === root &&
       !git(
         "status",
@@ -127,10 +127,16 @@ export function checkSelection(selection: unknown) {
     `
 import {checkSelection} from "./test_case/online/issue125/selection.ts";
 import {digest} from "./test_case/online/issue145/common.ts";
+import assert from "node:assert/strict";
 checkSelection(payload.selection,payload.core);
+assert.deepEqual(payload.selection.coreCapacity,payload.cold);
 console.log(JSON.stringify(digest(payload.selection)));
 `,
-    { selection, core },
+    {
+      selection,
+      core,
+      cold: { label: selected.label, closed: selected.closed },
+    },
   );
   check(digest === sha(JSON.stringify(selection)), "FORMAL_SELECTION_HASH");
   return digest as string;

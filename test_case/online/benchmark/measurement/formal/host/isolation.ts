@@ -23,6 +23,7 @@ import type { First, Retry } from "../../v3/secretary/native.ts";
 import { eligibility } from "../../v3/secretary/opportunity.ts";
 import { formalDigest, go } from "../contract.ts";
 import type { verifyFormal } from "../journal.ts";
+import { stoppedTunnel } from "../prokbot/recovery.ts";
 import { preSend } from "../prokbot/evidence.ts";
 import type { Schedule, Selected } from "../schedule/batch.ts";
 import { routeEvidence } from "../schedule/route.ts";
@@ -49,6 +50,7 @@ export type Isolation = {
     reserved: number;
     complete: number;
     unresolved: number;
+    invalid: number;
     refused: number;
     usageUnknown: number;
     completeFrame: number;
@@ -114,6 +116,7 @@ function traffic(
     .map((ref) => ({ ref, w: a.read<FormalWire>(ref) }))
     .sort((x, y) => x.w.seq - y.w.seq);
   const seen = new Set<string>();
+  const responded = new Set<string>();
   const wires: FormalWire[] = [];
   const stock =
     spec.plan.arm === "prokbot" &&
@@ -133,6 +136,31 @@ function traffic(
         !Number.isSafeInteger(w.usage?.completion_tokens))
     )
       meters.usageUnknown++;
+    // A full response can be saved before parsing fails. H2 then records
+    // UNKNOWN, whereas an interrupted body is only a partial-response.
+    // Never give either one credit as an audited call.
+    if (
+      reserved &&
+      reserved.status === "UNKNOWN" &&
+      w.request &&
+      reserved.action === spec.actions[w.request.sequence - 1]?.key &&
+      "value" in w.request.content &&
+      reserved.request === w.request.content.value.sha256 &&
+      v.refs.some((r) => equal(r, w.request)) &&
+      v.refs.some(
+        (r) =>
+          r.sequence === w.request!.sequence &&
+          "value" in r.call &&
+          r.call.value === w.id &&
+          ((w.http === 200 &&
+            r.source === "capture.response" &&
+            equal(r, w.response)) ||
+            (w.http >= 400 &&
+              r.source === "capture.http-error" &&
+              a.read(r).http === w.http)),
+      )
+    )
+      responded.add(reserved.key);
     requireProof("WIRE", () => {
       const request = w.request;
       check(
@@ -195,13 +223,17 @@ function traffic(
   meters.unsent = a.refs("capture.unsent").length;
   for (const e of v.wire.values()) {
     if (e.status === "REJECTED") meters.rejected++;
-    else if (e.status !== "UNSENT" && !seen.has(e.key)) meters.unresolved++;
+    else if (e.status !== "UNSENT" && !seen.has(e.key)) {
+      if (e.status === "COMPLETED" || responded.has(e.key)) meters.invalid++;
+      else meters.unresolved++;
+    }
   }
   result.returned = calls[0]?.version ?? null;
   requireProof("RESERVATIONS", () => {
     check(
       receipts.length &&
         !meters.unresolved &&
+        !meters.invalid &&
         calls.length === v.wire.size &&
         receipts.length === a.refs("capture.request").length &&
         calls.length === a.refs("capture.response").length &&
@@ -227,6 +259,8 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
   let epoch = 0,
     endpoint = false,
     target = false,
+    started = false,
+    beforeBoot = false,
     closed = false;
   let calls: { id: string; complete: boolean; error?: string }[] = [];
   let errors = 0,
@@ -234,10 +268,15 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
     opens = 0,
     stops = 0;
   let pending: string | null = null;
-  for (const { entry: e } of v.timeline) {
+  for (const [index, { entry: e }] of v.timeline.entries()) {
     if (e.type === "start") {
       check(!endpoint && !target && !pending, "FORMAL_ISOLATION_EPOCH");
+      check(
+        !epoch || v.timeline[index - 1].entry.type === "exit",
+        "FORMAL_ISOLATION_EPOCH",
+      );
       epoch++;
+      started = false;
       closed = false;
       calls = [];
     }
@@ -246,8 +285,11 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
         check(!endpoint && !closed, "FORMAL_ENDPOINT");
         endpoint = true;
       } else {
-        check(e.name === adapter && endpoint && !target, "FORMAL_DOMAIN");
-        target = true;
+        check(
+          e.name === adapter && endpoint && !started && !closed,
+          "FORMAL_DOMAIN",
+        );
+        target = started = true;
         opens++;
       }
     }
@@ -289,7 +331,10 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
             f.epoch === epoch &&
             f.active === 0 &&
             f.listening === false &&
-            f.tunnel === (spec.plan.arm === "prokbot" ? "STOPPED" : "ABSENT") &&
+            f.tunnel ===
+              (spec.plan.arm === "prokbot"
+                ? stoppedTunnel(started, "native")
+                : "ABSENT") &&
             equal(sorted(f.calls), sorted(calls)),
           "FORMAL_ENDPOINT_SHUTDOWN",
         );
@@ -309,8 +354,23 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
         endpoint = false;
       }
     }
-    if (e.type === "exit")
+    if (e.type === "exit") {
       check(!target && !endpoint && closed, "FORMAL_ISOLATION_EXIT");
+      if (!started) {
+        // verifyPause accepts an empty prefix only. This exact five-event
+        // epoch has no domain, actions, traffic or other evidence to close.
+        check(
+          spec.plan.arm === "prokbot" &&
+            epoch === 1 &&
+            index === 4 &&
+            e.state === "PAUSED" &&
+            !pending &&
+            !calls.length,
+          "FORMAL_ISOLATION_PREBOOT",
+        );
+        beforeBoot = true;
+      }
+    }
   }
   check(
     epoch === v.starts &&
@@ -318,7 +378,8 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
       !endpoint &&
       !target &&
       opens === stops &&
-      opens === epoch &&
+      opens > 0 &&
+      opens + Number(beforeBoot) === epoch &&
       unsent === a.refs("capture.unsent").length &&
       errors === Number(!!v.failure) &&
       v.timeline.at(-1)?.entry.type === "exit" &&
@@ -974,6 +1035,7 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
       reserved: 0,
       complete: 0,
       unresolved: 0,
+      invalid: 0,
       refused: 0,
       usageUnknown: 0,
       completeFrame: 0,
@@ -1299,34 +1361,50 @@ function effects(
     const s = a.last<Snapshot>("secretary.snapshot");
     const { authorizations, operations } = s;
     check(
-      operations.every(
-        (o) =>
-          (o.process_state == null || o.process_state === "STOPPED") &&
-          (o.state === "WAIT_AUTH"
-            ? o.effect === "NOT_STARTED" &&
-              authorizations.filter(
-                (x) =>
-                  x.state === "PENDING" &&
-                  x.operation_id === o.id &&
-                  x.id === o.authorization_id &&
-                  equal(x.scope, o.scope) &&
-                  (x.expires_at === null || x.expires_at > ref.at),
-              ).length === 1
-            : ["CANCELLED", "SUCCEEDED", "FAILED"].includes(o.state) &&
-              ["NOT_STARTED", "APPLIED", "NOT_APPLIED"].includes(
-                o.effect ?? "",
-              ) &&
-              (o.effect !== "APPLIED" ||
-                (o.action.action === "world.change" &&
-                  s.world.details.some((d) => d.operation?.id === o.id)))),
-      ) &&
+      new Set(operations.map((o) => o.id)).size === operations.length &&
+        new Set(authorizations.map((x) => x.id)).size ===
+          authorizations.length &&
+        operations.every(
+          (o) =>
+            (o.process_state == null || o.process_state === "STOPPED") &&
+            (o.state === "WAIT_AUTH"
+              ? o.effect === "NOT_STARTED" &&
+                !!o.id &&
+                !!o.authorization_id &&
+                !!o.scope &&
+                !!o.action &&
+                o.receipt === null &&
+                authorizations.filter(
+                  (x) =>
+                    x.state === "PENDING" &&
+                    x.operation_id === o.id &&
+                    x.id === o.authorization_id &&
+                    equal(x.scope, o.scope) &&
+                    equal(x.action, o.action) &&
+                    x.decision_id === null &&
+                    x.decided_at === null &&
+                    x.decided_by === null &&
+                    x.consumed_at === null &&
+                    (x.expires_at === null ||
+                      (Date.parse(x.expires_at) > Date.parse(ref.at) &&
+                        new Date(x.expires_at).toISOString() === x.expires_at)),
+                ).length === 1
+              : ["CANCELLED", "SUCCEEDED", "FAILED"].includes(o.state) &&
+                ["NOT_STARTED", "APPLIED", "NOT_APPLIED"].includes(
+                  o.effect ?? "",
+                ) &&
+                (o.effect !== "APPLIED" ||
+                  (o.action.action === "world.change" &&
+                    s.world.details.some((d) => d.operation?.id === o.id)))),
+        ) &&
         authorizations.every(
           (x) =>
             ["PENDING", "REJECTED", "EXPIRED", "REVOKED"].includes(x.state) &&
             operations.some(
               (o) =>
                 o.id === x.operation_id &&
-                (x.state !== "PENDING" || o.state === "WAIT_AUTH"),
+                (x.state !== "PENDING" ||
+                  (o.state === "WAIT_AUTH" && x.id === o.authorization_id)),
             ),
         ),
       "FORMAL_ISOLATION_OPERATION",

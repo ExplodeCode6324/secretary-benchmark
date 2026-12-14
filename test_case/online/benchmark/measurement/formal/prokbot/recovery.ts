@@ -48,10 +48,19 @@ export function checkGuest(
     "FORMAL_PROK_NOT_STOPPED",
   );
 }
+// The upstream route (including a loopback fixture) does not select a driver.
+// Native boot and resume always connect the Lima guest. Only fixtureProkbot's
+// injected test double and a pause before boot have no guest tunnel.
+export function stoppedTunnel(
+  started: boolean,
+  driver: "native" | "simulated",
+) {
+  return started && driver === "native" ? "STOPPED" : "ABSENT";
+}
 export function verifyPause(
   selected: Selected,
   root: string,
-  fixture: boolean,
+  simulatedDriver: boolean,
 ): NonNullable<ExecutionOptions["recover"]> {
   return async ({ cursor, head, refs, checkpoints, frozen }) => {
     const { spec, workload } = selected;
@@ -80,7 +89,8 @@ export function verifyPause(
             (c: { complete: boolean; error?: string }) =>
               c.complete && !c.error,
           ) &&
-          stopped.tunnel === (cursor && !fixture ? "STOPPED" : "ABSENT"),
+          stopped.tunnel ===
+            stoppedTunnel(!!cursor, simulatedDriver ? "simulated" : "native"),
         "FORMAL_PROK_PAUSE_CAPTURE",
       );
     }
@@ -154,7 +164,7 @@ export function verifyPause(
         ),
         "FORMAL_PROK_EFFECT_CALL",
       );
-      if (!fixture) {
+      if (!simulatedDriver) {
         const { project, owner } = readJSON(root + "/owner.json");
         const { executor, build } = resolveBuild(
           spec.plan.prokbotBuild!.variant,

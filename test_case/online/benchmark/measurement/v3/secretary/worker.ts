@@ -5,6 +5,10 @@ import path from "node:path";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { getModel } from "@earendil-works/pi-ai/compat";
+import type {
+  Context,
+  ModelCall,
+} from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
 import { App } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/app.ts";
 import { serveCore } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import {
@@ -154,6 +158,17 @@ async function open(data: any) {
 async function handle(command: string, data: any) {
   if (command === "start") return open(data);
   if (!app || !server) throw Error("S_NOT_STARTED");
+  if (command === "assembly") {
+    const { store } = app;
+    if (store.journalDigestAt(data.sequence) !== data.digest)
+      throw Error("S_ASSEMBLY_WATERMARK");
+    return data.ids.map((id: string) => {
+      const call = store.get<ModelCall>("ModelCall", id);
+      const context = store.get<Context>("Context", call.context_id);
+      if (context.call_id !== id) throw Error("S_CONTEXT_CALL");
+      return { id, context: context.id, budget: context.request_budget };
+    });
+  }
   if (command === "stop") {
     await server.close();
     server = undefined;

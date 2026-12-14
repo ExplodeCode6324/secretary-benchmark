@@ -36,7 +36,7 @@ import {
 
 const h = "e".repeat(64);
 function fixture(endpoint: string): WindowOptions {
-  const secretary = secretarySettings(100000);
+  const secretary = secretarySettings(128000);
   const privateSeed = process.env.H3S_FIXTURE_SEED_FILE;
   if (privateSeed) deploymentGuard(repository, privateSeed);
   const seed = privateSeed
@@ -56,7 +56,7 @@ function fixture(endpoint: string): WindowOptions {
         secretary,
         prokbot: {
           ...secretary,
-          profile: pairProfile("prokbot", 100000),
+          profile: pairProfile("prokbot", 128000),
           runtime: h,
           prokbotBuild: {
             variant: "original",
@@ -77,7 +77,7 @@ function fixture(endpoint: string): WindowOptions {
   };
 }
 test(
-  "isolated Core on H2 local SSE, W3, restart, host ledger recovery and seal",
+  "isolated Core on H2 local SSE, W4, restart, host ledger recovery and seal",
   { skip: process.env.H3S_PRODUCT !== "1" },
   async (t) => {
     let seq = 0,
@@ -125,6 +125,7 @@ test(
     const o = fixture("http://127.0.0.1:" + port + "/v1/chat/completions");
     const s = windowSchedule(o);
     id = s.manifest.runs[0].run;
+    t.diagnostic("workload " + s.select(id).workload.sha256);
     task = s.select(id).workload.fixtures[0].task_id!;
     const current = () => windowSchedule(o).select(id).spec;
     const { freeze } = await prepareFormal({ current });
@@ -139,6 +140,7 @@ test(
     const total = s.select(id).workload.steps.length;
     assert.deepEqual(completed, { cursor: total, total, paused: false });
     const { digest } = await sealFormal(id, freeze);
+    t.diagnostic(digest);
     const verified = verifyFormal(formalRoot(id), digest);
     const values = (source: string) =>
       verified.refs.flatMap((ref) =>
@@ -175,7 +177,17 @@ test(
     assert.ok(
       outcome.calls.every(
         (c) =>
-          c.budget?.status === "WITHIN_FIXTURE" && c.method && c.countSource,
+          c.budget?.status === "WITHIN_FIXTURE" &&
+          c.method &&
+          c.countSource &&
+          c.assemblyEstimate &&
+          c.nativeEstimate &&
+          c.serializedCl100k &&
+          c.toolReserve !== null &&
+          c.policy?.requested_reasoning === "off" &&
+          c.policy.adapter_reasoning === "off" &&
+          Math.max(c.assemblyEstimate, c.nativeEstimate, c.serializedCl100k) <
+            c.usable!,
       ),
     );
     assert.equal(outcome.boundaries.length, 7);
@@ -184,7 +196,6 @@ test(
         .length,
       2,
     );
-    t.diagnostic(digest);
   },
 );
 

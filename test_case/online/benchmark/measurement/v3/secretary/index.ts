@@ -45,6 +45,7 @@ import type {
   WireCapture,
   ScriptRequest,
 } from "../runtime/index.ts";
+import type { Context } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import { launch, portNumber } from "./sandbox.ts";
 import { watchProgress } from "./progress.ts";
@@ -90,6 +91,11 @@ export type Frame = Observation &
     received?: Delivery;
     messages: Snapshot["messages"];
     budget: Readback[];
+    assembly?: {
+      id: string;
+      context: string;
+      budget: Context["request_budget"];
+    }[];
     world?: Snapshot["world"];
     tasks?: Snapshot["tasks"];
     taskModes?: ReturnType<typeof taskEvidence>;
@@ -647,6 +653,40 @@ function adapter(
     const newCalls = new Set(
       links.filter((l) => l.seq > last).map((l) => l.callId),
     );
+    // Context.request_budget is the immutable assembly estimate. v4 exposes
+    // the estimate after Pi serialization, which can differ from assembly.
+    let assembly: Frame["assembly"];
+    if (formal && plan.lifecyclePolicy === pairPolicy && newCalls.size) {
+      assembly = (await child.call(
+        "assembly",
+        { ...cursor, ids: [...newCalls] },
+        AbortSignal.timeout(idleMs),
+      )) as NonNullable<Frame["assembly"]>;
+      requireThat(
+        assembly.length === newCalls.size &&
+          [...newCalls].every((id) => {
+            const rows = assembly!.filter((a) => a.id === id);
+            const call = core.calls.find((c) => c.id === id);
+            const b = rows[0]?.budget;
+            return (
+              rows.length === 1 &&
+              b &&
+              call?.budget &&
+              rows[0].context === call.context_id &&
+              b.role === call.role &&
+              b.effective_context_window ===
+                call.budget.effective_context_window &&
+              b.tool_reserve_tokens === call.budget.tool_reserve_tokens &&
+              b.effective_output_tokens ===
+                call.budget.effective_output_tokens &&
+              b.estimated_tokens > 0 &&
+              b.estimated_tokens <= b.usable_input_tokens
+            );
+          }),
+        "S_ASSEMBLY",
+      );
+      evidence.push(record("assembly", assembly, "diagnostic"));
+    }
     const messages = snapshot.messages.filter(
       (m) => m.role === "assistant" && m.call_id && newCalls.has(m.call_id),
     );
@@ -717,6 +757,7 @@ function adapter(
     const result: Frame = {
       ...base,
       ...facts,
+      ...(assembly ? { assembly } : {}),
       transitions: [...facts.transitions, ...(extra.transitions ?? [])],
       evidence,
       wire,

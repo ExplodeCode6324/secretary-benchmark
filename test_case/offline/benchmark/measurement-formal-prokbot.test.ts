@@ -36,7 +36,10 @@ import { pageArgs } from "../../online/benchmark/measurement/v3/native/mcp.ts";
 import { pageVisible } from "../../online/benchmark/measurement/formal/prokbot/observations.ts";
 import { resourceCoverage } from "../../online/benchmark/measurement/formal/resource.ts";
 import { checkGuest } from "../../online/benchmark/measurement/formal/prokbot/recovery.ts";
-import type { FormalDriver } from "../../online/benchmark/measurement/v3/native/prokbot.ts";
+import {
+  ProkbotExportIncomplete,
+  type FormalDriver,
+} from "../../online/benchmark/measurement/v3/native/prokbot.ts";
 import { fixtureProkbot } from "../../online/benchmark/measurement/formal/prokbot/index.ts";
 import {
   preSend,
@@ -279,7 +282,7 @@ function factory(fault?: string) {
       },
       async deliver(d, text) {
         const b = body(text);
-        if (fault === "unknown") delete (b as any).max_tokens;
+        if (fault?.startsWith("unknown")) delete (b as any).max_tokens;
         const r = await fetch(capture.endpoint, {
           method: "POST",
           headers: { authorization: "Bearer " + capture.token },
@@ -400,6 +403,9 @@ function factory(fault?: string) {
         });
       },
       async stop() {
+        if (fault === "unknown-export")
+          throw new ProkbotExportIncomplete("fixture");
+        if (fault === "unknown-stop") throw Error("N_PROK_STOP_UNCONFIRMED");
         return { stopped: true };
       },
     };
@@ -450,6 +456,50 @@ test("H3N quarantines the first missing cap and cannot replay a reserved deliver
     /FORMAL_WRONG_MODE/,
   );
   assert.equal(received.length, 0);
+});
+
+test("H3N preserves the missing cap and permits only incomplete sealing after a confirmed stop with a short export", async (t) => {
+  const { options, schedule, received } = await fixture(t);
+  await assert.rejects(
+    fixtureProkbot(options, "run", schedule, factory("unknown-export")),
+    /FORMAL_CAPTURE_CLOSED/,
+  );
+  const s = statusFormal(options.id);
+  assert.equal(s.firstError?.reason, "FORMAL_CAP_UNKNOWN");
+  assert.deepEqual(s.owners, []);
+  assert.equal(s.pending, "step-2");
+  assert.equal(received.length, 0);
+  await assert.rejects(
+    sealFormal(options.id, options.freeze),
+    /FORMAL_INCOMPLETE/,
+  );
+  const seal = await sealFormal(options.id, options.freeze, {
+    incomplete: true,
+  });
+  const evidence = verifyFormal(formalRoot(options.id), seal.digest);
+  const ref = evidence.refs.find((r) => r.source === "prokbot.closed");
+  assert.ok(ref && "value" in ref.content);
+  assert.deepEqual(evidence.json(ref.content.value), {
+    project: "fixture",
+    stopped: true,
+    export: "INCOMPLETE",
+  });
+});
+
+test("H3N keeps the owner and blocks sealing on an unconfirmed stop", async (t) => {
+  const { options, schedule, received } = await fixture(t);
+  await assert.rejects(
+    fixtureProkbot(options, "run", schedule, factory("unknown-stop")),
+    /FORMAL_CAPTURE_CLOSED/,
+  );
+  const s = statusFormal(options.id);
+  assert.equal(s.firstError?.reason, "FORMAL_CAP_UNKNOWN");
+  assert.deepEqual(s.owners, ["prokbot-domain"]);
+  assert.equal(received.length, 0);
+  await assert.rejects(
+    sealFormal(options.id, options.freeze, { incomplete: true }),
+    /FORMAL_STOP_UNCONFIRMED/,
+  );
 });
 
 test("H3N blocks the next same-turn wire after a returned version changes", async (t) => {

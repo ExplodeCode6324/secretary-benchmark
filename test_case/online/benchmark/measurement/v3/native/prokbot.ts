@@ -53,6 +53,13 @@ export function synthesisSignals(observer: any, bot: string): NativeSignal[] {
   return out;
 }
 
+/** Export failed, but the MCP bridge and owned runtime have verifiably stopped. */
+export class ProkbotExportIncomplete extends Error {
+  constructor(readonly project: string) {
+    super("FORMAL_PROK_EXPORT_INCOMPLETE");
+  }
+}
+
 export type FormalDriver = Driver & {
   guard?: () => Promise<void>;
   suspend?: () => Promise<FormalSuspend>;
@@ -341,6 +348,7 @@ export function prokbot(o: Context): FormalDriver {
       } catch (err) {
         errors.push(err);
       }
+      const bridgeClosed = errors.length === 0;
       if (start) {
         try {
           const {
@@ -370,7 +378,8 @@ export function prokbot(o: Context): FormalDriver {
       );
       const inv = inspectProkBotResources(e, { project });
       requireThat(
-        !inv.containers.length &&
+        stopped.stopped === true &&
+          !inv.containers.length &&
           (!inv.volumes.length ||
             (retain &&
               inv.volumes.length === 3 &&
@@ -401,6 +410,8 @@ export function prokbot(o: Context): FormalDriver {
           },
         });
       else record("stop", { stopped, inv });
+      if (formal && bridgeClosed && errors.length)
+        throw new ProkbotExportIncomplete(project);
       if (errors.length) throw new AggregateError(errors, "N_PROK_STOP");
       return { project, stopped: true };
     },

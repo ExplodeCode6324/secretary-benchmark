@@ -9,7 +9,10 @@ import { mapRoute, type RouteReceipt } from "../../v3/grading/routes.ts";
 import type { Observation, Delivery, Opportunity } from "../../v3/contract.ts";
 import type { LifecycleFrame } from "../../v3/lifecycle/types.ts";
 import type { Pause } from "./recovery.ts";
-import type { FormalDriver } from "../../v3/native/prokbot.ts";
+import {
+  ProkbotExportIncomplete,
+  type FormalDriver,
+} from "../../v3/native/prokbot.ts";
 import { recovery } from "../../v3/native/observe.ts";
 import type {
   Context,
@@ -228,7 +231,20 @@ export function session(
   async function stop() {
     if (!stopped && driver) {
       stopped = true;
-      const result = await driver.stop();
+      let result: unknown;
+      try {
+        result = await driver.stop();
+      } catch (error) {
+        if (error instanceof ProkbotExportIncomplete) {
+          release!();
+          record("prokbot.closed", {
+            project: error.project,
+            stopped: true,
+            export: "INCOMPLETE",
+          });
+        }
+        throw error;
+      }
       release!();
       record("prokbot.closed", result);
       capture.assertOpen();

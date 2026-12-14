@@ -508,7 +508,11 @@ test("C12b rules reject an acknowledged write and count repeated identical physi
     "UNRESOLVED",
   );
 });
-test("C12b holds finish on target evidence I/O failure before any product result", () => {
+test("C12b holds finish on target evidence I/O failure before any product result", (t) => {
+  const parent = path.join(repository, ".local/benchmark/tests");
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const evidence = fs.mkdtempSync(path.join(parent, "c12b-refusal-"));
+  t.after(() => fs.rmSync(evidence, { recursive: true, force: true }));
   let finished = false;
   const auth = {
     dispatch() {},
@@ -530,7 +534,7 @@ test("C12b holds finish on target evidence I/O failure before any product result
   };
   installStageCFault(
     { authorization: auth, store: { get: () => operation } } as any,
-    { evidence: repository } as any,
+    { evidence } as any,
     () => {
       throw Error("PARKED_FOR_SUPERVISOR");
     },
@@ -545,6 +549,9 @@ test("C12b holds finish on target evidence I/O failure before any product result
     /PARKED_FOR_SUPERVISOR/,
   );
   assert.equal(finished, false);
+  const failure = readJSON(path.join(evidence, "stage-c-target-failure.json"));
+  assert.equal(failure.operation, "operation");
+  assert.equal(failure.reason, "C12B_WRITE_PROOF");
 });
 test("C12b requires the independent old exit and refuses a checkpoint substitution", () => {
   const process = (pid: number) => ({

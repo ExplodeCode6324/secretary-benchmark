@@ -1,5 +1,7 @@
 # 原生测量
 
+[#8 双臂私题与 W3 正式运行手册](formal.md)
+
 [English](measurement.en.md) · [仓库首页](../README.zh-CN.md) · [计划与证据](fix/README.md)
 
 ## Measurement v3

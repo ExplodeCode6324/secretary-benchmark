@@ -33,6 +33,8 @@ export type FormalRun = Run & {
 export type ExecutionOptions = FormalOptions & {
   id: string;
   freeze: string;
+  /** Optional host gate across resumed and paired domains, before reply release. */
+  checkResponse?: (raw:string, stream:boolean) => void;
   /** Host-side check of old process, persisted domain and effect ledger. No target calls here. */
   recover?: (
     prefix: Readonly<
@@ -198,7 +200,7 @@ function controller(
       }
     },
   };
-  return { run: Object.freeze(run), verify, append, fail, h };
+  return { run: Object.freeze(run), verify, append, fail, h, checkResponse: options.checkResponse };
 }
 // The transport can only operate inside this callback, with a real, current OS lease.
 const hosts = new WeakMap<FormalRun, ReturnType<typeof controller>>();

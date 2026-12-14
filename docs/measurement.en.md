@@ -1,5 +1,7 @@
 # Native measurement
 
+[#8 private pair and W3 operator guide](formal.en.md)
+
 [中文](measurement.md) · [Repository README](../README.md) · [Plans and evidence](fix/README.md)
 
 ## Measurement v3

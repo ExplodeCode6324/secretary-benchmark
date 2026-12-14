@@ -378,6 +378,7 @@ async function transmit(
       parsed.ids.every((id) => !h.ids.has(id)),
       "FORMAL_RESPONSE_REPLAY",
     );
+    host(run).checkResponse?.(response, record.stream);
     record.responseIDs = parsed.ids;
     record.servedModel = parsed.model;
     record.finish = parsed.finish;

@@ -1,0 +1,11 @@
+{
+  "version": "issue8-private-pair-v1",
+  "purpose": "window",
+  "workload": "issue8-private-window-v3",
+  "batch": "replace-with-fresh-label",
+  "route": { "kind": "go" },
+  "credential": { "key": "work.key", "billing": "work-before.json" },
+  "coreRoot": "/replace/with/verified/core-checkout",
+  "semanticTime": "2026-12-14T11:00:00.000Z",
+  "deadline": "2030-01-01T00:00:00.000Z"
+}

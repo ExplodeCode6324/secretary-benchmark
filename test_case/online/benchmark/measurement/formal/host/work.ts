@@ -151,6 +151,12 @@ export function summary(id: string) {
   return {
     id,
     state: h.state,
+    head: h.head.digest,
+    events: h.head.count,
+    domain: h.frozen.spec.bindings.domain,
+    starts: h.starts,
+    lastCheckpoint: h.checkpoints.at(-1)?.at ?? null,
+    action: h.frozen.spec.actions[h.cursor]?.phase ?? null,
     freeze: h.frozen.freeze,
     cursor: h.cursor,
     total: h.frozen.spec.actions.length,
@@ -280,10 +286,26 @@ export async function work(
     };
     try {
       const result = await execute(call, mode, s.schedule);
-      if (result.paused) return null;
+      if (result.paused) {
+        const paused = replay(root);
+        check(
+          paused.state === "PAUSED" &&
+            !paused.owners.size &&
+            !paused.failure &&
+            !paused.pending,
+          "FORMAL_STOP_UNCONFIRMED",
+        );
+        return null;
+      }
     } catch (error) {
       const after = replay(root, true);
-      if (after.state === "PAUSED") return null;
+      if (
+        after.state === "PAUSED" &&
+        !after.pending &&
+        !after.failure &&
+        !after.owners.size
+      )
+        return null;
       if (!exists(c.dir, id + "-failure"))
         pin(c.dir, id + "-failure", {
           ...safe(error),

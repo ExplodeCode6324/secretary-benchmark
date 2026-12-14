@@ -905,3 +905,125 @@ test("work and reader share the confirmed Go account, reject reused key referenc
     /JUDGE_PAIR/,
   );
 });
+
+test("W01 a flowing SSE survives multiple idle periods and an explicit stop drains exactly one action", async (t) => {
+  const wire = answer();
+  const up = await fixture(t, (res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    let i = 0;
+    const send = () => {
+      if (i === 7) {
+        res.end(wire.slice(i));
+        return;
+      }
+      res.write(wire.slice(i, i + 1));
+      i++;
+      setTimeout(send, 90);
+    };
+    send();
+  });
+  const s = spec(up.endpoint, "secretary", 2);
+  s.idleMs = 380;
+  const o = await create(t, s);
+  let pulses = 0;
+  const start = performance.now();
+  await executeFormal(o, "run", async (run) => {
+    const c = await startFormalCapture({
+      run,
+      position: () => s.actions[0],
+      assertWire: () => {},
+      onProgress: () => {
+        pulses++;
+        if (pulses === 5) stopFormal(o.id);
+      },
+    });
+    try {
+      await run.step({ i: 0 }, async () => {
+        assert.equal((await post(c)).http, 200);
+        return { state: "done" };
+      });
+      assert(run.stopping());
+    } finally {
+      await c.close();
+    }
+  });
+  assert(performance.now() - start > s.idleMs);
+  assert(pulses >= 10);
+  assert.equal(up.received.length, 1);
+  const h = statusFormal(o.id);
+  assert.equal(h.state, "PAUSED");
+  assert.equal(h.cursor, 1);
+  assert.equal(h.wire[0].status, "COMPLETED");
+  await executeFormal(
+    { ...o, recover: async () => proof(1, h.head.digest) },
+    "resume",
+    async (run) => {
+      assert(!run.stopping());
+      await run.step({ i: 1 }, async () => ({ state: "resumed" }));
+    },
+  );
+  const v = await sealFormal(o.id, o.freeze);
+  assert.equal(v.starts, 2);
+  assert.equal(v.wire.size, 1);
+  assert.equal(v.seal.result, "COMPLETE");
+});
+test("W01 a stalled HTTP 200 prefix retains bytes, an unknown reservation and ownership until separate incomplete sealing", async (t) => {
+  const partial = 'data: {"unfinished":true}';
+  const up = await fixture(t, (res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(partial);
+  });
+  const s = spec(up.endpoint);
+  s.idleMs = 350;
+  const o = await create(t, s);
+  await assert.rejects(
+    executeFormal(o, "run", async (run) => {
+      const c = await startFormalCapture({
+        run,
+        position: () => s.actions[0],
+        assertWire: () => {},
+        onProgress: () => {},
+      });
+      run.own("fixture-only");
+      try {
+        await run.step({ i: 0 }, async () => {
+          assert.equal((await post(c)).http, 409);
+          return { state: "not committed" };
+        });
+      } finally {
+        await c.close();
+      }
+    }),
+    /WIRE_PENDING/,
+  );
+  const h = statusFormal(o.id);
+  assert.deepEqual(h.owners, ["fixture-only"]);
+  assert.equal(h.wire[0].status, "UNKNOWN");
+  assert.equal(h.state, "FAILED");
+  assert.equal(up.received.length, 1);
+  await assert.rejects(
+    sealFormal(o.id, o.freeze, { incomplete: true }),
+    /STOP_UNCONFIRMED/,
+  );
+  await assert.rejects(
+    executeFormal(
+      { ...o, recover: async () => proof(0, h.head.digest) },
+      "resume",
+      async () => {},
+    ),
+    /WRONG_MODE/,
+  );
+  const root = formalRoot(o.id);
+  const v = await sealFormal(o.id, o.freeze, {
+    incomplete: true,
+    recovery: proof(0, h.head.digest),
+  });
+  const prefix = v.refs.find((r) => r.source === "capture.partial-response");
+  assert(prefix && "value" in prefix.content);
+  assert.equal(v.load(prefix.content.value).toString(), partial);
+  assert.equal(v.seal.result, "INCOMPLETE");
+  assert.equal(verifyFormal(root, v.digest).head.digest, h.head.digest);
+  assert.equal(v.failure?.reason, h.firstError?.reason);
+  assert.deepEqual([...v.owners], ["fixture-only"]);
+  assert.equal(up.received.length, 1);
+});

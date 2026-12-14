@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import { formalRoot, replay, verifyFormal } from "../journal.ts";
+import type { FrozenFormal } from "../contract.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -366,6 +369,53 @@ async function dispatch(
     delete process.env.BENCHMARK_DISABLE_TARGET;
   }
 }
+/** A quarantined failed pair can never mint a selection. Verify the original
+ * source and independent seal only, without touching or updating host pins. */
+export function readWindow(batch: string, expected: string) {
+  disabled();
+  const dir = folder(batch);
+  for (const id of ids(batch).slice(1)) {
+    const root = formalRoot(id);
+    if (!exists(root, "seal")) continue;
+    const h = replay(root);
+    if (h.state !== "FAILED") continue;
+    const v = verifyFormal(root, expected);
+    const header = load(batch);
+    const { sha256, ...source } = header.source;
+    const stock = stopped(dir, "stock", header, "original");
+    const first = admission(header, dir, stock);
+    const pair = stopped(dir, "pair", header, first.variant);
+    const failure = exists(dir, id + "-failure")
+      ? readPin<{ first: unknown }>(dir, id + "-failure")
+      : null;
+    check(
+      sha(JSON.stringify(source)) === sha256 &&
+        equal(first, readPin(dir, "admission")) &&
+        stock.materials === pair.materials &&
+        v.seal.result === "INCOMPLETE" &&
+        equal(v.frozen, readPin<FrozenFormal>(dir, id + "-freeze")) &&
+        equal(v.frozen.spec, pair.select(id).spec) &&
+        equal(
+          v.frozen.auth,
+          readPin<{ auth: unknown }>(dir, "work-account").auth,
+        ) &&
+        (!failure || equal(failure.first, v.failure)),
+      "FORMAL_W_FAILED_SCOPE",
+    );
+    if (exists(dir, id + "-seal")) recorded(dir, id, pair);
+    return {
+      version,
+      batch,
+      source: source.benchmark,
+      status: "INCOMPLETE",
+      resumable: false,
+      ...summary(id),
+      recovery: v.seal.recovery,
+      host: exists(dir, "first-error") ? readPin(dir, "first-error") : null,
+    };
+  }
+  return windowReport(batch, expected);
+}
 export function windowStatus(batch: string, requestStop = false) {
   const h = load(batch),
     dir = folder(batch);
@@ -398,6 +448,13 @@ export function runWindow(
     const h = "file" in input ? begin(input.file) : load(input.resume);
     const dir = folder(h.config.batch);
     check(!exists(dir, "decision"), "FORMAL_W_SEALED");
+    if ("resume" in input) {
+      for (const id of ids(input.resume).slice(1)) {
+        const root = formalRoot(id);
+        if (fs.existsSync(root))
+          check(replay(root, true).state !== "FAILED", "FORMAL_W_QUARANTINED");
+      }
+    }
     try {
       return await dispatch(
         h,

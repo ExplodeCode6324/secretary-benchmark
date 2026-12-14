@@ -6,7 +6,7 @@ import {
   requireThat as check,
 } from "../../../io.ts";
 import { area, disabled, fields, safe } from "./store.ts";
-import { runWindow, windowStatus, windowReport } from "./window.ts";
+import { runWindow, windowStatus, readWindow } from "./window.ts";
 
 export async function formalCommand(argv: string[]) {
   process.umask(0o077);
@@ -22,7 +22,7 @@ export async function formalCommand(argv: string[]) {
     const key = args[i],
       value = args[i + 1];
     check(
-      /^--[a-z-]+$/.test(key) &&
+      /^--[a-z][a-z0-9-]*$/.test(key) &&
         value &&
         !value.startsWith("--") &&
         !Object.hasOwn(opts, key),
@@ -40,8 +40,9 @@ export async function formalCommand(argv: string[]) {
   const batch = opts["--run"];
   if (command === "window-report") {
     fields(opts, ["--run", "--sha256"]);
+    check(/^[a-f0-9]{64}$/.test(opts["--sha256"]), "FORMAL_HOST_DIGEST");
     disabled();
-    return lease(area, async () => windowReport(batch, opts["--sha256"]));
+    return lease(area, async () => readWindow(batch, opts["--sha256"]));
   }
   fields(opts, ["--run"]);
   if (command === "status" || command === "stop")

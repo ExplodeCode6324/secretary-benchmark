@@ -1,3 +1,4 @@
+import { core } from "../../online/benchmark/measurement/formal/host/core.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -40,6 +41,8 @@ import {
 } from "../../online/benchmark/measurement/formal/schedule/index.ts";
 import {
   go,
+  formalDigest,
+  statusFormal,
   prepareFormal,
   executeFormal,
   formalRoot,
@@ -73,6 +76,10 @@ test("W3 configuration accepts one private route and rejects extra credentials, 
   await assert.rejects(
     formalCommand(["window", "--config", "a", "--config", "b"]),
     /FORMAL_HOST_ARGS/,
+  );
+  await assert.rejects(
+    formalCommand(["window-report", "--run", "x", "--sha256", "invalid"]),
+    /FORMAL_HOST_DIGEST/,
   );
   await assert.rejects(
     formalCommand(["window-report", "--run", "x"]),
@@ -240,4 +247,189 @@ test("native stock cap omission is rejected before reservation, sealed as incomp
     executeFormal(opts, "resume", async () => {}),
     /FORMAL_INACTIVE/,
   );
+});
+
+test("W01 double-disabled CLI replays an independently quarantined fixture seal, preserving owner and failed prefix", async (t) => {
+  const batch = tag(),
+    dir = create(batch),
+    [stockId, id] = ids(batch);
+  const old = process.env.BENCHMARK_DISABLE_TARGET;
+  const judge = process.env.BENCHMARK_DISABLE_JUDGE;
+  process.env.BENCHMARK_DISABLE_JUDGE = "1";
+  delete process.env.BENCHMARK_DISABLE_TARGET;
+  t.after(() => {
+    if (judge === undefined) delete process.env.BENCHMARK_DISABLE_JUDGE;
+    else process.env.BENCHMARK_DISABLE_JUDGE = judge;
+    if (old === undefined) delete process.env.BENCHMARK_DISABLE_TARGET;
+    else process.env.BENCHMARK_DISABLE_TARGET = old;
+    for (const root of [dir, formalRoot(id), formalRoot(stockId)])
+      fs.rmSync(root, { recursive: true, force: true });
+  });
+  const h = sha(batch),
+    sourceFields = { v3: { commit: core }, benchmark: h.slice(0, 40) };
+  const source = { ...sourceFields, sha256: sha(JSON.stringify(sourceFields)) };
+  const route = {
+    kind: "fixture" as const,
+    endpoint: "http://127.0.0.1:1/v1/chat/completions",
+  };
+  const { credential, ...rest } = example,
+    config = { ...rest, batch, route };
+  const common = {
+    runtime: h,
+    adapter: h,
+    initial: h,
+    prompts: h,
+    tools: ["sandbox_mail", "sandbox_task_registry", "sandbox_resource_read"],
+    permissions: ["isolated", "resource-pages-v2"],
+  };
+  const conditions = {
+    source: source.sha256,
+    judge: disabledJudge,
+    tooling: h,
+    policy: h,
+    evidence: h,
+    arms: {
+      secretary: { ...common, profile: pairProfile("secretary", 100000) },
+      prokbot: {
+        ...common,
+        profile: pairProfile("prokbot", 100000),
+        prokbotBuild: {
+          variant: "original" as const,
+          fingerprint: h,
+          manifestSha256: h,
+          hostImageId: "sha256:" + h,
+        },
+      },
+    },
+  };
+  pin(dir, "window", { source, config, digest: formalDigest(config), seed: h });
+  pin(dir, "work-account", { auth: null });
+  const prepare = async (name: string, id: string) => {
+    const options = {
+      purpose: "window" as const,
+      batch: batch + "-" + name,
+      seed: h,
+      route,
+      semanticTime: example.semanticTime,
+      deadline: example.deadline,
+      ...controls,
+      conditions,
+    };
+    const s = windowSchedule(options),
+      { spec, workload } = s.select(id);
+    pin(dir, name + "-manifest", {
+      options,
+      schedule: s.schedule,
+      manifest: s.manifest,
+    });
+    const current = () => spec,
+      f = await prepareFormal({ current });
+    pin(dir, id + "-freeze", f);
+    return {
+      options: { id, current, freeze: f.freeze },
+      steps: workload.steps,
+    };
+  };
+  const stock = await prepare("stock", stockId);
+  await executeFormal(stock.options, "run", async (run) => {
+    for (const step of stock.steps) {
+      await run.step(step, async () => {
+        if (step.action === "open" || step.action === "close") {
+          for (const name of step.action === "open"
+            ? ["start"]
+            : ["stop", "closed"]) {
+            run.record(
+              {
+                kind: "host",
+                source: "prokbot." + name,
+                sourceVersion: version,
+                phase: step.phase,
+                sequence: run.cursor() + 1,
+              },
+              {
+                project: "fixture",
+                stopped: step.action === "close",
+                counts: { networks: 0, containers: 0 },
+              },
+            );
+          }
+        }
+        return { state: "fixture" };
+      });
+    }
+  });
+  const v = await sealFormal(stockId, stock.options.freeze);
+  pin(dir, stockId + "-seal", {
+    id: stockId,
+    freeze: v.frozen.freeze,
+    result: v.seal.result,
+    digest: v.digest,
+  });
+  pin(dir, "admission", {
+    variant: "original",
+    excluded: [],
+    rejection: null,
+    digest: v.digest,
+  });
+  const s = await prepare("pair", id);
+  await assert.rejects(
+    executeFormal(s.options, "run", async (run) => {
+      run.own("fixture-only");
+      await run.step(s.steps[0], async () => {
+        throw new DOMException("fixture", "TimeoutError");
+      });
+    }),
+    /fixture/,
+  );
+  const status = statusFormal(id);
+  assert.equal(status.firstError?.reason, "FORMAL_TIMEOUT");
+  pin(dir, id + "-failure", { first: status.firstError });
+  const sealed = await sealFormal(id, s.options.freeze, {
+    incomplete: true,
+    recovery: {
+      domain: s.options.current().bindings.domain,
+      head: status.head.digest,
+      cursor: 0,
+      evidenceSha256: h,
+      process: "STOPPED",
+      effects: "RECONCILED",
+    },
+  });
+  const before = fs.readdirSync(dir);
+  await assert.rejects(
+    formalCommand(["resume", "--run", batch]),
+    /FORMAL_W_QUARANTINED/,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "test_case/online/benchmark/cli.ts",
+      "formal",
+      "window-report",
+      "--run",
+      batch,
+      "--sha256",
+      sealed.digest,
+    ],
+    {
+      cwd: repository,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        BENCHMARK_DISABLE_TARGET: "1",
+        BENCHMARK_DISABLE_JUDGE: "1",
+      },
+    },
+  );
+  assert.equal(result.status, 1);
+  assert(result.stdout.trim(), result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.status, "INCOMPLETE");
+  assert.equal(report.resumable, false);
+  assert.equal(report.head, status.head.digest);
+  assert.deepEqual(report.owners, ["fixture-only"]);
+  assert.equal(report.seal, sealed.digest);
+  assert.deepEqual(fs.readdirSync(dir), before);
 });

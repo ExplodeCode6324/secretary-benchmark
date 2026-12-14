@@ -1,6 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check } from "../../../io.ts";
+import type { FormalWire } from "../../formal/transport.ts";
+import type { Frame } from "./index.ts";
 import type { Snapshot, SourceRequest } from "./observer.ts";
 import type { First, Retry } from "./native.ts";
 
@@ -23,7 +25,6 @@ export function eligibility(first: First, s: Snapshot, input: SourceRequest) {
   const b = first.block;
   check(
     b &&
-      !b.payload.sent &&
       b.payload.sent === false &&
       b.payload.purpose === "MAIN" &&
       b.payload.request_budget?.role === "main" &&
@@ -125,6 +126,7 @@ export function verifyRetry(
   input: SourceRequest,
   result: Retry,
   after: Snapshot,
+  frame?: Pick<Frame, "core" | "wire">,
 ) {
   const a = eligibility(first, s, input);
   const { job, inputs, cycles, extractions, crops, started, finished } = result;
@@ -213,19 +215,79 @@ export function verifyRetry(
     "S_NATIVE_WATERMARK",
   );
   const successors = after.core.calls.filter(
-    (c) =>
-      !s.core.calls.some((old) => old.id === c.id) &&
-      c.role === "main" &&
-      c.loop_id === a.loop &&
-      first.backlog.every((i) => c.sources.input_ids.includes(i.id)),
+    (c) => c.role === "main" && !s.core.calls.some((old) => old.id === c.id),
   );
-  const [successor] = successors;
   check(
-    successor?.budget &&
-      successor.state === "RESPONSE_SAVED" &&
-      successor.budget.estimated_tokens < successor.budget.usable_input_tokens,
+    successors.length &&
+      successors.every(
+        (c) =>
+          c.loop_id === a.loop &&
+          c.session_id === first.session &&
+          c.state === "RESPONSE_SAVED" &&
+          c.budget &&
+          c.budget.estimated_tokens < c.budget.usable_input_tokens &&
+          first.backlog.every((i) => c.sources.input_ids.includes(i.id)),
+      ),
     "S_NATIVE_SUCCESSOR",
   );
+  // The first request processes this backlog. Every further Main request
+  // must consume all tool results of its unique immediate predecessor.
+  const wire = frame?.wire?.filter((w) => w.role === "main") ?? [];
+  const chain = wire.map(
+    (w) => frame!.core?.links?.find((l) => l.seq === w.seq)?.callId,
+  );
+  if (frame) {
+    check(
+      wire.length === successors.length &&
+        successors.every(
+          (c) => chain.filter((id) => id === c.id).length === 1,
+        ) &&
+        wire.every((w, i) => {
+          if (
+            !w.complete ||
+            !w.jsonSha256 ||
+            !successors.some(
+              (c) =>
+                c.id === chain[i] &&
+                c.request_evidence.reference?.content_version === w.jsonSha256,
+            )
+          )
+            return false;
+          if (!i) return true;
+          const previous = wire[i - 1];
+          const tools = previous.assistantToolCalls;
+          const messages = w.body.messages;
+          if (
+            !Array.isArray(messages) ||
+            !tools.length ||
+            (previous as FormalWire).finish !== "tool_calls" ||
+            previous.seq >= w.seq
+          )
+            return false;
+          const last = messages.findLastIndex((m) => m.role === "assistant");
+          const calls = messages[last]?.tool_calls;
+          const replies = messages.slice(last + 1);
+          return (
+            Array.isArray(calls) &&
+            calls.length === tools.length &&
+            replies.length === tools.length &&
+            tools.every(
+              (t) =>
+                t.id &&
+                calls.filter(
+                  (c) => c.id === t.id && c.function?.name === t.name,
+                ).length === 1 &&
+                replies.filter(
+                  (m) => m.role === "tool" && m.tool_call_id === t.id,
+                ).length === 1,
+            )
+          );
+        }) &&
+        !wire.at(-1)?.assistantToolCalls.length,
+      "S_NATIVE_CONTINUATION",
+    );
+  } else check(successors.length === 1, "S_NATIVE_NON_UNIQUE");
+  const successor = frame ? chain[0]! : successors[0].id;
   const actual = crops.filter(
     (c) =>
       c.session === first.session &&
@@ -241,7 +303,8 @@ export function verifyRetry(
     elapsedFromFailure: finished - a.failure,
     elapsedFromBlock: finished - a.blocked,
     crops: actual.map((c) => c.event),
-    successor: successor.id,
+    successor,
+    continuations: chain.slice(1),
     handled: inputs.map((x) => x.input.id),
   };
 }

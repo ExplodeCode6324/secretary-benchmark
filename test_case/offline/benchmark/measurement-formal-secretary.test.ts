@@ -605,3 +605,116 @@ for (const trial of ["progress", "silent"] as const)
       }
     },
   );
+
+// Native maintenance fault, independent of question content. Fail one ordinary
+// summary, continue normal input until Core's own gate, then allow the native
+// clock to run. The following probe goes through a read-only tool to check
+// attribution of the continuation. This run cannot qualify as a W result.
+test(
+  "P4 H2 holds the same action across scheduled maintenance",
+  {
+    skip: process.env.H3S_RECOVERY !== "1",
+  },
+  async (t) => {
+    let id = "",
+      seq = 0,
+      first = 0,
+      resolved = false;
+    const server = http.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      assert.equal(req.headers.authorization, undefined);
+      const r = inspectRequest(
+        "secretary",
+        ++seq,
+        JSON.parse(Buffer.concat(chunks).toString()),
+      );
+      assert.deepEqual(r.body.thinking, { type: "disabled" });
+      assert.ok(!("reasoning_effort" in r.body));
+      let reply = defaultReply(r);
+      if (r.role === "summary" && !first) {
+        first = Date.now();
+        const item = JSON.parse(reply.text!).items[0];
+        delete item.unfulfilled_commitments;
+        delete item.task_refs;
+        reply = {
+          text: JSON.stringify({
+            items: Array.from({ length: 4 }, () => item),
+          }),
+        };
+      } else if (r.role === "summary" && Date.now() - first >= 295000) {
+        resolved = true;
+      } else if (resolved && r.role === "main") {
+        if (!r.turn.length)
+          reply = {
+            calls: [{ name: "sandbox_mail", args: { operation: "list" } }],
+          };
+        else stopFormal(id);
+      }
+      const { bytes, mediaType } = encodeReply(go.model, r, reply);
+      res.writeHead(200, { "content-type": mediaType }).end(bytes);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const o = fixture(
+      "http://127.0.0.1:" +
+        (server.address() as { port: number }).port +
+        "/v1/chat/completions",
+    );
+    const schedule = windowSchedule(o);
+    id = schedule.manifest.runs[0].run;
+    t.diagnostic(id);
+    const current = () => schedule.select(id).spec;
+    const { freeze } = await prepareFormal({ current });
+    const execute = () =>
+      executeSecretary({ id, current, freeze }, "run", schedule);
+    let paused;
+    try {
+      paused = await execute();
+    } finally {
+      const v = await sealFormal(id, freeze, { incomplete: true });
+      t.diagnostic(
+        JSON.stringify({
+          seq,
+          digest: v.digest,
+          cursor: v.cursor,
+          state: v.state,
+          reason: v.failure?.reason,
+        }),
+      );
+      const values = (source: string) =>
+        v.refs.flatMap((r) =>
+          r.source === source && "value" in r.content
+            ? [v.json(r.content.value) as Record<string, unknown>]
+            : [],
+        );
+      assert.equal(v.owners.size, 0);
+      assert.ok(values("secretary.termination").every((x) => x.confirmed));
+      if (v.state === "PAUSED") {
+        assert.equal(values("secretary.block").length, 1);
+        assert.equal(values("secretary.recovery").length, 1);
+        assert.equal(values("secretary.recovery-failure").length, 0);
+        assert.equal(
+          values("secretary.delivery").length,
+          values("formal.route").length,
+        );
+        assert.ok(values("formal.route").every((x) => x.status === "BOUND"));
+        assert.ok(values("capture.receipt").length === seq);
+        const [recovery] = values("secretary.recovery");
+        assert.ok(Number(recovery.elapsedFromFailure) >= 295000);
+        assert.ok(
+          Array.isArray(recovery.continuations) &&
+            recovery.continuations.length === 1,
+        );
+        assert.ok(Number(values("secretary.backoff")[0].elapsedMs) > 180000);
+        assert.ok(values("secretary.wait").every((x) => !x.expired));
+        assert.ok([...v.wire.values()].every((w) => w.status === "COMPLETED"));
+      }
+    }
+    assert.ok(paused.paused && resolved);
+  },
+);

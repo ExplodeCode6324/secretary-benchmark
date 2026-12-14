@@ -36,6 +36,7 @@ export function launch(
   const mounts = [
     program,
     path.join(here, "environment.ts"),
+    path.join(here, "native.ts"),
     exe,
     "/usr/bin",
     "/bin",

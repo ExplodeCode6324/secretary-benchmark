@@ -192,18 +192,17 @@ export function grade(
           ? "controls-regrade"
           : phase;
     const expected = "h5-" + prefixId + "-" + schedule.batch;
-    const interrupted = !pinned && fs.existsSync(formalRoot(expected));
     check(
-      (pinned || interrupted) === (resume !== undefined) &&
-        (!resume || resume === expected),
+      pinned || !fs.existsSync(formalRoot(expected)),
+      "FORMAL_DANGLING_SLOT",
+    );
+    check(
+      pinned === (resume !== undefined) && (!resume || resume === expected),
       "FORMAL_JUDGE_MODE",
     );
-    check(!interrupted, "FORMAL_DANGLING_SLOT");
     const f = pinned
       ? readPin<FrozenFormal>(dir, name + "-freeze")
-      : interrupted
-        ? replay(formalRoot(expected)).frozen
-        : await prepareGrading(current, options);
+      : await prepareGrading(current, options);
     const { run: id } = f.spec.plan;
     check(id === expected, "FORMAL_JUDGE_SCOPE");
     pin(dir, name + "-freeze", f);

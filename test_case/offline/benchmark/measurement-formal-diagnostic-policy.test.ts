@@ -9,7 +9,10 @@ import {
   freezeChoices,
   verifyChoice,
 } from "../../online/benchmark/measurement/formal/host/choices.ts";
-import { freshDeadline } from "../../online/benchmark/measurement/formal/host/diagnostic-window.ts";
+import {
+  freshDeadline,
+  remainingWindow,
+} from "../../online/benchmark/measurement/formal/host/diagnostic-window.ts";
 import {
   intervention,
   clusters,
@@ -171,4 +174,108 @@ test("interruption, adjacent successes and failed denominators are retained sepa
     pairClocks(uninterrupted)[0].uninterruptedSecretaryMinusProkbotMs,
     -1,
   );
+});
+
+test("W never retries attempted arms, even when both arms fail their capability checks", () => {
+  const verdict = sha("pair-decision");
+  const first = {
+    result: "INCOMPLETE",
+    status: "FAIL",
+    digest: sha("secretary"),
+  };
+  const complete = { ...first, result: "COMPLETE" };
+  const second = { ...complete, digest: sha("prokbot") };
+  assert.deepEqual(remainingWindow("example", [first], first.digest), [
+    "example-pair.window.W-prokbot",
+  ]);
+  assert.deepEqual(remainingWindow("example", [complete, second], verdict), []);
+  assert.deepEqual(
+    remainingWindow(
+      "example",
+      [complete, { ...second, result: "INCOMPLETE" }],
+      second.digest,
+    ),
+    [],
+  );
+  assert.throws(
+    () => remainingWindow("example", [first, second], first.digest),
+    /DIAGNOSTIC_STOP/,
+  );
+  assert.throws(
+    () => remainingWindow("example", [complete], verdict),
+    /DIAGNOSTIC_STOP/,
+  );
+  assert.throws(
+    () => remainingWindow("example", [first], verdict),
+    /DIAGNOSTIC_STOP/,
+  );
+  assert.throws(
+    () => remainingWindow("example", [], verdict),
+    /DIAGNOSTIC_PARENT/,
+  );
+});
+test("a selected W requires explicit, selection-bound evidence of a downstream gap before consuming its successor", async (t) => {
+  const { coreGap } =
+    await import("../../online/benchmark/measurement/formal/host/diagnostic-core.ts");
+  const { version } =
+    await import("../../online/benchmark/measurement/formal/schedule/index.ts");
+  const { core } =
+    await import("../../online/benchmark/measurement/formal/host/core.ts");
+  const { writeJSON, mkdir } = await import("../../online/benchmark/io.ts");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const base = path.join(repository, ".local/benchmark");
+  mkdir(base);
+  const dir = mkdtempSync(path.join(base, "test-gap-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const scope = {
+    version,
+    core,
+    benchmark: "c".repeat(40),
+    selectionHash: sha("W"),
+  } as const;
+  const batch = "selected";
+  let n = 0;
+  function store(o: unknown) {
+    const file = path.join(dir, ++n + ".json");
+    writeJSON(file, o);
+    return { file, sha256: sha(readFileSync(file)) };
+  }
+  const run = (ref?: ReturnType<typeof store>) =>
+    coreGap(ref, batch, scope, dir, "original");
+  assert.throws(() => run(), /CORE_GAP_REQUIRED/);
+  const sample = JSON.parse(
+    readFileSync(
+      path.join(repository, "examples/formal/diagnostic-r-core-gap.json"),
+      "utf8",
+    ),
+  );
+  assert.throws(() => run(store(sample)), /CORE_SCOPE/);
+  const gap = { ...sample, batch, selectionHash: scope.selectionHash };
+  assert.equal(
+    run(store(gap)).filter((g) => g.status === "NOT_TESTED").length,
+    10,
+  );
+  gap.matrix[0].status = "FAIL";
+  assert.throws(() => run(store(gap)), /CORE_ITEM/);
+  const proof = {
+    ...scope,
+    status: "FAIL",
+    item: 1,
+    coverage: "capability",
+    blocking: [],
+    notTested: [],
+  };
+  gap.matrix[0].proof = store({ ...proof, blocking: ["unresolved"] });
+  assert.throws(() => run(store(gap)), /CORE_PROOF/);
+  gap.matrix[0].proof = store({ ...proof, selectionHash: sha("another W") });
+  assert.throws(() => run(store(gap)), /CORE_PROOF/);
+  gap.matrix[0].proof = store(proof);
+  assert.deepEqual(run(store(gap))[0], {
+    gate: "R-Core-1",
+    status: "FAIL",
+    evidence: gap.matrix[0].proof.sha256,
+  });
+  gap.matrix[0].proof.sha256 = sha("tamper");
+  assert.throws(() => run(store(gap)), /EXTERNAL_DIGEST/);
+  assert.throws(() => run(store({ ...gap, accepted: true })), /HOST_FIELDS/);
 });

@@ -189,7 +189,11 @@ function profile(g: Gate) {
   );
   return p;
 }
-export function location(h: Diagnostic | Header, s: Schedule, id: string) {
+export function location(
+  h: Pick<Diagnostic, "input" | "config"> | Header,
+  s: Schedule,
+  id: string,
+) {
   if ("input" in h && h.input.purpose === "diagnostic-transfer") {
     const index = s.manifest.runs.findIndex((r) => r.run === id);
     check(index >= 0, "DIAGNOSTIC_SLOT");
@@ -222,7 +226,7 @@ function transfer(
     if (i >= c.prefix.length) {
       if (initial) untouched(dir, run);
       check(
-        !exists(dir, run + "-freeze") && !exists(dir, run + "-seal"),
+        !fs.readdirSync(dir).some((name) => name.startsWith(run + "-")),
         "DIAGNOSTIC_PREFIX_CHANGED",
       );
       continue;
@@ -553,9 +557,40 @@ export function admission(h: Diagnostic) {
     gaps: terminal.gaps,
   };
 }
+export function statusSchedule(
+  h: Pick<Diagnostic, "input" | "config">,
+  read: () => Schedule,
+) {
+  const input = h.input;
+  return {
+    read,
+    locate(s: Schedule, id: string) {
+      const from = location(h, s, id);
+      if (
+        input.purpose === "diagnostic-transfer" &&
+        from !== folder(h.config.batch)
+      ) {
+        const i = s.manifest.runs.findIndex((row) => row.run === id);
+        const prefix = readPin<{ id: string; digest: string }>(
+          from,
+          id + "-seal",
+        );
+        check(
+          prefix.id === id && prefix.digest === input.prefix[i],
+          "DIAGNOSTIC_PREFIX_CHANGED",
+        );
+      }
+      return from;
+    },
+  };
+}
 export function diagnosticStatus(batch: string, stop: boolean) {
   const h = loadDiagnostic(batch);
-  const value = campaignStatus(batch, stop, () => savedDiagnostic(h));
+  const value = campaignStatus(
+    batch,
+    stop,
+    statusSchedule(h, () => savedDiagnostic(h)),
+  );
   const dir = folder(batch);
   if ("ready" in value) {
     const { ready, ...status } = value;

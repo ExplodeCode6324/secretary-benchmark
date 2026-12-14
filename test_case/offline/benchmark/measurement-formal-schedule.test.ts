@@ -646,3 +646,110 @@ test("Only W4 dispatches and three retired schedules replay at their original di
     /SCHEDULE_DRIFT/,
   );
 });
+
+// The H2 status and stop mechanism is identical for a window or private schedule.
+// Use the two-run window fixture to exercise a transferred prefix without private inputs.
+test(
+  "transferred status counts the sealed parent once and stops only the active child",
+  { skip: !!process.env.BENCHMARK_DISABLE_TARGET },
+  async (t) => {
+    const { campaignStatus } =
+      await import("../../online/benchmark/measurement/formal/host/campaign.ts");
+    const { statusSchedule } =
+      await import("../../online/benchmark/measurement/formal/host/diagnostic-campaign.ts");
+    const { diagnostic } =
+      await import("../../online/benchmark/measurement/formal/host/registry.ts");
+    const { create, pin } =
+      await import("../../online/benchmark/measurement/formal/host/store.ts");
+    const { replay } =
+      await import("../../online/benchmark/measurement/formal/journal.ts");
+    const { join, dirname } = await import("node:path");
+    const { sha, inventory } = await import("../../online/benchmark/io.ts");
+    const options = fixture("window");
+    const parent = (options.batch = randomUUID());
+    const child = randomUUID();
+    const s = compileSchedule(options);
+    const [a, b] = s.manifest.runs.map((r) => r.run);
+    const original = create(parent);
+    const controller = create(child);
+    for (const file of [
+      original,
+      controller,
+      formalRoot(a),
+      formalRoot(b),
+      join(dirname(formalRoot(b)), ".stop-" + sha(b) + "-1"),
+    ])
+      t.after(() => rmSync(file, { recursive: true, force: true }));
+    pin(controller, "work-manifest", { manifest: s.manifest });
+    const current = (id: string) => () => s.select(id).spec;
+    const first = await prepareFormal({ current: current(a) });
+    pin(original, a + "-freeze", first);
+    await assert.rejects(
+      executeFormal(
+        { id: a, freeze: first.freeze, current: current(a) },
+        "run",
+        async () => {
+          throw Error("FORMAL_FIXTURE_FAILED");
+        },
+      ),
+      /FORMAL_FIXTURE_FAILED/,
+    );
+    const sealed = await sealFormal(a, first.freeze, { incomplete: true });
+    pin(original, a + "-seal", {
+      id: a,
+      digest: sealed.digest,
+      freeze: first.freeze,
+      result: sealed.seal.result,
+    });
+    const prior = inventory(original);
+    const second = await prepareFormal({ current: current(b) });
+    pin(controller, b + "-freeze", second);
+    const status = (stop: boolean, digest = sealed.digest) =>
+      campaignStatus(
+        child,
+        stop,
+        statusSchedule(
+          {
+            input: {
+              version: diagnostic,
+              batch: child,
+              parent: { batch: parent, digest: s.schedule },
+              purpose: "diagnostic-transfer",
+              prefix: [digest],
+            },
+            config: { batch: child, purpose: "formal" },
+          },
+          () => s,
+        ),
+      );
+    await executeFormal(
+      { id: b, freeze: second.freeze, current: current(b) },
+      "run",
+      async (run) => {
+        const snapshot = status(false);
+        assert("prefix" in snapshot);
+        assert.equal(snapshot.sealed, 1);
+        assert.deepEqual(snapshot.prefix, [sealed.digest]);
+        assert.deepEqual(
+          snapshot.pending.map((r) => r.id),
+          [b],
+        );
+        assert.throws(
+          () => status(true, sha("tampered")),
+          /DIAGNOSTIC_PREFIX_CHANGED/,
+        );
+        assert(!run.stopping());
+        assert.deepEqual(status(true), {
+          id: b,
+          epoch: 1,
+          freeze: second.freeze,
+        });
+        assert(run.stopping());
+      },
+    );
+    assert.equal(replay(formalRoot(b)).state, "PAUSED");
+    assert.throws(() => status(true), /FORMAL_NOT_ACTIVE/);
+    assert.deepEqual(inventory(original), prior);
+    assert.equal(verifyFormal(formalRoot(a), sealed.digest).state, "FAILED");
+  },
+);

@@ -330,7 +330,9 @@ export function windowReport(
   });
   const digest = formalDigest(decision);
   if (expected) check(digest === expected, "FORMAL_W_DECISION_DRIFT");
-  pin(dir, "decision", decision);
+  if (historical)
+    check(equal(readPin(dir, "decision"), decision), "FORMAL_W_DECISION_DRIFT");
+  else pin(dir, "decision", decision);
   const accepted = live && !issues.length;
   const result = {
     batch,
@@ -384,7 +386,12 @@ export function windowReport(
     coreCapacity: { label, closed },
   };
   const selectionHash = checkSelection(selection);
-  pin(dir, "selection", selection);
+  if (historical)
+    check(
+      equal(readPin(dir, "selection"), selection),
+      "FORMAL_W_SELECTION_DRIFT",
+    );
+  else pin(dir, "selection", selection);
   return {
     ...result,
     selectionHash,
@@ -617,7 +624,6 @@ export function runWindow(
     const h = "file" in input ? begin(input.file) : load(input.resume);
     const dir = folder(h.config.batch);
     openBatch(h.config.batch);
-    check(h.choices && !exists(dir, "first-error"), "FORMAL_RETIRED_CAMPAIGN");
     check(!exists(dir, "decision"), "FORMAL_W_SEALED");
     if ("resume" in input) {
       for (const id of ids(input.resume).slice(1)) {
@@ -626,6 +632,7 @@ export function runWindow(
           check(replay(root, true).state !== "FAILED", "FORMAL_W_QUARANTINED");
       }
     }
+    check(h.choices && !exists(dir, "first-error"), "FORMAL_RETIRED_CAMPAIGN");
     try {
       return await dispatch(
         h,

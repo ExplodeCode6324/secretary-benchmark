@@ -549,8 +549,16 @@ function estimate(runs: ReturnType<typeof measure>[]) {
   });
 }
 export function proof(h: Header, s: Schedule) {
+  disabled();
   const { batch, purpose } = h.config,
     dir = folder(batch);
+  check(
+    !exists(dir, "first-error") &&
+      equal(loadBatch(batch), h) &&
+      equal(historical(batch, h.config.prior), h.gate) &&
+      savedWork(h).schedule === s.schedule,
+    "FORMAL_PRIVATE_HANDOFF",
+  );
   const identity = readPin<{ auth: FrozenFormal["auth"] }>(dir, "work-account");
   const arrivals = new Set<string>();
   const runs = s.manifest.runs.map((r) => {
@@ -671,6 +679,10 @@ async function begin(file: string, purpose: Config["purpose"]) {
         prior.config.semanticTime === c.semanticTime,
       "FORMAL_PREFLIGHT_DRIFT",
     );
+    check(
+      exists(folder(p.batch), "ready") && exists(folder(p.batch), "terminal"),
+      "FORMAL_PREFLIGHT_REQUIRED",
+    );
     const { confirmReadiness } = await import("./judge.ts");
     check(
       offline(() => confirmReadiness(prior)) === p.digest,
@@ -740,15 +752,7 @@ async function execute(
         dir,
         s.manifest.runs.slice(i + 1).map((later) => later.run),
       );
-    const v = await work(
-      {
-        ...context,
-        pausePreflight: c.purpose === "preflight" && r === s.manifest.runs[0],
-      },
-      st,
-      r.run,
-      command === "resume",
-    );
+    const v = await work(context, st, r.run, command === "resume");
     if (!v) return { batch: c.batch, status: "PAUSED", id: r.run };
     const { audit } = reconcile(dir, r.run, s, h.gate.auth, arrivals);
     const row = measure(v, s, h.gate.served, audit);
@@ -799,7 +803,10 @@ export function campaign(
 export function campaignStatus(
   batch: string,
   requestStop = false,
-  diagnosticSchedule?: () => Schedule,
+  diagnosticSchedule?: {
+    read: () => Schedule;
+    locate: (s: Schedule, id: string) => string;
+  },
 ) {
   const dir = folder(batch);
   const h = diagnosticSchedule ? null : loadBatch(batch);
@@ -811,7 +818,8 @@ export function campaignStatus(
       status: "INCOMPLETE",
       first: exists(dir, "first-error") ? readPin(dir, "first-error") : null,
     };
-  const saved = diagnosticSchedule ? diagnosticSchedule() : savedWork(h!);
+  const saved = diagnosticSchedule ? diagnosticSchedule.read() : savedWork(h!);
+  const from = (id: string) => diagnosticSchedule?.locate(saved, id) ?? dir;
   const domains = saved.manifest.runs.map((r) => r.run);
   const judges = fs
     .readdirSync(dir)
@@ -843,8 +851,17 @@ export function campaignStatus(
           : null,
       };
     });
+  const receipts = new Map<string, string>();
+  for (const id of domains) {
+    const location = from(id);
+    if (exists(location, id + "-seal")) {
+      const r = readPin<{ id: string; digest: string }>(location, id + "-seal");
+      check(r.id === id && /^[a-f0-9]{64}$/.test(r.digest), "FORMAL_HOST_SEAL");
+      receipts.set(id, r.digest);
+    }
+  }
   const active = [
-    ...domains.filter((id) => !exists(dir, id + "-seal")),
+    ...domains.filter((id) => !receipts.has(id)),
     ...judges.filter((j) => !j.sealed).map((j) => j.id),
   ].filter((id) => fs.existsSync(formalRoot(id)));
   if (requestStop) {
@@ -852,7 +869,7 @@ export function campaignStatus(
       const frozen = replay(formalRoot(id), true).frozen;
       check(
         equal(frozen.spec, saved.select(id).spec) &&
-          equal(frozen, readPin(dir, id + "-freeze")),
+          equal(frozen, readPin(from(id), id + "-freeze")),
         "FORMAL_HOST_FREEZE",
       );
     }
@@ -864,13 +881,9 @@ export function campaignStatus(
     judges,
     purpose: saved.manifest.purpose,
     schedule: formalDigest(saved.manifest),
-    prefix: saved.manifest.runs.flatMap(({ run }) =>
-      exists(dir, run + "-seal")
-        ? [readPin<{ digest: string }>(dir, run + "-seal").digest]
-        : [],
-    ),
+    prefix: [...receipts.values()],
     planned: saved.manifest.denominators,
-    sealed: domains.filter((id) => exists(dir, id + "-seal")).length,
+    sealed: receipts.size,
     terminal: exists(dir, "terminal"),
     ready: exists(dir, "ready"),
     pending: active.map(summary),

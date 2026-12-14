@@ -70,7 +70,7 @@ W 已结束且双禁复算为 SELECTED 后，调度者核实工作 S、原始 be
 
 - 指定干净的 Hermes `97a9ae8ee55d31bebce49f1fb6b5ef775323976a` 检出与绝对 Python 解释器路径。双禁 `reader-check` 用空 HOME 和内置回复观察实际请求，输出 READER_ONLY。macOS 读者子进程另禁网络。将完整 defaults 原样写回两份配置。示例使用本次离线实测的 ultra → max 映射。实测仍由独立 H5 检查。配置准备后不可修改。
 - 预检和正式使用不同的新编号，相同的时间、凭据引用、reader、W 与 R-Core 交接。每次运行或恢复复验条件，每次发送用当前来源重编。PG18 与两版专用运行库须可核验。滚动压力、工具效果、角色和恢复另核验同候选受控长链。仅在调度验收 W、R-Core、R-B 和安排独占后开始。
-- 预检为 12 臂次、56 观察。首个工作臂完成前两个动作后自动提交 stop，等 PAUSED 后 resume 原批。用 status 核查。只在全部工作封存后启动控制。H5 独立运行 36 控制，42 项全过、实际路由、预算、机会和停续通过才出 ready。控制仅格式错误时允许显式追加一次 control-review。其余失败保留首错另行处理。
+- 预检为 12 臂次、56 观察。首个工作臂完成至少一个动作且尚有剩余动作时，在另一终端执行一次 stop，等 PAUSED 后 resume 原批。用 status 核查。只在全部工作封存后启动控制。H5 独立运行 36 控制，42 项全过、实际路由、预算、机会和停续通过才出 ready。控制仅格式错误时允许显式追加一次 control-review。其余失败保留首错另行处理。
 - 复制预检编号和 ready 至正式配置的 preflight.batch 和 preflight.digest。prepare 独立重放控制与资格后冻结工作清单。run 按 SP、PS、SP 串行执行 216 臂次，每次新域。798 个分支内键都须有封存终态，再由 H5 加 12 个跨项。预检和正式不得共用控制或成绩。windowTimes 列 W 原版核查和双臂实测耗时。分臂时长和动作统计采用第 50、90 百分位。按每臂 108 次外推，含 H2 启动到停域及已观测暂停，缺测用 null。它们是更新排期的估计，不是运行上限。
 
 ```sh
@@ -78,6 +78,7 @@ umask 077
 BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal reader-check --config "$CHECK"
 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal preflight --config "$CHECK"
 npm run benchmark -- formal status --run "$CHECK_BATCH"
+npm run benchmark -- formal stop --run "$CHECK_BATCH"
 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal resume --run "$CHECK_BATCH"
 BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal grade --run "$CHECK_BATCH" --phase controls
 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal prepare --config "$FORMAL"
@@ -99,6 +100,10 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 - INCOMPLETE 保留实际分母和首错。REBUILT 表示已复算，仍按行区分执行缺失、评分缺失和能力失败。逐臂列计划、已执行、可判及通过数，分列同批可比交集和已证同版交集。交集为空不排名。缺版本 UNKNOWN。注意 SP 先行 72 次、PS 先行 36 次，顺序与重复相关。披露同模型、开发可见控制与题面线索的限制。pi-hermes 和 LongMemEval 均为 DEFERRED。本次只交阶段结论。只发布脱敏汇总。
 
 ## P7 诊断续跑
+
+**不可撤销的后继。** 严格 W 已 SELECTED 时，只有确认存在下游缺口才走此路。在交接文件 `parent` 内额外指定 `rCore`，包含[缺口表](../examples/formal/diagnostic-r-core-gap.json)的绝对路径 `file` 与原始文件 `sha256`。表中绑定 W 批号与原 selectionHash。九项按原序填写，未执行或受阻项分别写 NOT_TESTED 或 BLOCKED、proof 为 null。实测项 PASS、PASS_WITH_GAPS 或可隔离能力失败 FAIL 逐项用 `proof` 指向原单项 JSON 的 file、sha256。须与同版 S 和 W 一致、覆盖说明非空且 blocking 为空。liveCold 通过时 cold 填 status 为 PASS、原 label 和 closed，重验原封存。缺有效实测写 NOT_TESTED 或 BLOCKED。不得把有未决效果或停止存疑的实测写成未测。无缺口不得转移。未选窗时禁止传 rCore。占用后继后原路禁止再启动。
+
+仅诊断 E1 在首个可用臂完成两个动作后自动请求停止。严格 E1 沿用操作者手动停续。转移后子控制器 status 原位计入父批已封前缀，stop 仅停止子控制器活动槽或本批活动裁判。已暂停的裁判保留原阶段并追加 `--resume-grade "$JUDGE_ID"`。已完成或已失败的裁判只可按同一冻结编号完成封存和报告。冻结缺失、效果未对账或派发不明时禁止恢复。
 
 严格失败先保存原 status 与双禁报告。失败臂用 H2 封存摘要复算；两臂都完成时用 decision 摘要。正式 W 后 R-Core 存在缺口时，引用原决定和两份完成封存。诊断保留原始缺口，不签发选窗、九项验收、live cold 或 ready。工作与裁判共享唯一后继约束，保留宿主台账、next- 与 slot- 文件和所有 H2 目录。冲突、缺封、响应不明、外效未决、身份漂移、过期或停域不明即停。仅可证明已交付且内部影响被隔离的动作保留 UNKNOWN。禁止修补失败域或将缺答记通过。
 

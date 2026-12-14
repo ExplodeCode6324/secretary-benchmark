@@ -4,6 +4,7 @@ import { inspectIsolation, type Isolation } from "./isolation.ts";
 import type { Schedule } from "../schedule/index.ts";
 import { exists, readPin, recorded } from "./work.ts";
 import { registered } from "./registry.ts";
+import { fields } from "./store.ts";
 import type { FrozenFormal } from "../contract.ts";
 
 export function reconcile(
@@ -24,12 +25,17 @@ export function reconcile(
   check(!!v.failure === exists(dir, id + "-failure"), "FORMAL_FIRST_FAILURE");
   if (v.failure) {
     const failure = readPin<{
+      reason: string;
+      digest: string;
       first: unknown;
       head: unknown;
       pending: string | null;
     }>(dir, id + "-failure");
+    fields(failure, ["reason", "digest", "first", "head", "pending"]);
     check(
-      equal(failure.first, v.failure) &&
+      failure.reason === v.failure.reason &&
+        failure.digest === v.failure.digest &&
+        equal(failure.first, v.failure) &&
         equal(failure.head, v.head) &&
         failure.pending === v.pending,
       "FORMAL_FIRST_FAILURE",

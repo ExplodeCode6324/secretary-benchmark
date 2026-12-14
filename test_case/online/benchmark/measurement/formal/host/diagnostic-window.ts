@@ -37,13 +37,14 @@ import {
   stopped,
 } from "./window.ts";
 import { diagnostic, link, openBatch, untouched } from "./registry.ts";
-import { capacities } from "./core.ts";
+import { capacities, core } from "./core.ts";
+import { coreGap } from "./diagnostic-core.ts";
 import { freezeChoices } from "./choices.ts";
 import { contained, reconcile } from "./continuation.ts";
-import { windowSchedule } from "../schedule/index.ts";
+import { windowSchedule, version } from "../schedule/index.ts";
 import { offline } from "./campaign.ts";
 import { auditArm } from "./audit.ts";
-import { runClock } from "./gate.ts";
+import { runClock, type FilePin } from "./gate.ts";
 
 type Input = {
   version: typeof diagnostic;
@@ -55,6 +56,7 @@ type Input = {
     stock: string;
     arms: string[];
     verdict: string;
+    rCore?: FilePin;
   };
 };
 export type Parent = { batch: string; digest: string };
@@ -78,7 +80,14 @@ export function input(file: string) {
   );
   folder(c.batch);
   const p = c.parent;
-  fields(p, ["batch", "header", "stock", "arms", "verdict"]);
+  fields(p, [
+    "batch",
+    "header",
+    "stock",
+    "arms",
+    "verdict",
+    ...("rCore" in p ? ["rCore"] : []),
+  ]);
   folder(p.batch);
   check(
     p.batch !== c.batch &&
@@ -125,6 +134,27 @@ function projected(
     calls: calls.length,
   };
 }
+/** A sealed arm owns its slot permanently, even if every observation failed.
+ * An unfinished strict arm must have been the final strict attempt. */
+export function remainingWindow(
+  batch: string,
+  rows: { result: string; status: string; digest: string }[],
+  verdict: string,
+) {
+  const runs = ids(batch).slice(1);
+  check(rows.length === 1 || rows.length === 2, "DIAGNOSTIC_PARENT");
+  const failed = rows.find((r) => r.result !== "COMPLETE");
+  check(
+    failed
+      ? failed.result === "INCOMPLETE" &&
+          failed.status === "FAIL" &&
+          failed === rows.at(-1) &&
+          failed.digest === verdict
+      : rows.length === runs.length,
+    "DIAGNOSTIC_STOP",
+  );
+  return runs.slice(rows.length);
+}
 function strict(c: Input, initial: boolean) {
   disabled();
   const p = c.parent,
@@ -165,7 +195,7 @@ function strict(c: Input, initial: boolean) {
     contained(verified.audit);
     return projected(verified, pair, "strict");
   });
-  const missing = runs.slice(rows.length);
+  const missing = remainingWindow(p.batch, rows, p.verdict);
   for (const id of missing) {
     if (initial) untouched(dir, id);
     check(
@@ -198,6 +228,25 @@ function strict(c: Input, initial: boolean) {
     "DIAGNOSTIC_STRICT_GATE",
   );
   const selected = verdict.status === "SELECTED";
+  check(selected || !("rCore" in p), "DIAGNOSTIC_CORE_SCOPE");
+  const gates =
+    selected &&
+    "selectionHash" in verdict &&
+    typeof verdict.selectionHash === "string"
+      ? coreGap(
+          p.rCore,
+          p.batch,
+          {
+            version,
+            core,
+            benchmark: h.source.benchmark,
+            selectionHash: verdict.selectionHash,
+          },
+          h.config.coreRoot,
+          first.variant,
+        )
+      : null;
+  check(!selected || gates, "DIAGNOSTIC_CORE_GAP_REQUIRED");
   const served = readPin<{ returned: string }>(dir, "work-version").returned;
   check(
     typeof served === "string" &&
@@ -228,16 +277,12 @@ function strict(c: Input, initial: boolean) {
     missing,
     gates: [
       { gate: "W", status: selected ? "PASS" : "FAIL", evidence: p.verdict },
-      ...Array.from({ length: 9 }, (_, i) => ({
-        gate: "R-Core-" + (i + 1),
-        status: selected ? "NOT_TESTED" : "BLOCKED",
-        evidence: null,
-      })),
-      {
-        gate: "liveCold",
-        status: selected ? "NOT_TESTED" : "BLOCKED",
-        evidence: null,
-      },
+      ...(gates ??
+        Array.from({ length: 10 }, (_, i) => ({
+          gate: i === 9 ? "liveCold" : "R-Core-" + (i + 1),
+          status: "BLOCKED",
+          evidence: null,
+        }))),
       { gate: "formal-ready", status: "BLOCKED", evidence: null },
     ],
   };

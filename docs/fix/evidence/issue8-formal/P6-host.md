@@ -1,6 +1,6 @@
 # #8 P6 宿主修复 / Host revalidation
 
-2026-12-15 · [计划](../../fix_20261214_issue8_formal.md) · [Plan](../../fix_20261214_issue8_formal.en.md) · [手册](../../../formal.md) · [Guide](../../../formal.en.md)
+2026-12-15 · [计划](../../fix_20261214_issue8_formal.md) · [Plan](../../fix_20261214_issue8_formal.en.md) · [手册](../../../formal.md) · [Guide](../../../formal.en.md) · [后续隔离验收 / Subsequent isolated acceptance](P6-isolated.md)
 
 **范围。** `codex/issue8-p6-host` → `main`，在 R9 计划回执及独立 H6 夹具提交 `9309fb87a784e3227b8602315d792b33ea461a57` 上实施。W04 退役，仅在原 P5 读封存。只改 benchmark。原作业、Core、输入、退避、截止和发送策略不变。
 

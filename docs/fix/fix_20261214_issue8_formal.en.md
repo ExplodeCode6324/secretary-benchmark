@@ -2,9 +2,11 @@
 
 [中文](fix_20261214_issue8_formal.md) · [Index](README.md) · [Acceptance criteria](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [Queue](https://github.com/ExplodeCode6324/Secretary/issues/119) · [Latest #125 handoff](https://github.com/ExplodeCode6324/Secretary/issues/125#issuecomment-7685867951)
 
-2026-12-15, `secretary-benchmark`, `codex/issue8-p6-host` → `main`. P5 `3bb61ad8ffea79672cf9787ac034735d147d6d2a` includes local and remote main `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf` without drift. **P6 plan review R9 passed with candidate CI pending.**
+2026-12-15, `secretary-benchmark`, `codex/issue8-p6-host` → `main`. P5 `3bb61ad8ffea79672cf9787ac034735d147d6d2a` includes local and remote main `c8fd7e72a62a41bc6aabee6acecb3e6873c2faaf` without drift. **R9 passed. Isolated P6 acceptance passed, pending scheduler acceptance and CI.**
 
 ## P6 · Complete host verification within the native launch deadline
+
+[Host changes](evidence/issue8-formal/P6-host.md) · [Isolated acceptance](evidence/issue8-formal/P6-isolated.md) · FIXTURE_ONLY. Five full pairs, one late rejection, two recoveries and one paired rehearsal passed. Minimum measured native spare 1430 ms. W05 remains unsent pending scheduler acceptance and a fresh freeze.
 
 ### W04 stop and offline timing receipt
 

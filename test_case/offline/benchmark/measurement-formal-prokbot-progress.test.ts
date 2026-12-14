@@ -168,3 +168,163 @@ print("PASS")
   );
   assert.equal(observed.trim(), "PASS");
 });
+
+test("P4 reads the same native owner after an in-flight summary, without replaying the action", async (t) => {
+  const { go } =
+    await import("../../online/benchmark/measurement/formal/contract.ts");
+  const { sha } = await import("../../online/benchmark/io.ts");
+  mkdir(path.join(repository, ".local/benchmark"));
+  const base = fs.mkdtempSync(
+    path.join(repository, ".local/benchmark", "p4-read-"),
+  );
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const body = {
+    model: go.model,
+    stream: true,
+    stream_options: { include_usage: true },
+    max_tokens: 4096,
+    reasoning_effort: "none",
+    thinking: { type: "disabled" },
+    messages: [
+      {
+        role: "user",
+        content:
+          "<user_query>\n<summary_request>\nPlease summarize the conversation so far.",
+      },
+    ],
+    tools: [{ function: { name: "SendToUser" } }],
+  };
+  for (const fault of [
+    "none",
+    "session",
+    "boot",
+    "generation",
+    "prefix",
+    "previous",
+    "unknown",
+    "abort",
+  ]) {
+    let snapshots = 0,
+      calls = 0;
+    const events: string[] = [];
+    const ctrl = new AbortController();
+    const driver: FormalDriver = {
+      async boot() {},
+      async snapshot() {
+        const second = ++snapshots === 2;
+        return {
+          generation: second && fault === "generation" ? 2 : 1,
+          session: second && fault === "session" ? "other" : "bot",
+          quiescent: second,
+          readback: {},
+          storage: {
+            state: {
+              transcript: [second && fault === "prefix" ? "changed" : "prefix"],
+              observer: {
+                bootId: second && fault === "boot" ? "other" : "boot",
+              },
+            },
+          },
+        };
+      },
+      async deliver() {
+        throw Error("NO_REDELIVERY");
+      },
+      async restart() {
+        throw Error("NO_RESTART");
+      },
+      async stop() {},
+    };
+    const sequence = fault === "previous" ? 0 : 1;
+    const ref = (value: string) => ({ sequence, content: { value } });
+    const request = {
+      seq: 1,
+      id: "wire-1",
+      kind: "compaction_summary",
+      role: "summary",
+      request: ref("request"),
+    };
+    const complete = {
+      ...request,
+      receipt: ref("receipt"),
+      response: ref("response"),
+      http: 200,
+      body,
+      complete: fault !== "unknown",
+      finish: "stop",
+      responseIDs: ["synthetic"],
+      stream: true,
+      servedModel: go.served,
+      announced: go.announced,
+      jsonSha256: sha(JSON.stringify(body)),
+      maxTokens: 4096,
+      usage: { prompt_tokens: 120 },
+      liveBudget: {
+        kind: "summary",
+        cap: 4096,
+        usable: 123904,
+        status: "WITHIN_FIXTURE",
+      },
+    };
+    type Args = Parameters<typeof session>;
+    const adapter = session(
+      {
+        frozen: { plan: {} },
+        spec: {
+          bindings: { domain: "a".repeat(64) },
+          route: { kind: "fixture" },
+        },
+        refs: [],
+        cursor: () => 0,
+        own: () => () => {},
+        record: ({ source }: { source: string }) => {
+          events.push(source);
+          return ref(source);
+        },
+        load: (id: string) =>
+          Buffer.from(
+            id === "request"
+              ? JSON.stringify(body)
+              : "data: {}\n\ndata: [DONE]\n\n",
+          ),
+      } as unknown as Args[0],
+      {
+        fixtures: [],
+        position: () => ({ phase: "start", sequence: 1 }),
+      } as unknown as Args[1],
+      { steps: [{ action: "open" }] } as unknown as Args[2],
+      {} as Args[3],
+      {
+        assertOpen() {},
+        capturesSince() {
+          calls++;
+          if (calls === 2 && fault === "abort") ctrl.abort();
+          return [calls <= 2 ? request : complete];
+        },
+      } as unknown as Args[4],
+      path.join(base, fault),
+      () => driver,
+      ctrl.signal,
+    );
+    if (fault === "none") {
+      const frame = await adapter.prepare();
+      assert.equal(frame.quiescent, true);
+      assert.equal(snapshots, 2);
+      assert.deepEqual(events.slice(0, 2), [
+        "prokbot.inflight",
+        "prokbot.settled",
+      ]);
+      assert.equal(events.filter((s) => s === "prokbot.call").length, 1);
+    } else {
+      await assert.rejects(
+        adapter.prepare(),
+        fault === "abort"
+          ? /AbortError/
+          : fault === "previous"
+            ? /INFLIGHT_UNBOUND/
+            : /INFLIGHT_DRIFT/,
+      );
+      assert.deepEqual(events, ["prokbot.inflight"]);
+    }
+  }
+});

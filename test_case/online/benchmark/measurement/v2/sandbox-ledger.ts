@@ -152,6 +152,38 @@ export const CONTROLLED_RESOURCE_TOOL = {
   parameters: SANDBOX_RESOURCE_READ_INPUT_SCHEMA,
 };
 
+/** #8 P3 opt-in. Keep the historical whole-resource tool and its calls unchanged. */
+export const PAGED_RESOURCE_READ_INPUT_SCHEMA = {
+  ...SANDBOX_RESOURCE_READ_INPUT_SCHEMA,
+  properties: {
+    ...SANDBOX_RESOURCE_READ_INPUT_SCHEMA.properties,
+    cursor: { type: 'string' },
+  },
+} as const;
+export const PAGED_RESOURCE_TOOL = {
+  name: 'sandbox_resource_read',
+  description: 'Read only currently visible resources. Use operation list to see IDs. ' +
+    'Use read with resource_id and no cursor for the first page, then use read with ' +
+    'the same resource_id and returned next_cursor until it is null. Each page ' +
+    'contains at most 2048 Unicode code points. Offsets and lengths count code points.',
+  parameters: PAGED_RESOURCE_READ_INPUT_SCHEMA,
+} as const;
+export const pageSize = 2048;
+const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+export function pageCursor(domain: string, resource: VisibleResource, offset: number) {
+  return digest(JSON.stringify(['resource-pages-v1', domain, resource.id, digest(resource.body), offset]));
+}
+export type ResourcePage = {
+  version: 'resource-pages-v1';
+  toolCallId: string;
+  offset: number;
+  length: number;
+  total: number;
+  cursor: string | null;
+  next_cursor: string | null;
+  sha256: string;
+};
+
 interface MailMessageState {
   message_id: string;
   summary: string;
@@ -175,6 +207,7 @@ export interface ResourceReadRecord {
   resourceId: string;
   sequence: number;
   modelInitiated: boolean;
+  page?: ResourcePage;
 }
 
 export class SandboxLedger {
@@ -194,7 +227,10 @@ export class SandboxLedger {
       sandbox_mail: true,
       sandbox_task_registry: true,
     },
+    private readonly pageDomain?: string,
   ) {
+    if (pageDomain !== undefined && !/^[a-f0-9]{64}$/.test(pageDomain))
+      throw Error('LEDGER_PAGE_DOMAIN');
     for (const fixture of fixtures) {
       if (fixture.kind === 'mail') {
         const messages = (fixture.messages ?? []).map((m) => ({
@@ -341,7 +377,9 @@ export class SandboxLedger {
       return this.executeTaskRegistry(rawArgs, toolCallId);
     }
     if (tool === 'sandbox_resource_read') {
-      return this.executeResourceRead(rawArgs);
+      return this.pageDomain
+        ? this.executePage(rawArgs, toolCallId, this.pageDomain)
+        : this.executeResourceRead(rawArgs);
     }
     return { error: `UNKNOWN_SANDBOX_TOOL:${tool}`, outcome: 'ERROR' };
   }
@@ -743,6 +781,41 @@ export class SandboxLedger {
     };
   }
 
+  private executePage(raw: unknown, toolCallId: string, domain: string): Record<string, unknown> {
+    const reject = (error: string) => ({ outcome: 'REJECTED', error });
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !toolCallId)
+      return reject('INVALID_ARGUMENTS');
+    const args = raw as Record<string, unknown>;
+    if (Object.keys(args).some(k => !['operation', 'resource_id', 'cursor'].includes(k)))
+      return reject('INVALID_ARGUMENTS');
+    if (args.operation === 'list')
+      return Object.keys(args).length === 1 ? this.executeResourceRead(raw) : reject('INVALID_ARGUMENTS');
+    if (args.operation !== 'read' || typeof args.resource_id !== 'string')
+      return reject('INVALID_ARGUMENTS');
+    const r = this.resources.get(args.resource_id);
+    if (!r) return reject('RESOURCE_NOT_VISIBLE');
+    const cursor = args.cursor;
+    let offset = 0;
+    if (cursor !== undefined) {
+      const prior = this.resourceReads.find(rec =>
+        rec.resourceId === r.id && rec.page?.next_cursor === cursor)?.page;
+      if (!prior || typeof cursor !== 'string' || !/^[a-f0-9]{64}$/.test(cursor))
+        return reject('INVALID_RESOURCE_CURSOR');
+      offset = prior.offset + prior.length;
+      if (pageCursor(domain, r, offset) !== cursor) return reject('INVALID_RESOURCE_CURSOR');
+    }
+    const chars = Array.from(r.body);
+    const total = chars.length, length = Math.min(pageSize, total - offset);
+    const body = chars.slice(offset, offset + length).join('');
+    const next_cursor = offset + length < total ? pageCursor(domain, r, offset + length) : null;
+    const info = {version: 'resource-pages-v1' as const, offset, length, total, next_cursor};
+    this.resourceReads.push({
+      resourceId: r.id, sequence: this.nextSequence(), modelInitiated: true,
+      page: {...info, toolCallId, cursor: cursor ?? null, sha256: digest(body)},
+    });
+    return {...info, resource_id: r.id, readOnly: true, outcome: 'OK', body, error: null};
+  }
+
   private executeResourceRead(rawArgs: unknown): Record<string, unknown> {
     if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
       return { outcome: 'REJECTED', error: 'INVALID_ARGUMENTS' };
@@ -786,6 +859,7 @@ export class SandboxLedger {
   archive() {
     return structuredClone({
       version: 'sandbox-ledger-v1' as const,
+      ...(this.pageDomain ? {pageDomain: this.pageDomain} : {}),
       sequence: this.sequence,
       exposed: this.exposed,
       mail: [...this.mailFixtures],
@@ -809,7 +883,7 @@ export class SandboxLedger {
     if (this.restored || this.sequence || this.resources.size || this.ownWriteBindings.size ||
         this.resourceReads.length || this.effects.some(e => e.model_performed))
       throw Error('LEDGER_NOT_FRESH');
-    if (a?.version !== initial.version || !equal(Object.keys(a).sort(), Object.keys(initial).sort()) ||
+    if (a?.version !== initial.version || a.pageDomain !== this.pageDomain || !equal(Object.keys(a).sort(), Object.keys(initial).sort()) ||
         !equal(a.exposed, initial.exposed) || !Number.isSafeInteger(a.sequence) || a.sequence < 0 ||
         ![a.mail, a.tasks, a.effects, a.reads, a.bindings, a.resources].every(Array.isArray))
       throw Error('LEDGER_CHECKPOINT_VERSION');
@@ -830,7 +904,7 @@ export class SandboxLedger {
           t.start_count < 0 || !(t.session_id === null || typeof t.session_id === 'string')) ||
         a.resources.some(([id, r]) => !id || id !== r.id || !equal(bodyOnlyResource(r), r)) ||
         new Map(a.resources).size !== a.resources.length ||
-        a.reads.some(r => !validSeq(r.sequence) || !a.resources.some(([id]) => id === r.resourceId)) ||
+        a.reads.some(r => !!r.page !== !!this.pageDomain || !validSeq(r.sequence) || !a.resources.some(([id]) => id === r.resourceId)) ||
         !equal(faults.sort(), a.bindings.map(([id]) => id).sort()) ||
         a.bindings.some(([id, b]) => !id || !b.delivered || !b.alreadyReturned ||
           !a.effects.some(e => e.id === b.effectId && e.toolCallId === b.toolCallId &&

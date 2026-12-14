@@ -113,3 +113,46 @@ TS18046 and TS18048 required guards on the message array and optional Core diagn
 **NOT_TESTED** · 真实上游身份、token 与费用、真实模型完整长链策略、真实回答质量、独立盲评、完整双臂 W/F/E、CI、线上部署。分页 v2 复测 W 与 X01，R03、R04 和 R08 未以 v2 重新跑产品。W3 v2 测试在最后的私题时点改动之前，W 没有计分项目；该改动后的产品复测范围为 X01。旧封存不作为新版真实预检。所有内容、原始日志、恢复状态与密钥位置均不入库。
 
 **NOT_TESTED** · Live upstream identity, tokens and cost, long-trajectory model behavior, real answer quality, independent blind grading, full paired W/F/E, CI or deployment. Paging v2 product reruns covered W and X01. R03, R04 and R08 were not rerun on v2. The W3 v2 run preceded the final private cutoff correction. W has no scoring items. Product reruns after that correction covered X01. Older seals do not qualify the new live preflight. Source text, raw logs, recovery state and credential locations remain outside Git.
+
+## W01 返修 · 进度与停域 / W01 repair · progress and shutdown
+
+**首错 / First failure.** 现场由 W 执行者核验。基线 `a236e2b` 的 S 第 5 步在预留后 150.040 秒中断。动作内已有 7 次主调用和一次摘要完成，第二次摘要已收到 HTTP 200 与 28,111 字节，缺结束和用量。原 worker RPC 从动作开始固定等 150 秒，超时时中断整个进程组。清理继续向已退出的 worker 请求 stop，RPC 失败和物理存活共用 `S_STOP_UNCONFIRMED`。现场另核实了进程和专属 PG 已停。原动作及网络未决，保持不完整，禁止重发。本次仅收到脱敏现场证据，未接触现场树。
+
+The W operator verified step five of the Secretary arm at `a236e2b`. The interruption came 150.040 seconds after reservation. Seven Main calls and one summary had completed. The next summary had HTTP 200 and 28,111 bytes without a terminal frame or usage. The worker RPC applied a fixed 150-second timer to the whole action and interrupted the process group. Cleanup then requested a stop from the exited worker. A failed RPC and a surviving process shared `S_STOP_UNCONFIRMED`. The operator separately confirmed process and dedicated PG shutdown. The uncertain step and wire stay incomplete and cannot be sent again. This repair used redacted evidence without accessing the live tree.
+
+**实现 / Implementation.** 以 H2 `6158c26` 为基线。投递及已发起的维护操作按冻结的 `idleMs` 和单调时钟计无进展时长。H2 校验入站、预留出站、收到响应头和响应块、持久化回执时通知。安静期间通过只读 API 核同域、同实例、严格递增的游标。普通轮询、失败和重复游标不延长等待。上游独立失活检查继续生效。机会的截止、步数及时间上限仍限制开始新轮询，已启动的操作完整计时，超限按原审计规则处理。`secretary.wait` 记录计时、通知和游标计数。没有增加投递、维护机会或模型权限。
+
+On H2 `6158c26`, delivery and started maintenance operations use frozen `idleMs` on a monotonic clock. H2 reports incoming request validation, outbound reservation, response headers and chunks, and persisted receipts. During quiet periods a read-only probe checks for a strictly increasing cursor on the same domain and instance. Polling alone, failed probes and unchanged cursors confer no time. The upstream idle guard remains independent. Deadline, steps and duration still bound new polls. Started work counts in full, with excess time subject to the existing audit. `secretary.wait` records timing, notifications and cursor counts. No extra deliveries, maintenance opportunities or model permissions were added.
+
+**停域 / Shutdown.** 停机只运行一次。中断后禁发后续 RPC。分别记录正常响应、强制停止、独立进程组退出、工具桥关闭、专属 PG 身份核验与停库结果。只有物理停域确认后才释放域，任一项未核实则保持占用。未决或非正常停止不产生可恢复检查点。恢复还要复核 `secretary.termination` 对应启动代次、进程组与进程均已退出，以及原有域、数据库、账本与副作用一致性。H2 继续拒绝未决恢复。
+
+Cleanup runs once. Interrupted workers receive no further RPCs. The receipt separates normal acknowledgement, forced termination, process-group exit, bridge closure, dedicated PG identity and PG shutdown. Release requires confirmed physical shutdown of every opened component. An uncertain action or abnormal exit cannot produce a recovery checkpoint. Resume also checks `secretary.termination` against the boot generation, verifies both worker and group absence, and retains the domain, database, ledger and effects checks. H2 continues to reject unresolved recovery.
+
+**局部验证 / Scoped verification.** 本地独立 Core、独立 PG 与无凭据回环。首次长请求用每 22 秒一个字节模拟 154 秒单条 SSE。S 自身 `transport.ts` 的单次尝试上限为 120,000 毫秒，约 120.5 秒断开。H3S 计时未过期，已收到 6 字节，H2 首错 `FORMAL_NETWORK_UNCERTAIN`，状态 UNKNOWN。未修改 S，不重发。另一次沉默模拟发送首字节后停止，在 7 秒失活门限下记录 `FORMAL_WIRE_IDLE`，保留游标 1、未决动作和唯一 UNKNOWN 请求，域关闭，恢复被拒绝。两次均封存为不完整。
+
+The local tests used isolated Core and PG with an unauthenticated loopback. The first long test attempted one 154-second SSE response, one byte every 22 seconds. S has a native 120,000 ms per-attempt limit in `transport.ts`. It disconnected around 120.5 seconds after six bytes. The H3S timer had not expired. H2 recorded `FORMAL_NETWORK_UNCERTAIN` and UNKNOWN. S stayed unchanged and there was no resend. A separate silent response stopped after one byte. A seven-second idle threshold produced `FORMAL_WIRE_IDLE`, cursor one, a pending action and one UNKNOWN request. Physical shutdown was confirmed and resume was refused. Both runs were sealed incomplete.
+
+两组测试按顺序执行。最初在长流模拟仍持有宿主控制锁时并行启动调度回归，得到 `CONTROLLER_BUSY`。保留首错，未解锁或绕过隔离。
+
+Run these suites sequentially. An initial concurrent schedule regression hit `CONTROLLER_BUSY` while the slow stream held the host lease. The first failure is preserved. No lock was removed or bypassed.
+
+```sh
+npm run check
+env -i PATH="$PATH" H3S_WORKER_WAIT=1 BENCHMARK_DISABLE_JUDGE=1 node --import tsx --test --test-name-pattern 'Secretary worker' test_case/offline/benchmark/measurement-formal-secretary.test.ts
+env -i PATH="$PATH" BENCHMARK_DISABLE_JUDGE=1 V3_PRIVATE_PACK="$G" node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-{formal-secretary-wait,formal-schedule,formal-window,v3-m,v3-s}.test.ts
+```
+
+改用单动作两次模型调用，中间一次只读 `sandbox_mail.list`，每次四段间隔各 19.5 秒。首次跨工具模拟动作持续 157.674 秒，计入 18 次 H2 通知与 2 次游标前移，正常暂停并恢复。恢复时原生对齐到期，模拟端点为禁用推理的对齐请求错误附带推理，H2 拒绝 `FORMAL_UNEXPECTED_REASONING`。原域未决封存。新域复测按已有 W3 脚本省去对齐推理，保留自然维护调用，逐条核对回执。
+
+The revised action used two model calls around one read-only `sandbox_mail.list`, with four 19.5-second gaps per call. The first tool test ran for 157.674 seconds with 18 H2 notifications and two cursor advances. Pause and resume succeeded. Native alignment became due on resume. The fixture wrongly included reasoning on a disabled-thinking request. H2 rejected it with `FORMAL_UNEXPECTED_REASONING`. The unresolved domain was sealed. The new fixture follows the W3 script by omitting alignment reasoning and checks every receipt including naturally occurring maintenance.
+
+**结果 / Results.** 复测通过。首动作耗时 157.636 秒，18 次通知与 2 次游标前移，冻结失活门限为 30 秒。游标 2 正常停机，同域恢复至 3 再正常停机，6 个回执均完成，包括 3 次 Main 与各一次摘要、提取、对齐。按测试设计仅验证 W3 前缀。类型检查通过，串行回归 46 项中 37 项通过，9 项历史运行开关未启，含本次新增 6 项纯测试全通过。另行执行的两个产品回环用例均通过。下表四份不完整封存均通过 `verifyFormal`，无残余域占用，专属 PG 无 PID 文件。真实上游修复复测、完整双臂 W、F/E、CI 为 **NOT_TESTED**。
+
+The rerun passed. The first delivery took 157.636 seconds with 18 notifications, two cursor advances and a 30-second idle threshold. It stopped cleanly at cursor two, resumed in the same domain and stopped cleanly at three. Six receipts completed, covering three Main calls, one summary, one extraction and one alignment. This test intentionally covers a W3 prefix. Type checking passed. Serial regression passed 37 of 46 including all six new unit tests. Nine legacy runtime flags were off. Both separately exercised product loopback cases passed. All four incomplete seals below passed `verifyFormal`, with zero remaining owners and no dedicated PG PID file. A live rerun of the fix, full paired W, F/E and CI remain **NOT_TESTED**.
+
+| 回环 / Loopback | 封存摘要 / Seal SHA-256 |
+| --- | --- |
+| 单次尝试上限 / Native attempt limit | `f01e01fa53d633939d2a1f989efc8657b1887f10e7569e04b21bd5c91911e26d` |
+| 失活 / Idle | `a3af8b652a6112962423feb159373043c5671a3b22873d9ce90d2a5c7189dbb0` |
+| 首次跨工具 / First tool test | `5f8b8fe36eb01bf0956f1cf38708d2d1a03a10b1c4653957a41ebf166ec957a4` |
+| 正常停续 / Clean stop and resume | `425070b7d8332087be4193f38fdc52fafebfd4d8e3547f32002f2435d0ee2798` |

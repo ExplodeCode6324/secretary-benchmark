@@ -44,6 +44,23 @@ function recovery(
       const stop = evidence("secretary.stopped");
       const ledger = evidence("secretary.ledger");
       const boot = evidence("secretary.boot");
+      const closed = evidence("secretary.termination").value;
+      check(
+        closed.confirmed === true &&
+          closed.graceful === true &&
+          closed.quarantined === false &&
+          closed.owner === boot.value.owner &&
+          closed.generation === boot.value.generation &&
+          closed.process?.state === "STOPPED" &&
+          closed.process.acknowledged === true &&
+          closed.process.forced === false &&
+          closed.process.group === boot.value.group &&
+          Number.isSafeInteger(boot.value.group) &&
+          boot.value.group > 1 &&
+          closed.tools?.state === "STOPPED" &&
+          closed.pg?.state === "STOPPED",
+        "FORMAL_SECRETARY_TERMINATION",
+      );
       const effects = evidence("secretary.effects");
       check(
         stop.value.generation === boot.value.generation &&
@@ -59,11 +76,13 @@ function recovery(
           boot.value.db === sha(String(db.systemID)),
         "FORMAL_SECRETARY_PG",
       );
-      try {
-        process.kill(boot.value.pid, 0);
-        throw Error("FORMAL_SECRETARY_PROCESS");
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+      for (const id of [boot.value.pid, -boot.value.group]) {
+        try {
+          process.kill(id, 0);
+          throw Error("FORMAL_SECRETARY_PROCESS");
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+        }
       }
       const host = new SandboxLedger(
         workload.fixtures,
@@ -144,6 +163,7 @@ export async function executeSecretary(
         signal,
         position: h.position,
         assertWire: h.assertWire,
+        onProgress: () => a?.onProgress(),
         onRequest: (r, s) => a!.onRequest(r, s),
         requestKey: (r) => a!.requestKey(r),
       });

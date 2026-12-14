@@ -463,3 +463,134 @@ for (const branch of [
     },
   );
 }
+
+// Exercise the real worker, detached supervisor and H2 progress path with
+// unauthenticated loopback bytes only. Each run has a separate database.
+for (const trial of ["progress", "silent"] as const)
+  test(
+    "Secretary worker " + trial + " transport and domain proof",
+    {
+      skip: process.env.H3S_WORKER_WAIT !== "1",
+    },
+    async (t) => {
+      let id = "",
+        seq = 0;
+      const server = http.createServer(async (req, res) => {
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        assert.equal(req.headers.authorization, undefined);
+        const r = inspectRequest(
+          "secretary",
+          ++seq,
+          JSON.parse(Buffer.concat(chunks).toString()),
+        );
+        const reply =
+          seq === 1 && trial === "progress"
+            ? { calls: [{ name: "sandbox_mail", args: { operation: "list" } }] }
+            : defaultReply(r);
+        const { bytes, mediaType } = encodeReply(go.model, r, reply);
+        res.writeHead(200, { "content-type": mediaType });
+        if (trial === "silent") {
+          res.write(bytes.subarray(0, 1));
+          return;
+        }
+        if (seq <= 2) {
+          // Two calls in one action, across a read-only tool. Each stays
+          // under Core's native 120 s attempt timer. Together they exceed
+          // the former 150 s command timer with no 30 s idle interval.
+          for (let i = 0; i < 4 && !res.destroyed; i++) {
+            res.write(bytes.subarray(i, i + 1));
+            await new Promise((resolve) => setTimeout(resolve, 19500));
+          }
+          if (res.destroyed) return;
+          if (seq === 2) stopFormal(id);
+          res.end(bytes.subarray(4));
+        } else {
+          stopFormal(id);
+          // Natural alignment can be due on resume after the long action.
+          res.end(
+            r.role === "alignment"
+              ? bytes
+                  .toString()
+                  .replace(',"reasoning_content":"Scripted fixture."', "")
+              : bytes,
+          );
+        }
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      t.after(() => {
+        server.closeAllConnections();
+        server.close();
+      });
+      const port = (server.address() as { port: number }).port;
+      const o = fixture("http://127.0.0.1:" + port + "/v1/chat/completions");
+      if (trial === "silent") o.idleMs = 7000;
+      const s = windowSchedule(o);
+      id = s.manifest.runs[0].run;
+      t.diagnostic(id);
+      const current = () => s.select(id).spec;
+      const { freeze } = await prepareFormal({ current });
+      const options = { id, current, freeze };
+      const execute = (mode: "run" | "resume") =>
+        executeSecretary(options, mode, s);
+      if (trial === "progress") {
+        const paused = await execute("run");
+        assert.equal(paused.cursor, 2);
+        assert.ok(paused.paused);
+        const resumed = await execute("resume");
+        assert.equal(resumed.cursor, 3);
+        assert.ok(resumed.paused);
+      } else {
+        await assert.rejects(
+          execute("run"),
+          /FORMAL_(SECRETARY_IDLE|CAPTURE_CLOSED|NETWORK_UNCERTAIN|WIRE_PENDING|WIRE_IDLE|QUARANTINED)|S_WORKER_deliver_FAILED/,
+        );
+        await assert.rejects(execute("resume"), /FORMAL_WRONG_MODE/);
+      }
+      const v = await sealFormal(id, freeze, { incomplete: true });
+      const values = (source: string) =>
+        v.refs.flatMap((r) =>
+          r.source === source && "value" in r.content
+            ? [v.json(r.content.value) as Record<string, unknown>]
+            : [],
+        );
+      const waits = values("secretary.wait");
+      const stops = values("secretary.termination");
+      assert.equal(v.owners.size, 0);
+      assert.ok(stops.length && stops.every((s) => s.confirmed === true));
+      t.diagnostic(
+        JSON.stringify({
+          digest: v.digest,
+          seq,
+          elapsed: waits[0]?.elapsedMs,
+          wireEvents: waits[0]?.wireEvents,
+          expired: waits[0]?.expired,
+          reason: v.failure?.reason,
+        }),
+      );
+      if (trial === "progress") {
+        assert.equal(v.state, "PAUSED");
+        const wires = values("capture.receipt");
+        assert.equal(wires.length, seq);
+        assert.ok(wires.every((w) => w.complete));
+        assert.equal(wires.filter((w) => w.role === "main").length, 3);
+        assert.equal(v.wire.size, seq);
+        assert.equal(waits.length, 2);
+        assert.ok(Number(waits[0].elapsedMs) > 150000);
+        assert.ok(Number(waits[0].wireEvents) >= 8);
+        assert.ok(waits.every((w) => !w.expired));
+        assert.equal(values("secretary.stopped").length, 2);
+        assert.ok(stops.every((s) => s.graceful === true && !s.quarantined));
+      } else {
+        assert.equal(v.state, "FAILED");
+        assert.equal(seq, 1);
+        assert.equal(v.pending, "step-2");
+        assert.equal(v.cursor, 1);
+        assert.equal(values("secretary.stopped").length, 0);
+        assert.equal(stops[0].quarantined, true);
+        assert.equal(v.wire.size, 1);
+        assert.equal([...v.wire.values()][0].status, "UNKNOWN");
+      }
+    },
+  );

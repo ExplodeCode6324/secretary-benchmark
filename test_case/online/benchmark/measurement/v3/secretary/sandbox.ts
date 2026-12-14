@@ -156,21 +156,33 @@ export function launch(
   child.stdin!.on("error", () => {
     failed = true;
   });
+  let interrupted = false;
   const interrupt = () => {
+    interrupted = true;
     if (child.connected) child.send("stop", () => {});
   };
-  async function call(command: string, data: unknown = {}, ms = 150_000) {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+  async function call(command: string, data: unknown, limit: AbortSignal) {
+    const deadline = AbortSignal.any([signal, limit]);
     deadline.throwIfAborted();
-    deadline.addEventListener("abort", interrupt, { once: true });
+    let abort: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => {
+        interrupt();
+        reject(deadline.reason);
+      };
+      deadline.addEventListener("abort", abort, { once: true });
+    });
     try {
       requireThat(
-        !failed && child.exitCode === null && !child.stdin!.destroyed,
+        !interrupted &&
+          !failed &&
+          child.exitCode === null &&
+          !child.stdin!.destroyed,
         "S_WORKER_STOPPED",
       );
       const id = randomUUID();
       child.stdin!.write(JSON.stringify({ id, command, data }) + "\n");
-      const line = await lines.next();
+      const line = await Promise.race([lines.next(), cancelled]);
       deadline.throwIfAborted();
       requireThat(!line.done, "S_WORKER_EXIT");
       const result = JSON.parse(line.value);
@@ -178,11 +190,15 @@ export function launch(
       requireThat(!result.failure, "S_WORKER_" + command + "_FAILED");
       return result.data;
     } finally {
-      deadline.removeEventListener("abort", interrupt);
+      deadline.removeEventListener("abort", abort!);
     }
   }
   return {
     call,
+    pid: child.pid,
+    get interrupted() {
+      return interrupted || signal.aborted;
+    },
     async close() {
       child.stdin!.end();
       const timer = setTimeout(interrupt, 3000);
@@ -194,6 +210,7 @@ export function launch(
           }),
         ]);
         if (child.pid) await confirmGroupStopped(child.pid);
+        return { forced: interrupted };
       } finally {
         clearTimeout(timer);
       }

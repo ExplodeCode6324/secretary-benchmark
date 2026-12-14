@@ -27,6 +27,7 @@ export function interrupted(
     plan.arm === "prokbot" &&
       plan.prokbotBuild &&
       plan.lifecyclePolicy === policyFor(s) &&
+      plan.windowVersion === inputs.config.windowVersion &&
       v.frozen.freeze === freeze &&
       plan.run === inputs.run &&
       plan.hashes.source === inputs.source.sha256 &&

@@ -156,6 +156,7 @@ export function validatePlan(input: unknown): Plan {
     "V3_RESET_POLICY",
   );
   const { lifecyclePolicy: policy, prokbotBuild: build } = input;
+  requireThat(!input.windowVersion || policy === pairPolicy, "RB_SCOPE");
   if (policy === pairPolicy) {
     requireThat(
       input.transport === "scripted" &&

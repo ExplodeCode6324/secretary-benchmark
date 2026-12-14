@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   windowWorkload,
   windowWorkloadV2,
+  windowWorkloadV3,
 } from "../../online/benchmark/measurement/formal/schedule/window.ts";
 import { formalDigest } from "../../online/benchmark/measurement/formal/contract.ts";
 import { SandboxLedger } from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
@@ -179,4 +180,32 @@ test("W2 retains all W1 payloads, bounds both pending intervals and preserves co
     const token = d.text.match(/[a-f0-9]{12}/)![0];
     assert.equal(deliveries.filter((d) => d.text.includes(token)).length, 1);
   }
+});
+
+test("W3 preserves W2 through restart and always delivers two neutral observations", () => {
+  const w = windowWorkloadV3(options),
+    old = windowWorkloadV2(options);
+  assert.equal(w.windowVersion, "issue8-private-window-v3");
+  assert.equal(w.steps.length, 34);
+  assert.deepEqual(w.steps.slice(0, -3), old.steps.slice(0, -1));
+  assert.deepEqual(w.opportunities, old.opportunities);
+  assert.deepEqual(w.cuts, old.cuts);
+  assert.deepEqual(w.items, []);
+  assert.deepEqual(w.fixtures, old.fixtures);
+  assert.notEqual(w.sha256, old.sha256);
+  const other = windowWorkloadV3({ ...options, seed: "c".repeat(64) });
+  const extra = w.steps.slice(-3, -1);
+  assert.deepEqual(extra, other.steps.slice(-3, -1));
+  for (const [i, s] of extra.entries()) {
+    assert.equal(s.phase, "followup");
+    assert(s.action === "deliver");
+    assert.equal(s.delivery.sequence, i + 28);
+    assert.equal(s.delivery.route, "user_message");
+    assert(
+      !/accession|code|collection|order|flag|sleeve|catalog|tool|memory|restart|[a-f0-9]{12}/i.test(
+        s.delivery.text,
+      ),
+    );
+  }
+  assert.equal(w.steps.at(-1)?.action, "close");
 });

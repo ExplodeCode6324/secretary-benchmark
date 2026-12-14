@@ -24,6 +24,7 @@ import {
   type Delivery,
   type Plan,
 } from "./contract.ts";
+import { windowVersion, windowVersionV2 } from "../formal/schedule/window.ts";
 import { pairProfile, pairPolicy } from "./pair.ts";
 import { pairReply, pairWorkload } from "./pair-workload.ts";
 import { freezePlan } from "./config.ts";
@@ -86,6 +87,9 @@ const schema = T.Object(
     runtime: T.Literal("pinned-local"),
     semanticTime: T.String(),
     deadline: T.String(),
+    windowVersion: T.Optional(
+      T.Union([T.Literal(windowVersionV2), T.Literal(windowVersion)]),
+    ),
     pairSeed: T.Optional(T.String({ pattern: "^[a-f0-9]{64}$" })),
     privateRoot: T.Optional(T.String()),
     longMemRoot: T.Optional(T.String()),
@@ -150,6 +154,7 @@ export function parseConfig(value: unknown): Config {
   requireThat(variants.size <= 1, "V3_MIXED_BUILDS");
   if (
     value.pairSeed !== undefined ||
+    value.windowVersion !== undefined ||
     value.samples.some((s) => s.scenario === "pair")
   ) {
     const first = value.samples[0];
@@ -294,6 +299,11 @@ function privateInputs(directory: string) {
   };
 }
 export function compileInputs(config: Config, run: string) {
+  // Preserve W1 reports but refuse new dispatches or resumes under the dropped-source schedule.
+  requireThat(
+    !config.pairSeed || config.windowVersion === windowVersion,
+    "RB_RETIRED_WINDOW",
+  );
   const p = config.privateRoot ? privateInputs(config.privateRoot) : null;
   const l = config.longMemRoot ? loadLongMem(local(config.longMemRoot)) : null;
   function subset() {
@@ -332,6 +342,7 @@ export function workload(config: Config, s: Sample) {
   requireThat(s.scenario === "pair" && config.pairSeed, "RB_CONFIG");
   return pairWorkload({
     seed: config.pairSeed,
+    windowVersion: config.windowVersion,
     semanticTime: config.semanticTime,
     deadline: config.deadline,
     maxSteps: s.maxSteps,
@@ -442,6 +453,7 @@ export function planFor(
     repeat: 1,
     profile: profile(s),
     ...(policyFor(s) ? { lifecyclePolicy: policyFor(s) } : {}),
+    ...(config.windowVersion ? { windowVersion: config.windowVersion } : {}),
     ...(build ? { prokbotBuild: build } : {}),
     transport: "scripted",
     taskMode: scenario === "strict" ? "strict" : "default",

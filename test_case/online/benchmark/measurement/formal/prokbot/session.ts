@@ -72,6 +72,8 @@ export function session(
   const ledger = new SandboxLedger(
     structuredClone(h.fixtures),
     h.recordOwnWrite,
+    undefined,
+    run.spec.bindings.domain,
   );
   let driver: FormalDriver | undefined;
   let release: (() => void) | undefined;

@@ -97,9 +97,14 @@ export function verifyPause(
       const frame: Frame = JSON.parse(
         load(formalRoot(spec.plan.run), completed.at(-1)!.state).toString(),
       );
-      const ledger = new SandboxLedger(workload.fixtures, () => {
-        throw Error("FORMAL_PROK_REPLAY");
-      });
+      const ledger = new SandboxLedger(
+        workload.fixtures,
+        () => {
+          throw Error("FORMAL_PROK_REPLAY");
+        },
+        undefined,
+        domain,
+      );
       ledger.restore(read(witness.ledger), witness.ledger.content.value.sha256);
       check(
         frame.session === guest.bot &&

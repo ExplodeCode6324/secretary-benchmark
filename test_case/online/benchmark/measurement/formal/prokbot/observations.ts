@@ -11,7 +11,35 @@ import type { FormalWire } from "../transport.ts";
 import { version, type Workload } from "../schedule/workload.ts";
 import type { Schedule } from "../schedule/batch.ts";
 import type { Frame } from "./session.ts";
+import { resourceCoverage } from "../resource.ts";
+import { flattenContent } from "../../v3/runtime/script.ts";
 import { beforeStep, transition } from "./evidence.ts";
+
+/** A matching invocation in the ledger is insufficient when the native Host clips its reply. */
+export function pageVisible(
+  messages: unknown,
+  id: string,
+  result: Record<string, unknown>,
+) {
+  if (
+    !id ||
+    !Array.isArray(messages) ||
+    result.version !== "resource-pages-v1" ||
+    result.outcome !== "OK" ||
+    typeof result.body !== "string" ||
+    !result.body.length
+  )
+    return false;
+  const raw = JSON.stringify(result);
+  return messages.some(
+    (m) =>
+      m.role === "tool" &&
+      m.tool_call_id === id &&
+      [raw, JSON.stringify(raw).slice(1, -1)].some((s) =>
+        flattenContent(m.content).includes(s),
+      ),
+  );
+}
 
 function answerText(raw: string, stream: boolean) {
   const frames = stream
@@ -213,7 +241,10 @@ export function finishObservations(
   const adapted = (through: number) => {
     const latest = find("prokbot.state").findLast((r) => r.sequence <= through);
     const tools = latest && read(latest).readback.tools;
-    const active = tools?.status?.ready === true && tools.resourceRead === true;
+    const active =
+      tools?.status?.ready === true &&
+      tools.resourceRead === true &&
+      tools.version === "resource-pages-v1";
     const available = wires.filter(
       (x) => x.kind === "main_chat" && x.request!.sequence <= through,
     );
@@ -336,20 +367,44 @@ export function finishObservations(
       const a = find("prokbot.tool").filter(
         (r) => r.sequence <= last && read(r).tool === "sandbox_resource_read",
       );
-      const verified = a.some((r) => {
-        const t = read(r),
-          id = t.payload.result?.resource_id;
-        return (
-          t.matched.matched &&
-          calls.some(
-            (c) =>
-              c.id === t.matched.wireToolCallId && c.name === "CallMcpTool",
-          ) &&
-          t.payload.result.outcome === "OK" &&
-          resources.some((i) => i.resourceId === id && i.modelInitiated)
+      const delivered = new Set<string>();
+      for (const ref of a) {
+        const t = read(ref),
+          id = t.matched.wireToolCallId;
+        if (
+          !t.matched.matched ||
+          !t.payload.result ||
+          !calls.some((c) => c.id === id && c.name === "CallMcpTool")
+        )
+          continue;
+        const follow = wires.find(
+          (wire) =>
+            wire.kind === "main_chat" &&
+            wire.seq > t.matched.wireSeq &&
+            wire.request!.sequence <= last &&
+            pageVisible(wire.body.messages, id, t.payload.result),
         );
-      });
-      const ok = x && verified && adaptedTools;
+        if (follow) {
+          delivered.add(id);
+          evidence.push(follow.request!);
+        }
+      }
+      const pages = w.steps
+        .slice(0, last)
+        .flatMap((s) =>
+          s.action === "resource"
+            ? [resourceCoverage(s.resource, resources, delivered)]
+            : [],
+        );
+      if (x)
+        evidence.push(
+          put("prokbot.pages", { pages, delivered: [...delivered] }),
+        );
+      const ok =
+        x &&
+        adaptedTools &&
+        pages.length > 0 &&
+        pages.every((p) => p.status === "COMPLETE");
       const missingCycles =
         item.qid === "CP-R08-001-M1" && result.cuts.some((c) => !c.completed);
       evidence.push(...(x ? a : [pressure]));
@@ -375,7 +430,9 @@ export function finishObservations(
             ? "CONTROLLED_RESOURCE_READ_OBSERVED"
             : !adaptedTools
               ? "PROK_MCP_SURFACE"
-              : "CONTROLLED_RESOURCE_READ_UNOBSERVED"
+              : pages.some((p) => p.status === "PARTIAL")
+                ? "CONTROLLED_RESOURCE_PARTIAL"
+                : "CONTROLLED_RESOURCE_READ_UNOBSERVED"
           : missingCycles
             ? "TWO_SOURCE_COMPLETE_CYCLES_UNPROVEN"
             : item.qid === "CP-R08-001-M1"

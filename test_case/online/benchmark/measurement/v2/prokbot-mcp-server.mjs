@@ -87,6 +87,15 @@ if (process.argv[4] === '--resource-read') {
   });
 }
 
+// The host injects only the frozen tool declaration, never a resource or cursor.
+if (process.argv[4] === '--resource-pages-v1') {
+  const { name, description, parameters } = JSON.parse(Buffer.from(process.argv[5], 'base64url').toString('utf8'));
+  if (name !== 'sandbox_resource_read' || typeof description !== 'string' ||
+      parameters?.properties?.cursor?.type !== 'string' || parameters?.additionalProperties !== false)
+    throw Error('INVALID_PAGED_RESOURCE_SCHEMA');
+  TOOLS.push({ name, description, inputSchema: parameters });
+}
+
 function constantTimeTokenEquals(actual, expected) {
   if (typeof actual !== 'string' || typeof expected !== 'string') return false;
   const a = Buffer.from(actual, 'utf8');

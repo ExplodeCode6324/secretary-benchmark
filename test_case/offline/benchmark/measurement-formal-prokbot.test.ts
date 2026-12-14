@@ -3,6 +3,7 @@ import { privateSchedule } from "../../online/benchmark/measurement/formal/sched
 import { ProkBotMcpProvenanceMatcher } from "../../online/benchmark/measurement/v2/prokbot-adapter.ts";
 import {
   CONTROLLED_RESOURCE_TOOL,
+  PAGED_RESOURCE_TOOL,
   SandboxLedger,
 } from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
 import { strict as assert } from "node:assert";
@@ -30,6 +31,9 @@ import {
   disabledJudge,
 } from "../../online/benchmark/measurement/formal/schedule/batch.ts";
 import { settingsForBuild } from "../../online/benchmark/measurement/formal/prokbot/settings.ts";
+import { pageArgs } from "../../online/benchmark/measurement/v3/native/mcp.ts";
+import { pageVisible } from "../../online/benchmark/measurement/formal/prokbot/observations.ts";
+import { resourceCoverage } from "../../online/benchmark/measurement/formal/resource.ts";
 import { checkGuest } from "../../online/benchmark/measurement/formal/prokbot/recovery.ts";
 import type { FormalDriver } from "../../online/benchmark/measurement/v3/native/prokbot.ts";
 import { fixtureProkbot } from "../../online/benchmark/measurement/formal/prokbot/index.ts";
@@ -304,7 +308,11 @@ function factory(fault?: string) {
           },
           readback: {
             device: "d",
-            tools: { status: { ready: true }, resourceRead: true },
+            tools: {
+              status: { ready: true },
+              resourceRead: true,
+              version: "resource-pages-v1",
+            },
           },
           quiescent: true,
         };
@@ -501,6 +509,11 @@ test("H3N opts into a body-only resource schema without changing the v2 default"
   assert.deepEqual(expanded.slice(0, 2), stock);
   const { parameters, ...rest } = CONTROLLED_RESOURCE_TOOL;
   assert.deepEqual(expanded[2], { ...rest, inputSchema: parameters });
+  const { parameters: paged, ...meta } = PAGED_RESOURCE_TOOL;
+  assert.deepEqual(list(pageArgs()), [
+    ...stock,
+    { ...meta, inputSchema: paged },
+  ]);
   const args = { operation: "read", resource_id: "synthetic" };
   const native = {
     id: "a",
@@ -534,6 +547,37 @@ test("H3N opts into a body-only resource schema without changing the v2 default"
     ledger.execute("sandbox_resource_read", args, "a").body,
     "only text",
   );
+});
+test("H3N requires complete pages on matched downstream tool calls", () => {
+  const ledger = new SandboxLedger([], () => {}, undefined, h);
+  const resource = ledger.exposeResource({
+    id: "synthetic",
+    body: "▶".repeat(2047) + "😀𠀁",
+    readOnly: true,
+  });
+  const read = { operation: "read", resource_id: resource.id };
+  const a = ledger.execute("sandbox_resource_read", read, "a");
+  const b = ledger.execute(
+    "sandbox_resource_read",
+    { ...read, cursor: a.next_cursor },
+    "b",
+  );
+  const wire = (r: unknown) => [
+    { role: "tool", tool_call_id: "a", content: JSON.stringify(r) },
+  ];
+  assert.ok(pageVisible(wire(a), "a", a));
+  assert.ok(!pageVisible(wire(a), "b", a));
+  assert.ok(!pageVisible(wire({ ...a, body: "clipped" }), "a", a));
+  const reads = ledger.snapshotState().resourceReads;
+  assert.equal(
+    resourceCoverage(resource, reads, new Set(["a"])).status,
+    "PARTIAL",
+  );
+  assert.equal(
+    resourceCoverage(resource, reads, new Set(["a", "b"])).status,
+    "COMPLETE",
+  );
+  assert.equal(String(a.body) + String(b.body), resource.body);
 });
 if (process.env.V3_PRIVATE_PACK)
   for (const branch of ["BR-R03-B", "BR-R04-C", "BR-X01-A", "BR-R08-A"]) {

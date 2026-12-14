@@ -14,6 +14,7 @@ import {
   rebuildBridgeWithBoundedAttempts,
   type BridgeRebuildAttemptRecord,
 } from "../../v2/prokbot-adapter.ts";
+import { PAGED_RESOURCE_TOOL } from "../../v2/sandbox-ledger.ts";
 import type { Context } from "./types.ts";
 
 const name = "benchmark-sandbox";
@@ -23,6 +24,12 @@ const source = fileURLToPath(
 );
 
 /** One authenticated bridge per Host generation. Only the current turn's R replies can authorize effects. */
+export function pageArgs() {
+  return [
+    "--resource-pages-v1",
+    Buffer.from(JSON.stringify(PAGED_RESOURCE_TOOL)).toString("base64url"),
+  ];
+}
 export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
   const resourceRead =
     o.run.frozen.plan.transport === "live" &&
@@ -207,12 +214,7 @@ export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
     const mcpServers = {
       [name]: {
         command: "/exec-daemon/node",
-        args: [
-          script,
-          "--server",
-          sock,
-          ...(resourceRead ? ["--resource-read"] : []),
-        ],
+        args: [script, "--server", sock, ...(resourceRead ? pageArgs() : [])],
         env: { BENCHMARK_MCP_BRIDGE_TOKEN: token },
       },
     };
@@ -319,7 +321,9 @@ export function mcp(o: Context, e: ProkBotExecutorConfig, project: string) {
       await check();
       return {
         status,
-        ...(resourceRead ? { resourceRead: true } : {}),
+        ...(resourceRead
+          ? { resourceRead: true, version: "resource-pages-v1" }
+          : {}),
         attempts: structuredClone(attempts),
         provenance: matcher.snapshot(),
       };

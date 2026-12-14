@@ -15,7 +15,7 @@ import {
   type WindowInput,
   type Workload,
 } from "./workload.ts";
-import { windowWorkload } from "./window.ts";
+import { windowVersion, windowWorkload, windowWorkloadV2 } from "./window.ts";
 import { wireGuard } from "./guard.ts";
 
 type Arm = "secretary" | "prokbot";
@@ -48,6 +48,7 @@ export type PrivateOptions = Shared & {
 export type WindowOptions = Shared & { purpose: "window" };
 export type ScheduleOptions = PrivateOptions | WindowOptions;
 type Table = {
+  windowVersion?: typeof windowVersion;
   runs: ScheduledRun[];
   keys: {
     run: string | null;
@@ -65,13 +66,22 @@ type Table = {
 };
 export const disabledJudge = formalDigest({ version, judge: "DISABLED" });
 export function windowSchedule(o: WindowOptions) {
+  return buildWindowSchedule(o, false);
+}
+
+/** No spec or dispatch handle is returned for the superseded workload. */
+export function replayWindowV1(o: WindowOptions) {
+  const { manifest, schedule, batch } = buildWindowSchedule(o, true);
+  return { manifest, schedule, batch };
+}
+function buildWindowSchedule(o: WindowOptions, legacy: boolean) {
   check(
     o.purpose === "window" &&
       !("root" in o) &&
       o.conditions.judge === disabledJudge,
     "H4_WINDOW_ONLY",
   );
-  const w = windowWorkload(o);
+  const w = legacy ? windowWorkload(o) : windowWorkloadV2(o);
   const runs = (["secretary", "prokbot"] as const).map((arm) => ({
     id: "W-" + arm,
     block: "W",
@@ -80,6 +90,7 @@ export function windowSchedule(o: WindowOptions) {
     repeat: 1,
   }));
   return assemble(o, {
+    ...(legacy ? {} : { windowVersion }),
     runs,
     keys: [],
     work: new Map([["W", w]]),
@@ -147,6 +158,7 @@ export function assemble(o: ScheduleOptions, t: Table) {
   const { audit, materials, controls, scorer } = t;
   const contract = {
     version,
+    ...(t.windowVersion ? { windowVersion: t.windowVersion } : {}),
     purpose,
     ...common,
     audit,

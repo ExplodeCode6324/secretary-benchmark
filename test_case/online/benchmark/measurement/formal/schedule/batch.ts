@@ -187,7 +187,9 @@ function validate(o: ScheduleOptions, historical = false) {
     [secretary, prokbot].every(
       (a) => (a.profile.workPolicy === workPolicy) === !historical,
     ) &&
-      (historical || (maxSteps === 180 && maxDurationMs === 180000)),
+      (historical ||
+        o.route.kind === "fixture" ||
+        (maxSteps === 180 && maxDurationMs === 180000)),
     "H4_POLICY_DRIFT",
   );
   return {

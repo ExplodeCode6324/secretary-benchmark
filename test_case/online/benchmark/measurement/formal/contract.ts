@@ -136,7 +136,7 @@ export function immutable<T>(v: T): T {
 
 // Validate the common v3 scope, with live-only profile and build rules here.
 // v3's scripted-only lifecycle, credential and experiment gates stay intact.
-function assertLivePlan(p: unknown): asserts p is Plan {
+function assertLivePlan(p: unknown, fixture: boolean): asserts p is Plan {
   assertPlanShape(p);
   const { arm, profile, reset, prokbotBuild: build } = p;
   requireThat(
@@ -177,7 +177,7 @@ function assertLivePlan(p: unknown): asserts p is Plan {
           o.deadline === p.opportunities[0].deadline &&
           (o.phase === "none"
             ? !o.maxSteps && !o.maxDurationMs
-            : o.maxSteps === 180 && o.maxDurationMs === 180000),
+            : fixture || (o.maxSteps === 180 && o.maxDurationMs === 180000)),
       ),
       "FORMAL_OPPORTUNITY",
     );
@@ -249,7 +249,7 @@ function assertLivePlan(p: unknown): asserts p is Plan {
 }
 export function assertFormalSpec(spec: unknown): asserts spec is FormalSpec {
   requireThat(Check(descriptor, spec), "FORMAL_SPEC");
-  assertLivePlan(spec.plan);
+  assertLivePlan(spec.plan, spec.route.kind === "fixture");
   const { route, actions } = spec;
   if (spec.plan.profile.workPolicy === workPolicy) {
     const p = spec.plan;

@@ -11,14 +11,16 @@
 | 单轨代码与现行文档 / Single-policy change | `03b1db26815c5ba5aea878db1d0b593b1d458e02` |
 | I-X 请求分段修复 / I-X request segment fix | `e5c91d9a4440785828e56a6c87d78e2093326fca` |
 | Core K1 | `601838551a4d51150efca1970fb73515666bdbeb` |
-| 本地四处换版 / Local pin update | `97f7fa9ccf58981a6ef9282263c15fab7dc8d495` |
+| K1 本地四处换版 / Local K1 pin | `97f7fa9ccf58981a6ef9282263c15fab7dc8d495` |
 | 模拟用量修复 / Scripted usage fix | `d4c909ab8fb887badfbe2d0a8867474a8baa2a02` |
+| Core K2 | `ec24400a5b174a86322038fa36574f47fb9fa2eb` |
+| K2 本地四处换版 / Local K2 pin | `d6dd004984d8c33e63366e64ef9955730123ec2e` |
 | 原受测 Core / Original measurement v3 target | `ecea5c2df5606db218452c4815b251ae09a31b8a` |
 | [#13](https://github.com/ExplodeCode6324/secretary-benchmark/pull/13) 只读归档 / Read-only archive | `0680062cf065aa0694ef313f9d6ff07f402ac8ab` |
 
-**现状 / Status.** 依 Master 后续决定，现役只读新配置。本地 v3 已固定 K1，默认 F 等定向检查 21/21，隔离 worker 选测 4/4。远端可取性、独立复核、CI 与发布待办。按原代码和原冻结复查历史证据。
+**现状 / Status.** 依 Master 后续决定，现役只读新配置。本地 v3 已固定 K2，默认 F 等定向检查 21/21，隔离 worker 选测 4/4。远端可取性、独立复核、CI 与发布待办。按原代码和原冻结复查历史证据。
 
-Master subsequently selected the new configuration only. The local v3 reader now pins K1. All 21 focused checks including default F and four selected isolated worker checks passed. Remote availability, independent review, CI and publication remain pending. Use original code and settings for historical evidence.
+Master subsequently selected the new configuration only. The local v3 reader now pins K2. All 21 focused checks including default F and four selected isolated worker checks passed. Remote availability, independent review, CI and publication remain pending. Use original code and settings for historical evidence.
 
 ## 范围与首错 / Scope and first failures
 
@@ -164,10 +166,34 @@ BENCHMARK_V3_S_RUNTIME=1 BENCHMARK_DISABLE_JUDGE=1 \
   test_case/offline/benchmark/measurement-v3-s.test.ts
 ~~~
 
-**发布顺序 / Publication order.** K1 联验时 GitHub 按 SHA 查询返回 422。此后仅做本地换版。发布前须由 Core 保留 K1 并从批准远端用新递归检出验证。建议 #13 先入 main，再在新基线上整合 X。换版前 X 与 #13 `0680062` 私有合成后切 K1，四处换版的试验树为 `934f13be622817aaa294d914d0754a2244be8d8d`。首次导出缺备用对象路径，修复后又缺副本自己的依赖，10/13。补入锁定依赖后类型与默认 F、generation 13/13。该试验早于合成缓存修复，未合并 #13。
+**K1 发布建议（已更新） / Superseded K1 recommendation.** K1 联验时 GitHub 按 SHA 查询返回 422。此后仅做本地换版。发布前须由 Core 保留 K1 并从批准远端用新递归检出验证。建议 #13 先入 main，再在新基线上整合 X。换版前 X 与 #13 `0680062` 私有合成后切 K1，四处换版的试验树为 `934f13be622817aaa294d914d0754a2244be8d8d`。首次导出缺备用对象路径，修复后又缺副本自己的依赖，10/13。补入锁定依赖后类型与默认 F、generation 13/13。该试验早于合成缓存修复，未合并 #13。
 
 The GitHub lookup by K1 SHA returned 422 at integration time. Only local import was attempted for this pin change. Before publication preserve K1 in Core history and verify a fresh recursive checkout from the approved remote. Prefer landing #13 first and integrating X on the resulting main. The earlier private trial merged pre-pin X with #13 `0680062` and then changed all four references to K1 in the tree above. The first export lacked the alternate object path. The next fixture lacked its own dependencies and passed 10/13. With locked dependencies, types passed and default F plus generation passed 13/13. This trial predates the cache fixture change and did not merge #13 into X.
 
 用本地 X `d4c909a` 与 #13 试合成，K1 对象已在本机时 gitlink 可从 S2 快进。v3 锁、来源常量和 F 断言有三处冲突。整合时四处均保留 K1，保留 #13 功能和历史证据。重新核对实际合成提交、默认测试、隔离 worker、完整 verify、独立复核和 CI。本包未运行全套 benchmark、真实模型、#8 或远端 CI。各轮有重叠，分母不相加。
 
 With K1 locally available the X `d4c909a` and #13 trial fast-forwards the gitlink from S2. The v3 lock, source constant and F assertion conflict. Keep K1 in all four places and retain #13 features and historical receipts. Recheck the actual combined commit with default tests, isolated worker, full verify, independent review and CI. This package did not run a full benchmark, external models, #8 or remote CI. The reported test groups overlap.
+
+## K2 本地换版 / Local K2 pin
+
+Core 在 K1 复核后补入未决发送恢复（F1）。以下均为 K2 独立结果。K1 的封存、失败和试合成结果单独保留。
+
+Core added recovery for unresolved sends after the K1 review (F1). All results below come from K2. K1 archives, failures and trial merges remain separate.
+
+**指定 SHA / Explicit SHA.** X `cf4f864` 的 F 显式指定干净的 K2，定向检查 21/21。双仓源码类型、归一化锁和依赖清单检查通过。按上文 I-X 步骤运行独立 App 1/1，使用 K2 schema（SHA-256 `f46e5ade8a6f337a2201b1cdc4fbddccdc009063ff0465d940ce8e64b6e4b1a3`）。100000 窗的 32 项设置、五角色概览深比较和逐角色策略 ID、终发值篡改反例均通过。与 #125 驱动比较七档预算 7/7，重试档仅试算。
+
+X `cf4f864` passed 21/21 focused checks with F explicitly targeting clean K2. The combined source snapshot passed type, normalized lock and manifest checks. The independent App test passed 1/1 using the I-X procedure and K2 schema above. Checks covered 32 settings at 100000 tokens, deep comparison of five overview roles and rejection of each altered policy ID and final output value. All seven budget tiers matched the #125 driver. Retry tiers were calculated only.
+
+| K2 读取 / K2 readback | 结果 / Result |
+| --- | --- |
+| 调用 / Calls | Main 9, Task 1, Summary 7, Extraction 1, Alignment 1 |
+| 逐字节关联与用量 / Exact joins and usage | 19/19, 0 missing, 260 semantic blocks, 251 wire chunks |
+| 观察提示 / Observer warnings | 4 · Alignment sources ×2, COMPLETE cycles ×1, memory_read [3,43) of 12891 ×1 |
+
+**默认路径 / Default path.** 本地仅用 Git 文件协议取得完整 K2。提交 `d6dd004` 同步 gitlink、v3 锁、来源常量和 F 断言，保留 origin、来源校验、两处 Pi 和 v2。清除两个候选变量，复用上节命令，默认 F 等 21/21。首次并行预检的两次 `git write-tree` 争用索引锁，S 在测试启动前退出 128。串行重跑 S 4/4，零跳过。App 与四个 worker 的独立 PG 均已停机。另取脚本 worker 的 Main 诊断副本检查 K2 新字段 `outcome_unknown`。原样和两种合法合成结构均通过，五种非法结构均被拒绝。此项只检查 schema，未实测未决发送恢复。
+
+K2 was imported by full SHA over local Git file transport only. Commit `d6dd004` changed the gitlink, v3 lock, source constant and F assertion together. Origin, source checks, both Pi revisions and v2 stayed intact. With both overrides unset, the commands above passed 21/21 focused checks including default F. Concurrent preflight calls to `git write-tree` contended for the index lock. S exited 128 before tests started. The serial S rerun passed 4/4 with no skips. The App database and four worker databases stopped. On a copy of a scripted Main diagnostic, K2 accepted the original and two valid synthetic `outcome_unknown` shapes and rejected five invalid shapes. This schema check did not exercise send recovery.
+
+**发布前 / Before publication.** 建议 #13 先入 main，再整合 X。本地 `merge-tree` 比对 `d6dd004` 与 #13 `0680062`，gitlink 可快进至 K2，v3 锁、来源常量和 F 断言冲突。整合时四处一致保留 K2，保留 #13 功能与历史证据。K2 远端可取性未查，须确保远端保留 K2，再用全新递归检出验证。实际合成提交须重跑默认路径、隔离 worker、完整 verify，完成独立复核和 CI。本轮未合入 #13，未外发、运行 #8 或全套 benchmark。
+
+Prefer landing #13 first, then integrating X on main. A local `merge-tree` comparison of `d6dd004` and #13 `0680062` fast-forwarded the gitlink to K2 and reported conflicts in the v3 lock, source constant and F assertion. Keep K2 in all four places and preserve #13 features and historical records. Remote availability of K2 is untested. Retain K2 upstream and verify a fresh recursive checkout. Rerun default tests, isolated workers and full verify on the actual integration commit. Independent review and CI remain pending. This round left #13 separate and made no external calls, #8 runs or full benchmark runs.

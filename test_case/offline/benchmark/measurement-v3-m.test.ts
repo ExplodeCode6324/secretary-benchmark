@@ -33,7 +33,8 @@ function freeze(arm: Arm = "secretary") {
     profile: {
       arm,
       mode: "experimental",
-      policyVersion: "fixture",
+      policyVersion:
+        arm === "secretary" ? "request-local-tokenizer-v3" : "fixture",
       roles: requiredRoles[arm].map((role) => ({
         role,
         model: "test",
@@ -45,6 +46,20 @@ function freeze(arm: Arm = "secretary") {
         effectiveWindow: 32768,
         inputTokens: 28672,
         outputTokens: 4096,
+        ...(arm === "secretary"
+          ? {
+              generation: {
+                reasoning:
+                  role === "alignment" ? ("off" as const) : ("low" as const),
+                ...(role === "alignment" || role === "summary"
+                  ? {
+                      requestOutputTokens: 2048,
+                      retryRequestOutputTokens: 4096,
+                    }
+                  : { requestOutputTokens: 4096 }),
+              },
+            }
+          : {}),
         safetyTokens: 256,
         toolReserve: 1024,
         worldReserve: core && role === "main" ? 6144 : 0,
@@ -55,9 +70,6 @@ function freeze(arm: Arm = "secretary") {
               target: 0.3,
               normal: 0.6,
               forced: 0.8,
-              maxOutputTokens: 4096,
-              summaryOutputTokens: 2048,
-              summaryRetryTokens: 4096,
             },
           }
         : { summaryThreshold: 24000 }),
@@ -334,6 +346,7 @@ function request(
       status: "observed",
       prompt_tokens: 100,
       output_tokens: 8,
+      reasoning_tokens: 2,
       cached_input_tokens: 40,
       uncached_input_tokens: 60,
       validation: "provider_prompt_checked",

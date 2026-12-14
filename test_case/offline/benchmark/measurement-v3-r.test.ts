@@ -63,7 +63,8 @@ function options(arm: Arm = "pi"): RunOptions {
     profile: {
       arm,
       mode: "experimental",
-      policyVersion: "script-1",
+      policyVersion:
+        arm === "secretary" ? "request-local-tokenizer-v3" : "script-1",
       roles: roles.map((role) => ({
         role,
         provider: "deepseek",
@@ -75,6 +76,20 @@ function options(arm: Arm = "pi"): RunOptions {
         effectiveWindow: 32768,
         inputTokens: 28672,
         outputTokens: 4096,
+        ...(arm === "secretary"
+          ? {
+              generation: {
+                reasoning:
+                  role === "alignment" ? ("off" as const) : ("low" as const),
+                ...(role === "alignment" || role === "summary"
+                  ? {
+                      requestOutputTokens: 2048,
+                      retryRequestOutputTokens: 4096,
+                    }
+                  : { requestOutputTokens: 4096 }),
+              },
+            }
+          : {}),
         toolReserve: 2048,
         safetyTokens: 2048,
         worldReserve: role === "main" && arm === "secretary" ? 6144 : 0,
@@ -85,9 +100,6 @@ function options(arm: Arm = "pi"): RunOptions {
               target: 0.3,
               normal: 0.6,
               forced: 0.8,
-              maxOutputTokens: 4096,
-              summaryOutputTokens: 2048,
-              summaryRetryTokens: 4096,
             },
           }
         : { summaryThreshold: 24000 }),

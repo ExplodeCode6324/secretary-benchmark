@@ -82,11 +82,7 @@ async function open(data: any) {
   if (check.status !== 0) throw Error("S_CONTAINMENT:" + check.status);
   const profile = data.profile as Profile;
   Object.assign(process.env, workerEnvironment(profile, data.env));
-  if (
-    profile.policyVersion === rolePolicy &&
-    budgetConfig().policy !== profile.policyVersion
-  )
-    throw Error("S_POLICY_VERSION");
+  if (budgetConfig().policy !== rolePolicy) throw Error("S_POLICY_VERSION");
   // Task sandbox must block this facility's actual nonstandard port.
   process.env.PGPORT = new URL(data.dsn).port;
   const choose = (role: "main" | "task") => {

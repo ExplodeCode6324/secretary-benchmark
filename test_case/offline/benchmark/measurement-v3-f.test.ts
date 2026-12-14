@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { repository, readJSON, sha } from "../../online/benchmark/io.ts";
+import {
+  checkSettings,
+  secretaryProfile,
+} from "../../online/benchmark/measurement/v3/secretary/budget.ts";
+import { workerEnvironment } from "../../online/benchmark/measurement/v3/secretary/environment.ts";
+import {
+  repository,
+  readJSON,
+  sha,
+  noLinks,
+  deploymentGuard,
+} from "../../online/benchmark/io.ts";
 import { verifySut } from "../../online/benchmark/source.ts";
 import {
   verifySources,
@@ -39,7 +50,8 @@ function profile(arm: Arm = "secretary", window = 32768): Profile {
   return {
     arm,
     mode: "experimental",
-    policyVersion: "fixture-1",
+    policyVersion:
+      arm === "secretary" ? "request-local-tokenizer-v3" : "fixture-1",
     roles: requiredRoles[arm].map((role) => ({
       role,
       provider: "script",
@@ -51,6 +63,17 @@ function profile(arm: Arm = "secretary", window = 32768): Profile {
       effectiveWindow: window,
       inputTokens: window - 4096,
       outputTokens: 4096,
+      ...(arm === "secretary"
+        ? {
+            generation: {
+              reasoning:
+                role === "alignment" ? ("off" as const) : ("low" as const),
+              ...(role === "alignment" || role === "summary"
+                ? { requestOutputTokens: 2048, retryRequestOutputTokens: 4096 }
+                : { requestOutputTokens: 4096 }),
+            },
+          }
+        : {}),
       toolReserve: 2048,
       safetyTokens: 2048,
       worldReserve: role === "main" && arm === "secretary" ? 6144 : 0,
@@ -61,9 +84,6 @@ function profile(arm: Arm = "secretary", window = 32768): Profile {
             target: 0.3,
             normal: 0.6,
             forced: 0.8,
-            maxOutputTokens: 4096,
-            summaryOutputTokens: 2048,
-            summaryRetryTokens: 4096,
           },
         }
       : { summaryThreshold: 24000 }),
@@ -108,14 +128,12 @@ test("explicit windows for all arms, independent native profiles and no assumed 
     () => validateProfile({ ...profile(), mode: "native" }),
     /NATIVE_CLAMP/,
   );
-  const partial = arms
-    .slice(0, 2)
-    .map((arm) => ({
-      arm,
-      window: 64000,
-      status: "FEASIBLE" as const,
-      reason: "fixture",
-    }));
+  const partial = arms.slice(0, 2).map((arm) => ({
+    arm,
+    window: 64000,
+    status: "FEASIBLE" as const,
+    reason: "fixture",
+  }));
   const { rows, common } = windowMatrix(partial);
   assert.equal(rows.length, 9);
   assert.equal(rows.filter((r) => r.status === "UNKNOWN").length, 7);
@@ -163,6 +181,11 @@ test("invalid capacity, extra fields, missing and conflicting auxiliary roles fa
     Object.assign(p.secretary!, patch);
     assert.throws(() => validateProfile(p), /V3_/);
   }
+  for (const n of [1024, 8192]) {
+    const p = profile();
+    p.roles[2].generation!.retryRequestOutputTokens = n;
+    assert.throws(() => validateProfile(p), /V3_/);
+  }
   const p = profile("pi");
   assert.throws(
     () => validateProfile({ ...p, roles: p.roles.slice(0, 1) }),
@@ -173,42 +196,106 @@ test("invalid capacity, extra fields, missing and conflicting auxiliary roles fa
     /NATIVE_POLICY/,
   );
 });
-test("budget allowlist reaches pinned v3 Core in a separate process", () => {
-  const p = profile();
-  const env = secretaryBudgetEnv(p);
-  assert.equal(Object.keys(env).length, 23);
-  assert.equal(usableInput(p.roles[0]), 24576);
-  const out = execFileSync(
-    process.execPath,
-    [
-      "--import",
-      "tsx",
-      "--input-type=module",
-      "-e",
-      `
-    import {budgetConfig,summaryOutputBudget} from "./sut/secretary-v3/src/pi_secretary/src/budget.ts";
-    const model={contextWindow:1000000,maxTokens:64000};
-    console.log(JSON.stringify({
-      roles:["main","task","summary","extraction","alignment"].map(budgetConfig),
-      attempts:[1,2].map(i=>summaryOutputBudget(model,i))
-    }));
-  `,
-    ],
-    {
-      cwd: repository,
-      encoding: "utf8",
-      env: { PATH: process.env.PATH, ...env },
-    },
-  );
-  const actual = JSON.parse(out);
-  for (const r of actual.roles) {
-    assert.equal(r.contextLimit, 32768);
-    assert.equal(r.inputLimit, 28672);
-    assert.equal(r.outputLimit, 4096);
-    assert.equal(r.safetyTokens, 2048);
-    assert.equal(r.normal, 0.6);
+// Only this offline test may load an unpinned integration candidate. The
+// runtime, source verifier and observer always use the repository gitlink.
+function budgetTarget() {
+  const { BENCHMARK_TEST_CORE_ROOT: root, BENCHMARK_TEST_CORE_SHA: commit } =
+    process.env;
+  if (root === undefined && commit === undefined) {
+    const { v3 } = verifySources();
+    return {
+      root: path.join(repository, "sut/secretary-v3"),
+      commit: v3.commit,
+    };
   }
-  assert.deepEqual(actual.attempts, [2048, 4096]);
+  assert.ok(root && commit && /^[a-f0-9]{40}$/.test(commit), "S_CANDIDATE_ID");
+  deploymentGuard(root);
+  noLinks(path.join(root, "src/pi_secretary/src/budget.ts"));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+  assert.equal(git("rev-parse", "--show-toplevel"), root);
+  assert.equal(git("rev-parse", "HEAD"), commit);
+  assert.ok(
+    !git("status", "--porcelain", "--ignore-submodules=none"),
+    "S_DIRTY_CANDIDATE",
+  );
+  assert.ok(
+    /^(?:https:\/\/github\.com\/|git@github\.com:)ExplodeCode6324\/Secretary(?:\.git)?$/i.test(
+      git("config", "--get", "remote.origin.url"),
+    ),
+    "S_CANDIDATE_ORIGIN",
+  );
+  const pi = readJSON(path.join(repository, "sut.v3.lock.json")).submodules[
+    "src/pi_resource"
+  ];
+  assert.equal(git("rev-parse", "HEAD:src/pi_resource"), pi);
+  assert.equal(git("-C", "src/pi_resource", "rev-parse", "HEAD"), pi);
+  return { root, commit };
+}
+
+test("budget allowlist reaches Core in a separate process at 32k and 100k", () => {
+  const target = budgetTarget();
+  const small = secretaryProfile();
+  for (const b of small.roles) b.safetyTokens = b.toolReserve = 2048;
+  assert.equal(usableInput(small.roles[0]), 24576);
+  for (const p of [small, secretaryProfile(100000)]) {
+    const env = workerEnvironment(p, secretaryBudgetEnv(p));
+    assert.equal(Object.keys(env).length, 32);
+    const out = execFileSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `
+        import {budgetConfig,summaryOutputBudget,requestBudget} from "./src/pi_secretary/src/budget.ts";
+        import {getModel} from "@earendil-works/pi-ai/compat";
+        const model=getModel("deepseek","deepseek-flash");
+        const rows=["main","task","summary","extraction","alignment"].map(role=>({
+          role,model:model.id,provider:model.provider,config:budgetConfig(role),
+          empty:requestBudget(model,[],{role}),
+          ...(["summary","alignment"].includes(role)?{
+            summary:[1,2].map(i=>summaryOutputBudget(model,i,role))
+          }:{})
+        }));
+        const roles=rows.map(({role})=>({role,configured_budget:requestBudget(model,[],{role})}));
+        console.log(JSON.stringify({rows,roles}));
+      `,
+      ],
+      {
+        cwd: target.root,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...env },
+      },
+    );
+    const { rows, roles } = JSON.parse(out);
+    for (const { config: r } of rows) {
+      assert.equal(
+        r.policy,
+        p.policyVersion,
+        "S_POLICY_VERSION " + target.commit,
+      );
+      if (p === small) {
+        assert.equal(r.contextLimit, 32768);
+        assert.equal(r.inputLimit, 28672);
+        assert.equal(r.outputLimit, 4096);
+        assert.equal(r.safetyTokens, 2048);
+        assert.equal(r.normal, 0.6);
+      }
+    }
+    assert.deepEqual(
+      rows[2].summary,
+      p === small ? [2048, 4096] : [8192, 16384],
+    );
+    assert.deepEqual(
+      rows[4].summary,
+      p === small ? [2048, 4096] : [4096, 8192],
+    );
+    // Independent empty computations only. A real overview must come from App.
+    checkSettings(p, rows, { roles } as Parameters<typeof checkSettings>[2]);
+    assert.deepEqual(budgetTarget(), target);
+  }
 });
 test("lossless immutable plan, strict restriction cases, drift and finite phases", () => {
   const p = plan();

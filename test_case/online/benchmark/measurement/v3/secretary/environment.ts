@@ -7,11 +7,9 @@ export const rolePolicy = "request-local-tokenizer-v3";
 export function budgetEnvironment(input: Profile): Record<string, string> {
   const { secretary: c, roles } = input;
   if (!c || input.arm !== "secretary") throw Error("V3_EXPECTED_SECRETARY");
+  if (input.policyVersion !== rolePolicy) throw Error("S_POLICY_VERSION");
   const main = roles.find((b) => b.role === "main")!;
   const env: Record<string, string> = {
-    SECRETARY_MAX_OUTPUT_TOKENS: String(c.maxOutputTokens),
-    SECRETARY_COMPACTION_OUTPUT_TOKENS: String(c.summaryOutputTokens),
-    SECRETARY_COMPACTION_RETRY_OUTPUT_TOKENS: String(c.summaryRetryTokens),
     SECRETARY_COMPACTION_TARGET: String(c.target),
     SECRETARY_COMPACTION_THRESHOLD: String(c.normal),
     SECRETARY_COMPACTION_FORCED_THRESHOLD: String(c.forced),
@@ -26,23 +24,32 @@ export function budgetEnvironment(input: Profile): Record<string, string> {
     env[prefix + "INPUT_TOKENS"] = String(b.inputTokens);
     env[prefix + "OUTPUT_TOKENS"] = String(b.outputTokens);
     const g = b.generation;
-    if (input.policyVersion === rolePolicy) {
-      if (!g || !["low", "off"].includes(g.reasoning)) throw Error("S_ENV");
-      env[prefix + "REQUEST_OUTPUT_TOKENS"] = String(g.requestOutputTokens);
-      env[prefix + "REASONING"] = g.reasoning;
-      if (b.role === "summary" || b.role === "alignment")
-        env[prefix + "RETRY_REQUEST_OUTPUT_TOKENS"] = String(
-          g.retryRequestOutputTokens,
-        );
-    }
+    const retry = b.role === "summary" || b.role === "alignment";
+    if (
+      !g ||
+      !["low", "off"].includes(g.reasoning) ||
+      !Number.isSafeInteger(g.requestOutputTokens) ||
+      g.requestOutputTokens < 1 ||
+      (retry
+        ? g.retryRequestOutputTokens === undefined ||
+          !Number.isSafeInteger(g.retryRequestOutputTokens) ||
+          g.retryRequestOutputTokens < g.requestOutputTokens
+        : g.retryRequestOutputTokens !== undefined)
+    )
+      throw Error("S_ENV");
+    env[prefix + "REQUEST_OUTPUT_TOKENS"] = String(g.requestOutputTokens);
+    env[prefix + "REASONING"] = g.reasoning;
+    if (retry)
+      env[prefix + "RETRY_REQUEST_OUTPUT_TOKENS"] = String(
+        g.retryRequestOutputTokens,
+      );
   }
   return env;
 }
 
 export function workerEnvironment(profile: Profile, received: unknown) {
   const env = budgetEnvironment(profile);
-  const size = profile.policyVersion === rolePolicy ? 35 : 23;
-  if (Object.keys(env).length !== size || !isDeepStrictEqual(received, env))
+  if (Object.keys(env).length !== 32 || !isDeepStrictEqual(received, env))
     throw Error("S_ENV");
   return env;
 }

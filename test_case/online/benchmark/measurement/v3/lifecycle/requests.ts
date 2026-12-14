@@ -138,9 +138,8 @@ export function sdkUsage(u: Record<string, unknown>, providerPrompt?: number) {
   };
 }
 // v4 can explicitly mark conflicting or incomplete reasoning evidence unknown.
-// An older DTO has no such field and retains its original wire-only semantics.
 function reasoningCount(dto: Call["usage"], output: number, raw?: number) {
-  if (!("reasoning_tokens" in dto)) return nullable(raw);
+  if (!("reasoning_tokens" in dto)) return null;
   const n = dto.reasoning_tokens;
   return count(n) && n <= output && (raw === undefined || n === raw) ? n : null;
 }

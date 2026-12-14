@@ -38,7 +38,7 @@ export function validateProfile(input: unknown): Profile {
   const required = requiredRoles[arm];
   const perRole = input.policyVersion === rolePolicy;
   requireThat(
-    (!perRole || arm === "secretary") &&
+    perRole === (arm === "secretary") &&
       roles.every((b) => Boolean(b.generation) === perRole),
     "V3_GENERATION_POLICY",
   );
@@ -77,8 +77,7 @@ export function validateProfile(input: unknown): Profile {
       core.target >= 0.25 &&
         core.target <= 0.35 &&
         core.target < core.normal &&
-        core.normal < core.forced &&
-        core.summaryOutputTokens <= core.summaryRetryTokens,
+        core.normal < core.forced,
       "V3_COMPACTION_POLICY",
     );
     for (const b of roles) {
@@ -91,16 +90,17 @@ export function validateProfile(input: unknown): Profile {
       if (mode === "native")
         requireThat(b.effectiveWindow === b.catalogWindow, "V3_NATIVE_CLAMP");
       const twoTiers = b.role === "summary" || b.role === "alignment";
-      const g = b.generation;
-      if (g)
-        requireThat(
-          twoTiers === (g.retryRequestOutputTokens !== undefined) &&
-            (!twoTiers || g.requestOutputTokens <= g.retryRequestOutputTokens!),
-          "V3_GENERATION_TIERS",
-        );
+      const g = b.generation!;
+      requireThat(
+        twoTiers
+          ? g.retryRequestOutputTokens !== undefined &&
+              g.requestOutputTokens <= g.retryRequestOutputTokens
+          : g.retryRequestOutputTokens === undefined,
+        "V3_GENERATION_TIERS",
+      );
       if (twoTiers) {
         requireThat(
-          (g?.retryRequestOutputTokens ?? core.summaryRetryTokens) <=
+          g.retryRequestOutputTokens! <=
             Math.min(
               b.outputTokens,
               Math.floor((b.effectiveWindow - b.safetyTokens) / 2),
@@ -108,10 +108,7 @@ export function validateProfile(input: unknown): Profile {
           "V3_SUMMARY_RETRY_LIMIT",
         );
       } else
-        requireThat(
-          (g?.requestOutputTokens ?? core.maxOutputTokens) <= b.outputTokens,
-          "V3_OUTPUT_LIMIT",
-        );
+        requireThat(g.requestOutputTokens <= b.outputTokens, "V3_OUTPUT_LIMIT");
     }
   } else {
     requireThat(

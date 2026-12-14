@@ -52,46 +52,43 @@ function freeze(profile: Profile) {
     },
   });
 }
-function profile() {
-  const p = secretaryProfile(100000);
-  p.policyVersion = "request-local-tokenizer-v3";
-  for (const b of p.roles) {
-    b.inputTokens = 100000;
-    b.safetyTokens = 5000;
-    b.toolReserve = 4096;
-    const amount = b.role === "main" || b.role === "summary" ? 8192 : 4096;
-    const retry = b.role === "summary" || b.role === "alignment";
-    b.outputTokens = retry ? 2 * amount : amount;
-    b.generation = {
-      requestOutputTokens: amount,
-      reasoning: b.role === "alignment" ? "off" : "low",
-      ...(retry ? { retryRequestOutputTokens: 2 * amount } : {}),
-    };
-  }
-  return p;
-}
+const profile = () => secretaryProfile(100000);
 
-test("legacy freeze and 23 keys stay unchanged, explicit five-role policy binds 35 keys", () => {
-  const old = secretaryProfile(100000);
-  assert.equal(
-    freeze(old).freeze,
-    "385a50cff433b552963f4793775489cf5d964168df4d81a674d8899e17bd7921",
-  );
-  const before = secretaryBudgetEnv(old);
-  assert.equal(Object.keys(workerEnvironment(old, before)).length, 23);
+test("only the explicit five-role policy binds 32 keys, retired settings fail closed", () => {
   const p = profile();
   const env = secretaryBudgetEnv(p);
-  assert.equal(Object.keys(workerEnvironment(p, env)).length, 35);
+  assert.equal(Object.keys(workerEnvironment(p, env)).length, 32);
   assert.equal(env.SECRETARY_MAIN_REQUEST_OUTPUT_TOKENS, "8192");
   assert.equal(env.SECRETARY_TASK_REQUEST_OUTPUT_TOKENS, "4096");
   assert.equal(env.SECRETARY_SUMMARY_RETRY_REQUEST_OUTPUT_TOKENS, "16384");
   assert.equal(env.SECRETARY_ALIGNMENT_RETRY_REQUEST_OUTPUT_TOKENS, "8192");
   assert.equal(env.SECRETARY_ALIGNMENT_REASONING, "off");
   const initial = freeze(p);
+  const missingRetry = structuredClone(p);
+  delete missingRetry.roles[2].generation!.retryRequestOutputTokens;
+  assert.throws(
+    () =>
+      workerEnvironment(missingRetry, {
+        ...env,
+        SECRETARY_SUMMARY_RETRY_REQUEST_OUTPUT_TOKENS: "undefined",
+      }),
+    /S_ENV/,
+  );
   p.roles[0].generation!.reasoning = "off";
   assert.notEqual(freeze(p).freeze, initial.freeze);
   assert.throws(() => workerEnvironment(p, env), /S_ENV/);
-  assert.throws(() => workerEnvironment(old, env), /S_ENV/);
+  for (const retired of [
+    "SECRETARY_MAX_OUTPUT_TOKENS",
+    "SECRETARY_COMPACTION_OUTPUT_TOKENS",
+    "SECRETARY_COMPACTION_RETRY_OUTPUT_TOKENS",
+  ]) {
+    assert.ok(!(retired in env));
+    assert.throws(
+      () =>
+        workerEnvironment(initial.plan.profile, { ...env, [retired]: "4096" }),
+      /S_ENV/,
+    );
+  }
   for (const patch of [
     { SECRETARY_MAIN_RETRY_REQUEST_OUTPUT_TOKENS: "4096" },
     { SECRETARY_MAIN_REASONING: "off" },
@@ -418,7 +415,7 @@ test("reasoning is a subset, explicit zero is preserved, unknown or conflict sta
     [4, undefined, 4],
     [2, 4, null],
     [6, undefined, null],
-    [undefined, 4, 4],
+    [undefined, 4, null],
   ] as const) {
     const { wire, call } = pair(p.roles[0]);
     if (raw !== undefined)

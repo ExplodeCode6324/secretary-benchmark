@@ -309,13 +309,13 @@ export function budgetCheck(
       status: "UNOBSERVED",
       reason: "NO_OUTPUT_CAP",
     } as const;
-  const limit = profile.secretary
-    ? r.role === "summary" || r.role === "alignment"
-      ? (role.generation?.retryRequestOutputTokens ??
-        profile.secretary.summaryRetryTokens)
-      : (role.generation?.requestOutputTokens ??
-        profile.secretary.maxOutputTokens)
-    : role.outputTokens;
+  const limit =
+    profile.arm === "secretary"
+      ? r.role === "summary" || r.role === "alignment"
+        ? role.generation?.retryRequestOutputTokens
+        : role.generation?.requestOutputTokens
+      : role.outputTokens;
+  requireThat(limit, "V3_GENERATION_TIERS");
   const toolReserve = r.tools.length ? role.toolReserve : 0;
   const usable = usableInput(role, maxTokens, toolReserve);
   const status =

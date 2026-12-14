@@ -57,9 +57,6 @@ const secretary = object({
   target: ratio,
   normal: ratio,
   forced: ratio,
-  maxOutputTokens: positive,
-  summaryOutputTokens: positive,
-  summaryRetryTokens: positive,
 });
 const profile = object({
   arm,

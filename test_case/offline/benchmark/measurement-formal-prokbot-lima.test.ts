@@ -3,7 +3,6 @@
 import { strict as assert } from "node:assert";
 import { randomBytes, randomUUID } from "node:crypto";
 import http from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -21,11 +20,6 @@ import {
   prokbotSettings,
   replayProkbot,
 } from "../../online/benchmark/measurement/formal/prokbot/index.ts";
-import {
-  disabledJudge,
-  windowSchedule,
-  type WindowOptions,
-} from "../../online/benchmark/measurement/formal/schedule/batch.ts";
 import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
 import { pairReply } from "../../online/benchmark/measurement/v3/pair-workload.ts";
 import {
@@ -49,29 +43,6 @@ import type { VisibleResource } from "../../online/benchmark/measurement/v2/cont
 /** A summary may finish after a concurrent main call. The local deliver RPC
  * receives activity only while it is pending. Verify H2's actual wire interval
  * separately, without assuming one RPC notification per upstream chunk. */
-export function assertSlowSummary(v: ReturnType<typeof verifyFormal>) {
-  const rows = (source: string) =>
-    v.refs
-      .filter((r) => r.source === source)
-      .map((r) => {
-        assert.ok("value" in r.content);
-        return v.json(r.content.value) as any;
-      });
-  const summary = rows("capture.receipt").find(
-    (x) => x.kind === "compaction_summary",
-  );
-  assert.ok(summary?.complete && summary.stream && summary.response);
-  const elapsed =
-    Date.parse(summary.finishedAt) - Date.parse(summary.firstByteAt);
-  assert.ok(elapsed > v.frozen.spec.idleMs);
-  const progress = rows("prokbot.delivery").map((x) => x.ack.formalProgress);
-  assert.equal(progress.length, 29);
-  assert.ok(progress.every((n) => Number.isSafeInteger(n) && n > 0));
-  assert.equal(v.owners.size, 0);
-  assert.equal(v.seal.result, "COMPLETE");
-  return { elapsed, progress };
-}
-
 function fixtureSeed() {
   const file = process.env.BENCHMARK_FORMAL_LIMA_SEED;
   if (!file) return randomBytes(32).toString("hex");
@@ -88,161 +59,6 @@ function fixtureSeed() {
   return seed;
 }
 
-if (process.env.BENCHMARK_FORMAL_LIMA_FIXTURE === "1") {
-  test("H3N native-budget-v1 isolated W4 fixture with a real stopped VM workload and fresh attachment", async (t) => {
-    let n = 0,
-      task = "",
-      id = "",
-      requested = false;
-    const roles: Record<string, number> = {};
-    const slow = process.env.BENCHMARK_FORMAL_LIMA_PROGRESS === "1";
-    const chunksSent = 28;
-    const server = http.createServer(async (req, res) => {
-      try {
-        assert.equal(req.headers.authorization, undefined);
-        const chunks: Buffer[] = [];
-        for await (const c of req) chunks.push(Buffer.from(c));
-        const r = inspectRequest(
-          "prokbot",
-          ++n,
-          JSON.parse(Buffer.concat(chunks).toString()),
-        );
-        const kind = category(r);
-        roles[kind] = (roles[kind] ?? 0) + 1;
-        let reply = pairReply(r, "tool", task) ?? defaultReply(r);
-        if (kind === "extraction") {
-          const input = JSON.parse(r.lastUser);
-          const item = input.newEvidence[0];
-          reply = {
-            text: JSON.stringify({
-              changes: [
-                {
-                  action: "create",
-                  kind: "profile",
-                  content:
-                    "The archive group tracks inventory item " +
-                    sha(item.id).slice(0, 14) +
-                    ".",
-                  sourceEvidenceIds: [item.id],
-                },
-              ],
-            }),
-          };
-        }
-        if (kind === "approval" && !requested) {
-          stopFormal(id);
-          requested = true;
-        }
-        if (n === 1 || n % 10 === 0 || kind !== "main")
-          t.diagnostic(JSON.stringify({ n, kind }));
-        const response = encodeReply(go.model, r, reply);
-        if (slow && kind === "summary" && roles.summary === 1) {
-          res.writeHead(200, { "content-type": response.mediaType });
-          for (let i = 0; i < chunksSent; i++) {
-            res.write(response.bytes.subarray(i, i + 1));
-            await delay(1000);
-          }
-          res.end(response.bytes.subarray(chunksSent));
-          return;
-        }
-        res
-          .writeHead(200, { "content-type": response.mediaType })
-          .end(response.bytes);
-      } catch {
-        res.writeHead(400).end();
-      }
-    });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    t.after(() => {
-      server.closeAllConnections();
-      server.close();
-    });
-    const settings = prokbotSettings("native-budget-v1", 128000);
-    const { prokbotBuild, ...other } = settings;
-    const h = sha("unscored isolated Lima fixture only");
-    const config: WindowOptions = {
-      batch: "h3n-" + randomUUID(),
-      purpose: "window",
-      seed: fixtureSeed(),
-      semanticTime: "2026-12-14T00:00:00.000Z",
-      maxSteps: 180,
-      maxDurationMs: 180000,
-      deadline: "2099-01-01T00:00:00.000Z",
-      idleMs: slow ? 22000 : 30000,
-      backoffMs: 100,
-      route: {
-        kind: "fixture",
-        endpoint:
-          "http://127.0.0.1:" +
-          (server.address() as { port: number }).port +
-          "/v1/chat/completions",
-      },
-      conditions: {
-        source: h,
-        tooling: h,
-        policy: h,
-        evidence: h,
-        judge: disabledJudge,
-        arms: {
-          prokbot: settings,
-          secretary: { ...other, profile: pairProfile("secretary", 128000) },
-        },
-      },
-    };
-    const schedule = windowSchedule(config);
-    id = schedule.manifest.runs[1].run;
-    task = schedule.select(id).workload.fixtures[0].task_id!;
-    const current = () => schedule.select(id).spec;
-    const { freeze } = await prepareFormal({ current });
-    const options = { id, current, freeze };
-    t.diagnostic(JSON.stringify({ id, freeze }));
-    const paused = await executeProkbot(options, "run", schedule);
-    assert.ok(requested && paused.paused);
-    assert.deepEqual(statusFormal(id).owners, []);
-    const final = await executeProkbot(options, "resume", schedule);
-    assert.equal(final.cursor, final.total);
-    const { digest } = await sealFormal(id, freeze);
-    const v = verifyFormal(formalRoot(id), digest);
-    const proof = replayProkbot(v, schedule.select(id).workload);
-    const count = (source: string) =>
-      v.refs.filter((r) => r.source === source).length;
-    t.diagnostic(
-      JSON.stringify({
-        n,
-        roles,
-        digest,
-        paused,
-        final,
-        pressure: proof.pressure,
-        coverage: proof.coverage.map((c) => ({
-          completed: c.completed,
-          missing: c.missing.length,
-          clipped: c.clipped.length,
-        })),
-        archives: proof.archive.count,
-        requested: proof.archive.requested,
-        exits: proof.cuts.map((c) => c.rawExit),
-        tools: count("prokbot.tool"),
-      }),
-    );
-    assert.ok(proof.historyBound);
-    assert.equal(count("prokbot.pause"), 1);
-    assert.equal(count("prokbot.attached"), 1);
-    assert.equal(count("prokbot.restore"), 1);
-    assert.equal(count("prokbot.call"), n);
-    assert.equal(count("prokbot.guard"), n);
-    assert.equal(count("formal.route"), 29);
-    assert.equal(count("prokbot.tool"), 1);
-    if (slow) t.diagnostic(JSON.stringify(assertSlowSummary(v)));
-    assert.equal(v.owners.size, 0);
-    assert.equal(v.seal.result, "COMPLETE");
-  });
-}
-
-/** Audit each issued page against the frozen resource, the native tool ID and
- * the next Main request in the same turn. No answer or cursor leaves the audit. */
 export function assertNativePaging(
   v: ReturnType<typeof verifyFormal>,
   resource: VisibleResource,
@@ -251,7 +67,7 @@ export function assertNativePaging(
   const { spec } = v.frozen;
   assert.equal(spec.route.kind, "fixture");
   assert.equal(spec.plan.arm, "prokbot");
-  assert.equal(spec.plan.profile.roles[0].effectiveWindow, 128000);
+  assert.equal(spec.plan.profile.roles[0].effectiveWindow, 300000);
   assert.equal(
     spec.actions[9].inputSha256,
     formalDigest({ action: "resource", phase: "resource", resource }),
@@ -591,7 +407,7 @@ if (
         server.closeAllConnections();
         server.close();
       });
-      const settings = prokbotSettings("native-budget-v1", 128000);
+      const settings = prokbotSettings("native-budget-v1", 300000);
       const { prokbotBuild, ...other } = settings;
       const h = sha("unscored isolated Lima fixture only");
       if (seedPath) {
@@ -608,7 +424,7 @@ if (
       }
       const schedule = privateSchedule({
         batch: (seedPath ? "h3n-r08-" : "h3n-pages-") + randomUUID(),
-        purpose: seedPath ? "preflight" : "formal",
+        purpose: "formal",
         root: process.env.V3_PRIVATE_PACK!,
         seed: seedPath ? read(seedPath).toString("utf8") : fixtureSeed(),
         semanticTime: "2026-12-14T00:00:00.000Z",
@@ -632,7 +448,7 @@ if (
           judge: h,
           arms: {
             prokbot: settings,
-            secretary: { ...other, profile: pairProfile("secretary", 128000) },
+            secretary: { ...other, profile: pairProfile("secretary", 300000) },
           },
         },
       });

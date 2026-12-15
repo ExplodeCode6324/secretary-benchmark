@@ -40,12 +40,14 @@ export async function unitCommand(args: string[]) {
     b.recheck();
     const input = verify(b, m);
     const checks = summaries(input.evidence);
-    const evidence = pin(b.dir, "evidence-" + hash({ checks }), { checks });
+    const evidenceFile = "evidence-" + hash({ checks });
+    const evidence = pin(b.dir, evidenceFile, { checks });
     const base = {
       batch,
       digest,
       fixture: b.config.route.kind === "fixture",
       evidence,
+      evidenceFile,
       terminals: count,
       verified: checks.filter((e) => e.state === "VERIFIED").length,
     };

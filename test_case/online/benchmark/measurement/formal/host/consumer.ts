@@ -11,6 +11,7 @@ import {
 } from "../../../io.ts";
 import {
   answerRequest,
+  qualifyPrivate,
   type Attempt,
   type ControlRecord,
 } from "../../v3/grading/index.ts";
@@ -21,7 +22,7 @@ import {
   type CredentialRef,
   type FrozenFormal,
 } from "../contract.ts";
-import { admission, descriptor, controls, replay } from "../grading/index.ts";
+import { descriptor, controls, replay } from "../grading/index.ts";
 import {
   checkProfile,
   profileFor,
@@ -204,11 +205,10 @@ export async function consume(
       const parents = { digest, parent, key, profile: hash(profile) };
       const id = "reader-" + hash(parents);
       const p = descriptor(
-        { purpose: "calibration", basis, profile, root: b.options.batch },
+        { basis, profile },
         calibration ? "calibration" : "grade",
         packets,
         parents,
-        false,
         id,
       );
       const d = path.join(dir, id);
@@ -234,9 +234,15 @@ export async function consume(
       true,
     );
     if (!cal) return;
-    const a = admission(m, profile, cal);
-    result.controls = a.records;
-    if (!a.admitted) {
+    for (const { control_id: id } of m.p.pkg.controls) {
+      const reply = cal.attempts.get(id);
+      if (!reply) break;
+      result.controls.push({ id, reply });
+    }
+    if (
+      cal.result !== "COMPLETE" ||
+      !qualifyPrivate(m.p.pkg, result.identity, result.controls).admitted
+    ) {
       result.faults.controls = "CONTROL_FAILURE";
       return;
     }

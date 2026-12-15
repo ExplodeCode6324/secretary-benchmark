@@ -7,9 +7,9 @@ import { sha, read, writeJSON } from "../../online/benchmark/io.ts";
 import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
 import { controls } from "../../online/benchmark/measurement/formal/host/work.ts";
 import {
+  transportFixture,
   disabledJudge,
-  windowSchedule,
-} from "../../online/benchmark/measurement/formal/schedule/index.ts";
+} from "./measurement-transport-fixture.ts";
 import {
   executeFormal,
   host,
@@ -39,7 +39,7 @@ function fixture() {
     tools: ["sandbox_mail", "sandbox_task_registry", "sandbox_resource_read"],
     permissions: ["isolated", "resource-pages-v2"],
   };
-  const s = windowSchedule({
+  const s = transportFixture({
     purpose: "window",
     batch,
     ...controls,
@@ -57,10 +57,10 @@ function fixture() {
       policy: h,
       evidence: h,
       arms: {
-        secretary: { ...common, profile: pairProfile("secretary", 128000) },
+        secretary: { ...common, profile: pairProfile("secretary", 300000) },
         prokbot: {
           ...common,
-          profile: pairProfile("prokbot", 128000),
+          profile: pairProfile("prokbot", 300000),
           prokbotBuild: {
             variant: "original",
             fingerprint: h,

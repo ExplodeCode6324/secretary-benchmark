@@ -29,9 +29,9 @@ import {
   verifyFormal,
 } from "../../online/benchmark/measurement/formal/index.ts";
 import {
-  windowSchedule,
+  transportFixture,
   disabledJudge,
-} from "../../online/benchmark/measurement/formal/schedule/batch.ts";
+} from "./measurement-transport-fixture.ts";
 import { settingsForBuild } from "../../online/benchmark/measurement/formal/prokbot/settings.ts";
 import { pageArgs } from "../../online/benchmark/measurement/v3/native/mcp.ts";
 import { pageVisible } from "../../online/benchmark/measurement/formal/prokbot/observations.ts";
@@ -57,7 +57,7 @@ const settings = settingsForBuild(
     fingerprint: h,
     hostImageId: "sha256:" + h,
   },
-  128000,
+  300000,
 );
 function body(text: string) {
   return {
@@ -247,7 +247,7 @@ async function fixture(
       evidence: h,
       arms: {
         prokbot: installed,
-        secretary: { ...common, profile: pairProfile("secretary", 128000) },
+        secretary: { ...common, profile: pairProfile("secretary", 300000) },
       },
     },
     route: {
@@ -265,7 +265,7 @@ async function fixture(
         purpose: "formal",
         conditions: { ...shared.conditions, judge: h },
       })
-    : windowSchedule({ ...shared, purpose: "window" });
+    : transportFixture({ ...shared, purpose: "window" });
   const id = branch
     ? schedule.manifest.runs.find(
         (r) => r.branch === branch && r.arm === "prokbot",
@@ -510,7 +510,7 @@ test("H3N executes the ordered window dispatch, restart and sealed replay throug
 test("P7 propagates the original stock refusal and seals the secondary capture closure", async (t) => {
   const original = settingsForBuild(
     { ...settings.prokbotBuild!, variant: "original" },
-    128000,
+    300000,
   );
   const { options, schedule, received } = await fixture(
     t,

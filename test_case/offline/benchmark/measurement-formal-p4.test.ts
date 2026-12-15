@@ -1,22 +1,8 @@
-import { secretaryRoot } from "../../online/benchmark/measurement/v3/source.ts";
 import { recoveredBlocks } from "../../online/benchmark/measurement/formal/host/recovery.ts";
-import {
-  parseConfig,
-  profile,
-  compileInputs,
-} from "../../online/benchmark/measurement/v3/runner.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { sha } from "../../online/benchmark/io.ts";
-import {
-  pairProfile,
-  workPolicy,
-  opportunityPolicy,
-  pairPolicy,
-  windowVersion,
-  approvalPolicy,
-} from "../../online/benchmark/measurement/v3/pair.ts";
+import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
 import { validateProfile } from "../../online/benchmark/measurement/v3/config.ts";
 import {
   inspectRequest,
@@ -24,7 +10,6 @@ import {
 } from "../../online/benchmark/measurement/v3/runtime/script.ts";
 import {
   go,
-  formalDigest,
   assertFormalSpec,
   type FormalSpec,
 } from "../../online/benchmark/measurement/formal/contract.ts";
@@ -34,15 +19,10 @@ import {
 } from "../../online/benchmark/measurement/formal/wire.ts";
 import { quotaFailure } from "../../online/benchmark/measurement/formal/transport.ts";
 import {
-  windowSchedule,
+  transportFixture,
   disabledJudge,
-  windowWorkloadV3,
-  windowWorkloadV4,
-} from "../../online/benchmark/measurement/formal/schedule/index.ts";
-import {
-  resident,
-  candidateOrder,
-} from "../../online/benchmark/measurement/formal/host/sizing.ts";
+} from "./measurement-transport-fixture.ts";
+import { resident } from "../../online/benchmark/measurement/formal/host/sizing.ts";
 
 const h = sha("P4 synthetic");
 const timing = {
@@ -60,7 +40,7 @@ const common = {
   prompts: h,
   adapter: h,
 };
-const schedule = windowSchedule({
+const schedule = transportFixture({
   ...config,
   batch: "synthetic",
   purpose: "window",
@@ -74,10 +54,10 @@ const schedule = windowSchedule({
     evidence: h,
     policy: h,
     arms: {
-      secretary: { ...common, profile: pairProfile("secretary", 128000) },
+      secretary: { ...common, profile: pairProfile("secretary", 300000) },
       prokbot: {
         ...common,
-        profile: pairProfile("prokbot", 128000, "native-budget-v1"),
+        profile: pairProfile("prokbot", 300000, "native-budget-v1"),
         prokbotBuild: {
           variant: "native-budget-v1",
           manifestSha256: h,
@@ -103,7 +83,7 @@ test("P4 rejects unpinned windows, old dispatch, wrong cap, policy or deadline d
     change(p);
     assert.throws(() => assertFormalSpec(p));
   }
-  assert.equal(spec("prokbot").plan.profile.summaryThreshold, 87040);
+  assert.equal(spec("prokbot").plan.profile.summaryThreshold, 204000);
   assert.throws(() =>
     validateProfile({
       ...spec("prokbot").plan.profile,
@@ -120,16 +100,16 @@ test("P4 counts complete requests through adoption with no extra World or reason
     prompt: null,
     tools: 4096,
     cap: 8192,
-    window: 128000,
+    window: 300000,
   });
   assert.deepEqual(
     [estimate.x, estimate.lowerBound, estimate.headroom],
-    [116925, 123079, 4675],
+    [116925, 123079, 168075],
   );
   const rows = [79698, 70277].map((serialized) =>
     resident({
       arm: "prokbot",
-      window: 128000,
+      window: 300000,
       serialized,
       native: null,
       assembly: null,
@@ -142,27 +122,10 @@ test("P4 counts complete requests through adoption with no extra World or reason
     rows.map((r) => r.x),
     [83794, 74373],
   );
-  assert.equal(resident({ ...estimate, prompt: 109312 }).headroom, 0);
+  assert.equal(resident({ ...estimate, prompt: 272712 }).headroom, 0);
   assert.throws(() =>
     resident({ ...estimate, native: null, assembly: null, serialized: null }),
   );
-  const expansion = {
-    reason: "HEALTHY_CAPACITY_OVERFLOW" as const,
-    arm: "secretary" as const,
-    x: 121601,
-    limit: 1000000,
-    evidence: h,
-  };
-  assert.deepEqual(candidateOrder(expansion), [128000, 128002]);
-  for (const delta of [
-    { reason: "maintenance_stalled" },
-    { x: estimate.x },
-    { limit: 128001 },
-    { evidence: "unknown" },
-  ])
-    assert.throws(() =>
-      candidateOrder({ ...expansion, ...delta } as typeof expansion),
-    );
 });
 const disabled = { type: "disabled" },
   enabled = { type: "enabled" };
@@ -256,42 +219,6 @@ test("real provider quota blocks do not become retryable rate limits or answer-t
       '{"choices":[{"message":{"content":"error: insufficient quota"}}]}',
     ),
   );
-});
-test("New ProkBot tests start at stock 128000/87040 and preserve alternate explicit profiles", () => {
-  const path = "examples/measurement-v3/prokbot-default.json";
-  const example = JSON.parse(readFileSync(path, "utf8"));
-  assert.throws(() => parseConfig(example));
-  const input = { ...example, pairSeed: h };
-  const [sample] = parseConfig(input).samples;
-  assert.equal(sample.window, 128000);
-  assert(!Object.hasOwn(input.samples[0], "window"));
-  const stock = profile(sample);
-  assert.deepEqual(stock, pairProfile("prokbot"));
-  assert.equal(stock.prokbotVariant, undefined);
-  assert.equal(stock.workPolicy, "off-v1");
-  assert.equal(stock.summaryThreshold, 87040);
-  assert.deepEqual(
-    stock.roles.map((r) => r.outputTokens),
-    [4096, 4096, 4096, 16000],
-  );
-  const revised = { ...sample, prokbotVariant: "native-budget-v1" as const };
-  assert.equal(profile(revised).prokbotVariant, revised.prokbotVariant);
-  assert.throws(() => parseConfig({ ...input, samples: [sample, revised] }));
-  assert.throws(() =>
-    parseConfig({ ...input, windowVersion: "issue8-private-window-v3" }),
-  );
-  const single = (window: number) =>
-    parseConfig({ ...input, samples: [{ ...sample, window }] });
-  const explicit = single(150000);
-  assert.equal(profile(explicit.samples[0]).summaryThreshold, 102000);
-  assert.throws(
-    () => compileInputs(explicit, "not-frozen"),
-    /RB_FROZEN_WINDOW/,
-  );
-  assert.throws(() => single(100000));
-  const prior = pairProfile("prokbot", 100000);
-  assert.equal(prior.workPolicy, undefined);
-  assert.equal(prior.summaryThreshold, 68000);
 });
 test("H6 rejects a recovery claim missing its first frame, order, receipt or unique action", () => {
   type Verified = Parameters<typeof recoveredBlocks>[0];

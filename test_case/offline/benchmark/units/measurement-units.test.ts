@@ -13,23 +13,23 @@ import {
   mkdir,
   repository,
   writeJSON,
-} from "../../online/benchmark/io.ts";
+} from "../../../online/benchmark/io.ts";
 import {
   dispatch,
   materialsRoot,
-} from "../../online/benchmark/measurement/formal/host/units.ts";
+} from "../../../online/benchmark/measurement/formal/host/units.ts";
 import {
   take,
   pauseForQuota,
-} from "../../online/benchmark/measurement/formal/host/consumer.ts";
-import { folder } from "../../online/benchmark/measurement/formal/host/store.ts";
-import { materials } from "../../online/benchmark/measurement/formal/grading/source.ts";
-import { scriptedGrader } from "../../online/benchmark/measurement/v3/grading/index.ts";
+} from "../../../online/benchmark/measurement/formal/host/consumer.ts";
+import { folder } from "../../../online/benchmark/measurement/formal/host/store.ts";
+import { materials } from "../../../online/benchmark/measurement/formal/grading/source.ts";
+import { scriptedGrader } from "../../../online/benchmark/measurement/v3/grading/index.ts";
 import {
   inspectRequest,
   encodeReply,
   defaultReply,
-} from "../../online/benchmark/measurement/v3/runtime/script.ts";
+} from "../../../online/benchmark/measurement/v3/runtime/script.ts";
 
 function scratch() {
   const root = path.join(repository, ".local/benchmark");
@@ -59,6 +59,18 @@ test("a failed arm, unknown wire and interrupted claim never hide or repeat thei
     );
   assert.equal((await go(2))[1].first, "NETWORK_UNCERTAIN");
   fs.mkdirSync(path.join(d, "B-P"));
+  await assert.rejects(
+    dispatch(
+      d,
+      slots,
+      6,
+      send,
+      () => {},
+      () => false,
+    ),
+    /UNIT_OWNER_UNCERTAIN/,
+  );
+  assert.deepEqual(calls, ["A-S", "A-P"]);
   assert.equal((await go(6)).length, 3);
   assert.deepEqual(calls, ["A-S", "A-P", "B-S", "C-S", "C-P"]);
   assert.deepEqual(await go(6), []);

@@ -2,6 +2,8 @@
 
 Each branch and repetition is one pair. One instance runs the arms in order and publishes each result immediately. A separate process can grade sealed arms while the next one runs. No recall, maintenance or previous preflight result decides admission.
 
+After recursive checkout and `npm ci --ignore-scripts`, run `npm run test:units` for a public offline self-test. It requires no private questions, model keys or VM.
+
 ## Quick start
 
 After the one-time setup below, start from a clean non-deployment checkout. Create a plan once per new batch. The sample batch name matches the work file.

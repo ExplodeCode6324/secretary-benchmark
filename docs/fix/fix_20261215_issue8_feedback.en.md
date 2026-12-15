@@ -223,3 +223,9 @@ node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measur
 node --import tsx --test --test-concurrency=1 --test-name-pattern='^P7 binds|^W never retries|^a selected W|^interruption, adjacent' test_case/offline/benchmark/measurement-formal-diagnostic-policy.test.ts
 git diff --check 99f1e99 0b83d6a
 ```
+
+### C9 implementation review · PASS_PENDING_CI
+
+Local Claude Code reviewed the sanitized diff and excerpts for `99f1e99..0b83d6a` and returned PASS_PENDING_CI with no blockers. It did not run tests or type checking, review all of registry, the termination chain or window, or provide CI results. Any new live batch still requires independent acceptance and separate authorization.
+
+The review raised four nonblocking points. Section 8 retains B9's historical freeze and this section records C9 separately. The exemption follows the `windowVersion` constant. D9 must address its binding, review and refreeze before changing the window. Only the Secretary branch in `inspectIsolation` can supply the candidate. SCOPE and `capacityBoundary` check pair policy. Any remaining blocker prevents clearance after termination verification. The read-only `readDiagnosticParent` reaches `strict`, which requires both lanes disabled. Production still calls it under `offline` and the exclusive lease. Future callers must preserve the separate dispatch checks.

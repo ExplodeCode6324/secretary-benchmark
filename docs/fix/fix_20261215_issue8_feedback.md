@@ -223,3 +223,9 @@ node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measur
 node --import tsx --test --test-concurrency=1 --test-name-pattern='^P7 binds|^W never retries|^a selected W|^interruption, adjacent' test_case/offline/benchmark/measurement-formal-diagnostic-policy.test.ts
 git diff --check 99f1e99 0b83d6a
 ```
+
+### C9 实施复核 · PASS_PENDING_CI
+
+本机 Claude Code 对 `99f1e99..0b83d6a` 的脱敏差异及摘录给出 PASS_PENDING_CI，无阻断项。复核未运行测试或类型检查，未通读 registry、termination 证明链和 window 全文，未提供 CI 结果。新实发仍须独立验收和单独授权。
+
+非阻断意见及处理如下。第 8 节保留 B9 历史冻结，本节单列 C9。当前豁免跟随 `windowVersion` 常量，D9 变更窗口前须明确绑定、重新审查并冻结。S 限制来自 `inspectIsolation` 中仅 S 进入的候选分支，配对策略在 SCOPE 和 `capacityBoundary` 检查，终止核验后仍有任一阻断即拒绝。`readDiagnosticParent` 只读，内部 `strict` 要求双禁，生产调用保留 `offline` 包裹及独占租约。后续调用方不得把读取结果当作派发许可。

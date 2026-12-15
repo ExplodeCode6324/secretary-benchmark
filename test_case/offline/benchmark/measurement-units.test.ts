@@ -18,7 +18,10 @@ import {
   dispatch,
   materialsRoot,
 } from "../../online/benchmark/measurement/formal/host/units.ts";
-import { take } from "../../online/benchmark/measurement/formal/host/consumer.ts";
+import {
+  take,
+  pauseForQuota,
+} from "../../online/benchmark/measurement/formal/host/consumer.ts";
 import { folder } from "../../online/benchmark/measurement/formal/host/store.ts";
 import { materials } from "../../online/benchmark/measurement/formal/grading/source.ts";
 import { scriptedGrader } from "../../online/benchmark/measurement/v3/grading/index.ts";
@@ -82,6 +85,24 @@ test("the scorer consumes only once under a separate lock, even when it crashes"
     ),
   );
   assert.equal(calls, 1);
+});
+
+test("only a new quota refusal pauses the reader, replay reaches the next key", async (t) => {
+  const dir = scratch();
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const sent: string[] = [];
+  async function drain() {
+    for (const key of ["a", "b"]) {
+      const fresh = await take(path.join(dir, key), async () => sent.push(key));
+      const failure = key === "a" ? "FORMAL_QUOTA_BLOCKED" : undefined;
+      if (pauseForQuota(fresh, failure)) break;
+    }
+  }
+  await drain();
+  assert.deepEqual(sent, ["a"]);
+  await drain();
+  await drain();
+  assert.deepEqual(sent, ["a", "b"]);
 });
 
 // Opt in on a disposable clean benchmark checkout with isolated native facilities.

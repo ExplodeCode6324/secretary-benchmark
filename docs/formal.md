@@ -43,11 +43,12 @@ cp examples/units/*.json .local/benchmark/
 
 - 仅首次复制，目标须为空。私题 G 含 b2、c2、c3 三目录。可用 `python3 scripts/restore-issue8-materials.py "$PRIVATE_7_ARCHIVE"` 从 #7 归档提取后选择输出目录中的 G。不要拷贝历史运行域或任何凭据入归档。外部 Core 使用 benchmark 的依赖，不在该检出安装 node_modules。仓库 v3 子模块留给历史协议。
 - 编辑私有 work.json 中的批名、实验时间、截止时间和凭据文件名。工作与裁判使用同一 Go 账户下不同密钥、相应身份回执，位于 .local/test-credentials（目录 0700、文件 0600）。只给判题进程配置 judge.json 里的干净 Hermes 97a9ae8ee55d31bebce49f1fb6b5ef775323976a、Python 绝对路径和模型默认参数。returnedVersion 是服务实际返回的 model_version，未返回时用 UNKNOWN。
-- 目标固定 300000 窗、DeepSeek V4.1 Flash，公告 1214，实服版本单列。P 使用 W16 的 native-budget-v1 修订版，非原版，摘要阈值 204000，工作 4096，原生审批 16000。计划若显示 prokbotUnavailable，表示缺少该环境，该计划只能产出部分结果。未开跑可修复环境后另建新计划。不会用其他版本替补。
+- 目标固定 300000 窗、DeepSeek V4.1 Flash，公告 1214，实服版本单列。P 使用 W16 的 native-budget-v1 修订版，非原版，摘要阈值 204000，工作 4096，原生审批 16000。计划中 `prokbotUnavailable` 非 null 时，表示缺少该环境，该计划只能产出部分结果。未开跑可修复环境后另建新计划。不会用其他版本替补。
 
 ## 停止、再次运行与读数
 
 - 可用 `units run replace-once 2` 限本次最多新跑两臂。在命令返回后停止最稳妥。同批再次执行相同的 run 命令继续未触及的臂。已有工作目录或评分占位均不重发，异常退出也如此。不要改名补跑、删除占位或同时从多个检出派发。若报 UNIT_OWNER_UNCERTAIN，先核实进程和隔离域归属，保留现场，仍可离线出部分报告。
-- watch 每 5 秒检查一次已完成标记。部分基线停下时在其空闲期 Ctrl-C，随后可 drain。裁判控制失败只影响语义项。36 个控制样本共 42 项按批执行一次，未知请求保留。中断时已占位的评分不会自动重试。
+- watch 每 5 秒检查一次完成标记。有臂尚未结束时会等待，包括保留缺失的臂。要停在部分基线，请在工作进程已停且 watch 打印本轮摘要、进入等待后按 Ctrl-C，之后可 drain 或直接 report。
+- 每批只跑一次裁判控制组（36 个样本共 42 项）。控制组中断或未通过会让整批语义项保持未判，仍可离线读确定性结果。单题请求中断后保留占位。新遇到配额不足会暂停本次评分，恢复额度后再用 drain 会跳过该题并处理后续题目。
 - 私有 .local/benchmark/issue8-units/批名 下保留 plan.json、各臂的 end.json、evidence、score 和 analysis 快照。原始封存位于 .local/benchmark/formal-v1，对应运行和读者 ID。保留整个私有证据树。不得将原始题目、答案、模型回复或密钥提交 Git。
 - 108 对分支单元，216 臂。每臂系统 399 个分支内观察加 6 个跨项。LD-M4-04 仅检查材料，TRK-SEP 等待关联域证据。看 within 的原分母与可判覆盖，结合缺失原因和 FAIL，不能把缺失当零分或只报完成子集。比较看 paired 和 confirmed，前者含同批版本未知项，后者只含已证同版。SP/PS/SP 与重复次序混杂，72 对 Secretary 先执行。部分结果不能外推完整基线。

@@ -81,6 +81,9 @@ export async function take(dir: string, job: () => Promise<unknown>) {
   await job();
   return true;
 }
+export function pauseForQuota(sent: boolean, reason?: string) {
+  return sent && reason === "FORMAL_QUOTA_BLOCKED";
+}
 async function send(
   plan: Plan,
   o: Options,
@@ -273,10 +276,7 @@ export async function consume(
           );
           const a = reply?.attempts.get(key);
           if (a) result.attempts.set(key, a);
-          if (
-            reply?.sent &&
-            reply.firstFailure?.reason === "FORMAL_QUOTA_BLOCKED"
-          ) {
+          if (reply && pauseForQuota(reply.sent, reply.firstFailure?.reason)) {
             result.pause = true;
             return;
           }

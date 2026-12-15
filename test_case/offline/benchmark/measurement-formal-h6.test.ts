@@ -56,7 +56,7 @@ const example = JSON.parse(
   fs.readFileSync(path.join(repository, "examples/formal/window.json"), "utf8"),
 );
 const tag = () => "t-" + randomUUID();
-test("P6 retires W01–W04 and refuses expired fixture starts before creating a domain", async (t) => {
+test("P8 rejects retired starts, resumes and diagnostic handoffs before creating a domain", async (t) => {
   const { BENCHMARK_DISABLE_TARGET: target, BENCHMARK_DISABLE_JUDGE: judge } =
     process.env;
   process.env.BENCHMARK_DISABLE_JUDGE = "1";
@@ -90,16 +90,67 @@ test("P6 retires W01–W04 and refuses expired fixture starts before creating a 
     "issue8-w-20261214-02",
     "issue8-w-20261214-03",
     "issue8-w-20261215-04",
+    "issue8-w-20261215-05",
+    "issue8-w-20261215-06",
   ]) {
     await assert.rejects(start(batch), /FORMAL_RETIRED_CAMPAIGN/);
     assert.throws(
       () => runWindow({ resume: batch }),
       /FORMAL_RETIRED_CAMPAIGN/,
     );
+    const child = tag();
+    const pin = sha(child);
+    for (const [parent, next] of [
+      [batch, child],
+      [child, batch],
+    ]) {
+      const file = path.join(dir, next + "-diagnostic.json");
+      writeJSON(file, {
+        version: "issue8-diagnostic-v1",
+        purpose: "diagnostic-window",
+        batch: next,
+        parent: {
+          batch: parent,
+          header: pin,
+          stock: pin,
+          arms: [pin],
+          verdict: pin,
+        },
+      });
+      await assert.rejects(
+        formalCommand(["diagnostic", "window", "--config", file]),
+        /FORMAL_RETIRED_CAMPAIGN/,
+      );
+    }
+    assert.equal(fs.existsSync(folder(child)), false);
   }
   const batch = tag();
   await assert.rejects(start(batch), /FORMAL_EXPIRED/);
   assert.equal(fs.existsSync(folder(batch)), false);
+});
+test("P8 refuses a P7 source in a new window even with a matching config digest", async (t) => {
+  const batch = tag();
+  const dir = create(batch);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { credential, ...rest } = example;
+  const config = {
+    ...rest,
+    batch,
+    route: {
+      kind: "fixture",
+      endpoint: "http://127.0.0.1:1/v1/chat/completions",
+    },
+  };
+  pin(dir, "window", {
+    config,
+    digest: formalDigest(config),
+    source: { v3: { commit: "6bdadd114f67d3af1aee37414e048da6bf2cb7a1" } },
+  });
+  await assert.rejects(
+    formalCommand(["status", "--run", batch]),
+    /FORMAL_HOST_HEADER/,
+  );
+  assert.deepEqual(fs.readdirSync(dir), ["window.json"]);
 });
 test("W4 configuration accepts one private route and rejects extra credentials, stale arms and malformed CLI", async () => {
   assert.ok(validate(example));

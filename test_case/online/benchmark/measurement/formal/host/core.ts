@@ -9,7 +9,7 @@ import {
 } from "../../../io.ts";
 import { secretaryRoot } from "../../v3/source.ts";
 
-export const core = "6bdadd114f67d3af1aee37414e048da6bf2cb7a1";
+export const core = "0cf1b6f703485298998689cb74fd36e6f7c4058a";
 import { candidateOrder, type Expansion } from "./sizing.ts";
 import {
   firstWindow,
@@ -32,11 +32,11 @@ type ColdPin = {
 const pins: ColdPin[] = [
   {
     window: firstWindow,
-    label: "s125-p7-cold",
-    closed: "482f1a05a5c38f221744ce58e119340d71d662b37374fd00d94670d220fca079",
+    label: "s125-p8-cold",
+    closed: "a93ea41edc8097fe927299a27e6301ef24d30ff919ce558e963974402549b5f1",
     configuration:
       "f919e231360ed1b2ebc0824992dffa671f7f6d8772039e42be6d2f5d56192a10",
-    report: "53d40fda30fbb3686241e73490ab0ca9749e7da8213fddf9a3bacb6ffa4c869f",
+    report: "e646e45dae2f5ce4bf2abd2dd46856aaceccb51cb8108ecdc4a3e2617ad90d7f",
     expansion: null,
   },
 ];
@@ -78,7 +78,7 @@ export function capacities(root: string): Capacity[] {
     }).trim();
   check(
     git("rev-parse", "HEAD") === core &&
-      git("branch", "--show-current") === "codex/benchmark8-p7-feedback" &&
+      git("branch", "--show-current") === "codex/benchmark8-p8-operations" &&
       git("rev-parse", "--show-toplevel") === root &&
       !git(
         "status",

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sha } from "../../online/benchmark/io.ts";
+import { verifySources } from "../../online/benchmark/measurement/v3/source.ts";
 import { nativeActions } from "../../online/benchmark/measurement/formal/secretary/native-action.ts";
 import { nativeActionFixture } from "./measurement-formal-native-action-fixture.ts";
 type Fixture = ReturnType<typeof nativeActionFixture>;
@@ -526,6 +527,8 @@ test("unexpected event sharing the result commit breaks the protected settlement
 // Use Core's recursively pinned Pi source, with no Model, Store, child,
 // sandbox or native controller. Only the JSON result survives Store.put.
 test("the pinned Pi write tool produces exactly the claimed receipt and bytes", async () => {
+  // Verify both gitlinks and the exact nested Pi tree before importing it.
+  verifySources();
   const src = new URL("../../../sut/secretary-v3/src/", import.meta.url);
   const pi = new URL("pi_resource/packages/agent/src/harness/", src);
   const { createWriteTool } = await import(new URL("tools/write.ts", pi).href);

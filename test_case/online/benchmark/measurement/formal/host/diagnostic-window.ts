@@ -34,6 +34,7 @@ import {
   load,
   phaseOptions,
   readWindow,
+  requireUnretiredWindow,
   stopped,
 } from "./window.ts";
 import { diagnostic, link, openBatch, untouched } from "./registry.ts";
@@ -157,6 +158,8 @@ export function remainingWindow(
 }
 function strict(c: Input, initial: boolean) {
   disabled();
+  requireUnretiredWindow(c.parent.batch);
+  requireUnretiredWindow(c.batch);
   const p = c.parent,
     dir = folder(p.batch);
   check(

@@ -93,10 +93,10 @@ import { stageCommand } from "./stage-b-cli.ts";
 async function main() {
   const [command, ...args] = process.argv.slice(2),
     options: Record<string, string> = {};
-  if (command === "formal") {
-    const { formalCommand, safe } = await import("./measurement/formal/host/index.ts");
+  if (command === "units") {
+    const { unitCommand, safe } = await import("./measurement/formal/host/index.ts");
     try {
-      const result = await formalCommand(args);
+      const result = await unitCommand(args);
       console.log(JSON.stringify(result, null, 2));
       if ("status" in result && result.status === "INCOMPLETE") process.exitCode = 1;
     } catch (error) {

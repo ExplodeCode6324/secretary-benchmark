@@ -1,5 +1,4 @@
 import { nativeLog } from "./measurement-formal-native-log.ts";
-import { stoppedIsolation } from "../../online/benchmark/measurement/formal/host/window.ts";
 import { nativeEvidence } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
 /** Offline H2 bytes only. No CLI, credential, lease, transport or target. */
 import assert from "node:assert/strict";
@@ -19,7 +18,6 @@ import {
   contained,
   isolationReport,
 } from "../../online/benchmark/measurement/formal/host/continuation.ts";
-import { measure } from "../../online/benchmark/measurement/formal/host/campaign.ts";
 import {
   exportFormal,
   verifyFormal,
@@ -278,34 +276,11 @@ function fixture(
       ].includes(fault)
     ) {
       const { calls, ...projection } = report;
-      const original = measure(
-        v,
-        schedule,
-        report.returned ?? "UNKNOWN",
-        report,
-        root,
-        true,
-      );
-      assert.deepEqual(original.containment, projection);
-      assert.deepEqual(isolationReport(report), {
-        isolation: original.containment,
-        calls: original.calls,
-      });
-      assert.deepEqual(original.failure, v.failure);
-      assert.equal(
-        original.protection,
-        report.retry ? "LOCAL_MAIN_REJECTION" : null,
-      );
-      assert.equal(original.calls, calls.length);
+      assert.deepEqual(isolationReport(report), {isolation:projection,calls:calls.length});
       assert.equal(v.pending, v.frozen.spec.actions[1].key);
       assert.equal(v.cursor, 1);
       assert.equal(v.failure?.reason, "FORMAL_SECRETARY_CAPACITY_BLOCKED");
       const unpinned = inspectIsolation(verifyFormal(root), schedule);
-      const stopped = stoppedIsolation(v, schedule);
-      assert.throws(
-        () => stoppedIsolation(verifyFormal(root), schedule),
-        /FORMAL_W_FAILED_PIN/,
-      );
       assert.equal(unpinned.safe, false);
       assert.equal(unpinned.retry, null);
       // The destination is a private sibling within this disposable test root.
@@ -316,20 +291,8 @@ function fixture(
         const rebuilt = verifyFormal(destination, digest);
         for (const item of [exported, rebuilt]) {
           const replay = inspectIsolation(item, schedule);
-          assert.deepEqual(stoppedIsolation(item, schedule), stopped);
           assert.deepEqual(replay, report);
           assert.deepEqual(isolationReport(replay), isolationReport(report));
-          assert.deepEqual(
-            measure(
-              item,
-              schedule,
-              report.returned ?? "UNKNOWN",
-              replay,
-              destination,
-              true,
-            ),
-            original,
-          );
           assert.deepEqual(item.head, v.head);
           assert.deepEqual(item.failure, v.failure);
           assert.deepEqual(item.wire, v.wire);

@@ -125,7 +125,7 @@ const missing: Status[] = [
   "INFRASTRUCTURE_FAILURE",
   "CONTRACT_ERROR",
 ];
-function validateObservation(
+export function validateObservation(
   o: Observation,
   k: Key,
   v: Store,
@@ -196,7 +196,7 @@ function validateObservation(
     );
   }
 }
-function track(v: Store) {
+export function track(v: Store) {
   const refs = v.refs.filter((r) => r.source === "formal.track");
   if (!refs.length) return null;
   const t = json<TrackEvidence>(v, refs[0]);
@@ -383,7 +383,7 @@ export function readWork(
   return { keys, origins, data, schedule, batch, batchHash, requests };
 }
 export type Work = ReturnType<typeof readWork>;
-export function cross(m: Materials, work: Work, k: Key) {
+export function cross(m: Materials, work: {origins: Pick<Work["origins"][number], "id" | "complete" | "track">[]}, k: Key) {
   if (k.qid === "LD-M4-04")
     return { ...m.p.tier, executed: true, observable: true };
   const c = m.p.cross.find(
@@ -403,8 +403,8 @@ export function cross(m: Materials, work: Work, k: Key) {
       c.computedOver.includes(r.block),
   )) {
     const origin = work.origins.find((s) => s.id === r.id)!;
-    const t = origin.track;
-    if (!origin.complete || !t)
+    const t = origin?.track;
+    if (!origin?.complete || !t)
       return result("UNRESOLVED", "TRACK_ISOLATION_UNOBSERVED");
     if (scopes.has(t.domain)) return result("FAIL", "TRACK_DOMAIN_REUSED");
     scopes.add(t.domain);

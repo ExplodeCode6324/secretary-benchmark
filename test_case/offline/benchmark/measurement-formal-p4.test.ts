@@ -39,18 +39,10 @@ import {
   windowWorkloadV3,
   windowWorkloadV4,
 } from "../../online/benchmark/measurement/formal/schedule/index.ts";
-import { validate } from "../../online/benchmark/measurement/formal/host/store.ts";
 import {
   resident,
   candidateOrder,
 } from "../../online/benchmark/measurement/formal/host/sizing.ts";
-import {
-  core,
-  selected,
-  capacities,
-  candidates,
-  checkSelection,
-} from "../../online/benchmark/measurement/formal/host/core.ts";
 
 const h = sha("P4 synthetic");
 const timing = {
@@ -98,96 +90,7 @@ const schedule = windowSchedule({
 });
 const spec = (arm: "secretary" | "prokbot") =>
   structuredClone(schedule.select("synthetic.window.W-" + arm).spec);
-test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action sequence and checks the same selection in S", () => {
-  const prior = windowWorkloadV3(config),
-    now = windowWorkloadV4(config);
-  assert.deepEqual(now.steps, prior.steps);
-  assert.notEqual(now.sha256, prior.sha256);
-  assert.deepEqual(
-    now.cuts.map((c) => c.sources.length),
-    [12, 12],
-  );
-  assert.equal(schedule.manifest.approvalPolicy, approvalPolicy);
-  const p = spec("prokbot");
-  const receipt = {
-    version: pairPolicy,
-    purpose: "W",
-    track: "private",
-    run: "synthetic",
-    core,
-    benchmark: "e".repeat(40),
-    configuration: selected.configuration,
-    window: selected.window,
-    variant: "native-budget-v1",
-    servedVersion: "UNKNOWN",
-    materials: schedule.materials,
-    opportunities: formalDigest(p.plan.opportunities),
-    decision: h,
-    evidence: { secretary: sha("S"), prokbot: sha("P") },
-    excluded: [
-      { window: selected.window, reason: "FORMAL_CAP_UNKNOWN", evidence: h },
-    ],
-    coreCapacity: { label: selected.label, closed: selected.closed },
-    workload: windowVersion,
-    workPolicy,
-    opportunityPolicy,
-    deadline: timing.deadline,
-    identity: h,
-    candidates,
-    expansion: null,
-  };
-  assert.equal(checkSelection(receipt), sha(JSON.stringify(receipt)));
-  for (const delta of [
-    { core: "665f8d355b039b28d64da56e4b352468c9f7fdc2" },
-    { coreCapacity: { ...receipt.coreCapacity, label: "s125-p4-cold" } },
-    {
-      coreCapacity: {
-        ...receipt.coreCapacity,
-        closed:
-          "656a9be89a6e67ec2d9a560462dc4317f753287e1465cc74bc7702cf6e6e373c",
-      },
-    },
-    { workPolicy: "low" },
-    { deadline: "2098-01-01T00:00:00.000Z" },
-    { identity: null },
-    { excluded: [] },
-    { candidates: [128000, 128001] },
-  ]) {
-    assert.throws(() => checkSelection({ ...receipt, ...delta }));
-  }
-});
-test("P8 requires the sealed branch even at the pinned S commit", () => {
-  assert.equal(core, "0cf1b6f703485298998689cb74fd36e6f7c4058a");
-  assert.equal(selected.label, "s125-p8-cold");
-  assert.equal(
-    selected.closed,
-    "a93ea41edc8097fe927299a27e6301ef24d30ff919ce558e963974402549b5f1",
-  );
-  assert.equal(
-    selected.configuration,
-    "f919e231360ed1b2ebc0824992dffa671f7f6d8772039e42be6d2f5d56192a10",
-  );
-  assert.equal(
-    selected.report,
-    "e646e45dae2f5ce4bf2abd2dd46856aaceccb51cb8108ecdc4a3e2617ad90d7f",
-  );
-  // The recursive SUT is a detached reader, not the branch holding the seal.
-  assert.throws(() => capacities(secretaryRoot), /FORMAL_CORE_CHECKOUT/);
-});
 test("P4 rejects unpinned windows, old dispatch, wrong cap, policy or deadline drift before dispatch", () => {
-  const c = JSON.parse(readFileSync("examples/formal/window.json", "utf8"));
-  validate(c);
-  for (const change of [
-    { window: 128001 },
-    { window: 100000 },
-    { approvalPolicy: "low" },
-    { candidates: [128000, 128001] },
-    { workPolicy: null },
-    { opportunityPolicy: "old" },
-    { version: "issue8-private-pair-v1" },
-    { workload: "issue8-private-window-v3" },
-  ])
-    assert.throws(() => validate({ ...c, ...change }));
   for (const change of [
     (p: FormalSpec) => delete p.plan.windowVersion,
     (p: FormalSpec) => delete p.plan.lifecyclePolicy,

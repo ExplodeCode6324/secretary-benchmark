@@ -81,7 +81,7 @@ type Materials = ReturnType<typeof materials>;
 function identity(p: JudgeProfile) {
   return { model: go.served, revision: p.identity.revision };
 }
-function controls(m: Materials): Packet[] {
+export function controls(m: Materials): Packet[] {
   return m.p.pkg.controls.map((c) => ({
     key: c.control_id,
     request: controlRequest(c, m.p.pkg),
@@ -103,17 +103,18 @@ function answers(m: Materials, w: Work): Packet[] {
     ];
   });
 }
-function descriptor(
+export function descriptor(
   task: Task,
   phase: Phase,
   packets: Packet[],
   parents: unknown,
   qualifying = false,
+  unit?:string,
 ) {
   const { basis, profile } = task;
   const { plan, route, idleMs, backoffMs, bindings } = basis.spec;
   const run =
-    "h5-" + (qualifying ? "controls-" : "") + phase + "-" + bindings.batch;
+    unit ?? "h5-" + (qualifying ? "controls-" : "") + phase + "-" + bindings.batch;
   const inputs = packets.map(({ key, request, answerSha256 }) => ({
     key,
     answerSha256,
@@ -194,7 +195,7 @@ function pair(
     }
 }
 type Ledger = { sessions: Set<string>; ids: Set<string> };
-function replay(plan: Plan, v: Store, profile: JudgeProfile, ledger: Ledger) {
+export function replay(plan: Plan, v: Store, profile: JudgeProfile, ledger: Ledger) {
   check(same(v.frozen.spec, plan.spec), "FORMAL_GRADE_INPUT_DRIFT");
   const calls = readCalls(v, profile.returnedVersion);
   const attempts = new Map<string, Attempt>();
@@ -274,7 +275,7 @@ function replay(plan: Plan, v: Store, profile: JudgeProfile, ledger: Ledger) {
   };
 }
 export type Replies = ReturnType<typeof replay>;
-function admission(
+export function admission(
   m: Materials,
   p: JudgeProfile,
   replies: Replies,

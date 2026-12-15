@@ -49,9 +49,14 @@ function privatePath(file: string, directory = false) {
   );
   return st.dev + "-" + st.ino;
 }
+// Single-reader journal lane. Work names always have a batch prefix followed
+// by a dot, so the exact reader namespace cannot collide with a target.
+function lockFor(root:string){
+ return /^reader-[a-f0-9]{64}$/.test(path.basename(root))?"reader.lock":"controller.lock";
+}
 function identity(root: string) {
   privatePath(base, true);
-  const lock = path.join(base, "controller.lock");
+  const lock = path.join(base, lockFor(root));
   requireThat(!read(lock).length, "FORMAL_LOCK");
   return privatePath(root, true) + ":" + privatePath(lock);
 }
@@ -77,7 +82,7 @@ export async function exclusive<T>(
     }
     const owner = identity(root);
     function check() {
-      assertLease(ctx, base);
+      assertLease(ctx, base, lockFor(root));
       requireThat(
         identity(root) === owner && !fs.existsSync(path.join(root, sealName)),
         "FORMAL_INACTIVE",
@@ -89,7 +94,7 @@ export async function exclusive<T>(
       "FORMAL_FOREIGN_RUN",
     );
     return fn(root, check);
-  });
+  },lockFor(root));
 }
 function bytes(root: string, file: string) {
   const p = path.join(root, file);

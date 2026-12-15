@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { readJSON, repository, requireThat } from "../../../io.ts";
+import {secretaryRoot} from "../source.ts";
+import { readJSON, requireThat } from "../../../io.ts";
 import type { Cursor } from "../contract.ts";
 import type * as D from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api/contracts.ts";
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
@@ -13,7 +14,7 @@ function schema() {
   const next = new Ajv2020({ strict: false });
   (addFormats as unknown as (a: Ajv2020) => void)(next);
   next.addSchema(
-    readJSON(repository + "/sut/secretary-v3/docs/api/v1/schema.json"),
+    readJSON(secretaryRoot + "/docs/api/v1/schema.json"),
   );
   validator = next;
   return next;

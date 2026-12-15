@@ -12,6 +12,8 @@ export { safe } from "./store.ts";
 
 export async function unitCommand(args: string[]) {
   const [cmd, batch, arg] = args;
+  if(cmd!=="run")process.env.BENCHMARK_DISABLE_TARGET="1";
+  if(cmd!=="watch"&&cmd!=="drain")process.env.BENCHMARK_DISABLE_JUDGE="1";
 
   if (cmd === "plan" && args.length === 2) return plan(batch);
   check(args.length >= 2 && args.length <= 3, "UNIT_USAGE");
@@ -37,7 +39,7 @@ export async function unitCommand(args: string[]) {
     b.recheck();
     const input = verify(b, m);
     const checks = summaries(input.evidence);
-    const evidence = pin(b.dir, "evidence-" + hash(checks), checks);
+    const evidence = pin(b.dir, "evidence-" + hash({checks}), {checks});
     const base = {
       batch,
       digest,

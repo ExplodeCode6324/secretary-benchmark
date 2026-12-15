@@ -2,7 +2,7 @@
 
 2026-12-15 HKT · [English plan](fix_20261215_issue8_formal.en.md) · [本轮记录](#本轮记录) · [P7](fix_20261214_issue8_formal.md) · [隔离合同](evidence/issue8-formal/P7-isolation.md) · [手册](../formal.md) · [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [Core #125](https://github.com/ExplodeCode6324/Secretary/issues/125)
 
-**送审方案，未实施。** `codex/issue8-p8-isolation` 基于 [#15](https://github.com/ExplodeCode6324/secretary-benchmark/pull/15) 合入的 `main@5ca723860017802483b57527144f6172caa5b7ca`。Core `codex/benchmark8-p8-operations` 基于 `main@3306c2a0a30ec0a22c46a2353962d8a61b7fa8b3`，配套计划 `docs/fix/fix_20261215_issue125_integration{,.en}.md`。均以 main 为目标。树分别与 W07 的 `d3f45a7a2b078fa4307cc7356d78d142e645e083`、`6bdadd114f67d3af1aee37414e048da6bf2cb7a1` 相同，历史样本仍绑定原执行头。
+**R2 计划待回审，未实施。** `codex/issue8-p8-isolation` 基于 [#15](https://github.com/ExplodeCode6324/secretary-benchmark/pull/15) 合入的 `main@5ca723860017802483b57527144f6172caa5b7ca`。Core `codex/benchmark8-p8-operations` 基于 `main@3306c2a0a30ec0a22c46a2353962d8a61b7fa8b3`，配套计划 `docs/fix/fix_20261215_issue125_integration{,.en}.md`。均以 main 为目标。树分别与 W07 的 `d3f45a7a2b078fa4307cc7356d78d142e645e083`、`6bdadd114f67d3af1aee37414e048da6bf2cb7a1` 相同，历史样本仍绑定原执行头。
 
 ## 为什么要改
 
@@ -35,8 +35,9 @@ FINAL_NATIVE 独立核每个停域前最后原生观察、快照、终止和原�
 
 1. **封存。** 在 `formal/host/work.ts` 97–139 的 evidence 摘要绑定新证据版本，经 `formal/schedule/batch.ts` 419–429 进入冻结。只在新正式适配器引入局部采集与纯读者，主入口 `v3/secretary/index.ts` 405–481。核 `formal/secretary/index.ts` 26–146 的 PAUSED 恢复及 `formal/journal.ts` 的 H2 成员、封存、复制和重验。每个实际启停周期记录完整原生操作与授权清单，含空集。记录初始独立工作区基线，按每次重启及停域前稳定水位采集只读原生证据；停妥后、释放归属和封存前再核最终文件和日志无漂移。保持 final-native 与 termination 紧邻，关联 restart-stop、boot、跨周期前缀和末次终止。保留正常 ledger 与失败 final-ledger 区别。读取失败也要执行停机，留首错与清理错，缺证阻断；隔离失败域不签 PAUSED。
 2. **独立复算。** 由可信仓根和冻结 domain 构造 `.local/benchmark/secretary-formal/<domain>/home/core`。私有 H2 随域保存可复核的日志前缀、相关原生对象、初末文件清单与所需目标字节，按摘要去重。核连续事务、previous_digest、payload 原字节摘要、owner epoch、修订、事件、最终水位和对象 `objects/<sha256>` 的路径、长度、类型及原始摘要。核全部操作和授权 ID 与原生修订、快照投影双向一致，漏项、额外或重复均拒绝。按运行、冻结、域、owner、代次、会话、任务、执行、attempt、意图、动作、tool call、操作 ID 和修订绑定。Task 的 scope.session_id 可为 null，需经任务及执行证明会话。离线只从已封字节重建，不访问活动工作区、API、数据库或命令，不依赖展示文本或补写。不得套用仅限 COMPLETE 的 `formal/secretary/sources.ts` 补证入口。
-3. **shell。** 只采信 C8a 同次派发、版本匹配、可证未启动的 FAILED/NOT_APPLIED 原生回执，核任务调用、规则或既有授权约束、派发、启动门、停止、结果事件和工具错误链。STOPPED、NOT_STARTED、异常字样或单个布尔值均不充分。已应用 shell/program 不在放行范围。未派发的原有效待审仍按原双向 WAIT_AUTH/PENDING 规则。未知、冲突、部分效果、缺证及人工裁定替代原生结果均拒绝。保留既有 world.change 详情、授权列表、PG、进程组、捕获端点、工具、网络、租约和最终账本检查。
-4. **文件。** 提议仅承认下表全部可证的内建独立工作区首次创建。只用于效果隔离判断，不能授予写权限、恢复、评分或提升通道。不引入通用 APPLIED 放行，覆盖写、外部目录、人工或自定义授权、未知结果后核验等新增场景仍阻断，业务准入扩展另议。
+3. **shell。** 只采信 C8a 同次派发、版本匹配、可证未启动的 FAILED/NOT_APPLIED 原生回执，核任务调用、规则或既有授权约束、派发、启动门、停止、结果事件和工具错误链。另核受保护的同修订结果事务和独立停机依据。就绪前退出可由本次唯一命令写端证明门已关闭且从未尝试启动，不能据此推断组已停。若确无子进程则须证明未创建组。若缺 ready 身份且已创建子进程，则须核同次 detached 子进程及新组归属、退出和独立组消失证明。FAILED/NOT_APPLIED 与 UNCONFIRMED 可并存，停机不明独立阻断。`v3/secretary/native.ts` 58–69 仅从状态和效果取未决，不能据列表为空放行。对新域同步核进程状态，未停不得进入原生重试、恢复或后继。保留原始效果分类。STOPPED、NOT_STARTED、异常字样或单个布尔值均不充分。已应用 shell/program 不在放行范围。未派发的原有效待审仍按原双向 WAIT_AUTH/PENDING 规则。未知、冲突、部分效果、缺证及人工裁定替代原生结果均拒绝。保留既有 world.change 详情、授权列表、PG、进程组、捕获端点、工具、网络、租约和最终账本检查。
+
+**文件只读核验（B8b 第 1–3 项范围内）。** 按下表重建事实、审计回执和重复计数。即使每项匹配，默认仍保留 `isolation.ts` 1422–1424 的 APPLIED 限制。报告分开列证据是否完整、原生写入次数和隔离是否成立。禁止从审计字段、封存版本或配置自动产生准入。
 
 | 证据链 | 必须逐项成立 |
 | --- | --- |
@@ -45,7 +46,13 @@ FINAL_NATIVE 独立核每个停域前最后原生观察、快照、终止和原�
 | 结果与终态 | Core `effects.ts` 281–310、`store.ts` 428–471、564–644。仅 SUCCEEDED/APPLIED，原生 receipt 的 result 须符合锁定 Pi 的成功结构且指向同一目标，evidence 是该文件的 text/plain 对象。请求 content 的 UTF-8 原字节、回执所指 CAS、停域后真实目标逐字节、长度、摘要相等。安全逐层检查，末端禁止跟随链接，核打开前后和读取后设备、inode、类型、链接数及水位稳定。任一缺失、错位、替换、截断或漂移均拒绝。 |
 | 幂等 | 区分多次工具返回与持久效果。首个成功绑定唯一派发和结果，后续仅允许同意图、同参数、同作用域、同 ID 的已成功读回，不得新增修订效果。重复 tool call ID、孤立返回、冲突重用、重复派发或按内容跨 ID 合并均拒绝。单列原生写入数，保持模拟账本 writes 的含义。重复复算字节一致且零写入。 |
 
-**验收。** 用实际隔离 Core 写入和同 ID 重读作正例。四个 shell 分别单独失败、全通过、仅文件失败、混合未决，改变操作顺序仍定位全部阻断。逐项破坏上表、启动回执、授权、终止和 H2 引用，包含摘要重算后语义仍矛盾的副本。缺证、无关未决、伪停域、并发变动、跨代次拼接、追加效果、暂停恢复时清单漂移必须拒绝。只有完整正例通过该项。复验有效待审、world、模拟工具、严格与诊断不能互换。
+### B8b 第 4 项 · Master 独立决策门
+
+**未获明确批准，默认不实施准入变更。** 是否仅对新域中上表全部可证的内建工作区首次创建，允许 `file.write` APPLIED 通过这一项效果核验，属于隔离策略变更。须先记录 Master 对此具体范围的明确决定、版本和适用条件。计划复核通过、默认实施授权、文件内容吻合或未回复均不能代替决定。未批准或否决时跳过第 4 项，不编写放行分支或可切换开关，其余包可独立交付。若明确批准，在第 1–3 项之后单独实现和验收，变更冻结的判据版本并重验相关路径。该项不授予写权限、恢复、评分或提升通道。覆盖写、外部目录、人工或自定义授权、未知结果后核验、任何未决外效或缺证仍阻断。任何决定均不改变 Tx1141 或 W01–07 的原判。
+
+### B8b 验收
+
+**验收。** 用实际隔离 Core 写入和同 ID 重读验证只读核验成功、原生效果计一次。未批准时即便证据齐全仍断言 EFFECTS 阻断、safe=false、零后继。仅批准第 4 项后，另证完整首写可通过该单项且移除任一条件即拒绝。用无文件对照验证其余门禁可独立通过。四个 shell 分别单独失败、全通过、仅文件失败、混合未决，改变操作顺序仍定位全部阻断。逐项破坏上表、启动回执、授权、终止和 H2 引用，包含摘要重算后语义仍矛盾的副本。缺证、无关未决、伪停域、并发变动、跨代次拼接、追加效果、暂停恢复时清单漂移必须拒绝。核未启动但组仍在、无可信 PID、探测权限不足及迟到 ready，均不得产生伪停机或准入。复验有效待审、world、模拟工具、严格与诊断不能互换。
 
 ## I8 · 验证、冻结与退出
 
@@ -57,4 +64,8 @@ FINAL_NATIVE 独立核每个停域前最后原生观察、快照、终止和原�
 
 ## 本轮记录
 
-待本机 Claude Code 独立计划复核，按 Master 授权进入实施。后续双语复核处置和构建证据追加到 `evidence/issue8-formal/` 并互链。调度整体验收后独立复核两仓准确 HEAD。现行 Benchmark correctness 的 Ubuntu/macOS、continuation 矩阵、配套 Core Verify、PR CI、Master 终审及合并授权、合入后 CI、issue 关闭分列。
+**R1 · CHANGES_REQUIRED。** 本机 Claude Code 复核 Core `9e9ff8f2e88bdbc674e66b019da3995b32e56410` 和 benchmark `634b3e40445692004682de3df72b2ca6381fe492` 的双语方案、所附差异与片段，私有原文 SHA-256 `c0d6967570d5c5001711ff0696ff52d2dbd249b92c3f07353893235390c76c1c`。未看完整包装器、状态表、Store 提交冲突语义及资格与恢复源码，未运行测试。
+
+**R2 处置，待回审。** 采纳三项阻塞意见。配套 C8a 区分无就绪身份时的启动与停机结论，纳入受保护的授权结果事务，补迟到 ready 独立用例并核模式。B8b 对应核验停机，独立列出 Master 对首次创建准入的决定，默认只读审计，保留原拒绝。R1 认可 B8a 的分类、逐项核查和最终原生检查方向。
+
+按 Master 授权进入实施。后续双语复核处置和构建证据追加到 `evidence/issue8-formal/` 并互链。调度整体验收后独立复核两仓准确 HEAD。现行 Benchmark correctness 的 Ubuntu/macOS、continuation 矩阵、配套 Core Verify、PR CI、Master 终审及合并授权、合入后 CI、issue 关闭分列。

@@ -56,3 +56,9 @@ export function reconcile(
 export function contained(audit: Isolation) {
   check(audit.safe && !audit.blockers.length, "FORMAL_UNRECONCILED");
 }
+
+// Do not publish individual request bodies or duplicate the wire audit in a
+// failure summary. The same projection is used at stop and on sealed replay.
+export function isolationReport({ calls, ...isolation }: Isolation) {
+  return { isolation, calls: calls.length };
+}

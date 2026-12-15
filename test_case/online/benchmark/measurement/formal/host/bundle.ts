@@ -9,6 +9,7 @@ import {
   type Diagnostic,
 } from "./diagnostic-campaign.ts";
 import { measure } from "./campaign.ts";
+import { isolationReport } from "./continuation.ts";
 import { inspectIsolation } from "./isolation.ts";
 import { fields } from "./store.ts";
 import fs from "node:fs";
@@ -215,13 +216,14 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
       check(!arrivals.has(id), "FORMAL_PRIVATE_RESPONSE_REPLAY");
       arrivals.add(id);
     }
+    const failureAudit = v.failure ? inspectIsolation(v, s) : null;
     if (d) {
       answers.push(...observed(v));
       const metrics = measure(
         v,
         s,
         b.profile.returnedVersion,
-        inspectIsolation(v, s),
+        failureAudit ?? inspectIsolation(v, s),
         seal(dir, r).root,
         true,
       );
@@ -239,6 +241,7 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
       digest: r.digest,
       result: v.seal.result,
       first: v.failure,
+      ...(failureAudit ? isolationReport(failureAudit) : {}),
     };
   });
   const reports: Partial<Record<Phase, string>> = {};

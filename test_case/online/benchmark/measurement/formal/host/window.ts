@@ -1,5 +1,5 @@
 import { freezeChoices, verifyChoice, checkDigest } from "./choices.ts";
-import { contained, reconcile } from "./continuation.ts";
+import { contained, isolationReport, reconcile } from "./continuation.ts";
 import { inspectIsolation } from "./isolation.ts";
 import { openBatch, untouchedSuffix } from "./registry.ts";
 import { selected, candidates } from "./core.ts";
@@ -467,7 +467,13 @@ async function dispatch(
     const sealed = await work(c, pair, id, resuming);
     if (!sealed) return { batch: config.batch, status: "PAUSED", id };
     if (sealed.seal.result !== "COMPLETE")
-      return { batch: config.batch, status: "INCOMPLETE", ...summary(id) };
+      return {
+        batch: config.batch,
+        status: "INCOMPLETE",
+        ...summary(id),
+        ...isolationReport(inspectIsolation(sealed, pair.schedule)),
+        resumable: false,
+      };
     contained(
       reconcile(dir, id, pair.schedule, status.frozen.auth, arrivals).audit,
     );
@@ -569,14 +575,12 @@ export function readWindow(batch: string, expected: string) {
       "FORMAL_W_FAILED_SCOPE",
     );
     if (exists(dir, id + "-seal")) recorded(dir, id, pair);
-    const { calls, ...isolation } = inspectIsolation(v, pair);
     return {
       version,
       batch,
       source: source.benchmark,
       status: "INCOMPLETE",
-      isolation,
-      calls: calls.length,
+      ...isolationReport(inspectIsolation(v, pair)),
       resumable: false,
       ...summary(id),
       recovery: v.seal.recovery,

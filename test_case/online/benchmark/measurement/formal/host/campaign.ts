@@ -2,7 +2,7 @@ import { reply } from "../secretary/witness.ts";
 import { framesOf } from "../secretary/lifecycle.ts";
 import { link, openBatch, untouchedSuffix } from "./registry.ts";
 import { inspectIsolation } from "./isolation.ts";
-import { contained, reconcile } from "./continuation.ts";
+import { contained, isolationReport, reconcile } from "./continuation.ts";
 /** Private work lanes. The W entry point never imports this module. */
 import fs from "node:fs";
 import path from "node:path";
@@ -758,7 +758,12 @@ async function execute(
     const row = measure(v, s, h.gate.served, audit);
     pin(dir, r.run + "-metrics", row);
     if (row.result !== "COMPLETE" || !audit.safe)
-      return { batch: c.batch, status: "INCOMPLETE", ...summary(r.run) };
+      return {
+        batch: c.batch,
+        status: "INCOMPLETE",
+        ...summary(r.run),
+        ...isolationReport(audit),
+      };
     contained(audit);
   }
   const terminal = offline(() => proof(h, s));

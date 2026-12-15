@@ -1,0 +1,101 @@
+# #8 × Core #125 · P9 内部反馈受阻时的取证和封停
+
+2026-12-15 HKT · [English](fix_20261215_issue8_feedback.en.md) · [索引](README.md) · [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [P7 诊断合同](fix_20261214_issue8_formal.md#b7--诊断入口隔离与计量) · [P8](fix_20261215_issue8_formal.md) · [手册](../formal.md)
+
+**计划待独立复核。** 建议先在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。当前交付仅计划。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
+
+`codex/issue8-p9-feedback` 从 [#16](https://github.com/ExplodeCode6324/secretary-benchmark/pull/16) 合入的 `main@f5d2bece699f07ad45f027682f4530720078eab7` 建立，目标 main。与 W08 的 `e2a31677df5492fe42665d407b73538d5d5f3376` 同树。原样保留 [Core #193](https://github.com/ExplodeCode6324/Secretary/pull/193) 执行锁 `0cf1b6f703485298998689cb74fd36e6f7c4058a`、递归 Pi `16787ad5b2dc748047f314ca1bfe7708f30f54f3`、v2、七档与原模拟 cold。行号相对上述基线的 [measurement](../../test_case/online/benchmark/measurement/) 和 [Core 源码](https://github.com/ExplodeCode6324/Secretary/tree/0cf1b6f703485298998689cb74fd36e6f7c4058a/src/pi_secretary/src)。
+
+## 1 · 事件顺序和仍在的阻断
+
+下列实测数字取自 W08 调度和独立复验的脱敏汇总。本轮对照源码，未读取运行域或重跑。保持 W01–08 封停，W08 为 INCOMPLETE、resumable=false、isolation.safe=false，无 SELECTED 和诊断父批。原版 P 缺 cap、预留前拒发。修订 P 未启。S 完成 15/34，第 16 动作 UNKNOWN，投递及处理各 14/29，绑定 13/29，双证 12/29。81 笔 HTTP 200 含完整帧 76 和失败帧 5，网络未决 0，返回版本 UNKNOWN。正式执行及评分每臂各 0/108，可判各 0/405，未测，无排名。
+
+1. Core 先报告摘要 `SUMMARY_INVALID_CONSTRAINT_ADDITION`。纠错已记录，维护与作业两个时点均晚于停止，未见新摘要，单因关系未证。原 MASTER 已处理，三次 Main、对齐及 Task 已发送，执行成功。独立 SCHEDULER 输入领取后，反馈 Main 本地拒发。按 `budget.ts:293–302,397–438,459–528`，上次 Main 用 usage 推估，本次未校准 provider 回退，114395 + 30 + 256 + 36 × 32 + 5793 = 121626，含 World。128000 − 8192 − 4096 − 6400 = 109312，超 12314。这是本地估算。无第 82 笔实发，无上游超窗证据。原资格、启动及 +5000 ms 本次未测。
+2. `v3/secretary/index.ts:1125–1160,913–971,1082–1097` 的 deliver 在 work 结束后写 delivery，再 observe 和 recoverBlocked。block、block-frame 后，stable 把传输闭合、无 receipt、无本步 Main 绑在首读之前。H2 #695 已有 receipt 与三次 Main，各自足以拒绝。#696 `FORMAL_SECRETARY_NATIVE_UNKNOWN`、#697 `FORMAL_SECRETARY_CAPACITY_BLOCKED`、#698 UNKNOWN。不能反推每个瞬时条件的求值结果。未证原生读取失败。#702 有 final-native，active、unresolved 均零，四次 world.change 应用，无 shell 或 file.write。缺首读同时触发 `formal/host/isolation.ts:753,1406` 的 RETRY/MISSING_NATIVE_FIRST 与 FINAL_NATIVE/MEMBER（均带 FORMAL_ISOLATION_ 前缀），末读不能代填。
+3. **只前移首读仍不足。** `index.ts:298–313,651–717,774–869` 在 delivery 前按请求记录 request-memory，在组帧时按 Main wire 序插入这些引用。实际含 Main 的 frame.evidence 无法等于 `isolation.ts:830` 的 delivery 后连续切片。848 要求无 receipt，874–906 要求原输入在 backlog，949 排除本步 Main。`opportunity.ts:17–95` 仍要求原 ID 和 producer，换成反馈会破坏因果。1006–1028 只认可有 active 或 unresolved 的特定原生拒绝，且 RETRY 仍阻断。不能删除这些守卫或把所有 PENDING、UNKNOWN 当作已隔离。
+4. **完整执行仍有独立门槛。** 首切面在动作 14 固定为 8/12，次段当前 0/12。按 `formal/schedule/workload.ts:85–116`、`formal/secretary/lifecycle.ts:76–165` 仅取截至切面的帧。即使后续补齐动作，首段不满仍会触发 `formal/host/audit.ts:416–443` 的 SECRETARY_PRESSURE。`window.ts:300–361,474–488` 对非完整臂立即停止，完整臂仍须真实且无 issues。两种情况都不选窗。摘要、退出、Darwin 进程探测、历史清单超时和记忆性能另列，不据本批推断已修。
+
+## 2 · 状态表和政策界限
+
+| 输入与边界 | 当前 | A9、B9 后 | C9 实施后 |
+| --- | --- | --- | --- |
+| 无本步 Main 或帧回执，原输入仍待处理，全部原生资格成立 | 原机会一次 | 同前。只走旧退避、重验、启动和恢复 | 同前 |
+| 原路径 active、未决或进程未停，原生与快照、首错和停域可证 | REFUSED / INELIGIBLE | 原 RETRY、FINAL_NATIVE、EFFECTS 各自阻断，retry 为空 | 同前 |
+| 已有 Main、已有帧回执或原输入处理过，任一成立 | 可在首读前中断 | 稳定时先取证。原动作禁止重试。证据不足、状态不符或非下行形态均阻断 | 同前 |
+| 原输入已处理，已发调用全闭合，绑定到本步 Task 唯一 RESULT 反馈的新 Main 首发前拒绝，且满足第 4 节全项 | 首读缺失或旧读者拒绝 | 单列可证的内部终止，原动作重试不适用，retry 为空。政策未启用时仍阻断 | 仅新冻结范围可判隔离成立。动作仍 UNKNOWN，永久封停，严格失败 |
+| H2 或传输不稳、读取失败、首读丢失、矛盾、停域或外效不明 | 阻断 | 区分阶段与原因，缺证或冲突保持 UNVERIFIED，不推测未产生 | 同前 |
+| 已有合法恢复，或合格实启后仍失败 | 复核成功链或 STILL_BLOCKED | 保留原完整证明，后者所有其余项通过才可隔离 | 同前 |
+
+[P7 B7.2–5](fix_20261214_issue8_formal.md#b7--诊断入口隔离与计量) 允许已证交付、仅内部结果未知、全部影响永久封闭的失败域保留 UNKNOWN，显式诊断只接独立未发槽。P8 [B8a](evidence/issue8-formal/P8-B8a.md) 明定资格拒绝仍阻断。前者是终态隔离的依据，后者约束原输入重试。`isolation.ts:1092–1178,1592–1747` 的完整失败重试是已有例子，不能拿它的资格和时钟证明反馈失败。P9 需要独立的封停证据类型，不能从错误字符串、字段缺失、停机、HTTP 成功或 owner 清零直接放行。
+
+## 3 · A9 采集和原动作资格
+
+范围为 `v3/secretary/{index,native,opportunity,worker}.ts` 及局部纯函数，保持 `formal/run.ts:94–179,268–299` 的 H2 首错、冻结与派发纪律。验收从 `formal/secretary/index.ts:180–305` 正常入口进入。保留非正式路径、定时器及非 deliver 的既有阻断。
+
+- 先固定本动作、输入、snapshot、block 和 block-frame。分别判断能否稳定读取与能否重试。沿用 H2 verify、租约与当前冻结，核存活 worker、未取消、无并发命令、无待定或失败传输、完整预留和捕获一一闭合、无未绑定宿主效果。读前后比对 H2 头及归属、动作、owner、generation、实例、session、cursor、进程、捕获与账本。比较跨 await 的独立快照，禁止引用同一可变对象。保护失效立即停，不等待凑稳定性，不把新增活动归成反馈。
+- 在稳定边界恰一次 `child.call("blocked")`，沿用超时和 `worker.ts:164–199` 的只读分支、`native.ts:31–100`。读取不触发 settle、pump、发送、维护、Task、模型、计时重试或投递。核证一致才落本步唯一 native-first。区分不能采、已发起但失败、读后漂移和记录缺失。H2 可写时在原 recovery-failure 以封闭枚举、阶段、原因摘要和关联引用记录，证据损坏时保留真实缺口。不要另插改变旧成功链顺序的成员。原 H2 已有首错时禁止覆盖。
+- 本步有任何 Main、帧回执、已处理或原输入不再待处理时，**在原资格前终止**。区分明确已发生与无法证明。保留各拒绝原因，记录原 delivery 身份、阻断与观察水位及对应阶段。原动作和新反馈均不在该分支执行。不得调 awaitRetry、checkRetry、work("retry")、等待到期或产生 backoff、retry wait、native-timing、native-result、recovery、formal.route。delivery 确认与 frame.receipt 不混用，后者也不等同正式 BOUND。
+- 仅原 pre-Main 条件齐备，才进入原 eligibility、awaitRetry 和 `index.ts:972–1081`。保留启动前后原稳定性复核、唯一作业和原 backlog、300 秒原排期、含 +5000 ms 的实启界限、总截止、finally 计时、唯一后继及 `formal/host/recovery.ts` 对此前成功恢复的重建。禁止把首读移入启动时限，禁止改时钟、补时、扩大或重置重试机会。
+- 核 `index.ts:425–545`、`shutdown.ts` 和外层 finally。首读失败仍独立尝试末读和停机，保留采证错与清理错、原 H2 首错和真实返回，核 capture.close。未确认停止时保留所有权及未封前缀，禁止伪造完整 seal、PAUSED 或已释放。故障注入逐项断言读前后原生日志与调用计数无变化，正常封存及必需停机记录除外。
+
+## 4 · B9 封存证据和独立复算
+
+将 `formal/host/isolation.ts:705–1178` 拆为公共核验、原重试审计和独立的终止审计。复用 `formal/secretary/native-{store,collect,proof,action-task}.ts` 的同一可信原始数据及局部读者。采集只增私有证据，离线函数只消费已验字节，不加载 SUT 或查询时钟、磁盘原域、服务或数据库。任何不足均不得退到另一条较宽路径。
+
+1. **版本和封存。** 在 `native-store.ts:10–25` 显式冻结阻断证据合同与安全判据版本，经 `host/work.ts:98–129`、`schedule/batch.ts:419–429` 绑定 tooling、evidence、条件、日程和 spec。原生包布局或必需字节变化时同步升版。采集和重建都锁定准确版本，禁止按成员有无猜版本。`native-store.ts:85–192` 已读事件载荷和修订，但未保证 MASTER 的 Input.payload 与普通 MAIN 的拒发 request_ref。仅沿已知字段补齐所需 CAS，如 messages 命令参数、投递和反馈正文、提案和结果详情、原生调用和阻断请求。核路径、媒体类型、长度、原字节摘要、紧凑编码、引用闭包和无孤项。不得递归解释任意用户内容。保留去重、跨代增量和关闭后无漂移。
+2. **宿主。** 独立 seal pin、完整 H2 有序成员、同一 run、freeze、domain、owner、epoch、generation、会话、实例、动作、阶段、唯一 RESERVED → UNKNOWN、首错及摘要、未决键、失败封存且无恢复全部匹配。按真实产生顺序重建完整 frame.evidence。delivery 后的 effects、snapshot、可选 assembly 与逐笔 call 按顺序核对。在 snapshot 后插入本帧各 Main 对应的 request-memory 引用，逐项从本步已核请求中按 seq 和 callId 反查，须在对应发送前、同一 checkpoint、可证祖先水位。非 Main 的 request-budget 独立核对。禁止集合包含替代精确比对。保留原 pre-Main 的连续切片约束。按 `index.ts:808–834` 从原投递、首个 Main 的完整 body、来源 ID、链接和路由重建 receipt。核真实 wire、请求及响应序号、版本、usage、上限、推理、唯一性和完成态，允许独立角色在本步重叠，禁止跨步借用。
+3. **原输入和任务。** 仅对可证的普通 MASTER 文本输入，按原生事务核同一 messages 命令、请求 ID、唯一 Input 及 accepted、CLAIMED、唯一 HANDLED 和 input.handled。核原 loop、发送的 Main 链、唯一有效 task_propose 调用、参数、原生工具结果、提案、会话、任务、派发和 attempt。参见 Core `application-service.ts:397–430,587–594`、`main-loop.ts:110–198,810–818,1191–1221` 和 `main-tools.ts:52–105,189–256`。Task 的 session 可为空，经提案和执行绑定。原生 `native-action.ts:473–527` 只专核 write/bash，不证明 submit_result。复用 `native-action-task.ts:208–462` 对 Task 请求、工具投影、ModelCall、响应、assistant 的核验，另核唯一 submit_result、原参数和工具成功结果、Execution.SUCCEEDED 与 result_id、TaskResult、execution.finished 和同事务 RESULT Feedback。按 Core `execution-runner.ts:699–715,773–785`、`executor-tools.ts:164–175,480–489,541–559` 的实序，执行终态可以早于工具返回。不得强定跨角色的非因果先后或按工具名猜成功。
+4. **反馈和拒发。** 依 Core `main-loop.ts:230–292,810–818,951–991,1109–1121`，原生 QUEUED → DELIVERED 对应同一新 Input 的 accepted，核 feedback_id、dedupe_key、result、task、execution、同事务双向关系与事件。feedback.delivered 载荷是旧记录。反馈必须是唯一待处理、已 CLAIMED、未 HANDLED 的 SCHEDULER 输入，属同会话不同 loop。与 Session.active_loop_id、claimed_input_ids、对应上下文和阻断请求交叉验证。以首读水位重建 Session、backlog、jobs、prefix、active、unresolved 和当前 block，核首末原生读、快照与日志。只认 `transport.ts:355–385` 首发前 MAIN 本地预算拒绝，sent=false，无该 loop 的 ModelCall、model.payload、发送、预留或重试。排除 731 行的 stage=final、过往阻断及其他原因。由封存的全请求和冻结档重算可用量、工具、World 和保守估计，核严格超限、模型、策略与来源。不支持的估算、无法核对的输入及多义映射阻断。
+5. **终态。** `native-proof.ts:266–672` 重放每代日志、修订、事件、工作区和清单，取对应事务前缀，拒绝重启拼接、跨代补证和迟到活动。复用 `isolation.ts:632–694,735–847,907–990,1314–1426,1634–1747` 的绑定和全部门禁。终止形态精确要求 block → block-frame → native-first → recovery-failure → 原错误 → UNKNOWN，之后仅有规定的只读及停止事件。无额外活动、派发、重复或孤立引用。无重试结果时首末原生状态相同（独立读时点有序），有合法结果仍核本步 after。保持每代 native-store、restart-native 或 final-native、对应停止、native-closed 紧邻和失败 final-ledger，核进程组、工具、PG、端点、网络、租约、全部预留、原生操作和授权、模拟效果与真实回执，连零外效也需证明。所有异步外效都已闭合。保留 P8 对 world、未启动 shell、工作区首写、待审及重复读回的独立限制。缺首读时两个检查保留各自错误并指同一步缺口。一个检查失败不跳过其余项。
+
+**核对细节。** 用 `formal/schedule/route.ts:10–44` 只读核首个 Main，无正式路由落盘。Core `main-loop.ts:332–343` 的 toolKey 和 stableID 连接 `task-planning.ts:344–373` 同事务 task.request.accepted、task.proposed 和 receipt。`task-feedback.ts:35–56` 由 RESULT 和结果 ID 生成反馈 ID。`input-origin.ts:42–53` 的 secretary_input 标签提供会话、输入 ID 和正文摘要，核 checkpoint、原生 main.message 和拒发请求中本轮的实际出现，防止同文替换。以实际合同核提案与工具入参转换，不能凭文本子串或时间接近推定。
+
+**输出。** `inspectIsolation` 用一次已验原生重建给各项供证。按步骤单列采集阶段、原重试资格、终止原因及证据是否闭合。仅可证反馈终止时用独立的 NOT_APPLICABLE 与反馈终止类型，retry=null、无启动时间，逐项标明未产生。无证时保持 MISSING 或 CONFLICT，不填“未产生”。区分证据不足与已证明但政策未启用。首错及各阻断项可并列，避免任一错误掩盖其他结果。既有 `campaign.ts:469–475` 只从 retry 推断本地保护，另由实证输出受阻对象与已发计数。核 `continuation.ts:48–64`、`window.ts:403–409,538–608`、`bundle.ts:219–244`、诊断窗口与批次投影一致。公开输出仅计数、分类及脱敏引用。
+
+## 5 · C9 独立决策
+
+**Master 已决定「允许，完整证明后仅继续独立诊断单元」。** 仅对新冻结的严格 W，须证明原输入已处理、Task 成功、内部反馈 Main 未发、全部请求与外部效果已对账、失败域永久停妥。这会扩展当前实现可判 safe 的集合。A9、B9 先交只读取证与复算，保留显式政策阻断、safe=false 和零后继。禁止预埋放行分支、配置开关或删改原 RETRY。
+
+- C9 另立提交、冻结新判据版本。只在新 W、private、Secretary、当前 pairPolicy、合法 deliver 且第 4 节全证齐备时，将其作为独立终止类型进入全项核验。以同一次可信重建结果为输入，禁止从报告布尔值、reason 或 retry=null 反推。原路径仍按原判拒绝。任一检查失败继续阻断。严格维持 `safe = blockers.length === 0` 与 `contained` 双检，模拟结果永远只有夹具效力。preflight、formal、其他反馈、多义或外效不明无新增准入。
+- 通过只证明影响局限于已停独立域。原失败动作、原 S、原 P 运行域与任一已尝试部分不得恢复或重发。严格 W 返回 INCOMPLETE、不可续，无 selection、ready、评分或自动后继。仅沿 `diagnostic-window.ts:159–218,308–368,404–460` 既有显式入口，重核版本、身份、时限、全父链、原版 P 与 S 的独立摘要和隔离，再核未尝试槽。由 `registry.ts` 在独占租约内验证零交付、零预留、无原域或在途，追加唯一后继与逻辑槽位，先占再发。仅允许按同一冻结条件在独立新域尝试未发 P 一次。两臂已尝试则新增零。仅 DIAGNOSTIC_ONLY，原 S 失败永留。后续阶段各自重验原门禁。扩展原生重试、反馈处理、正式条件或新的后继权限均须另案。
+- 新真实批仍需独立验收与另行授权。W08 永不适用。不得替换旧读者、补采、补签或复用 COMPLETE 来源补证（手册 162 行）。若目标是严格 SELECTED，反馈停域对账不能解决首切面或容量问题。由 Core 另行评估，当前不改估算、维护、摘要、任务、权限、模型、窗口、P 变体、语料、评分或 CI 时限。
+- **D9 单列。** Master 授权在可缓解阻断时扩大共同窗口。复现 W08 的夹具维持原 128000 条件。实际窗口变更另交增量计划、独立复核、验证并重新冻结两臂。P9 不限定未来批次只能用该窗口，也不认定扩窗能解决来源不足。
+
+## 6 · H9 历史隔离和 I9 验收
+
+**分工。** 计划复核通过后，每包独立会话。H9 仅改 `host/window.ts` 封停摘要和对应 h6 测试，可与 A9 并行。A9 先固定首读、失败证据和原因合同，B9 后接同一合同及封存/报告，避免并改公共类型。两者单独验收，合并交付前不派发。C9 依赖 B9 验收，涉及同一读者与版本，串行。A9、B9、H9、C9 全部验收后，I9 独占最终候选，重新冻结并复验受影响路径。PG18、Lima 与控制器跨树串行。每包交差异、准确头、实际命令与退出、首错、复测、跳过和停域回执。I9 同步 `docs/formal{,.en}.md`、索引和双语证据。
+
+**H9。** `window.ts:518–534` 目前止于 W07。沿既有机制仅追加私有 W08 批名的 SHA-256，私下独立核原始值。不得公开批名或加入 legacy 特例。对没有任何旧目录的独立空树验证 W01–08 的 stock、window、resume、诊断父/子和重启路径均在开域或发出前拒绝。核假父、改名、复制旧冻结和降版不能获资格。禁止扩展 `lineage.ts` 兼容白名单。历史仅在原冻结读者、禁网、双禁、只读隔离副本以独立摘要重验。W08 核清单 3891 与 133 项、两份 H2、1090 笔事务和原 window-report 退出 1，逐项保持第 1 节结论。W06/07 按原证据回归，不能将新审计结果写回。私有副本不启动、不触及原件。
+
+**最小复现和反例。** 先在 P8 同树的独立夹具复现首错，再改代码。同一全序 H2 夹具过正常封存和独立 pin，不对结果对象打补丁。如下各组均核拒绝后零新增投递、工具效果、预留、启动和后继。只在合法回环正例检查预期增量。
+
+| 场景 | 验收 |
+| --- | --- |
+| MASTER → Main 工具链 → HANDLED → 任务成功与反馈 → 新 loop 本地阻断 | 复现旧双缺口及只前移首读的冲突。新域单次首读、末读相符、原请求逐笔计量、无重试。变动步骤、ID、长度、Main 数及并发完成顺序仍可核。仅有 Main、仅有回执、处理后无反馈、不同 producer、混合 backlog、不同任务、非 RESULT、final 拒绝、无关历史 block 全部拒绝。 |
+| 原生机会 | 合法 pre-Main 成功和失败、此前成功后本次受阻、未决/active、等待拒绝、只有计时、无结果、重复结果、时钟倒退、+3711、+5000、+5001 ms、过期与取消。核原唯一作业、同源纠错、提交、裁剪、后继或 STILL_BLOCKED 及原阻断。 |
+| 缺失和双错 | 稳定性前置拒绝、快照失败、读失败/超时、读后竞态、落盘失败、首读丢失和末读单独成功。再叠加末读失败、停组/工具/PG/端点失败、进程未确认、清单超时。核独立首错与次错、未封前缀、停机尝试和无恢复资格。 |
+| 崩溃、重启、篡改 | 在接收、处理、提交、反馈、首读、封停和槽位占用各点中断。合法 PAUSED 对照、计划内重启、代次/实例/水位冲突、串步借证、额外调用或效果、重复/缺失/重排引用、错身份/版本/预算、伪拒绝、响应重用、伪停机、授权或审批不闭合、字节损坏和重算摘要后语义冲突均拒绝。逐一变异第 4 节各条件，含无操作、world、shell、首写和模拟工具。 |
+| 正常报告与后继 | 原 H2、exportFormal 副本和双禁 verifyFormal、严格失败报告、适用的批次导出与重建逐字段一致。正确保留分母、首错、失败帧调用、处理/绑定/双证、未测和无资格。伪 safe、仍有 blocker、缺封、过期、错误变体、悬空槽或并发争用均不得派发。C9 未启用时完整证明仍拒诊断。启用后另测唯一未发 P，一次占位，重复申请和跨进程复开拒绝，已试两臂零新增。 |
+
+**程序正确性。** 干净非部署树递归核锁、独立空 HOME/TMPDIR、无凭据、禁止真实外连。回环测试与只读双禁分开。命令在支持花括号展开的 shell 内执行，追加所有新测试。
+
+```sh
+npm run check
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{isolation,retry-host,secretary-recovery,secretary,window,diagnostic-policy,diagnostic-fault,h2,h6,h6-fault,p4,native-store,native-action,failed-witness,ledger,schedule}.test.ts
+git diff --check
+```
+
+**原生回环。** 借用 `measurement-formal-h6-rehearsal.test.ts` 的隔离方式和 `measurement-formal-h6-fault.ts`，保留正常 `BENCHMARK_H6_REHEARSAL=window|recovery|late` 三种独立模式。每次只设其中一个，运行同一单并发 Node 测试命令并指定 measurement-formal-h6-rehearsal.test.ts，指定经核验的 H6_CORE_ROOT，禁裁判、仅 fixture 本地脚本端点。走实际 CLI、完整 H6 重验、真实适配器、隔离 PG18 和专用无挂载 Lima。用正常 pairReply 和符合 cap 的结构化 submit_result 回复调节反馈长度，以真实编码和原生日志证明只有反馈 Main 被拒。摘要错误另设对照。禁止注入产品状态、调窗或改计量。另验原 pre-Main 的真实 300 秒排期、原生实启、成功和失败，250 ms 余量仅作正例验收。
+
+每组使用全新输入配置、编号、域、种子和台账，先 stock 再 status、resume。保留原版零发送和冻结变体判断。双禁按独立封存或决定摘要复算。
+
+```sh
+BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal stock --config "$CONFIG"
+npm run benchmark -- formal status --run "$BATCH"
+BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal resume --run "$BATCH"
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal window-report --run "$BATCH" --sha256 "$DIGEST"
+```
+
+至少覆盖首切面不满的真实隔离前缀，经过动作 14 到后续 Task 反馈阻断，保留实际覆盖值。另做 8/12 的完整重建对照和全链完整但首段不满的拒选，后续帧不得追补。正常双臂 34/34、29/29、两段各 12、同域重启与后继作对照。C9 正例显式使用禁裁判的 `formal diagnostic window --config "$D_CONFIG"` 与双禁 `formal diagnostic window-report --run "$D_BATCH" --sha256 "$D_DIGEST"`，诊断全链保留原 W 失败，夹具永不签正式凭证。仅到动作 9、仅合成样本或没有触发指定阻断均不算该项通过。逐项区分脚本、真实 CLI、原生与历史只读。未覆盖标 NOT_TESTED。均为 FIXTURE_ONLY，无真实模型、裁判或能力成绩。
+
+**退出与复核。** 错放、漂移、重复派发或停机不明立即停相关链，保留首错、原件、归属、私有清单和恢复说明。只撤候选并恢复已验代码与锁，不回退数据、不重派。调度逐包验收后由未参与调度或编码的本机 Claude Code 独立复核准确实现头。记录计划和实现各轮意见、处置、CI、Master 终审、合并授权、合后 CI、真实放行及关闭，分别登记。当前未实施、未测试、未发 PR。

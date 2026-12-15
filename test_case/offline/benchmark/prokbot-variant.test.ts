@@ -182,3 +182,177 @@ with patch.object(d,"sh",return_value=SimpleNamespace(stdout=json.dumps([info]))
     fails("EXIT_UNCONFIRMED",ctrl._stopped_host,{"pid":123,"containerId":"owned"})
 `);
 });
+
+test("P4 launch and reload bind the exact window, threshold, capabilities and effort", () => {
+  const profile = {
+    ...valid,
+    model: "deepseek-v4.1-flash",
+    effort: "none",
+    contextWindowTokens: 128000,
+    summaryThresholdTokens: 87040,
+  };
+  for (const w of [128000, 128001, 1000000]) {
+    const o = {
+      ...profile,
+      contextWindowTokens: w,
+      summaryThresholdTokens: Math.floor((68 * w) / 100),
+    };
+    validateBudgetOptions(o);
+    validateBudgetOptions({
+      ...o,
+      prokbotVariant: "original",
+      maxOutputTokens: undefined,
+      manifestSha256: undefined,
+    });
+  }
+  for (const bad of [
+    { contextWindowTokens: 127999 },
+    { contextWindowTokens: 128000.5 },
+    { contextWindowTokens: 1000001 },
+    { summaryThresholdTokens: 87039 },
+    { effort: "low" },
+    { effort: "default" },
+    { model: "deepseek-flash" },
+    { observeCheckpoints: false },
+  ]) {
+    assert.throws(
+      () => validateBudgetOptions({ ...profile, ...bad }),
+      /PROKBOT_NATIVE_INVALID_PROFILE/,
+    );
+  }
+  guest(`
+ok=json.loads('${JSON.stringify(profile)}')
+ok.update(hostImageId=d.NATIVE_IMAGE,manifestSha256=d.NATIVE_MANIFEST)
+assert d.validate_budget_start(ok)
+for change in [dict(effort="low"),dict(effort="default"),dict(contextWindowTokens=128000.5),
+               dict(contextWindowTokens=127999),dict(summaryThresholdTokens=87039),
+               dict(model="deepseek-flash"),dict(observeCheckpoints=False)]:
+    fails("INVALID_PROFILE",d.validate_budget_start,{**ok,**change})
+profile=dict(providerId="deepseek",id="work",contextWindowTokens=128000,summaryThresholdTokens=87040,
+             model=ok["model"],maxOutputTokens=4096,efforts=d.WORK_EFFORTS)
+route=dict(profileId="work",effort="none",fallbacks=[])
+live=dict(profiles=[profile],defaultRoute=route,reload=dict(status="applied"))
+args=(ok["model"],"none",128000,87040)
+assert d.verify_budget_readback(live,*args)==4096
+for change in [dict(efforts=["none"]),dict(contextWindowTokens=128001),dict(summaryThresholdTokens=87039),
+               dict(contextWindowTokens=128100,summaryThresholdTokens=87108),dict(maxOutputTokens=16000)]:
+    fails("READBACK_DRIFT",d.verify_budget_readback,{**live,"profiles":[{**profile,**change}]},*args)
+for change in [dict(effort="low"),dict(fallbacks=[route]),dict(tiers=dict(other=route))]:
+    fails("READBACK_DRIFT",d.verify_budget_readback,{**live,"defaultRoute":{**route,**change}},*args)
+`);
+});
+
+test(
+  "P4 fixed Host images serialize global auto-review independently of session effort",
+  {
+    skip: process.env.BENCHMARK_PROKBOT_P4_ROUTES !== "1",
+  },
+  async (t) => {
+    const { execOnRuntimeHost } =
+      await import("../../online/benchmark/prokbot/guest.ts");
+    const { read, sha } = await import("../../online/benchmark/io.ts");
+    const input = read(
+      fileURLToPath(new URL("./prokbot-route-probe.mjs", import.meta.url)),
+    ).toString("utf8");
+    for (const variant of ["original", "native-budget-v1"] as const) {
+      const { executor, hostImageId, manifestSha256 } =
+        resolveProkBotRuntime(variant);
+      const r = execOnRuntimeHost(
+        executor,
+        "docker",
+        [
+          "run",
+          "--rm",
+          "-i",
+          "--network",
+          "none",
+          "--pull",
+          "never",
+          "--read-only",
+          "--cap-drop",
+          "ALL",
+          "--security-opt",
+          "no-new-privileges",
+          "--tmpfs",
+          "/tmp:rw,noexec,nosuid,nodev,size=8m",
+          "--entrypoint",
+          "node",
+          hostImageId,
+          "--input-type=module",
+          "-",
+          variant,
+        ],
+        { input },
+      );
+      const receipt = JSON.parse(r.stdout);
+      assert.equal(receipt.arms.length, 4);
+      assert.equal(
+        receipt.source["runtime/host-auto-review.mjs"],
+        variant === "original"
+          ? "143c636e04676b85ff6a2ccebb5e2a5b7a8b902e63e1dca69ddb0ab1677305f5"
+          : "6328a9e68815b1c904cf4219aabbd8fad91a15d559a06068ae1542558b3ad090",
+      );
+      t.diagnostic(
+        JSON.stringify({
+          variant,
+          hostImageId,
+          manifestSha256,
+          probe: sha(input),
+          receipt: sha(r.stdout),
+          ...receipt,
+        }),
+      );
+    }
+  },
+);
+
+test(
+  "P4 native defaults verify both installed images and preserve explicit historical settings",
+  {
+    skip: process.env.BENCHMARK_PROKBOT_P4_ROUTES !== "1",
+  },
+  async () => {
+    const { prokbotSettings } =
+      await import("../../online/benchmark/measurement/formal/prokbot/settings.ts");
+    const { workEffort } =
+      await import("../../online/benchmark/measurement/v3/native/variant.ts");
+    const stock = prokbotSettings();
+    assert.equal(stock.prokbotBuild?.variant, "original");
+    assert.equal(
+      stock.prokbotBuild?.manifestSha256,
+      "83daf9024a6d5b8a655554f50ed6d82bcd2269ab42f3f40bd56d2b27dd89a3a9",
+    );
+    assert.equal(
+      stock.prokbotBuild?.hostImageId,
+      "sha256:a668932d2522f827248dbcab1038f0e0e7dc1133310ce2e10ec42f9c43ada84f",
+    );
+    const revised = prokbotSettings("native-budget-v1");
+    assert.equal(revised.prokbotBuild?.variant, "native-budget-v1");
+    assert.equal(
+      revised.prokbotBuild?.manifestSha256,
+      "934bec070dcfd2d62ef5eee09914f812386067b7ffeef927bf633d1000904f6a",
+    );
+    assert.equal(
+      revised.prokbotBuild?.hostImageId,
+      "sha256:2e0c06e342fb7a23991f16c48df0a71569cd9ec5812b7253924655aad452cbcd",
+    );
+    for (const { profile } of [stock, revised]) {
+      assert.equal(profile.workPolicy, "off-v1");
+      assert.equal(workEffort(profile), "none");
+      assert.equal(profile.summaryThreshold, 87040);
+      assert.deepEqual(
+        profile.roles.map((r) => [r.role, r.effectiveWindow, r.outputTokens]),
+        [
+          ["main", 128000, 4096],
+          ["summary", 128000, 4096],
+          ["extraction", 128000, 4096],
+          ["helper", 128000, 16000],
+        ],
+      );
+    }
+    const old = prokbotSettings("native-budget-v1", 100000);
+    assert.equal(old.profile.summaryThreshold, 68000);
+    assert.equal(old.profile.workPolicy, undefined);
+    assert.equal(workEffort(old.profile), "low");
+  },
+);

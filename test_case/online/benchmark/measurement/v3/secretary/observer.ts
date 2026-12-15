@@ -211,6 +211,20 @@ function markTruncations(value: unknown, issues: Set<string>, route: string) {
   }
 }
 
+export async function progressCursor(
+  get: Reader,
+  owner: string,
+  instance: string,
+) {
+  const dto = checked<D.SyncCursor>("SyncCursor", await get("sync/cursor"));
+  const cursor = decode(dto.cursor, owner);
+  requireThat(
+    dto.sequence === String(cursor.sequence) && dto.instance_id === instance,
+    "S_CURSOR_INSTANCE",
+  );
+  return cursor;
+}
+
 async function beginRead(get: Reader, o: ReaderOptions) {
   const core = checked<D.Core>("Core", await get("core"));
   requireThat(
@@ -220,16 +234,7 @@ async function beginRead(get: Reader, o: ReaderOptions) {
       (!o.session || core.session_id === o.session),
     "S_IDENTITY_CHANGE",
   );
-  const current = async () => {
-    const dto = checked<D.SyncCursor>("SyncCursor", await get("sync/cursor"));
-    const cursor = decode(dto.cursor, core.owner_id);
-    requireThat(
-      dto.sequence === String(cursor.sequence) &&
-        dto.instance_id === core.instance_id,
-      "S_CURSOR_INSTANCE",
-    );
-    return cursor;
-  };
+  const current = () => progressCursor(get, core.owner_id, core.instance_id);
   const before = await current();
   const transactions = await changes(get, o.previous ?? before, before);
   const issues = new Set<string>();
@@ -572,7 +577,12 @@ export function observeCore(get: Reader, options: ReaderOptions) {
 }
 /** Read while R is holding the response. Do not attach post-turn revisions to
  * a Main call whose working-memory projection predates maintenance. */
-export function requestMemory(get: Reader, o: ReaderOptions, digest: string) {
+export function requestMemory(
+  get: Reader,
+  o: ReaderOptions,
+  digest: string,
+  role: D.DiagnosticsCall["role"] = "main",
+) {
   return consistent(async () => {
     const { core, issues, pages, same, finish } = await beginRead(get, o);
     const memory = await pages<D.DiagnosticsMemory>(
@@ -582,7 +592,7 @@ export function requestMemory(get: Reader, o: ReaderOptions, digest: string) {
     );
     const calls = await pages<D.DiagnosticsCalls>(
       "DiagnosticsCalls",
-      "diagnostics/calls?role=main",
+      "diagnostics/calls?role=" + safe(role),
       "items",
     );
     const rows = calls.flatMap((p) => p.items);
@@ -590,7 +600,7 @@ export function requestMemory(get: Reader, o: ReaderOptions, digest: string) {
     const cursor = await finish();
     const matches = rows.filter(
       (c) =>
-        c.role === "main" &&
+        c.role === role &&
         c.request_evidence.reference?.content_version === digest,
     );
     return {

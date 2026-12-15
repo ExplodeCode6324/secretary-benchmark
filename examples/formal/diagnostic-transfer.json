@@ -1,0 +1,12 @@
+{
+  "version": "issue8-diagnostic-v1",
+  "purpose": "diagnostic-transfer",
+  "batch": "new-diagnostic-transfer",
+  "parent": {
+    "batch": "replace-strict-e1-or-e2",
+    "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "prefix": [
+    "0000000000000000000000000000000000000000000000000000000000000000"
+  ]
+}

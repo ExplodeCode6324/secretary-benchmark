@@ -5,6 +5,10 @@ import path from "node:path";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { getModel } from "@earendil-works/pi-ai/compat";
+import type {
+  Context,
+  ModelCall,
+} from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
 import { App } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/app.ts";
 import { serveCore } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import {
@@ -17,11 +21,20 @@ import {
   summaryOutputBudget,
   type BudgetRole,
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
+import {
+  blockedState,
+  pumpRetry,
+  settle,
+  timerResult,
+  workerTiming,
+  type WorkerTiming,
+} from "./native.ts";
 import { deliveryQuiescent } from "../../native-state.ts";
 import type { Profile } from "../contract.ts";
 import { rolePolicy, workerEnvironment } from "./environment.ts";
 
 let app: App | undefined;
+let timer = false;
 let server: Awaited<ReturnType<typeof serveCore>> | undefined;
 function installTools(
   instance: App,
@@ -101,6 +114,24 @@ async function open(data: any) {
       !/^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(data.endpoint)
     )
       throw Error("S_CATALOG");
+    if (b.provider === "opencode-go") {
+      // Test-only map from the accepted #125 driver, on the loopback route.
+      if (
+        model.id !== "deepseek-v4.1-flash" ||
+        model.thinkingLevelMap?.off !== null ||
+        model.baseUrl !== "https://opencode.ai/zen/go/v1"
+      )
+        throw Error("S_GO_CATALOG");
+      return roleModel(
+        {
+          ...model,
+          baseUrl: data.endpoint,
+          thinkingLevelMap: { ...model.thinkingLevelMap, off: "none" },
+        },
+        data.token,
+        role,
+      );
+    }
     return roleModel({ ...model, baseUrl: data.endpoint }, data.token, role);
   };
   const main = choose("main"),
@@ -130,12 +161,41 @@ async function open(data: any) {
     data.dsn,
   );
   if (data.tools.length) installTools(app, data.tools, data.bridge);
-  server = await serveCore(app, data.port, undefined, { pump: false });
-  return { endpoint: server.endpoint, budgets, containment: true };
+  timer = data.driver === "timer";
+  server = timer
+    ? await serveCore(app, data.port)
+    : await serveCore(app, data.port, undefined, { pump: false });
+  return { endpoint: server.endpoint, budgets, containment: true, timer };
 }
-async function handle(command: string, data: any) {
+async function handle(command: string, data: any, timing?: WorkerTiming) {
   if (command === "start") return open(data);
   if (!app || !server) throw Error("S_NOT_STARTED");
+  if (command === "blocked") return blockedState(app);
+  if (timer && (command === "retry" || command === "advance"))
+    throw Error("S_TIMER_ONLY");
+  if (command === "activity" && timer) {
+    const a = app.activitySnapshot();
+    return {
+      quiet: deliveryQuiescent(a) && app.host.withdrawalIdle,
+      state: app.host.session.state,
+      sequence: app.store.sequence,
+      busy: a.activities.some((x) => x.status === "running"),
+    };
+  }
+  if (command === "timer-result" && timer) return timerResult(app, data.first);
+  if (command === "retry")
+    return pumpRetry(app, data.first, data.deadline, timing);
+  if (command === "assembly") {
+    const { store } = app;
+    if (store.journalDigestAt(data.sequence) !== data.digest)
+      throw Error("S_ASSEMBLY_WATERMARK");
+    return data.ids.map((id: string) => {
+      const call = store.get<ModelCall>("ModelCall", id);
+      const context = store.get<Context>("Context", call.context_id);
+      if (context.call_id !== id) throw Error("S_CONTEXT_CALL");
+      return { id, context: context.id, budget: context.request_budget };
+    });
+  }
   if (command === "stop") {
     await server.close();
     server = undefined;
@@ -162,15 +222,11 @@ async function handle(command: string, data: any) {
       channel = "host.accept:" + accepted.producer + "(" + route + ")";
     }
     if (!inputId) throw Error("S_NO_INPUT");
-    await app.settle();
-    while (!app.host.withdrawalIdle)
-      await new Promise((r) => setTimeout(r, 15));
+    if (!timer) await settle(app);
     return { inputId, channel, producer, text, request };
   }
   if (command === "advance") {
-    await app.settle();
-    while (!app.host.withdrawalIdle)
-      await new Promise((r) => setTimeout(r, 15));
+    await settle(app);
     return { quiescent: deliveryQuiescent(app.activitySnapshot()) };
   }
   throw Error("S_COMMAND");
@@ -179,16 +235,19 @@ async function handle(command: string, data: any) {
 try {
   for await (const line of readline.createInterface({ input: process.stdin })) {
     const { id, command, data } = JSON.parse(line);
+    const timing = command === "retry" ? workerTiming() : undefined;
     try {
-      const result = await handle(command, data);
-      process.stdout.write(JSON.stringify({ id, data: result }) + "\n");
+      const result = await handle(command, data, timing);
+      process.stdout.write(JSON.stringify({ id, data: result, timing }) + "\n");
     } catch (error) {
       console.error(
         error instanceof Error
           ? error.stack?.replace(/[a-f0-9]{64}/g, "[digest]")
           : "S_FAILURE",
       );
-      process.stdout.write(JSON.stringify({ id, failure: true }) + "\n");
+      process.stdout.write(
+        JSON.stringify({ id, failure: true, timing }) + "\n",
+      );
     }
     if (command === "stop") break;
   }

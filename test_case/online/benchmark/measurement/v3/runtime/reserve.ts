@@ -49,7 +49,7 @@ export function category(r: ScriptRequest) {
       return "unknown";
   }
 }
-export function reserve(r: ScriptRequest, raw: string) {
+export function reserve(r: ScriptRequest, raw: string, window = 100000) {
   const kind = category(r);
   const expected = kind === "approval" ? 16000 : 4096;
   const input = estimate(JSON.stringify(r.body));
@@ -72,9 +72,9 @@ export function reserve(r: ScriptRequest, raw: string) {
           ? "LOWER"
           : "HIGHER";
   const reason =
-    input > 100000
+    input > window
       ? "INPUT_OVERFLOW"
-      : total > 100000
+      : total > window
         ? "RESERVE_SHORTFALL"
         : null;
   return {
@@ -82,7 +82,7 @@ export function reserve(r: ScriptRequest, raw: string) {
     input,
     expected,
     total,
-    remaining: 100000 - total,
+    remaining: window - total,
     cap,
     capStatus,
     reason,

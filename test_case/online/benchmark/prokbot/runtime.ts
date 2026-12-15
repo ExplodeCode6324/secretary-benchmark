@@ -60,7 +60,19 @@ export function prokBotMemoryObserverSourceDigests(shellGuard = false, measureme
 type MemoryObserverReadyReceipt = Pick<NativeMemoryObservation,
   "schema" | "bootId" | "pid" | "processStartedAt" | "readiness" | "digests">;
 
+export interface FormalSuspend {
+  project:string;
+  domain:string;
+  sha256:string;
+  delivered:number;
+  stoppedHost:NonNullable<ProkBotRestartReceipt["stoppedHost"]>;
+  deviceId:string;
+  bot:string;
+}
+
 export interface ProkBotStartOptions {
+  formalDomain?:string;
+  formalIdleMs?:number;
   measurement?: boolean;
   observeCheckpoints?: boolean;
   prokbotVariant?: ProkBotVariant;
@@ -290,6 +302,7 @@ export class ProkBotRuntimeSession {
   private readonly executor: ProkBotExecutorConfig;
   private proc: ChildProcess | undefined;
   private measurement = false;
+  private delivery?: { id: string; sequence: number; last: number; ordinal: number };
   private detachStdout: (() => void) | undefined;
   private stderrBuf = "";
   private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
@@ -380,6 +393,8 @@ export class ProkBotRuntimeSession {
           reject(err);
         },
       });
+      if (command === "deliver" && this.measurement && data.observeWhileRunning === true)
+        this.delivery = { id, sequence: Number(data.sequence), last: -Infinity, ordinal: 0 };
       this.proc!.stdin!.write(JSON.stringify({ protocol: 1, id, command, data }) + "\n");
     });
   }
@@ -415,6 +430,7 @@ export class ProkBotRuntimeSession {
         {
           project,
           measurement: this.measurement,
+          ...(options.formalDomain ? { formalDomain: options.formalDomain, formalIdleMs: options.formalIdleMs } : {}),
           ...(options.observeCheckpoints ? { observeCheckpoints: true } : {}),
           ...(revised ? { prokbotVariant: options.prokbotVariant, maxOutputTokens: options.maxOutputTokens,
             manifestSha256: options.manifestSha256 } : {}),
@@ -535,6 +551,46 @@ export class ProkBotRuntimeSession {
       { startupTimeoutSec, inspectOperatorContext: params.inspectOperatorContext },
       (startupTimeoutSec + 45) * 1000,
     );
+  }
+
+  /** One-way activity only. A null envelope ID cannot settle a pending RPC.
+   * Coalesce bursts without scheduling any future heartbeat. */
+  formalProgress(domain: string, idleMs: number) {
+    const d = this.delivery;
+    const input = this.proc?.stdin;
+    if (!d || !this.pending.has(d.id) || !input?.writable || input.writableNeedDrain) return;
+    const now = performance.now();
+    if (now - d.last < Math.min(100, idleMs / 20)) return;
+    d.last = now;
+    const data = { domain, delivery: d.id, sequence: d.sequence, ordinal: ++d.ordinal };
+    input.write(JSON.stringify({ protocol: 1, id: null, command: "formal_progress", data }) + "\n");
+  }
+
+  async formalGuard(domain:string) {
+    requireThat(this.measurement && this.executor.mode==="lima", "FORMAL_PROK_NOT_LIMA");
+    return this.rpc<{bootId:string, host:ProkBotStartReceipt["hostContainer"],nativeBudget?:NativeBudgetReceipt}>("formal_guard",{domain},60_000);
+  }
+
+  async formalSuspend(domain:string, delivered:number):Promise<FormalSuspend> {
+    requireThat(this.measurement && this.executor.mode==="lima", "FORMAL_PROK_NOT_LIMA");
+    const receipt=await this.rpc<FormalSuspend>("formal_suspend",{domain,delivered},120000);
+    await this.disposeProcessOnly();
+    return receipt;
+  }
+
+  async formalResume(witness:FormalSuspend, owner:string, externalBrokerUrl:string, externalBrokerCapability:string, effort: "low" | "none") {
+    requireThat(this.executor.mode==="lima" && !this.proc, "FORMAL_PROK_NOT_LIMA");
+    this.measurement=true;
+    const route={brokerMode:"external",model:"deepseek-v4.1-flash",effort,externalBrokerUrl,externalBrokerCapability};
+    validateBrokerRouteConfig(route);
+    try {
+      const r=await this.rpc<ProkBotRestartReceipt & Pick<ProkBotStartReceipt, "isolation">>("formal_resume",{...witness,owner,...route},180000);
+      const mounts=validateExecutorMounts(witness.project, r.isolation.boxMounts);
+      return {...r,isolation:{...r.isolation,verifiedSubpaths:mounts.verifiedSubpaths}};
+    } catch (error) {
+      await this.disposeProcessOnly();
+      throw error;
+    }
   }
 
   async measurementState(): Promise<any> { return this.rpc("measurement_state", {}, 60_000); }

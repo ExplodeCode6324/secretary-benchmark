@@ -1,0 +1,1279 @@
+/** Offline H2 bytes only. No CLI, credential, lease, transport or target. */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { repository, sha } from "../../online/benchmark/io.ts";
+import { SandboxLedger } from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
+import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
+import { mapRoute } from "../../online/benchmark/measurement/v3/grading/routes.ts";
+import type { EvidenceRef } from "../../online/benchmark/measurement/v3/contract.ts";
+import {
+  freezeFormal,
+  go,
+} from "../../online/benchmark/measurement/formal/contract.ts";
+import { verifyFormal } from "../../online/benchmark/measurement/formal/journal.ts";
+import {
+  windowSchedule,
+  disabledJudge,
+} from "../../online/benchmark/measurement/formal/schedule/batch.ts";
+import { inspectIsolation, prokbotGuards } from "../../online/benchmark/measurement/formal/host/isolation.ts";
+import { stockExclusion } from "../../online/benchmark/measurement/formal/host/audit.ts";
+
+import { stoppedTunnel } from "../../online/benchmark/measurement/formal/prokbot/recovery.ts";
+import {
+  encodeReply,
+  inspectRequest,
+} from "../../online/benchmark/measurement/v3/runtime/script.ts";
+import { workload as inspectBudget } from "../../online/benchmark/measurement/formal/wire.ts";
+import { usableInput } from "../../online/benchmark/measurement/v3/config.ts";
+import { segmentHashes } from "../../online/benchmark/measurement/v3/secretary/budget.ts";
+import type { RoleBudget } from "../../online/benchmark/measurement/v3/contract.ts";
+
+const h = sha("fixture-only");
+const endpoint = "http://127.0.0.1:1/v1/chat/completions";
+const now = "2025-01-01T00:05:00.000Z";
+const tools = [
+  "sandbox_mail",
+  "sandbox_task_registry",
+  "sandbox_resource_read",
+];
+const common = {
+  runtime: h,
+  adapter: h,
+  initial: h,
+  prompts: h,
+  tools,
+  permissions: ["isolated", "resource-pages-v2"],
+};
+const build = {
+  variant: "original" as const,
+  fingerprint: h,
+  manifestSha256: h,
+  hostImageId: "sha256:" + h,
+};
+const schedule = windowSchedule({
+  purpose: "window",
+  batch: "offline-isolation-stock",
+  seed: h,
+  route: { kind: "fixture", endpoint },
+  semanticTime: "2025-01-01T00:00:00.000Z",
+  deadline: "2025-01-02T00:00:00.000Z",
+  idleMs: 60000,
+  backoffMs: 10,
+  maxDurationMs: 180000,
+  maxSteps: 180,
+  conditions: {
+    source: h,
+    judge: disabledJudge,
+    tooling: h,
+    policy: h,
+    evidence: h,
+    arms: {
+      secretary: { ...common, profile: pairProfile("secretary", 128000) },
+      prokbot: {
+        ...common,
+        profile: pairProfile("prokbot", 128000),
+        prokbotBuild: build,
+      },
+    },
+  },
+});
+function journal(root: string, armIndex: 0 | 1, fault: string) {
+  const { spec, workload } = schedule.select(
+    schedule.manifest.runs[armIndex].run,
+  );
+  const frozen = freezeFormal(spec);
+  const { run, schema, sample, arm, repeat } = spec.plan;
+  const scope = { run, schema, sample, arm, repeat, freeze: frozen.freeze };
+  const absent = { reason: "UNOBSERVED" as const, detail: "offline fixture" };
+  const at = fault === "expired" ? "2025-01-03T00:00:00.000Z" : now;
+  function put(name: string, text: string | Buffer) {
+    fs.writeFileSync(path.join(root, name), text, { mode: 0o600 });
+    return sha(text);
+  }
+  let head = {
+    owner: "offline-fixture",
+    count: 0,
+    digest: put("frozen.json", JSON.stringify(frozen)),
+  };
+  function event(entry: unknown) {
+    const count = head.count + 1;
+    const digest = put(
+      "event-" + String(count).padStart(9, "0") + ".json",
+      JSON.stringify({ entry, parent: head, at }),
+    );
+    head = { ...head, count, digest };
+  }
+  const blob = (value: unknown) => {
+    const data = Buffer.isBuffer(value) ? value : JSON.stringify(value);
+    const sha256 = put(sha(data) + ".blob", data);
+    return {
+      sha256,
+      bytes: Buffer.byteLength(data),
+      mediaType: Buffer.isBuffer(value)
+        ? "text/event-stream"
+        : "application/json",
+    };
+  };
+  const refs: EvidenceRef[] = [];
+  let step = spec.actions[0];
+  function record(source: string, value: unknown, seq = 1) {
+    const wire = source.startsWith("capture.");
+    const ref: EvidenceRef = {
+      ...scope,
+      at,
+      sequence: step.sequence,
+      phase: step.phase,
+      kind: wire ? "wire" : "host",
+      sourceVersion: "formal-v1",
+      source,
+      session: absent,
+      execution: absent,
+      task: absent,
+      watermark: absent,
+      call: wire ? { value: "wire-" + seq } : absent,
+      content: { value: blob(value) },
+    };
+    refs.push(ref);
+    event({ type: "evidence", ref });
+    return ref;
+  }
+  const save = (dispatch: string, state: unknown) =>
+    event({
+      type: "checkpoint",
+      key: step.key,
+      value: {
+        ...scope,
+        at,
+        sequence: step.sequence,
+        phase: step.phase,
+        dispatch,
+        state: blob(state),
+        watermark: absent,
+        evidence: refs.splice(0),
+      },
+    });
+  const reserve = () =>
+    save("RESERVED", { key: step.key, inputSha256: step.inputSha256 });
+  const domain = spec.bindings.domain;
+  const host = new SandboxLedger(
+    workload.fixtures,
+    () => {},
+    undefined,
+    domain,
+    "resource-pages-v2",
+  );
+  return {
+    spec,
+    workload,
+    domain,
+    host,
+    at,
+    absent,
+    frozen,
+    put,
+    event,
+    record,
+    save,
+    reserve,
+    head: () => head,
+    step: (i: number) => {
+      step = spec.actions[i];
+    },
+  };
+}
+type Journal = ReturnType<typeof journal>;
+function fixture(
+  fault = "",
+  mode: "stock" | "capacity" | "complete" = "stock",
+) {
+  const base = path.join(repository, ".local/benchmark");
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  const root = fs.mkdtempSync(path.join(base, "test-isolation-"));
+  try {
+    const log = journal(root, mode === "stock" ? 1 : 0, fault);
+    if (mode === "stock") stock(log, fault);
+    else secretary(log, fault, mode === "complete");
+    const { put, frozen } = log;
+    const head = log.head();
+    put("head.json", JSON.stringify(head));
+    const members = fs
+      .readdirSync(root)
+      .sort()
+      .map((name) => {
+        const data = fs.readFileSync(path.join(root, name));
+        return { name, sha256: sha(data), bytes: data.length };
+      });
+    const digest = put(
+      "seal.json",
+      JSON.stringify({
+        schema: "formal-seal-v1",
+        freeze: frozen.freeze,
+        head,
+        recovery: null,
+        result: mode === "complete" ? "COMPLETE" : "INCOMPLETE",
+        members,
+      }),
+    );
+    const v = verifyFormal(root, digest);
+    const report = inspectIsolation(v, schedule);
+    if (!fault && mode === "stock") assert.equal(stockExclusion(v)?.sent, 0);
+    if (
+      ["reservation", "cap", "alternate-cap"].includes(fault) &&
+      mode === "stock"
+    )
+      assert.throws(() => stockExclusion(v));
+    if (fault === "pin")
+      assert.throws(() => verifyFormal(root, h), /SEAL_DIGEST/);
+    return report;
+  } finally {
+    fs.rmSync(root, { recursive: true });
+  }
+}
+function stock(
+  {
+    spec,
+    event,
+    record,
+    reserve,
+    save,
+    step,
+    host,
+    domain,
+    workload,
+    at,
+    head,
+  }: Journal,
+  fault: string,
+) {
+  const project = "fixture-project",
+    hostContainer = { pid: 1234 };
+  const owner = sha("test-owner");
+  event({ type: "start", recovery: null });
+  event({ type: "open", name: "formal-endpoint" });
+  const preboot = fault === "preboot" || fault === "bad-preboot";
+  if (preboot) {
+    record("formal.endpoint-stopped", {
+      domain,
+      epoch: 1,
+      active: 0,
+      listening: false,
+      tunnel: fault === "bad-preboot" ? "STOPPED" : "ABSENT",
+      calls: [],
+    });
+    event({ type: "closed", name: "formal-endpoint" });
+    event({ type: "exit", state: "PAUSED" });
+    event({
+      type: "start",
+      recovery: {
+        cursor: 0,
+        head: head().digest,
+        domain,
+        process: "STOPPED",
+        effects: "RECONCILED",
+        evidenceSha256: h,
+      },
+    });
+    event({ type: "open", name: "formal-endpoint" });
+  }
+  reserve();
+  event({ type: "open", name: "prokbot-domain" });
+  record("prokbot.start", {
+    project,
+    hostContainer,
+    bot: { agentId: "fixture-bot" },
+    runtime: { images: { hostImageId: build.hostImageId } },
+    routeMetadata: { model: go.model, brokerMode: "external" },
+    isolation: {
+      boxInternetBlocked: true,
+      boxBrokerBlocked: true,
+      hostInternetBlocked: true,
+      boxReadOnlyMemoryEnforced: true,
+      boxNoHostSecretsOrDockerSocket: true,
+    },
+    operatorSettings: {
+      contextWindowTokens: 128000,
+      model: go.model,
+      summaryThresholdTokens: spec.plan.profile.summaryThreshold,
+      route: { effort: "none", fallbacks: 0, adaptiveClassifier: false },
+      sandMultitask: "0",
+    },
+  });
+  record("prokbot.binding", {
+    project,
+    domain,
+    owner,
+    host: hostContainer,
+    generation: 1,
+  });
+  record("prokbot.state", {
+    quiescent: true,
+    readback: {
+      tools: {
+        provenance: {
+          rejected_unmatched_count: 0,
+          bridge_auth_rejected_count: 0,
+        },
+      },
+    },
+  });
+  record("prokbot.effects", host.snapshotState());
+  save("COMPLETED", {});
+  step(1);
+  reserve();
+  const delivery = workload.steps[1];
+  assert.equal(delivery.action, "deliver");
+  const d = delivery.delivery,
+    route = mapRoute("prokbot", d);
+  host.onInputDelivered(d.id, d.sequence);
+  record("prokbot.input", {
+    id: d.id,
+    channel: route.channel,
+    producer: route.producer,
+  });
+  const raw = {
+    model: go.model,
+    stream: true,
+    stream_options: { include_usage: true },
+    thinking: { type: "disabled" },
+    reasoning_effort: "none",
+    tools: [{ name: "SendToUser" }],
+    messages: [
+      { role: "user", content: fault === "input" ? "foreign" : route.text },
+    ],
+    ...(fault === "cap" ? { max_tokens: 100 } : {}),
+    ...(fault === "alternate-cap" ? { max_output_tokens: 100 } : {}),
+    ...(fault === "thinking" ? { reasoning_effort: "low" } : {}),
+  };
+  const request = record("capture.request", raw);
+  const reason =
+    fault === "quota" ? "FORMAL_QUOTA_BLOCKED" : "FORMAL_CAP_UNKNOWN";
+  if (fault === "reservation")
+    event({
+      type: "wire",
+      key: h,
+      action: spec.actions[1].key,
+      request: sha(JSON.stringify(raw)),
+      status: "RESERVED",
+      ids: [],
+    });
+  event({ type: "error", reason, digest: sha(reason) });
+  record("capture.receipt", {
+    seq: 1,
+    id: "wire-1",
+    startedAt: at,
+    finishedAt: at,
+    stream: true,
+    complete: false,
+    error: reason,
+    request,
+    http: 0,
+    assistantToolCalls: [],
+    jsonSha256: sha(JSON.stringify(raw)),
+    channel: "target",
+    announced: go.announced,
+    requestedModel: go.model,
+    endpoint,
+  });
+  save("UNKNOWN", {
+    reason: "FORMAL_CAPTURE_CLOSED",
+    digest: sha("FORMAL_CAPTURE_CLOSED"),
+  });
+  record("prokbot.export", {
+    partialTranscript: [],
+    observations: [
+      {
+        id: d.id,
+        agentId: "fixture-bot",
+        idle: true,
+        sequence: 1,
+        messages: [],
+        brokerRequests: [],
+      },
+    ],
+  });
+  record("prokbot.stop", {
+    domain,
+    project,
+    owner,
+    generation: fault === "generation" ? 2 : 1,
+    cleanup: {
+      ownerToken: "test-owner",
+      remainingContainers: [],
+      remainingNetworks: [],
+      remainingVolumes: [
+        "fixture-project_a",
+        "fixture-project_b",
+        "fixture-project_c",
+      ],
+    },
+    stopped: true,
+    locked: fault === "lock",
+    retained: true,
+    runDirRemoved: false,
+    bridgeClosed: true,
+    counts: {
+      containers: 0,
+      networks: fault === "network" ? 1 : 0,
+      volumes: 3,
+    },
+  });
+  event({ type: "closed", name: "prokbot-domain" });
+  record("prokbot.closed", { project, stopped: true });
+  if (fault === "write")
+    host.execute(
+      "sandbox_task_registry",
+      { operation: "start", task_id: "x", session_name: "extra" },
+      "unknown",
+    );
+  if (fault !== "no-ledger") record("prokbot.final-ledger", host.archive());
+  if (fault !== "no-capture")
+    record("formal.endpoint-stopped", {
+      domain,
+      epoch: preboot ? 2 : 1,
+      active: 0,
+      listening: false,
+      // Native guest + fixture upstream. The injected driver never qualifies.
+      tunnel:
+        fault === "tunnel"
+          ? "ACTIVE"
+          : fault === "absent"
+            ? "ABSENT"
+            : "STOPPED",
+      calls: [{ id: "wire-1", complete: false, error: reason }],
+    });
+  event({ type: "closed", name: "formal-endpoint" });
+  event({ type: "exit", state: "FAILED" });
+}
+test("P7 concurrent ProkBot requests require a distinct adjacent guard for every policy", () => {
+  const base = path.join(repository, ".local/benchmark");
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  const root = fs.mkdtempSync(path.join(base, "test-guard-"));
+  try {
+    const { record } = journal(root, 1, "");
+    const first = record("capture.request", {}, 1);
+    const second = record("capture.request", {}, 2);
+    const a = record("prokbot.guard", { boot: "a" });
+    const b = record("prokbot.guard", { boot: "b" });
+    const p = { ...record("prokbot.policy", {}), call: first.call };
+    const q = { ...record("prokbot.policy", {}), call: second.call };
+    for (const order of [[a, p, b, q], [b, q, a, p]]) {
+      const guards = prokbotGuards([first, second, ...order]);
+      assert.equal(guards.get("wire-1")?.guard, a);
+      assert.equal(guards.get("wire-2")?.guard, b);
+    }
+    for (const order of [
+      [p, b, q],
+      [a, b, p, q],
+      [{ ...a, call: second.call }, p],
+      [a, p, b, p],
+      [a, p, b],
+      [a, { ...p, sequence: p.sequence + 1 }],
+      [a, { ...p, phase: "other" }],
+      [a, { ...p, call: a.call }],
+    ]) {
+      assert.throws(() => prokbotGuards([first, second, ...order]), /PROK_GUARD/);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true });
+  }
+});
+test("P7 only a simulated driver or a pause before boot lacks a ProkBot tunnel", () => {
+  assert.equal(stoppedTunnel(true, "native"), "STOPPED");
+  assert.equal(stoppedTunnel(false, "native"), "ABSENT");
+  assert.equal(stoppedTunnel(true, "simulated"), "ABSENT");
+  assert.equal(stoppedTunnel(false, "simulated"), "ABSENT");
+  assert.equal(schedule.manifest.route.kind, "fixture");
+  assert.equal(fixture("preboot").safe, true);
+  assert.ok(
+    fixture("bad-preboot").blockers.includes("EPOCHS/FORMAL_ENDPOINT_SHUTDOWN"),
+  );
+  assert.ok(
+    fixture("absent").blockers.includes("EPOCHS/FORMAL_ENDPOINT_SHUTDOWN"),
+  );
+});
+test("P7 native stock rejection remains failed, zero reservations, isolated only with the full shutdown and final ledger", () => {
+  const r = fixture();
+  assert.deepEqual(r.blockers, []);
+  assert.equal(r.safe, true);
+  assert.equal(r.meters.refused, 1);
+  assert.equal(r.meters.reserved, 0);
+  assert.equal(r.calls.length, 0);
+  assert.equal(r.returned, null);
+  assert.equal(r.effects?.writes, 0);
+  assert.equal(r.meters.delivered, 1);
+  fixture("pin");
+});
+test("P7 changing even one stock, delivery, clock, ownership or effect witness blocks continuation", () => {
+  for (const fault of [
+    "cap",
+    "alternate-cap",
+    "thinking",
+    "reservation",
+    "input",
+    "quota",
+    "expired",
+    "lock",
+    "network",
+    "generation",
+    "tunnel",
+    "write",
+    "no-ledger",
+    "no-capture",
+  ]) {
+    const r = fixture(fault);
+    assert.equal(r.safe, false, fault);
+    assert.ok(r.blockers.length, fault);
+    assert.equal(r.calls.length, 0);
+  }
+});
+
+function capacity(
+  { record, spec }: Journal,
+  fault: string,
+  identity: object,
+  input: { source: string; inputId: string; producer: string },
+  retryCall: () => ReturnType<typeof callFixture>,
+  observe: (current: ReturnType<typeof callFixture>) => void,
+) {
+  const held = {
+    id: input.inputId,
+    session_id: "session",
+    state: "CLAIMED",
+    producer: input.producer,
+    loop_id: "loop",
+  };
+  const start = Date.parse(now) - 325001;
+  const job = {
+    id: "job",
+    session_id: "session",
+    mode: "WORKING_MEMORY",
+    state: "FAILED",
+    source_start_sequence: 65,
+    source_end_sequence: 90,
+    source_event_ids: ["cited"],
+    revision: 1,
+    retry_generation: 0,
+    retry_round: 0,
+    validation_errors: ["INVALID"],
+    updated_at: new Date(start).toISOString(),
+    next_attempt_at: new Date(start + 300000).toISOString(),
+  };
+  const state = "CAPACITY_BLOCKED";
+  const first = {
+    state,
+    session: "session",
+    epoch: 1,
+    prefix: 65,
+    sequence: 103,
+    digest: "before",
+    active: [],
+    unresolved: [],
+    backlog: [held],
+    jobs: [job],
+    block: {
+      id: "stop",
+      at: new Date(start + 120000).toISOString(),
+      sequence: 99,
+      payload: {
+        sent: false,
+        purpose: "MAIN",
+        loop_id: "loop",
+        request_budget: {
+          role: "main",
+          estimated_tokens: 124510,
+          usable_input_tokens: 109312,
+          effective_context_window: 128000,
+        },
+      },
+    },
+  };
+  const cycle = {
+    id: "cycle",
+    owner: { id: "job", revision: 1, state: "FAILED" },
+    state: "PENDING",
+    source_boundary: { start_sequence: 65, end_sequence: 90 },
+  };
+  const snapshot = {
+    identity,
+    cursor: { sequence: 103, digest: "before" },
+    core: {
+      overview: { session: { state } },
+      maintenance: [{ cycles: [cycle] }],
+    },
+  };
+  const nextJob = { ...job, revision: 2, retry_round: 1 };
+  const after = {
+    ...first,
+    sequence: 115,
+    digest: "after",
+    jobs: [nextJob],
+    unresolved: fault === "operation" ? ["external"] : [],
+  };
+  const deadline = Date.parse(spec.plan.opportunities[0].deadline);
+  const reason = "S_NATIVE_STILL_BLOCKED";
+  record("secretary.block", {
+    state,
+    delivery: input.source,
+    watermark: "mark",
+    evidence: [],
+  });
+  record("secretary.block-frame", {
+    sequence: 2,
+    generation: 1,
+    snapshot,
+    watermark: "mark",
+    evidence: [],
+  });
+  record("secretary.native-first", {
+    first,
+    input,
+    generation: fault === "generation" ? 2 : 1,
+    owner: "owner",
+  });
+  record("secretary.backoff", {
+    failure: start,
+    blocked: start + 120000,
+    due: start + 300000,
+    cycle: "cycle",
+    owner: "job",
+    block: "stop",
+    loop: "loop",
+    prefix: 65,
+    upper: 90,
+    generation: 0,
+    round: 0,
+    start: start + 120001,
+    end: start + 300000,
+    elapsedMs: 179999,
+    deadline,
+  });
+  const current = retryCall();
+  record("secretary.native-timing", {
+    commandAt: start + 300100,
+    workerAt: start + 300200,
+    due: start + 300000,
+    deadline,
+    starts: 1,
+    reaped: 1,
+    stage: null,
+    nativeAt: start + (fault === "late" ? 305001 : 303711),
+    rejected: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, 0])),
+  });
+  record("secretary.native-result", {
+    started: start + 300200,
+    finished: start + 325000,
+    middle: after,
+    after,
+    job: nextJob,
+    crops: [],
+    extractions: [],
+    inputs: [{ input: held, accepted: ["evt"], handled: [] }],
+    cycles: [{ id: "cycle", owner_id: "job", state: "PENDING" }],
+  });
+  observe(current);
+  record("secretary.recovery-failure", {
+    state,
+    delivery: input.source,
+    reason,
+    digest: sha(reason),
+  });
+  return after;
+}
+
+// A compact Core DTO fixture. Build wire, in-flight policy and post-response
+// diagnostics separately. No live process or service is opened for either arm.
+function coreBudget(b: RoleBudget, retry = false, reserve = 0) {
+  const g = b.generation!;
+  const out = retry ? g.retryRequestOutputTokens! : g.requestOutputTokens;
+  const usable = usableInput(b, out, reserve);
+  return {
+    role: b.role,
+    policy_id: h,
+    catalog_context_window: b.catalogWindow,
+    catalog_max_output_tokens: b.catalogOutput,
+    effective_context_window: b.effectiveWindow,
+    estimated_tokens: 100,
+    usable_input_tokens: usable,
+    occupancy: 100 / usable,
+    world_reserve_tokens: 0,
+    tool_reserve_tokens: reserve,
+    safety_margin_tokens: b.safetyTokens,
+    count_method: "utf8_bytes_upper_estimate_v1",
+    count_source: "fixture",
+    deployment_limit_verified: true,
+    requested_output_tokens: out,
+    effective_output_tokens: out,
+    generation_policy: {
+      version: 1,
+      tier: retry ? "retry" : "initial",
+      initial_request_output_tokens: g.requestOutputTokens,
+      retry_request_output_tokens: g.retryRequestOutputTokens ?? null,
+      deployment_context_window: b.effectiveWindow,
+      input_limit_tokens: b.inputTokens,
+      role_output_limit_tokens: b.outputTokens,
+      business_output_limit_tokens: null,
+      requested_reasoning: g.reasoning,
+      adapter_reasoning: g.reasoning,
+      reasoning_fallback: null,
+      reasoning_token_limit: "unsupported",
+      reduction_reasons: [],
+      ...(b.role === "main" ? { memory_layout_version: 2 } : {}),
+    },
+  };
+}
+function budgetReadback({ spec }: Journal) {
+  const p = spec.plan.profile;
+  return p.roles.map((b) => {
+    const g = b.generation!;
+    return {
+      role: b.role,
+      provider: b.provider,
+      model: b.model,
+      config: {
+        policy: p.policyVersion,
+        contextLimit: b.effectiveWindow,
+        inputLimit: b.inputTokens,
+        outputLimit: b.outputTokens,
+        ...p.secretary,
+        outputTokens: g.requestOutputTokens,
+        retryOutputTokens: g.retryRequestOutputTokens ?? null,
+        reasoning: g.reasoning,
+        reasoningExplicit: true,
+        toolReserve: b.toolReserve,
+        safetyTokens: b.safetyTokens,
+      },
+      empty: coreBudget(b),
+      ...(g.retryRequestOutputTokens
+        ? { summary: [g.requestOutputTokens, g.retryRequestOutputTokens] }
+        : {}),
+    };
+  });
+}
+function callFixture(
+  { record, event, spec }: Journal,
+  action: string,
+  seq: number,
+  inputId: string,
+  text: string,
+  summary: boolean,
+  fault: string,
+) {
+  const role = summary ? "summary" : "main";
+  const b = spec.plan.profile.roles.find((b) => b.role === role)!;
+  const body = {
+    model: go.model,
+    stream: true,
+    stream_options: { include_usage: true },
+    thinking: { type: "disabled" },
+    max_tokens: summary ? 16384 : 8192,
+    messages: [
+      { role: "system", content: summary ? "CONSCIOUSNESS: fixture" : "main" },
+      { role: "user", content: text },
+    ],
+    ...(!summary ? { tools: spec.plan.tools.map((name) => ({ name })) } : {}),
+  };
+  const req = inspectRequest("secretary", seq, body);
+  const reply = encodeReply(go.served, req, {
+    text: summary ? "invalid draft" : "fixture",
+  });
+  const raw = Buffer.from(JSON.stringify(body));
+  const digest = sha(raw);
+  const request = record("capture.request", body, seq);
+  const id = "wire-" + seq;
+  const model = {
+    provider: b.provider,
+    api: "openai-completions",
+    model: b.model,
+  };
+  const segments = segmentHashes(body);
+  const chunks = [];
+  for (let i = 0; i < raw.length; i += 4096) {
+    const bytes = raw.subarray(i, i + 4096);
+    chunks.push({
+      bytes: bytes.length,
+      sha256: sha(JSON.stringify(bytes.toString("base64"))),
+    });
+  }
+  const call = {
+    id: "slot-" + seq,
+    role,
+    model,
+    state: "RESPONSE_SAVED",
+    sources: { input_ids: [inputId] },
+    budget: coreBudget(b, summary, summary ? 0 : b.toolReserve),
+    wire_generation: {
+      output_field: "max_tokens",
+      output_tokens: body.max_tokens,
+      thinking_type: "disabled",
+      reasoning_effort: null,
+    },
+    usage: {
+      status: "observed",
+      prompt_tokens: reply.usage!.prompt_tokens,
+      uncached_input_tokens: reply.usage!.prompt_tokens,
+      cached_input_tokens: 0,
+    },
+    request_evidence: {
+      status: "available",
+      reference: {
+        content_version: digest,
+        bytes: String(raw.length),
+        media_type: "application/json",
+      },
+      semantic: {
+        role,
+        model_config: model,
+        blocks: segments.map(({ sha256, bytes, kind }, index) => ({
+          index,
+          sha256,
+          bytes,
+          kind: kind === "message" ? "conversation_history" : kind,
+        })),
+        wire_chunks: chunks,
+      },
+    },
+  };
+  if (fault !== "no-held")
+    record(summary ? "secretary.request-budget" : "secretary.request-memory", {
+      seq,
+      digest,
+      call: { ...call, state: "IN_FLIGHT" },
+    });
+  const key = sha(call.id);
+  const reservation = { type: "wire", key, request: digest, action };
+  event({ ...reservation, status: "RESERVED", ids: [] });
+  const data = ["response", "parse"].includes(fault)
+    ? Buffer.from(reply.bytes.toString().replaceAll(go.served, "other"))
+    : reply.bytes;
+  const partial = fault === "partial";
+  const response = record(
+    partial ? "capture.partial-response" : "capture.response",
+    partial ? data.subarray(0, 5) : data,
+    seq,
+  );
+  const ids = ["chatcmpl-v3-" + seq];
+  const unknown = partial || fault === "parse";
+  event({
+    ...reservation,
+    status: unknown ? "UNKNOWN" : "COMPLETED",
+    ids: unknown ? [] : ids,
+  });
+  if (fault === "unknown") {
+    const extra = { ...reservation, key: sha("other") };
+    event({ ...extra, status: "RESERVED", ids: [] });
+    event({ ...extra, status: "UNKNOWN", ids: [] });
+  }
+  const wire = {
+    request,
+    response,
+    requestKey: key,
+    seq,
+    id,
+    startedAt: now,
+    firstByteAt: now,
+    finishedAt: now,
+    endpoint,
+    channel: "target",
+    requestedModel: go.model,
+    servedModel: go.served,
+    announced: go.announced,
+    role,
+    kind: role,
+    http: partial ? 0 : 200,
+    stream: true,
+    maxTokens: fault === "cap" ? 1 : body.max_tokens,
+    complete: !unknown,
+    responseIDs: unknown ? [] : ids,
+    tools: req.tools,
+    assistantToolCalls: [],
+    usage: fault === "usage" ? null : reply.usage,
+    finish: "stop",
+    jsonSha256: digest,
+    jsonBytes: raw.length,
+    liveBudget: {
+      ...inspectBudget(spec, seq, body).budget,
+      status: "WITHIN_FIXTURE",
+    },
+  };
+  const receipt = record("capture.receipt", wire, seq);
+  const link = { seq, callId: call.id, serialization: "exact", segments };
+  return { body, call, request, link, wire: { ...wire, receipt, body } };
+}
+function approvals(fault: string) {
+  const scope = { session_id: "session", execution_id: null, task_id: null };
+  const action = {
+    action: fault === "indefinite" ? "file.write" : "world.change",
+    resource: "fixture",
+    parameters_hash: h,
+    intent_id: "intent",
+  };
+  const operation = {
+    action,
+    receipt: fault === "receipt" ? h : null,
+    id: "op",
+    state: "WAIT_AUTH",
+    authorization_id: "auth",
+    scope,
+    effect: fault === "applied" ? "APPLIED" : "NOT_STARTED",
+    process_state: fault === "running" ? "RUNNING" : null,
+  };
+  const auth = {
+    id: "auth",
+    action:
+      fault === "wrong-action" ? { ...action, intent_id: "other" } : action,
+    consumed_at: fault === "consumed" ? now : null,
+    decision_id: fault === "decision" ? "granted" : null,
+    decided_by: null,
+    decided_at: null,
+    operation_id: fault === "foreign" ? "foreign" : "op",
+    state: fault === "approved" ? "APPROVED" : "PENDING",
+    scope: fault === "wrong-scope" ? { ...scope, session_id: "other" } : scope,
+    expires_at:
+      fault === "stale"
+        ? now
+        : fault === "bad-time"
+          ? "tomorrow"
+          : fault === "indefinite"
+            ? null
+            : "2025-01-01T00:06:00.000Z",
+  };
+  const extra =
+    fault === "second"
+      ? [{ ...auth, id: "other" }]
+      : fault === "duplicate"
+        ? [auth]
+        : [];
+  return {
+    operations: fault === "double-op" ? [operation, operation] : [operation],
+    authorizations: fault === "no-auth" ? [] : [auth, ...extra],
+  };
+}
+function secretary(j: Journal, fault: string, complete: boolean) {
+  const {
+    spec,
+    workload,
+    frozen,
+    event,
+    record,
+    domain,
+    at,
+    host,
+    save,
+    reserve,
+    absent,
+  } = j;
+  const owner = "owner",
+    session = "session";
+  const budget = budgetReadback(j);
+  const roles = budget.map(({ role, empty }) => ({
+    role,
+    configured_budget: empty,
+  }));
+  const calls: ReturnType<typeof callFixture>["call"][] = [];
+  let generation = 1;
+  const boot = () =>
+    record("secretary.boot", {
+      generation,
+      owner,
+      instance: "instance-" + generation,
+      pid: 100 + generation,
+      group: 100 + generation,
+      db: h,
+      tools: spec.plan.tools,
+      containment: true,
+      unauthenticated: 401,
+      budget,
+    });
+  const stop = () => ({
+    state: "STOPPED",
+    graceful: true,
+    acknowledged: true,
+    forced: false,
+    group: 100 + generation,
+    errors: [],
+  });
+  event({ type: "start", recovery: null });
+  event({ type: "open", name: "formal-endpoint" });
+  let finalNative: object = {};
+  for (const [i, step] of workload.steps.entries()) {
+    j.step(i);
+    reserve();
+    if (step.action === "close") break;
+    if (step.action === "open") {
+      event({ type: "open", name: "secretary-domain" });
+      boot();
+    }
+    if (step.action === "restart") {
+      record("secretary.restart-stop", { owner, generation, ...stop() });
+      generation++;
+      boot();
+    }
+    const { phase, sequence, key } = spec.actions[i];
+    const state = complete || !i ? "IDLE" : "CAPACITY_BLOCKED";
+    const identity = {
+      instance_id: "instance-" + generation,
+      data_domain_id: owner,
+      session_id: session,
+      state,
+    };
+    const cursor = {
+      owner,
+      sequence: complete || !i ? sequence : 115,
+      digest: complete || !i ? sha(key) : "after",
+    };
+    const core = { overview: { roles, session: { state } }, calls };
+    const snapshot = { identity, cursor, core, ...approvals(fault) };
+    const frame = {
+      at,
+      sequence,
+      phase,
+      generation,
+      freeze: frozen.freeze,
+      messages: [],
+      issues: [],
+      watermark: absent,
+      snapshot,
+      core,
+      evidence: [],
+    };
+    finalNative = {
+      sequence: cursor.sequence,
+      digest: cursor.digest,
+      session,
+      state,
+      active: [],
+      unresolved: [],
+    };
+    if (step.action === "deliver") {
+      const d = step.delivery,
+        route = mapRoute("secretary", d);
+      const input = {
+        request: "req-" + d.id,
+        inputId: "input-" + d.id,
+        source: d.id,
+        sequence: d.sequence,
+        ...route,
+      };
+      host.onInputDelivered(d.id, d.sequence);
+      const invoke = () =>
+        callFixture(
+          j,
+          key,
+          calls.length + 1,
+          input.inputId,
+          complete ? route.text : "{}",
+          !complete,
+          fault,
+        );
+      const observe = (current: ReturnType<typeof callFixture>) => {
+        calls.push(current.call);
+        if (fault !== "no-effects")
+          record("secretary.effects", host.snapshotState());
+        record("secretary.snapshot", {
+          ...snapshot,
+          requests: [
+            {
+              receipt: { request_id: input.request },
+              resources: [
+                {
+                  type: "Input",
+                  id: input.inputId,
+                  state: complete ? "HANDLED" : "CLAIMED",
+                },
+              ],
+            },
+          ],
+          messages: [
+            {
+              text: route.text,
+              persistence: "durable",
+              source_kind:
+                route.producer === "MASTER" ? "master_input" : "system_input",
+            },
+          ],
+        });
+        if (fault !== "no-call")
+          record("secretary.call", {
+            call: current.call,
+            request: current.request,
+            link: current.link,
+            tools: [],
+          });
+      };
+      if (!complete) {
+        record("secretary.delivery", { delivery: d, input });
+        finalNative = capacity(j, fault, identity, input, invoke, observe);
+        const reason =
+          fault === "generic"
+            ? "FORMAL_SECRETARY_RECOVERY_BLOCKED"
+            : "FORMAL_SECRETARY_CAPACITY_BLOCKED";
+        event({ type: "error", reason, digest: sha(reason) });
+        save("UNKNOWN", { reason, digest: sha(reason) });
+        break;
+      }
+      const current = invoke();
+      record("secretary.delivery", { delivery: d, input });
+      observe(current);
+      record("formal.route", {
+        delivery: d.id,
+        status: "BOUND",
+        request: current.wire.jsonSha256,
+        wireId: current.wire.id,
+      });
+      save("COMPLETED", {
+        ...frame,
+        received: d,
+        wire: [current.wire],
+        receipt: {
+          id: d.id,
+          sequence: d.sequence,
+          ...route,
+          wire: current.body,
+        },
+      });
+    } else if (step.action === "advance") {
+      record("formal.opportunity", {
+        boundary: step.boundary,
+        status: "WITHIN",
+        quiescent: true,
+        steps: 1,
+        elapsedMs: 0,
+        monotonicMs: null,
+        cutoff: at,
+      });
+      save("COMPLETED", {
+        ...frame,
+        advance: { startedAt: at, steps: 1, quiescent: true },
+      });
+    } else save("COMPLETED", frame);
+  }
+  if (fault !== "no-native")
+    record("secretary.final-native", {
+      owner,
+      generation,
+      domain,
+      native: {
+        ...finalNative,
+        at: Date.parse(now),
+        ...(fault === "cursor" ? { digest: "other" } : {}),
+      },
+    });
+  record("secretary.termination", {
+    owner,
+    generation,
+    confirmed: true,
+    graceful: true,
+    quarantined: !complete,
+    process: stop(),
+    pg: { state: fault === "pg" ? "RUNNING" : "STOPPED" },
+    tools: { state: "STOPPED" },
+  });
+  if (fault !== "no-ledger")
+    record(
+      complete ? "secretary.ledger" : "secretary.final-ledger",
+      host.archive(),
+    );
+  if (complete) record("secretary.stopped", { owner, session, generation });
+  event({ type: "closed", name: "secretary-domain" });
+  if (complete) save("COMPLETED", { stopped: true });
+  record("formal.endpoint-stopped", {
+    domain,
+    epoch: 1,
+    active: 0,
+    listening: false,
+    tunnel: "ABSENT",
+    calls: calls.map((_, i) => ({ id: "wire-" + (i + 1), complete: true })),
+  });
+  event({ type: "closed", name: "formal-endpoint" });
+  event({ type: "exit", state: complete ? "FINISHED" : "FAILED" });
+}
+const failedSecretary = (fault = "") => fixture(fault, "capacity");
+test("P7 complete H2 closes an isolated Secretary arm despite an unmet business pressure target", () => {
+  const r = fixture("", "complete");
+  assert.deepEqual(r.blockers, []);
+  assert.equal(r.safe, true);
+  assert.equal(r.bound, 29);
+  assert.equal(r.meters.completeFrame, 29);
+  assert.equal(r.effects?.approvals, 1);
+  assert.deepEqual(r.cuts, [0, 0]);
+});
+test("P7 verified failed H2 preserves the claimed input and summary retry, missing native evidence never qualifies", () => {
+  const r = failedSecretary();
+  assert.deepEqual(r.blockers, []);
+  assert.equal(r.safe, true);
+  assert.equal(r.meters.delivered, 1);
+  assert.equal(r.meters.processed, 0);
+  assert.equal(r.meters.complete, 1);
+  assert.equal(r.meters.failedFrame, 1);
+  assert.equal(r.meters.completeFrame, 0);
+  assert.equal(r.meters.unresolved, 0);
+  assert.equal(r.retry?.launchMs, 3711);
+  assert.equal(r.retry?.lastInput, "CLAIMED");
+  assert.equal(r.retry?.sent, false);
+  for (const f of [
+    "operation",
+    "generation",
+    "late",
+    "pg",
+    "generic",
+    "no-ledger",
+    "no-native",
+    "no-held",
+    "no-call",
+    "no-effects",
+    "cursor",
+  ]) {
+    const changed = failedSecretary(f);
+    assert.equal(changed.safe, false, f);
+    if (["operation", "generation", "late"].includes(f))
+      assert.equal(changed.retry, null, f);
+  }
+});
+test("P7 WAIT_AUTH must have exactly one matching, pending, unexpired authorization and no effect", () => {
+  for (const f of ["", "indefinite"]) {
+    const r = failedSecretary(f);
+    assert.equal(r.safe, true, f);
+    assert.equal(r.effects?.approvals, 1);
+  }
+  for (const f of [
+    "stale",
+    "bad-time",
+    "duplicate",
+    "double-op",
+    "foreign",
+    "wrong-scope",
+    "wrong-action",
+    "receipt",
+    "consumed",
+    "decision",
+    "second",
+    "no-auth",
+    "approved",
+    "running",
+    "applied",
+  ]) {
+    const r = failedSecretary(f);
+    assert.equal(r.safe, false, f);
+    assert.ok(r.blockers.includes("EFFECTS/FORMAL_ISOLATION_OPERATION"), f);
+  }
+});
+test("P7 invalid complete responses stay separate from unresolved reservations and partial responses", () => {
+  for (const f of ["unknown", "partial"]) {
+    const r = failedSecretary(f);
+    assert.equal(r.safe, false, f);
+    assert.equal(r.meters.invalid, 0, f);
+    assert.equal(r.meters.unresolved, 1, f);
+    assert.equal(r.calls.length, Number(f === "unknown"));
+  }
+  for (const f of ["response", "usage", "cap", "parse"]) {
+    const r = failedSecretary(f);
+    assert.equal(r.safe, false, f);
+    assert.equal(r.calls.length, 0, f);
+    assert.equal(r.meters.invalid, 1, f);
+    assert.equal(r.meters.unresolved, 0, f);
+    assert.equal(r.meters.usageUnknown, Number(f === "usage"), f);
+    assert.ok(r.blockers.some((x) => x.startsWith("WIRE/")));
+  }
+});

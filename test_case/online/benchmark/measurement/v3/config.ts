@@ -1,4 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
+import {
+  pairPolicy,
+  pairProfile,
+  isPair,
+  isP4Window,
+  windowVersion,
+  workPolicy,
+} from "./pair.ts";
 import { budgetEnvironment, rolePolicy } from "./secretary/environment.ts";
 import { requireThat, sha } from "../../io.ts";
 import {
@@ -48,7 +56,18 @@ export function validateProfile(input: unknown): Profile {
     "V3_REQUIRED_ROLES",
   );
   const main = roles.find((b) => b.role === "main")!;
-  if (input.prokbotVariant)
+  const p4 = input.workPolicy === workPolicy;
+  if (p4)
+    requireThat(
+      mode === "experimental" &&
+        isP4Window(main.effectiveWindow) &&
+        isDeepStrictEqual(
+          input,
+          pairProfile(arm, main.effectiveWindow, input.prokbotVariant),
+        ),
+      "RB_PROFILE_DRIFT",
+    );
+  if (input.prokbotVariant && !p4)
     requireThat(
       arm === "prokbot" &&
         mode === "experimental" &&
@@ -58,7 +77,7 @@ export function validateProfile(input: unknown): Profile {
     );
   if (mode === "experimental")
     requireThat(
-      candidates.some((n) => n === main.effectiveWindow),
+      p4 || candidates.some((n) => n === main.effectiveWindow),
       "V3_WINDOW_CANDIDATE",
     );
   for (const b of roles) {
@@ -155,7 +174,46 @@ export function validatePlan(input: unknown): Plan {
     "V3_RESET_POLICY",
   );
   const { lifecyclePolicy: policy, prokbotBuild: build } = input;
-  if (policy || profile.prokbotVariant || build) {
+  const p4 = policy === pairPolicy;
+  requireThat(
+    (!input.windowVersion || isPair(policy)) &&
+      p4 === (profile.workPolicy === workPolicy) &&
+      p4 === (input.windowVersion === windowVersion),
+    "RB_SCOPE",
+  );
+  if (isPair(policy)) {
+    requireThat(
+      input.transport === "scripted" &&
+        input.taskMode === "default" &&
+        isDeepStrictEqual(
+          profile,
+          pairProfile(
+            arm,
+            profile.roles[0].effectiveWindow,
+            profile.prokbotVariant,
+          ),
+        ) &&
+        (arm === "prokbot"
+          ? build &&
+            build.variant === (profile.prokbotVariant ?? "original") &&
+            build.fingerprint === input.hashes.runtime
+          : !build) &&
+        isDeepStrictEqual(input.tools, [
+          "sandbox_mail",
+          "sandbox_task_registry",
+        ]) &&
+        opportunities.map((o) => o.phase).join(",") ===
+          "maintenance-1,maintenance-2" &&
+        opportunities.every(
+          (o) =>
+            (p4 ? o.maxSteps === 180 : o.maxSteps >= 26) &&
+            o.maxDurationMs === o.maxSteps * 1000 &&
+            o.maxSteps === opportunities[0].maxSteps &&
+            o.deadline === opportunities[0].deadline,
+        ),
+      "RB_PROFILE_DRIFT",
+    );
+  } else if (policy || profile.prokbotVariant || build) {
     const prok = arm === "prokbot";
     requireThat(
       profile.mode === "experimental" &&

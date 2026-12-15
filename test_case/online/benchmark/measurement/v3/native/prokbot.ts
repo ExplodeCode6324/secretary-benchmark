@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
-import { checkReadback, resolveBuild } from "./variant.ts";
+import { checkReadback, resolveBuild, workEffort } from "./variant.ts";
 import { randomUUID } from "node:crypto";
-import { requireThat, writeJSON } from "../../../io.ts";
+import { requireThat, writeJSON, readJSON, sha } from "../../../io.ts";
 import {
   inspectProkBotResources,
   ProkBotRuntimeSession,
+  type FormalSuspend,
   type ProkBotStartReceipt,
   type ProkBotRestartReceipt,
 } from "../../../prokbot/runtime.ts";
@@ -52,19 +53,38 @@ export function synthesisSignals(observer: any, bot: string): NativeSignal[] {
   return out;
 }
 
-export function prokbot(o: Context): Driver {
+/** Export failed, but the MCP bridge and owned runtime have verifiably stopped. */
+export class ProkbotExportIncomplete extends Error {
+  constructor(readonly project: string) {
+    super("FORMAL_PROK_EXPORT_INCOMPLETE");
+  }
+}
+
+export type FormalDriver = Driver & {
+  progress?: () => void;
+  guard?: () => Promise<void>;
+  suspend?: () => Promise<FormalSuspend>;
+  resume?: (
+    saved: FormalSuspend,
+    original: Omit<ProkBotStartReceipt, "ownerToken">,
+    generation: number,
+  ) => Promise<ProkBotRestartReceipt>;
+};
+export function prokbot(o: Context): FormalDriver {
+  const formal =
+    o.run.frozen.plan.transport === "live"
+      ? (o.run as import("../../formal/run.ts").FormalRun).spec
+      : undefined;
   const build = o.run.frozen.plan.prokbotBuild;
   const resolved = build ? resolveBuild(build.variant) : undefined;
   requireThat(isDeepStrictEqual(build, resolved?.build), "N_PROK_BUILD_DRIFT");
   const e = resolved?.executor ?? executor(),
     session = new ProkBotRuntimeSession(e);
-  const project = "prokv3-" + randomUUID().replaceAll("-", "").slice(0, 18);
-  const owner = randomUUID().replaceAll("-", "");
+  let project = "prokv3-" + randomUUID().replaceAll("-", "").slice(0, 18);
+  let owner = randomUUID().replaceAll("-", "");
   const { profile, tools } = o.run.frozen.plan;
   const main = profile.roles.find((b) => b.role === "main")!;
-  const bridge = tools.includes("sandbox_mail")
-    ? mcp(o, e, project)
-    : undefined;
+  let bridge = tools.includes("sandbox_mail") ? mcp(o, e, project) : undefined;
   let start: ProkBotStartReceipt | undefined,
     recovery: ProkBotRestartReceipt | undefined;
   let alive: (() => boolean) | undefined,
@@ -90,6 +110,12 @@ export function prokbot(o: Context): Driver {
         project,
         operatorOwner: owner,
         measurement: true,
+        ...(formal
+          ? {
+              formalDomain: formal.bindings.domain,
+              formalIdleMs: formal.idleMs,
+            }
+          : {}),
         ...(build ? { observeCheckpoints: true } : {}),
         ...(build?.variant === "native-budget-v1"
           ? {
@@ -101,7 +127,7 @@ export function prokbot(o: Context): Driver {
         observeMemoryCompletion: true,
         disableMultitask: true,
         model: main.model,
-        effort: "low",
+        effort: workEffort(profile),
         contextWindowTokens: main.effectiveWindow,
         summaryThresholdTokens: profile.summaryThreshold,
         brokerMode: "external",
@@ -110,7 +136,15 @@ export function prokbot(o: Context): Driver {
       });
       const { ownerToken, ...receipt } = start;
       record("start", receipt);
-      if (build) checkReadback(build, receipt);
+      if (formal)
+        record("binding", {
+          domain: formal.bindings.domain,
+          project,
+          owner: sha(owner),
+          generation,
+          host: receipt.hostContainer,
+        });
+      if (build) checkReadback(build, receipt, false, profile);
       const s = start.operatorSettings,
         iso = start.isolation;
       requireThat(
@@ -127,12 +161,90 @@ export function prokbot(o: Context): Driver {
           s.summaryThresholdTokens === profile.summaryThreshold &&
           s.route.fallbacks === 0 &&
           s.route.adaptiveClassifier === false &&
-          s.route.effort === "low" &&
+          s.route.effort === workEffort(profile) &&
           s.sandMultitask === "0" &&
           start.memoryObserver,
         "N_PROK_BOOT",
       );
       await bridge?.open(start.hostContainer.startedAt, generation);
+    },
+    progress() {
+      if (formal) session.formalProgress(formal.bindings.domain, formal.idleMs);
+    },
+    async guard() {
+      check();
+      requireThat(formal && start, "FORMAL_PROK_DOMAIN");
+      const receipt = await session.formalGuard(formal.bindings.domain);
+      const boot = recovery?.memoryObserver ?? start.memoryObserver;
+      const host = recovery?.afterHost ?? start.hostContainer;
+      requireThat(
+        receipt.bootId === boot?.bootId &&
+          receipt.host.containerId === host.containerId &&
+          receipt.host.pid === host.pid &&
+          receipt.host.startedAt === host.startedAt &&
+          isDeepStrictEqual(receipt.nativeBudget, start.nativeBudget),
+        "FORMAL_PROK_PROCESS_DRIFT",
+      );
+      record("guard", receipt);
+    },
+    async suspend() {
+      check();
+      requireThat(formal, "FORMAL_PROK_DOMAIN");
+      bridge?.beforeRestart();
+      await bridge?.stop();
+      return session.formalSuspend(formal.bindings.domain, n);
+    },
+    async resume(saved, original, previousGeneration) {
+      const local = readJSON(o.root + "/owner.json");
+      requireThat(
+        formal &&
+          build &&
+          saved.domain === formal.bindings.domain &&
+          saved.project === local.project &&
+          saved.project === original.project &&
+          saved.deviceId === original.device.deviceId &&
+          saved.bot === original.bot.agentId &&
+          /^[a-f0-9]{32}$/.test(local.owner),
+        "FORMAL_PROK_OWNER",
+      );
+      project = local.project;
+      owner = local.owner;
+      const tunnel = await o.capture.connectGuest(e);
+      alive = tunnel.alive;
+      const r = await session.formalResume(
+        saved,
+        owner,
+        tunnel.externalBrokerUrl,
+        tunnel.externalBrokerCapability,
+        workEffort(profile),
+      );
+      recovery = r;
+      start = {
+        ...original,
+        ownerToken: owner,
+        hostContainer: r.afterHost as ProkBotStartReceipt["hostContainer"],
+        memoryObserver: r.memoryObserver,
+      };
+      n = saved.delivered;
+      generation = previousGeneration + 1;
+      record("resume", r);
+      checkReadback(build, r, true, profile);
+      requireThat(
+        isDeepStrictEqual(r.nativeBudget, original.nativeBudget) &&
+          isDeepStrictEqual(r.stoppedHost, saved.stoppedHost) &&
+          r.sameDeviceId &&
+          r.sameBotId &&
+          r.distinctHostStartTime &&
+          r.agentId === saved.bot &&
+          r.deviceId === saved.deviceId &&
+          r.memoryRetained &&
+          (!n || r.transcriptPrefixRetained) &&
+          r.memoryObserver,
+        "FORMAL_PROK_RESTORE",
+      );
+      bridge = mcp(o, e, project);
+      await bridge.open(r.afterHost.startedAt, 1);
+      return r;
     },
     async deliver(d, text) {
       check();
@@ -144,7 +256,9 @@ export function prokbot(o: Context): Driver {
         text,
         observeWhileRunning: true,
       });
-      const guard = AbortSignal.any([o.signal, AbortSignal.timeout(150000)]);
+      const guard = formal
+        ? o.signal
+        : AbortSignal.any([o.signal, AbortSignal.timeout(150000)]);
       let abort: () => void;
       const cancelled = new Promise<never>((_, reject) => {
         abort = () => reject(guard.reason);
@@ -213,7 +327,7 @@ export function prokbot(o: Context): Driver {
       record("restart", recovery);
       const r = recovery;
       if (build) {
-        checkReadback(build, r, true);
+        checkReadback(build, r, true, profile);
         requireThat(
           isDeepStrictEqual(
             (r as any).nativeBudget,
@@ -247,6 +361,7 @@ export function prokbot(o: Context): Driver {
       } catch (err) {
         errors.push(err);
       }
+      const bridgeClosed = errors.length === 0;
       if (start) {
         try {
           const {
@@ -269,20 +384,54 @@ export function prokbot(o: Context): Driver {
           errors.push(err);
         }
       }
-      const stopped = await session.stop();
+      const retain =
+        formal && (o.position().phase !== "stop" || errors.length > 0);
+      const stopped = await session.stop(
+        retain ? { removeVolumes: false, removeRunDir: false } : {},
+      );
       const inv = inspectProkBotResources(e, { project });
       requireThat(
-        !inv.containers.length &&
-          !inv.volumes.length &&
+        stopped.stopped === true &&
+          !inv.containers.length &&
+          (!inv.volumes.length ||
+            (retain &&
+              inv.volumes.length === 3 &&
+              inv.volumes.every(
+                (v) =>
+                  v.managed &&
+                  v.project === project &&
+                  v.ownerToken === owner &&
+                  v.retained,
+              ))) &&
           !inv.networks.length &&
           !inv.projectLocks[project] &&
           (!start ||
             (stopped.project === project &&
               stopped.cleanup &&
-              stopped.runDirRemoved)),
+              (retain ? !stopped.runDirRemoved : stopped.runDirRemoved))),
         "N_PROK_STOP_UNCONFIRMED",
       );
-      record("stop", { stopped, inv });
+      if (formal)
+        record("stop", {
+          project,
+          stopped: stopped.stopped,
+          cleanup: stopped.cleanup,
+          domain: formal.bindings.domain,
+          owner: sha(owner),
+          generation,
+          bridgeClosed,
+          locked: Boolean(inv.projectLocks[project]),
+          retained: Boolean(retain),
+          runDirRemoved: stopped.runDirRemoved,
+          counts: {
+            containers: inv.containers.length,
+            networks: inv.networks.length,
+            volumes: inv.volumes.length,
+          },
+        });
+      else record("stop", { stopped, inv });
+      if (formal && bridgeClosed && errors.length)
+        throw new ProkbotExportIncomplete(project);
       if (errors.length) throw new AggregateError(errors, "N_PROK_STOP");
       return { project, stopped: true };
     },

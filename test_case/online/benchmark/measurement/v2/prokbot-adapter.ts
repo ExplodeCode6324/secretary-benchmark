@@ -156,6 +156,7 @@ function normalizeWireMcpToolName(rawName: string): string {
  * matching wire `CallMcpTool` entry and are rejected without modifying fixture state.
  */
 export class ProkBotMcpProvenanceMatcher {
+  constructor(private readonly resourceRead = false) {}
   private readonly pending: PendingWireMcpCall[] = [];
   private readonly allowedServerIds = new Set<string>([MCP_SERVER_NAME]);
   private matchedCount = 0;
@@ -206,7 +207,7 @@ export class ProkBotMcpProvenanceMatcher {
       const rawTool = obj.toolName ?? obj.tool_name ?? obj.tool ?? obj.name;
       if (typeof rawTool !== 'string' || !rawTool.trim()) continue;
       const tool = normalizeWireMcpToolName(rawTool);
-      if (!SANDBOX_TOOL_NAMES.has(tool)) continue;
+      if (!SANDBOX_TOOL_NAMES.has(tool) && !(this.resourceRead && tool === 'sandbox_resource_read')) continue;
 
       let toolArgs: unknown = obj.arguments ?? obj.args ?? obj.parameters ?? obj.input ?? {};
       if (typeof toolArgs === 'string') {

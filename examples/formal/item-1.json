@@ -1,0 +1,15 @@
+{
+  "version": "issue8-private-pair-v2",
+  "core": "6bdadd114f67d3af1aee37414e048da6bf2cb7a1",
+  "benchmark": "0000000000000000000000000000000000000000",
+  "selectionHash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "item": 1,
+  "status": "NOT_TESTED",
+  "coverage": "",
+  "blocking": [
+    "unreviewed"
+  ],
+  "notTested": [
+    "required evidence missing"
+  ]
+}

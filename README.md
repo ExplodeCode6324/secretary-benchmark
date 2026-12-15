@@ -25,7 +25,7 @@ Requirements: Node.js 22.19+, npm, Python 3, Git, PostgreSQL **18 server tools**
 ```sh
 git clone --recurse-submodules https://github.com/ExplodeCode6324/secretary-benchmark.git
 cd secretary-benchmark
-npm ci
+npm ci --ignore-scripts
 npm run verify
 ```
 

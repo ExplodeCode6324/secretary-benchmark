@@ -261,10 +261,28 @@ def verify_installation(variant):
             "dockerIdentity": sha256_text(machine)}
 
 
+WORK_EFFORTS = ["none", "low", "high", "max"]
+
+
+def approved_profile(model, effort, window, threshold):
+    if type(window) != int or type(threshold) != int:
+        return False
+    if effort == "none":
+        return (model == "deepseek-v4.1-flash" and 128000 <= window <= 1000000
+                and threshold == 68 * window // 100)
+    return (effort == "low" and model in ("deepseek-flash", "deepseek-v4.1-flash")
+            and (window, threshold) == (100000, 68000))
+
+
 def validate_budget_start(data):
     require_pin(type(data.get("observeCheckpoints", False)) is bool and
                 (not data.get("observeCheckpoints") or data.get("measurement") is True), "CHECKPOINT_MODE")
     variant = data.get("prokbotVariant", "original")
+    model, effort = data.get("model"), data.get("effort")
+    window, threshold = data.get("contextWindowTokens"), data.get("summaryThresholdTokens")
+    if (model == "deepseek-v4.1-flash" and data.get("observeCheckpoints") and
+            (effort == "none" or (type(window) == int and window >= 128000))):
+        require_pin(approved_profile(model, effort, window, threshold), "INVALID_PROFILE")
     if variant == "original":
         require_pin("maxOutputTokens" not in data and "manifestSha256" not in data
                     and data.get("hostImageId") != NATIVE_IMAGE, "MIXED_VARIANT")
@@ -276,21 +294,24 @@ def validate_budget_start(data):
                 "CONFLICTING_BUDGET")
     require_pin(data.get("measurement") is True and data.get("observeMemoryCompletion") is True
                 and data.get("disableMultitask") is True and not data.get("shellGuardSources")
-                and data.get("model") == "deepseek-flash" and data.get("effort") == "low"
-                and data.get("contextWindowTokens") == 100000 and data.get("summaryThresholdTokens") == 68000
+                and (data.get("model") == "deepseek-flash" or
+                     (data.get("model") == "deepseek-v4.1-flash" and data.get("observeCheckpoints") is True))
+                and approved_profile(model, effort, window, threshold)
                 and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/v1", data.get("externalBrokerUrl") or ""), "INVALID_PROFILE")
     return True
 
 
-def verify_budget_readback(effective):
+def verify_budget_readback(effective, model="deepseek-flash", effort="low", window=100000, threshold=68000):
     profiles = effective.get("profiles", [])
     route = effective.get("defaultRoute") or {}
     require_pin(len(profiles) == 1 and profiles[0].get("id") == "work"
-                and profiles[0].get("providerId") == "deepseek" and profiles[0].get("model") == "deepseek-flash"
+                and profiles[0].get("providerId") == "deepseek" and profiles[0].get("model") == model
                 and not any(k in profiles[0] for k in ("max_tokens", "max_completion_tokens", "max_output_tokens", "maxTokens", "maxCompletionTokens"))
                 and type(profiles[0].get("maxOutputTokens")) is int and profiles[0]["maxOutputTokens"] == 4096
-                and profiles[0].get("contextWindowTokens") == 100000 and profiles[0].get("summaryThresholdTokens") == 68000
-                and route.get("profileId") == "work" and route.get("effort") == "low" and route.get("fallbacks") == []
+                and approved_profile(model, effort, window, threshold)
+                and profiles[0].get("contextWindowTokens") == window and profiles[0].get("summaryThresholdTokens") == threshold
+                and (effort != "none" or profiles[0].get("efforts") == WORK_EFFORTS)
+                and route.get("profileId") == "work" and route.get("effort") == effort and route.get("fallbacks") == []
                 and not route.get("tiers") and not effective.get("botRoutes") and not effective.get("classifierModel")
                 and effective.get("reload", {}).get("status") == "applied", "READBACK_DRIFT")
     return profiles[0]["maxOutputTokens"]
@@ -1268,10 +1289,39 @@ class SseTracker:
         self.thread.join(timeout=3)
 
 
+class FormalDeliveryProgress:
+    """A single outstanding deliver RPC. Never persists across turns or resume."""
+    def __init__(self, domain, delivery, sequence, idle_s):
+        self.scope = (domain, delivery, sequence)
+        self.idle_s = idle_s
+        self.ordinal = 0
+        self.lock = threading.Lock()
+        self.deadline = time.monotonic() + idle_s
+
+    def observed(self):
+        with self.lock:
+            now = time.monotonic()
+            if now < self.deadline:
+                self.deadline = now + self.idle_s
+
+    def accept(self, data):
+        if (not isinstance(data, dict) or type(data.get("ordinal")) is not int
+                or type(data.get("sequence")) is not int
+                or (data.get("domain"), data.get("delivery"), data["sequence"]) != self.scope):
+            return
+        with self.lock:
+            now = time.monotonic()
+            if now < self.deadline and data["ordinal"] == self.ordinal + 1:
+                self.ordinal += 1
+                self.deadline = now + self.idle_s
+
+
 class ProkBotRunController:
     def __init__(self):
         self.started = False
         self.native_budget = False
+        self.formal_domain = None
+        self.detached = False
         self.observe_checkpoints = False
         self.measurement = False
         self.measurement_cancelled = False
@@ -1649,7 +1699,8 @@ class ProkBotRunController:
             return json.loads(resp.read().decode("utf-8"))
 
     def _native_budget_receipt(self, effective, host):
-        limit = verify_budget_readback(effective)
+        limit = verify_budget_readback(effective, self.measurement_model, self.route_metadata["effort"],
+                                      self.expected_window, self.expected_threshold)
         manifest = bound_manifest(True)
         for role, expected in (("host", self.host_image_id), ("box", self.box_image_id)):
             info = json.loads(sh(["docker", "inspect", f"{self.project}-{role}"]).stdout)[0]
@@ -2191,10 +2242,10 @@ class ProkBotRunController:
         if not isinstance(host_image_id, str) or not host_image_id or not isinstance(box_image_id, str) or not box_image_id:
             raise RuntimeError("PROKBOT_IMAGE_IDS_REQUIRED")
 
-        model_id = data.get("model", "deepseek-flash")
+        model_id = self.measurement_model = data.get("model", "deepseek-flash")
         effort = data.get("effort", "low")
-        context_window = int(data.get("contextWindowTokens", 32768))
-        summary_threshold = int(data.get("summaryThresholdTokens", 24000))
+        context_window = self.expected_window = int(data.get("contextWindowTokens", 32768))
+        summary_threshold = self.expected_threshold = int(data.get("summaryThresholdTokens", 24000))
         startup_timeout = int(data.get("startupTimeoutSec", 90))
         tz = data.get("tz", "UTC")
         runs_root = Path(data.get("runsRoot") or "~/prokbot-runs").expanduser().resolve()
@@ -2203,6 +2254,18 @@ class ProkBotRunController:
             installed = verify_installation(NATIVE_VARIANT if self.native_budget else "original")
             require_pin(host_image_id == installed["manifest"]["images"]["hostImageId"], "IMAGE_DRIFT")
             require_pin(box_image_id == installed["manifest"]["images"]["boxImageId"], "BOX_DRIFT")
+
+        domain = data.get("formalDomain")
+        if domain is not None:
+            require_pin(self.measurement and self.observe_checkpoints and observer_source and operator_owner
+                        and disable_multitask and model_id == "deepseek-v4.1-flash"
+                        and not data.get("runsRoot") and not data.get("shellGuardSources")
+                        and re.fullmatch(r"[0-9a-f]{64}", domain)
+                        and re.fullmatch(r"prokv3-[0-9a-f]{18}", project), "FORMAL_SCOPE")
+            self.formal_domain = domain
+            idle_ms = data.get("formalIdleMs")
+            require_pin(type(idle_ms) == int and idle_ms > 0, "FORMAL_IDLE")
+            self.formal_idle_s = idle_ms / 1000
 
         # Phase 1: Acquire exclusive non-blocking per-project lock BEFORE any collision check or mutation!
         self._acquire_project_lock(runs_root, project)
@@ -2415,7 +2478,7 @@ class ProkBotRunController:
                     "name": "Pinned Work Model",
                     "providerId": "deepseek",
                     "model": model_id,
-                    "efforts": ["none", "low", "high", "max"],
+                    "efforts": WORK_EFFORTS,
                     "contextWindowTokens": context_window,
                     "summaryThresholdTokens": summary_threshold,
                 }],
@@ -2432,6 +2495,11 @@ class ProkBotRunController:
                 # This would be an inference call outside the shared broker epoch.
                 model_test = {"status": "NOT_SENT", "reason": "operator gates first inference on event admission"}
             self._admin_req("PUT", "/admin/api/model", model_cfg)
+            if self.formal_domain:
+                # The credential is a disposable tunnel capability. Never checkpoint it.
+                self.formal_config = {**model_cfg, "providers": [
+                    {k: v for k, v in model_cfg["providers"][0].items() if k not in ("apiKey", "baseUrl")}]}
+
             observer_deadline = time.monotonic() + startup_timeout
             self._wait_for_host_ready(timeout_s=startup_timeout)
             observer_receipt = self._wait_for_memory_observer(observer_deadline, host_info) if self.observe_memory_completion else {}
@@ -2441,7 +2509,10 @@ class ProkBotRunController:
                 effective = self._admin_req("GET", "/admin/api/model")
                 profiles = [p for p in effective.get("profiles", []) if p.get("id") == "work"]
                 route = effective.get("defaultRoute") or {}
-                if (len(profiles) != 1 or profiles[0].get("model") != model_id
+                if (len(profiles) != 1 or len(effective["profiles"]) != 1 or profiles[0].get("model") != model_id
+                        or profiles[0].get("efforts") != WORK_EFFORTS or route.get("tiers")
+                        or profiles[0].get("providerId") != "deepseek"
+                        or (not self.native_budget and "maxOutputTokens" in profiles[0])
                         or profiles[0].get("contextWindowTokens") != context_window
                         or profiles[0].get("summaryThresholdTokens") != summary_threshold
                         or route.get("profileId") != "work" or route.get("effort") != effort
@@ -2452,6 +2523,8 @@ class ProkBotRunController:
                     "contextWindowTokens": profiles[0]["contextWindowTokens"], "summaryThresholdTokens": profiles[0]["summaryThresholdTokens"],
                     "route": {"profileId": "work", "effort": effort, "fallbacks": 0, "adaptiveClassifier": False},
                     "modelReload": "applied"}
+                if model_id == "deepseek-v4.1-flash" and self.observe_checkpoints:
+                    operator_settings["model"] = profiles[0]["model"]
                 if self.native_budget:
                     budget_readback["nativeBudget"] = self._native_budget_receipt(effective, host_info)
                     operator_settings["maxOutputTokens"] = budget_readback["nativeBudget"]["maxOutputTokens"]
@@ -2577,14 +2650,14 @@ class ProkBotRunController:
         if self.terminal_failure:
             raise RuntimeError(f"PROKBOT_RUN_FAILED_CLOSED: {self.terminal_failure['code']} ({self.terminal_failure['reason']})")
 
-    def handle_deliver(self, data):
+    def handle_deliver(self, data, activity=None):
         self._assert_admissible()
         seq = data.get("sequence")
         text = data.get("text")
         event_id = data.get("id") or f"ev-{seq}"
         if not isinstance(text, str) or seq != len(self.observations) + 1:
             raise RuntimeError("TARGET_EVENT_SEQUENCE")
-        timeout_s = 900 if self.measurement else float(data.get("timeoutSec", 90))
+        timeout_s = self.formal_idle_s if self.formal_domain else (900 if self.measurement else float(data.get("timeoutSec", 90)))
         blocked = data.get("blockedSubstrings") or []
 
         if self.broker:
@@ -2603,10 +2676,12 @@ class ProkBotRunController:
         self._api_call("sendPrompt", {"agentId": self.agent_id, "prompt": text})
 
         deadline = time.monotonic() + timeout_s
+        if activity:
+            activity.observed()
         saw_running = False
         idle = False
         progress = None
-        while time.monotonic() < deadline and not self.measurement_cancelled:
+        while time.monotonic() < (activity.deadline if activity else deadline) and not self.measurement_cancelled:
             if self.shell_guard:
                 self._shell_guard_observe()
             agents = self._api_call_read_only("listAgents", {}) or []
@@ -2617,11 +2692,17 @@ class ProkBotRunController:
             cur_tr = self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or []
             if self.measurement:
                 observer = self._read_memory_observer()
-                signature = sha256_text(json.dumps([cur_tr, observer.get("completedInvocations"), observer.get("activeInvocations")], sort_keys=True))
+                # Unrelated memory timer activity cannot keep a silent delivery alive.
+                progress_frame = cur_tr if activity else [cur_tr, observer.get("completedInvocations"), observer.get("activeInvocations")]
+                signature = sha256_text(json.dumps(progress_frame, sort_keys=True))
                 health = self._admin_get_read_only("/health")
-                if signature != progress or health.get("busyOnlyAwaitingApproval"):
+                if activity and time.monotonic() >= activity.deadline:
+                    break  # An overdue read cannot revive a silently expired turn.
+                if signature != progress or (not self.formal_domain and health.get("busyOnlyAwaitingApproval")):
                     progress = signature
-                    deadline = time.monotonic() + 900
+                    deadline = time.monotonic() + timeout_s
+                    if activity:
+                        activity.observed()
             has_new_reply = any(
                 isinstance(item, dict)
                 and item.get("id") not in pre_ids
@@ -2671,6 +2752,7 @@ class ProkBotRunController:
             self.measurement_seen_ids = {item.get("id") for item in post_transcript if isinstance(item, dict)}
         obs = {
             **({"unattributed": unattributed} if self.measurement else {}),
+            **({"formalProgress": activity.ordinal} if activity else {}),
             "id": event_id,
             "sequence": seq,
             "inputId": f"prokbot-{self.agent_id}-seq-{seq}",
@@ -2792,6 +2874,9 @@ class ProkBotRunController:
         guard_closure = self._shell_guard_stopped_snapshot("restart") if self.shell_guard else None
         if guard_closure is not None and not guard_closure["valid"]:
             raise RuntimeError("PROKBOT_V9_RESTART_CLOSURE_INVALID")
+        return self._reconnect(data, before_host, before_tr, before_mem, saved_cursor, stopped, guard_closure)
+
+    def _reconnect(self, data, before_host, before_tr, before_mem, saved_cursor, stopped, guard_closure, route=None):
         sh(["docker", "start", f"{self.project}-host"], timeout=30)
         self.restart_count += 1
 
@@ -2808,6 +2893,10 @@ class ProkBotRunController:
             raise RuntimeError("PROKBOT_HOST_RESTART_HTTP_NOT_READY")
 
         self._admin_req("POST", "/admin/api/login", {"password": self.admin_password})
+        if route:
+            # Rebind only the temporary authenticated loopback address and capability.
+            provider = {**self.formal_config["providers"][0], "baseUrl": self.effective_broker_url, "apiKey": route}
+            self._admin_req("PUT", "/admin/api/model", {**self.formal_config, "providers": [provider]})
         startup_timeout = int(data.get("startupTimeoutSec", 90))
         observer_deadline = time.monotonic() + startup_timeout
         self._wait_for_host_ready(timeout_s=startup_timeout)
@@ -2839,6 +2928,19 @@ class ProkBotRunController:
                 "summaryThresholdTokens": work[0].get("summaryThresholdTokens"),
                 "sandMultitask": sh(["docker", "exec", f"{self.project}-host", "printenv", "SAND_MULTITASK"]).stdout.strip(),
             }
+            if self.measurement_model == "deepseek-v4.1-flash" and self.observe_checkpoints:
+                route = effective["defaultRoute"]
+                require_pin(len(effective["profiles"]) == 1 and work[0].get("model") == self.measurement_model
+                            and work[0].get("providerId") == "deepseek" and route.get("effort") == self.route_metadata["effort"]
+                            and work[0].get("efforts") == WORK_EFFORTS
+                            and work[0].get("contextWindowTokens") == self.expected_window
+                            and work[0].get("summaryThresholdTokens") == self.expected_threshold
+                            and (self.native_budget or "maxOutputTokens" not in work[0])
+                            and route.get("fallbacks") == [] and not route.get("tiers")
+                            and not effective.get("botRoutes") and not effective.get("classifierModel")
+                            and effective.get("reload", {}).get("status") == "applied", "REBOOT_ROUTE_DRIFT")
+                operator_context["operatorContext"].update(model=work[0]["model"],
+                    route={"effort": route["effort"], "fallbacks": 0, "adaptiveClassifier": False})
             if self.native_budget:
                 operator_context["nativeBudget"] = self._native_budget_receipt(effective, after_host)
                 operator_context["operatorContext"]["maxOutputTokens"] = operator_context["nativeBudget"]["maxOutputTokens"]
@@ -2870,6 +2972,152 @@ class ProkBotRunController:
             "memoryDigestAfter": after_mem["digest"],
             "memoryRetained": before_mem["digest"] == after_mem["digest"],
         }
+
+    def _formal_inventory(self, snapshot, stopped):
+        for kind, suffixes in (("container", ["-host", "-box"]), ("volume", ["_host-data", "_box-home", "_box-workspace"]),
+                               ("network", ["_exec", "_broker"])):
+            entries = snapshot["owned_" + kind + "s"]
+            require_pin(sorted(e["name"] for e in entries) == sorted(self.project + s for s in suffixes), "FORMAL_INVENTORY")
+            for entry in entries:
+                row = self._inspect_resource_identity(kind, entry["name"])
+                require_pin(row and self._is_owned_by_self(row["labels"]) and
+                            row["id"] == (entry["name"] if kind == "volume" else entry["id"]), "FORMAL_OWNER")
+                if kind == "container":
+                    info = json.loads(sh(["docker", "inspect", entry["id"]]).stdout)[0]
+                    image = snapshot["host_image_id" if entry["name"].endswith("-host") else "box_image_id"]
+                    state = info["State"]
+                    require_pin(info["Image"] == image and
+                                (state["Status"] == "exited" and not state["Running"] and state["Pid"] == 0 if stopped
+                                 else state["Status"] == "running" and state["Pid"] > 0), "FORMAL_PROCESS")
+                if kind == "network":
+                    net = json.loads(sh(["docker", "network", "inspect", entry["id"]]).stdout)[0]
+                    require_pin(net["Internal"] and (not stopped or not net["Containers"]), "FORMAL_NETWORK")
+
+    def handle_formal_guard(self, data):
+        self._assert_admissible()
+        require_pin(self.formal_domain and data.get("domain") == self.formal_domain, "FORMAL_SCOPE")
+        host = self._inspect_host_container()
+        observer = self._read_memory_observer(host["containerId"])
+        require_pin(self._memory_observer_ready_reason(observer, host) is None and
+                    observer["bootId"] == self.memory_observer_boot, "FORMAL_OBSERVER")
+        effective = self._admin_req("GET", "/admin/api/model")
+        profile = self.formal_config["profiles"][0]
+        profiles = effective.get("profiles", [])
+        route = effective.get("defaultRoute") or {}
+        require_pin(len(profiles) == 1 and all(profiles[0].get(k) == profile[k] for k in
+                    ("id", "model", "providerId", "contextWindowTokens", "summaryThresholdTokens", "efforts"))
+                    and (self.native_budget or "maxOutputTokens" not in profiles[0])
+                    and route.get("profileId") == "work" and route.get("effort") == self.route_metadata["effort"]
+                    and route.get("fallbacks") == [] and not route.get("tiers")
+                    and not effective.get("botRoutes") and not effective.get("classifierModel")
+                    and effective.get("reload", {}).get("status") == "applied", "FORMAL_ROUTE")
+        receipt = {"bootId": observer["bootId"], "host": host}
+        if self.native_budget:
+            receipt["nativeBudget"] = self._native_budget_receipt(effective, host)
+        else:
+            self._formal_inventory(vars(self), False)
+        return receipt
+
+    def handle_formal_suspend(self, data):
+        self._assert_admissible()
+        require_pin(self.formal_domain and data.get("domain") == self.formal_domain and
+                    data.get("delivered") == len(self.observations), "FORMAL_SUSPEND")
+        state = self._read_memory_observer()
+        agents = self._api_call_read_only("listAgents", {}) or []
+        require_pin(any(a.get("id") == self.agent_id and not a.get("isRunning") for a in agents) and
+                    state.get("activeInvocations") == [] and not self._admin_get_read_only("/health").get("busyOnlyAwaitingApproval"),
+                    "FORMAL_BUSY")
+        fields = ("project", "formal_domain", "formal_idle_s", "formal_config", "measurement_model", "agent_id", "agent_store_path",
+                  "device_id", "memory_observer_sha256", "memory_observer_boot", "owned_containers", "owned_networks",
+                  "owned_volumes", "observations", "restart_count", "host_image_id", "box_image_id", "native_budget")
+        snapshot = {k: getattr(self, k) for k in fields}
+        self._formal_inventory(snapshot, False)
+        before = self._inspect_host_container()
+        snapshot.update(before=before, transcript=self._api_call_read_only("getAgentTranscript", {"id": self.agent_id}) or [],
+                        memory=self._snapshot_memory_store(), cursor=self.sse.status()["lastEventId"], owner=sha256_text(self.owner_token))
+        self.sse.close()
+        self.sse = None
+        self.forwarder.close()
+        self.forwarder = None
+        sh(["docker", "stop", "-t", "25", self.project + "-host", self.project + "-box"], timeout=70)
+        self._formal_inventory(snapshot, True)
+        snapshot["stoppedHost"] = self._stopped_host(before)
+        raw = json.dumps(snapshot, sort_keys=True)
+        digest = sha256_text(raw)
+        target = self.run_dir / ("formal-" + digest + ".json")
+        with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        self.detached = True
+        self._release_project_lock()
+        return {"project": self.project, "domain": self.formal_domain, "sha256": digest, "delivered": len(self.observations),
+                "stoppedHost": snapshot["stoppedHost"], "deviceId": self.device_id, "bot": self.agent_id}
+
+    def handle_formal_resume(self, data):
+        project, owner, domain, digest = [data.get(k, "") for k in ("project", "owner", "domain", "sha256")]
+        require_pin(not self.has_owned_resources() and re.fullmatch(r"prokv3-[0-9a-f]{18}", project)
+                    and re.fullmatch(r"[0-9a-f]{32}", owner) and re.fullmatch(r"[0-9a-f]{64}", domain)
+                    and re.fullmatch(r"[0-9a-f]{64}", digest), "FORMAL_RESUME")
+        mode, url, capability, meta = validate_broker_config(data)
+        require_pin(mode == "external" and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/v1", url)
+                    and meta["model"] == "deepseek-v4.1-flash" and meta["effort"] in ("low", "none"), "FORMAL_ROUTE")
+        root = Path("~/prokbot-runs").expanduser().resolve()
+        self._acquire_project_lock(root, project)
+        self.project, self.owner_token = project, owner
+        directory = root / project
+        require_pin(directory.is_dir() and directory.resolve() == directory and directory.stat().st_uid == os.getuid()
+                    and directory.stat().st_mode & 0o777 == 0o700, "FORMAL_DIRECTORY")
+        def private(name):
+            file = directory / name
+            st = file.lstat()
+            require_pin(not file.is_symlink() and file.is_file() and st.st_nlink == 1 and st.st_uid == os.getuid()
+                        and st.st_mode & 0o777 == 0o600, "FORMAL_FILE")
+            return file.read_text("utf-8")
+        raw = private("formal-" + digest + ".json")
+        require_pin(sha256_text(raw) == digest and json.loads(private("owner.json"))["ownerToken"] == owner, "FORMAL_HASH")
+        s = json.loads(raw)
+        require_pin(s["project"] == project and s["owner"] == sha256_text(owner) and s["formal_domain"] == domain
+                    and s["device_id"] == data["deviceId"] and s["agent_id"] == data["bot"]
+                    and len(s["observations"]) == data["delivered"] and s["measurement_model"] == meta["model"], "FORMAL_BINDING")
+        config = s["formal_config"]
+        profile = config["profiles"][0]
+        self.expected_window = profile["contextWindowTokens"]
+        self.expected_threshold = profile["summaryThresholdTokens"]
+        require_pin(config["defaultRoute"]["effort"] == meta["effort"]
+                    and profile["efforts"] == WORK_EFFORTS
+                    and (meta["effort"] != "none" or approved_profile(meta["model"], meta["effort"],
+                                                                     self.expected_window, self.expected_threshold)),
+                    "FORMAL_ROUTE")
+        self._formal_inventory(s, True)
+        images = verify_installation(NATIVE_VARIANT if s["native_budget"] else "original")["manifest"]["images"]
+        require_pin(s["host_image_id"] == images["hostImageId"] and s["box_image_id"] == images["boxImageId"], "FORMAL_IMAGES")
+        device = json.loads(private("device-credentials.json"))
+        require_pin(device["deviceId"] == s["device_id"], "FORMAL_DEVICE")
+        self.admin_password, self.device_token = private("admin-password.secret").strip(), device["token"]
+        self.admin_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.run_dir, self.owns_run_dir = directory, True
+        for key in ("formal_domain", "formal_idle_s", "formal_config", "measurement_model", "agent_id", "agent_store_path", "device_id",
+                    "memory_observer_sha256", "memory_observer_boot", "owned_containers", "owned_networks", "owned_volumes",
+                    "observations", "restart_count", "host_image_id", "box_image_id", "native_budget"):
+            setattr(self, key, s[key])
+        self.measurement = self.observe_memory_completion = self.observe_checkpoints = True
+        self.measurement_seen_ids = {m.get("id") for m in s["transcript"]}
+        self.broker_mode, self.route_metadata = mode, meta
+        self.route_metadata["externalForwardedViaInternalGateway"] = True
+        net = json.loads(sh(["docker", "network", "inspect", project + "_broker"]).stdout)[0]
+        gateway = net["IPAM"]["Config"][0]["Gateway"]
+        self.forwarder = LoopbackTcpForwarder(gateway, "127.0.0.1", urllib.parse.urlsplit(url).port)
+        self.effective_broker_url = f"http://{gateway}:{self.forwarder.port}/v1"
+        sh(["docker", "start", project + "-box"], timeout=30)
+        result = self._reconnect({"inspectOperatorContext": True}, s["before"], s["transcript"], s["memory"], s["cursor"],
+                                 {"stoppedHost": s["stoppedHost"]}, None, capability)
+        result["isolation"] = self._inspect_box_mounts_and_isolation()
+        require_pin(all(result["isolation"][k] for k in ("boxReadOnlyMemoryEnforced", "boxNoHostSecretsOrDockerSocket",
+                    "boxInternetBlocked", "boxBrokerBlocked", "hostInternetBlocked")), "FORMAL_ISOLATION")
+        self.started = True
+        os.rename(directory / ("formal-" + digest + ".json"), directory / ("consumed-" + digest + ".json"))
+        return result
 
     def handle_stop(self, data):
         if self.sse:
@@ -2968,6 +3216,7 @@ def main():
     ctrl = ProkBotRunController()
     writer = threading.Lock()
     active = None
+    activity = None
 
     mutating_done = threading.Event()
     def reply(message):
@@ -2977,7 +3226,7 @@ def main():
             sys.stdout.write(json.dumps(message) + "\n")
             sys.stdout.flush()
 
-    def dispatch(req_id, cmd, data):
+    def dispatch(req_id, cmd, data, progress=None):
         try:
             if cmd == "capabilities":
                 result = {
@@ -2990,8 +3239,14 @@ def main():
                 }
             elif cmd == "start":
                 result = ctrl.handle_start(data)
+            elif cmd == "formal_guard":
+                result = ctrl.handle_formal_guard(data)
+            elif cmd == "formal_suspend":
+                result = ctrl.handle_formal_suspend(data)
+            elif cmd == "formal_resume":
+                result = ctrl.handle_formal_resume(data)
             elif cmd == "deliver":
-                result = ctrl.handle_deliver(data)
+                result = ctrl.handle_deliver(data, progress)
             elif cmd == "wait_memory":
                 result = ctrl.handle_wait_memory(data)
             elif cmd == "compact":
@@ -3062,25 +3317,34 @@ def main():
         except (ValueError, TypeError, KeyError):
             reply({"id": None, "protocol": 1, "error": "INVALID_JSON"})
             continue
+        if cmd == "formal_progress":
+            # No request or reply. The owning RPC alone may settle the delivery.
+            if (req.get("protocol") == 1 and req_id is None and activity and
+                    not mutating_done.is_set() and not ctrl.measurement_cancelled):
+                activity.accept(data)
+            continue
         if ctrl.measurement and cmd == "stop":
             ctrl.measurement_cancelled = True
-        if active is not None and not mutating_done.is_set() and not (ctrl.measurement and cmd == "stop") and cmd not in ("operator_evidence", "shell_guard", "measurement_state") and not (ctrl.measurement and cmd == "export") and not (cmd == "guarded_stop" and ctrl.shell_guard):
+        if active is not None and not mutating_done.is_set() and not (ctrl.measurement and cmd == "stop") and cmd not in ("operator_evidence", "shell_guard", "measurement_state", "formal_guard") and not (ctrl.measurement and cmd == "export") and not (cmd == "guarded_stop" and ctrl.shell_guard):
             reply({"id": req_id, "protocol": 1, "error": "PROKBOT_OPERATOR_DELIVERY_IN_PROGRESS"})
             continue
         if cmd in ("deliver", "compact") and data.get("observeWhileRunning") is True:
             mutating_done.clear()
-            active = threading.Thread(target=dispatch, args=(req_id, cmd, data), daemon=True)
+            activity = None
+            if cmd == "deliver" and ctrl.measurement and ctrl.formal_domain:
+                activity = FormalDeliveryProgress(ctrl.formal_domain, req_id, data.get("sequence"), ctrl.formal_idle_s)
+            active = threading.Thread(target=dispatch, args=(req_id, cmd, data, activity), daemon=True)
             active.start()
             continue
         dispatch(req_id, cmd, data)
-        if cmd in ("stop", "guarded_stop"):
+        if cmd in ("stop", "guarded_stop") or ctrl.detached:
             break
     if active is not None:
         active.join(timeout=5 if ctrl.shell_guard or ctrl.measurement else None)
     # Clean up ONLY resources actually owned by this controller on unexpected stdin EOF!
-    if ctrl.has_owned_resources():
+    if ctrl.has_owned_resources() and not ctrl.detached:
         try:
-            ctrl.handle_stop({"removeVolumes": True, "removeRunDir": True})
+            ctrl.handle_stop({"removeVolumes": not ctrl.formal_domain, "removeRunDir": not ctrl.formal_domain})
         except Exception:
             pass
 

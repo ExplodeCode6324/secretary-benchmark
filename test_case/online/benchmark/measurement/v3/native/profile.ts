@@ -7,6 +7,8 @@ import type { ProkBotExecutorConfig } from "../../../prokbot/guest.ts";
 import { prokGoReviewPin } from "../../../operator/prok-go-review.ts";
 import { isolatedLima } from "../../../operator/prok-tunnel.ts";
 import { resolveNativeCapacity } from "../../v2/capacity.ts";
+import { isDeepStrictEqual } from "node:util";
+import { pairProfile } from "../pair.ts";
 import { validateProfile, usableInput, type WindowCheck } from "../config.ts";
 import type { Profile, Role, RoleBudget } from "../contract.ts";
 import type { WireCapture } from "../runtime/index.ts";
@@ -118,6 +120,14 @@ export function validateNative(input: Profile) {
       /^[a-z0-9._-]+$/.test(b.model),
     "N_MODEL",
   );
+  if (arm === "prokbot" && b.provider === "opencode-go")
+    requireThat(
+      isDeepStrictEqual(
+        p,
+        pairProfile(arm, b.effectiveWindow, p.prokbotVariant),
+      ),
+      "N_GO_PROFILE_DRIFT",
+    );
   const { capacity } = resolveNativeCapacity({
     provider: b.provider,
     model: b.model,

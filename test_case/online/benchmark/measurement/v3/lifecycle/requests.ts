@@ -282,6 +282,28 @@ export function cacheReport(
       estimate:
         nullable(call?.budget?.estimated_tokens) ?? nullable(metric?.estimate),
       estimateMethod: call?.budget?.count_method ?? metric?.method ?? null,
+      ...(frozen.plan.windowVersion
+        ? {
+            inputSource: budget?.inputSource ?? null,
+            estimateSource: call?.budget?.count_source ?? null,
+            fallbackReason: call?.budget?.fallback_reason ?? null,
+            baseline: call?.budget?.baseline_call_id ?? null,
+            generation: call?.budget?.generation_policy ?? null,
+            requested: call?.budget?.requested_output_tokens ?? null,
+            effective: call?.budget?.effective_output_tokens ?? null,
+            cap: w.maxTokens ?? null,
+            usable: call?.budget?.usable_input_tokens ?? null,
+            worldRemaining: call?.budget?.world_reserve_tokens ?? null,
+            toolReserve: call?.budget?.tool_reserve_tokens ?? null,
+            estimateHeadroom: call?.budget
+              ? call.budget.usable_input_tokens - call.budget.estimated_tokens
+              : null,
+            scriptedHeadroom:
+              call?.budget && s.prompt !== null
+                ? call.budget.usable_input_tokens - s.prompt
+                : (w.reserve?.remaining ?? null),
+          }
+        : {}),
       latencyMs:
         nullable(call?.latency_ms) ??
         nullable(metric?.latencyMs) ??

@@ -1,3 +1,4 @@
+import { isPair } from "../pair.ts";
 import { reserve } from "./reserve.ts";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
@@ -167,7 +168,11 @@ export async function startCapture(options: CaptureOptions) {
         requestedModel: body.model,
       });
       if (scoped || run.frozen.plan.prokbotBuild) {
-        record.reserve = reserve(request, text);
+        record.reserve = reserve(
+          request,
+          text,
+          profile.roles[0].effectiveWindow,
+        );
         record.maxTokens = record.reserve.cap;
         if (scoped) {
           code = "V3_SCRIPT_LOCKED";
@@ -235,7 +240,11 @@ export async function startCapture(options: CaptureOptions) {
         code = "V3_SCRIPT_LOCKED";
         requireThat(!locked, code);
         code = "V3_EXPLICIT_AUTO_REVIEW_REQUIRED";
-        requireThat(kind !== "auto_review", code);
+        requireThat(
+          kind !== "auto_review" ||
+            (isPair(run.frozen.plan.lifecyclePolicy) && pos.phase === "tool"),
+          code,
+        );
       }
       code = "V3_SCRIPT_FAILED";
       const reply =

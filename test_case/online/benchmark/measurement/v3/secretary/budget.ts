@@ -3,7 +3,8 @@ import { rolePolicy } from "./environment.ts";
 import { requireThat, sha } from "../../../io.ts";
 import { requiredRoles, usableInput, validateProfile } from "../config.ts";
 import type { Profile, RoleBudget } from "../contract.ts";
-import type { WireCapture } from "../runtime/index.ts";
+import type { FormalWire } from "../../formal/transport.ts";
+import type { ScriptRequest, WireCapture } from "../runtime/index.ts";
 import type {
   DiagnosticsBudget,
   DiagnosticsCall,
@@ -78,6 +79,9 @@ export type Readback = {
 function checkLimits(b: RoleBudget, d: DiagnosticsBudget, tool: number) {
   requireThat(
     d.role === b.role &&
+      (b.provider !== "opencode-go" ||
+        (d.count_method === "utf8_bytes_upper_estimate_v1" &&
+          !!d.count_source)) &&
       d.catalog_context_window === b.catalogWindow &&
       d.catalog_max_output_tokens === b.catalogOutput &&
       d.deployment_limit_verified &&
@@ -160,7 +164,7 @@ function checkGeneration(b: RoleBudget, d: DiagnosticsBudget, empty: boolean) {
 function checkWireGeneration(
   b: RoleBudget,
   call: DiagnosticsCall,
-  w: WireCapture,
+  w: Pick<WireCapture, "body" | "maxTokens">,
 ) {
   const { body } = w;
   const low = b.generation!.reasoning === "low";
@@ -287,6 +291,7 @@ export function linkRequests(
   p: Profile,
   calls: DiagnosticsCall[],
   wire: WireCapture[],
+  expected?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE",
 ) {
   requireThat(validateProfile(p).arm === "secretary", "V3_EXPECTED_SECRETARY");
   const links: {
@@ -392,7 +397,23 @@ export function linkRequests(
         "S_USAGE_MISMATCH",
       );
     } else missing.push("USAGE_UNKNOWN:" + call.id);
-    if (w.budget?.status !== "WITHIN_SCRIPTED")
+    if (expected) {
+      const live = (w as FormalWire).liveBudget;
+      requireThat(
+        !w.usageSource &&
+          live &&
+          live.cap === w.maxTokens &&
+          live.usable === call.budget.usable_input_tokens &&
+          live.toolReserve === call.budget.tool_reserve_tokens &&
+          live.window === call.budget.effective_context_window &&
+          live.safety === call.budget.safety_margin_tokens &&
+          live.input === role.inputTokens &&
+          live.allowed === role.outputTokens,
+        "S_FORMAL_BUDGET",
+      );
+      if (live.status !== expected)
+        missing.push("LIVE_USAGE_UNKNOWN:" + call.id);
+    } else if (w.budget?.status !== "WITHIN_SCRIPTED")
       missing.push("SCRIPT_BUDGET_UNKNOWN:" + call.id);
     links.push({
       seq: w.seq,
@@ -408,4 +429,54 @@ export function linkRequests(
     if (!links.some((l) => l.callId === call.id))
       missing.push("UNBOUND_CALL:" + call.id);
   return { links, missing };
+}
+
+/** The held request must already be attributable to a unique native IN_FLIGHT
+ * call. Check the final policy before H2 can connect to any upstream. */
+export function authorizeCall(
+  profile: Profile,
+  call: DiagnosticsCall | null,
+  r: ScriptRequest,
+) {
+  const b = profile.roles.find((x) => x.role === r.role);
+  requireThat(
+    b &&
+      call &&
+      call.budget &&
+      call.role === r.role &&
+      call.state === "IN_FLIGHT" &&
+      call.model?.provider === b.provider &&
+      call.model.model === b.model &&
+      call.request_evidence.status === "available" &&
+      call.request_evidence.reference?.content_version ===
+        sha(JSON.stringify(r.body)),
+    "FORMAL_SECRETARY_CALL",
+  );
+  const d = call.budget;
+  checkLimits(b, d, r.tools.length ? b.toolReserve : 0);
+  checkGeneration(b, d, false);
+  checkWireGeneration(b, call, {
+    body: r.body,
+    maxTokens: d.effective_output_tokens,
+  });
+  const rendered = r.messages.find(
+    (m) =>
+      (m.role === "system" || m.role === "developer") &&
+      typeof m.content === "string" &&
+      m.content.includes("sole main session"),
+  )?.content;
+  const bytes =
+    typeof rendered === "string"
+      ? [
+          ...rendered.matchAll(
+            /<(?:derived-world-profile|world-recall-data)>[\s\S]*?<\/(?:derived-world-profile|world-recall-data)>/g,
+          ),
+        ].reduce((n, m) => n + Buffer.byteLength(m[0]), 0)
+      : 0;
+  requireThat(
+    d.world_reserve_tokens ===
+      (rendered ? Math.max(0, b.worldReserve - bytes) : 0),
+    "FORMAL_SECRETARY_WORLD",
+  );
+  return call.id;
 }

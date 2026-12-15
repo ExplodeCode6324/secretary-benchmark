@@ -1,5 +1,7 @@
 # Native measurement
 
+[#8 private pair and W4 operator guide](formal.en.md)
+
 [中文](measurement.md) · [Repository README](../README.md) · [Plans and evidence](fix/README.md)
 
 ## Measurement v3
@@ -22,11 +24,33 @@ Secretary starts its own isolated PG18 instance. For the other arms, preinstall 
 
 ### Secretary role budgets
 
-Active measurement v3 requires `request-local-tokenizer-v3`. Set `generation.requestOutputTokens` and `generation.reasoning` (`low` or `off`) for each of the five roles. Only summary and alignment require and accept `generation.retryRequestOutputTokens`. Keep the role ceiling in `outputTokens`. Each tier must fit the role and model limits. Retry must be at least the initial request and fit half the window after safety. The worker checks all 32 settings. Reasoning counts toward total generation. Unknown counts remain null.
+Active measurement v3 requires `request-local-tokenizer-v3`. Set `generation.requestOutputTokens` and `generation.reasoning` (`low` or `off`) for each of the five roles. Only summary and alignment require and accept `generation.retryRequestOutputTokens`. Keep the role ceiling in `outputTokens`. Each tier must fit the role and model limits. Retry must be at least the initial request and fit half the window after safety. The worker checks 32 regular settings. The #8 pair locks 39 including the safety ratio, memory updates, alignment and World settings. Reasoning counts toward total generation. Unknown counts remain null.
 
-For scripted preflight, `secretaryProfile(100000)` sets a 100000 input limit, 4096 tool reserve and 5000 safety. Main uses 8192, Task 4096, summary 8192 → 16384, extraction 4096 and alignment 4096 → 8192. Other scripted windows explicitly set 4096 for each ordinary role and 2048 → 4096 each for summary and alignment. Their input limit is the window minus 4096, with 512 tool reserve and 1024 safety. Each role's ceiling equals its largest tier. Alignment uses off, the other roles low. Freeze #8 separately.
+For scripted preflight, `secretaryProfile(100000)` sets a 100000 input limit, 4096 tool reserve and 5000 safety. Main uses 8192, Task 4096, summary 8192 → 16384, extraction 4096 and alignment 4096 → 8192. Other windows on that entry point explicitly set 4096 for each ordinary role and 2048 → 4096 each for summary and alignment. Their input limit is the window minus 4096, with 512 tool reserve and 1024 safety. Each role's ceiling equals its largest tier. Alignment uses off, the other roles low. Freeze #8 separately.
 
-**Measured revision.** Measurement v3 [pins Core K2](fix/evidence/issue189-reader.md) at `ec24400a5b174a86322038fa36574f47fb9fa2eb`. Default F and the isolated worker share this pin. Both Core and Pi pairs were verified recursively against the official remotes. Replay archived bundles with their original commits, settings and data domains.
+**Measured revision.** Measurement v3 and its isolated worker [pin Core S for #8](fix/evidence/issue8-formal/P7-integration.md) at `6bdadd114f67d3af1aee37414e048da6bf2cb7a1`. Local recursive verification used local objects and canonical remotes. A fresh recursive checkout from the canonical remotes remains required before publishing the dependency. Replay historical [K2](fix/evidence/issue189-reader.md) and other bundles with their original commits, settings and domains.
+
+### ProkBot defaults and lessons for new tests
+
+Create a private configuration from the [new ProkBot template](../examples/measurement-v3/prokbot-default.json). Use `measure-v3 preflight`, `scenario=pair` and `issue8-private-window-v4`. The new template omits the ProkBot window. Parsing materializes stock at 128000 with summary threshold 87040 before freezing. For a paired rehearsal add Secretary at the same explicit window. Share the private seed, semantic time, deadline, 180 steps and 180000 ms. Check each Secretary role’s headroom after actual tool and output reserves, with `count_source` and `count_method` per request. No dev[0], LongMemEval or grading is needed. W1 through W3 remain read-only. Other scenarios, explicit configurations and prior freezes retain their settings.
+
+Native approval selects from the global capabilities. Advertising only none omits approval fields and cannot establish disabled thinking. Per the [P4 observations](fix/evidence/issue8-formal/P4-ProkBot.md), work requests require both `reasoning_effort=none` and `thinking.type=disabled`. Only native approval tied to a classifier and proposal may use `low/enabled`. Report its count, usage and cap separately. Check license, pinned image and manifest, readback, restart and native requests on each build. Start on stock. A missing cap requires pre-dispatch refusal and sealing, then a separate freeze of `prokbotVariant=native-budget-v1` with the same seed and caps of 4096 for work and 16000 for approval. Do not mix builds, rewrite requests or redispatch automatically. Scripted evidence covers calibration only. Qualify any shared window using the [formal guide](formal.en.md).
+
+This example runs a controlled local rehearsal during an exclusive Lima slot. The private seed stays in an owned file.
+
+```sh
+umask 077
+mkdir -p .local/benchmark
+P_CONFIG="$(mktemp .local/benchmark/prokbot-p4.XXXXXXXX)"
+node --input-type=module - "$P_CONFIG" <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+const config = JSON.parse(readFileSync('examples/measurement-v3/prokbot-default.json', 'utf8'))
+config.pairSeed = randomBytes(32).toString('hex')
+writeFileSync(process.argv[2], JSON.stringify(config))
+JS
+npm run benchmark -- measure-v3 preflight --config "$P_CONFIG"
+```
 
 The default Secretary script has no prompt cache and reports zero hits explicitly. Custom usage is preserved as supplied. Missing counters remain unknown.
 
@@ -71,7 +95,7 @@ Scripted usage and control responses verify the measurement pipeline. The histor
 
 [Plan](fix/fix_20261213_issue125_prokbot.en.md) · [Runs and initial failures](fix/evidence/issue125-calibration/X3.md) · [Extractable settings and sanitized receipts](fix/evidence/issue125-calibration/X3.json) · [H2 / K](fix/evidence/issue125-calibration/local-pr.md)
 
-Historical H2 `af8a328` pinned Secretary S2 `a0c0bb3`. That calibration applies only to the original freeze. Create a new freeze for runs with the K2 budgets above. Extract one run at a time from [K](fix/evidence/issue125-calibration/K.json) for recovery, dev, paired Secretary or modes. Use the original measured commit for archived replay. Only revised ProkBot qualified for the shared 100k scripted comparison. Keep stock, paired, ultra and continuous evidence separate.
+Historical H2 `af8a328` pinned Secretary S2 `a0c0bb3`. That calibration applies only to the original freeze. Freeze new runs separately on the current pin. Extract one run at a time from [K](fix/evidence/issue125-calibration/K.json) for recovery, dev, paired Secretary or modes. Use the original measured commit for archived replay. Only revised ProkBot qualified for the shared 100k scripted comparison. Keep stock, paired, ultra and continuous evidence separate.
 
 Extract one batch's `config` at a time to a new private file in the checkout. Omit `prokbotVariant` for the original. Select `native-budget-v1` explicitly for the revision. Never mix builds in a batch. The revision requires its own `prokbot/native-budget-v1/runtime.json`, cache, image and manifest under the installation described above. Verify local permission and [X1 provenance](fix/evidence/issue125-calibration/X1.md). Stop on unavailability or drift. Never copy the stock descriptor or substitute a tag. Roll back with the stock manifest and matching checkout. Use each historical bundle's recorded commit for replay.
 

@@ -44,6 +44,29 @@ export type RevisedVerification = Omit<ProkBotRuntimeVerification, "schema"> & {
   runtimeFilesSha256: string;
 };
 
+// The route is configured in the Host. No proxy-side parameter substitution.
+function approvedProfile(
+  o: Parameters<typeof validateBudgetOptions>[0],
+): boolean {
+  const w = o.contextWindowTokens;
+  const go = o.model === "deepseek-v4.1-flash" && o.observeCheckpoints === true;
+  if (o.effort === "none")
+    return (
+      go &&
+      typeof w === "number" &&
+      Number.isSafeInteger(w) &&
+      w >= 128000 &&
+      w <= 1000000 &&
+      o.summaryThresholdTokens === Math.floor((68 * w) / 100)
+    );
+  return (
+    o.effort === "low" &&
+    w === 100000 &&
+    o.summaryThresholdTokens === 68000 &&
+    (o.model === "deepseek-flash" || go)
+  );
+}
+
 export function validateBudgetOptions(o: {
   prokbotVariant?: ProkBotVariant;
   maxOutputTokens?: number;
@@ -66,6 +89,12 @@ export function validateBudgetOptions(o: {
         (!o.observeCheckpoints || o.measurement === true)),
     "PROKBOT_NATIVE_CHECKPOINT_MODE",
   );
+  if (
+    o.model === "deepseek-v4.1-flash" &&
+    o.observeCheckpoints &&
+    (o.effort === "none" || (o.contextWindowTokens ?? 0) >= 128000)
+  )
+    requireThat(approvedProfile(o), "PROKBOT_NATIVE_INVALID_PROFILE");
   if (o.prokbotVariant === undefined || o.prokbotVariant === "original") {
     requireThat(
       o.maxOutputTokens === undefined && o.manifestSha256 === undefined,
@@ -96,10 +125,7 @@ export function validateBudgetOptions(o: {
       o.observeMemoryCompletion === true &&
       o.disableMultitask === true &&
       o.operatorOwner &&
-      o.contextWindowTokens === 100000 &&
-      o.summaryThresholdTokens === 68000 &&
-      o.model === "deepseek-flash" &&
-      o.effort === "low" &&
+      approvedProfile(o) &&
       /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/.test(o.externalBrokerUrl ?? ""),
     "PROKBOT_NATIVE_INVALID_PROFILE",
   );
@@ -167,7 +193,6 @@ function descriptor(revised: boolean) {
 }
 
 function inspect(variant: ProkBotVariant) {
-  requireThat(!process.env.BENCHMARK_DISABLE_TARGET, "N_TARGET_DISABLED");
   deploymentGuard(repository);
   requireThat(
     variant === "original" || variant === "native-budget-v1",
@@ -253,7 +278,27 @@ function inspect(variant: ProkBotVariant) {
   };
 }
 
+/** Verify both installations under the formal host lease, using only the
+ * installation probes. Never return an executor or a launch manifest. */
+export function inspectInstalledBuild(variant: ProkBotVariant) {
+  requireThat(
+    process.env.BENCHMARK_DISABLE_TARGET === "1" &&
+      process.env.BENCHMARK_DISABLE_JUDGE === "1",
+    "FORMAL_DOUBLE_DISABLE",
+  );
+  const { executor, hostImageId, manifestSha256, fingerprint } =
+    inspect(variant).info;
+  requireThat(
+    executor.mode === "lima" &&
+      /^sha256:[a-f0-9]{64}$/.test(hostImageId) &&
+      [manifestSha256, fingerprint].every((h) => /^[a-f0-9]{64}$/.test(h)),
+    "N_PROK_BUILD_INVALID",
+  );
+  return { variant, hostImageId, manifestSha256, fingerprint };
+}
+
 export function resolveProkBotRuntime(variant: ProkBotVariant) {
+  requireThat(!process.env.BENCHMARK_DISABLE_TARGET, "N_TARGET_DISABLED");
   return inspect(variant).info;
 }
 
@@ -261,6 +306,7 @@ export function verifyBudgetLaunch(
   executor: ProkBotExecutorConfig,
   expected: string,
 ): RevisedVerification {
+  requireThat(!process.env.BENCHMARK_DISABLE_TARGET, "N_TARGET_DISABLED");
   const { verified, manifest, info } = inspect("native-budget-v1");
   requireThat(
     isDeepStrictEqual(executor, info.executor) &&

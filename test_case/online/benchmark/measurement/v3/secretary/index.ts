@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { pairPolicy } from "../pair.ts";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,6 +22,7 @@ import {
   startSandboxToolServer,
   UNIFORM_SANDBOX_TOOLS,
   CONTROLLED_RESOURCE_TOOL,
+  PAGED_RESOURCE_TOOL_V2,
   type SandboxToolServer,
 } from "../../v2/sandbox-ledger.ts";
 import {
@@ -42,11 +45,25 @@ import type {
   WireCapture,
   ScriptRequest,
 } from "../runtime/index.ts";
+import type { Context } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import { launch, portNumber } from "./sandbox.ts";
-import { checkSettings, linkRequests, type Readback } from "./budget.ts";
+import { eligibility, awaitRetry, verifyRetry } from "./opportunity.ts";
+import type { First, Retry } from "./native.ts";
+import { RetryTiming } from "./retry-timing.ts";
+import { watchProgress } from "./progress.ts";
+import { closeWorker, stopDomain } from "./shutdown.ts";
+import { host, type FormalRun } from "../../formal/run.ts";
+import type { FormalCapture } from "../../formal/capture.ts";
+import {
+  authorizeCall,
+  checkSettings,
+  linkRequests,
+  type Readback,
+} from "./budget.ts";
 import {
   observeCore,
+  progressCursor,
   requestMemory,
   ownerGet,
   Unavailable,
@@ -77,6 +94,11 @@ export type Frame = Observation &
     received?: Delivery;
     messages: Snapshot["messages"];
     budget: Readback[];
+    assembly?: {
+      id: string;
+      context: string;
+      budget: Context["request_budget"];
+    }[];
     world?: Snapshot["world"];
     tasks?: Snapshot["tasks"];
     taskModes?: ReturnType<typeof taskEvidence>;
@@ -94,13 +116,38 @@ type Saved = {
   last: number;
 };
 export function createAdapter(o: Options) {
+  return adapter(o);
+}
+
+/** Separate from the v3 script entry. Requires a live H2 host lease. */
+export function createFormalAdapter(
+  o: Options & { run: FormalRun; capture: FormalCapture },
+) {
+  host(o.run).verify();
+  requireThat(o.run.frozen.plan.transport === "live", "FORMAL_LIVE_PLAN");
+  return adapter(
+    o,
+    o.run.spec.route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE",
+    o.run.spec.purpose === "window",
+    o.run.spec.bindings.domain,
+  );
+}
+function adapter(
+  o: Options,
+  formal?: "WITHIN_PROVIDER" | "WITHIN_FIXTURE",
+  windowProbe = false,
+  pageDomain?: string,
+) {
   const { root, run, capture } = o;
   deploymentGuard(repository, root);
   const { plan, freeze } = run.frozen;
+  const h2 = formal ? host(run as FormalRun) : undefined;
+  const idleMs = h2?.run.spec.idleMs ?? 150_000;
+  let progress: ReturnType<typeof watchProgress> | undefined;
+  if (!formal) requireThat(plan.transport === "scripted", "S_SCRIPTED_DOMAIN");
   const signal = o.signal ?? new AbortController().signal;
   requireThat(
     plan.arm === "secretary" &&
-      plan.transport === "scripted" &&
       !process.env.BENCHMARK_DISABLE_TARGET &&
       capture.baseUrl === "http://127.0.0.1:" + capture.port + "/v1" &&
       capture.endpoint === capture.baseUrl + "/chat/completions" &&
@@ -117,17 +164,29 @@ export function createAdapter(o: Options) {
   const dbFile = path.join(root, "database-private.json");
   const forbidden = path.join(root, "canary");
   const enabled = (name: string) => plan.tools.includes(name);
-  const tools = [...UNIFORM_SANDBOX_TOOLS, CONTROLLED_RESOURCE_TOOL].filter(
-    (t) => enabled(t.name),
-  );
+  const tools = [
+    ...UNIFORM_SANDBOX_TOOLS,
+    pageDomain ? PAGED_RESOURCE_TOOL_V2 : CONTROLLED_RESOURCE_TOOL,
+  ].filter((t) => enabled(t.name));
   requireThat(tools.length === plan.tools.length, "S_TOOL_SET");
-  const ledger = new SandboxLedger(
+  // Keep exact bridge results, including reads, rejections and timeout-after-
+  // write. A final snapshot alone cannot identify calls without mutations.
+  class ObservedLedger extends SandboxLedger {
+    override execute(tool: string, args: unknown, toolCallId: string) {
+      const result = super.execute(tool, args, toolCallId);
+      if (formal) record("tool", { tool, args, toolCallId, result }, "host");
+      return result;
+    }
+  }
+  const ledger = new ObservedLedger(
     structuredClone(o.fixtures ?? []),
     o.recordOwnWrite ?? (() => {}),
     {
       sandbox_mail: enabled("sandbox_mail"),
       sandbox_task_registry: enabled("sandbox_task_registry"),
     },
+    pageDomain,
+    pageDomain ? "resource-pages-v2" : undefined,
   );
   const inputs: SourceRequest[] = [];
   const spent = new Set<string>();
@@ -174,8 +233,42 @@ export function createAdapter(o: Options) {
       ref: ReturnType<typeof record>;
     }
   >();
+  let retrying: First | undefined;
+  let commandStart = 0;
+  async function work(
+    command: "advance" | "deliver" | "retry",
+    data: unknown = {},
+    timing?: RetryTiming,
+  ) {
+    const target = child,
+      e = endpoint;
+    requireThat(target && e && cursor && !progress, "S_NOT_READY");
+    // A retry cannot gain time from unrelated transactions. Its model
+    // streams have independent H2 idle guards in addition to this clock.
+    const boundary = cursor;
+    commandStart = Math.max(last, ...projections.keys());
+    timing?.begin("monitor");
+    const watch = watchProgress(idleMs, boundary, (s) =>
+      formal && plan.lifecyclePolicy === pairPolicy
+        ? Promise.resolve(boundary)
+        : progressCursor(ownerGet(e, s), e.data_domain_id, e.instance_id),
+    );
+    progress = watch;
+    let failed = true;
+    try {
+      const value = await target.call(command, data, watch.signal, timing);
+      failed = false;
+      return value;
+    } finally {
+      progress = undefined;
+      const activity = watch.finish();
+      timing?.end("monitor", failed);
+      if (formal) record("wait", { command, generation, ...activity });
+    }
+  }
   async function onRequest(r: ScriptRequest, observing: AbortSignal) {
-    if (r.role !== "main") return;
+    if (!formal) progress?.wire();
+    if (!formal && r.role !== "main") return;
     requireThat(
       r.arm === "secretary" &&
         endpoint &&
@@ -198,12 +291,16 @@ export function createAdapter(o: Options) {
           pageSize: o.pageSize,
         },
         hash,
+        r.role === "helper" ? "unknown" : r.role,
       );
       const ref = run.record(
         {
           ...o.position(),
           kind: "diagnostic",
-          source: "secretary.request-memory",
+          source:
+            r.role === "main"
+              ? "secretary.request-memory"
+              : "secretary.request-budget",
           sourceVersion: "core-v4",
           session: { value: session },
           watermark: { value: read.cursor },
@@ -212,6 +309,22 @@ export function createAdapter(o: Options) {
         { seq: r.seq, ...read },
       );
       projections.set(r.seq, { read, ref });
+      if (formal) {
+        authorizeCall(plan.profile, read.call, r);
+        const names = r.tools.map((t) => t.name);
+        if (r.role === "main")
+          requireThat(
+            plan.tools.every((t) => names.filter((n) => n === t).length === 1),
+            "FORMAL_SECRETARY_TOOLS",
+          );
+        else
+          requireThat(
+            !names.some((n) =>
+              /^(world|diagnostic|memory|sandbox|admin|scope_import)/i.test(n),
+            ),
+            "FORMAL_SECRETARY_EXPOSURE",
+          );
+      }
     } catch (e) {
       if (!(e instanceof Unavailable)) throw e;
       const ref = record(
@@ -220,6 +333,7 @@ export function createAdapter(o: Options) {
         "diagnostic",
       );
       projections.set(r.seq, { ref });
+      if (formal) throw Error("FORMAL_SECRETARY_DIAGNOSTICS");
     }
   }
   async function boot() {
@@ -234,19 +348,23 @@ export function createAdapter(o: Options) {
       [db.port, capture.port, bridge.port],
       signal,
     );
-    const ack = await child.call("start", {
-      port,
-      control: read(path.join(dir, "control")).toString(),
-      denied: forbidden,
-      deniedPort: await portNumber(),
-      profile: plan.profile,
-      env,
-      dsn: pg.coreDSN(db),
-      endpoint: capture.baseUrl,
-      token: capture.token,
-      tools,
-      bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
-    });
+    const ack = await child.call(
+      "start",
+      {
+        port,
+        control: read(path.join(dir, "control")).toString(),
+        denied: forbidden,
+        deniedPort: await portNumber(),
+        profile: plan.profile,
+        env,
+        dsn: pg.coreDSN(db),
+        endpoint: capture.baseUrl,
+        token: capture.token,
+        tools,
+        bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
+      },
+      AbortSignal.timeout(idleMs),
+    );
     const e = ack.endpoint as CoreEndpoint;
     requireThat(
       ack.containment &&
@@ -276,6 +394,7 @@ export function createAdapter(o: Options) {
       owner,
       instance: e.instance_id,
       pid: e.pid,
+      ...(formal ? { group: child.pid } : {}),
       budget,
       containment: ack.containment,
       unauthenticated: denied.status,
@@ -284,46 +403,82 @@ export function createAdapter(o: Options) {
     });
   }
   async function shutdown() {
-    if (!child) return;
-    try {
-      await child.call("stop", {}, 15000);
-    } finally {
-      await child.close();
-      child = undefined;
-    }
+    const result = await closeWorker(child);
+    if (formal) record("restart-stop", { owner, generation, ...result });
+    if (result.state === "STOPPED") child = undefined;
+    requireThat(
+      result.state === "STOPPED" && result.graceful,
+      "S_RESTART_UNCONFIRMED",
+    );
   }
-  async function stop() {
-    if (stopped) return;
+  let cleanup: Promise<void> | undefined;
+  function stop() {
+    return (cleanup ??= finishStop());
+  }
+  async function finishStop() {
     stopped = true;
-    const errors: unknown[] = [];
-    for (const f of [
-      shutdown,
-      async () => bridge?.close(),
-      async () => {
-        if (db?.systemID) await pg.stopDatabase(db);
-      },
-    ])
+    // Re-read the native owner immediately before teardown. A delayed
+    // operation after the last observer snapshot invalidates isolation.
+    // A failed read may never prevent teardown or mask the first error.
+    if (formal && prepared && child && !child.interrupted && cursor && owner) {
       try {
-        await f();
-      } catch (e) {
-        errors.push(e);
+        const native = await child.call(
+          "blocked",
+          {},
+          AbortSignal.timeout(15000),
+        );
+        record(
+          "final-native",
+          { generation, owner, domain: pageDomain, native },
+          "diagnostic",
+        );
+      } catch {
+        // Missing final-native is a hard stop for new-domain continuation.
       }
-    if (errors.length) throw new AggregateError(errors, "S_STOP_UNCONFIRMED");
-    if (!release) return;
-    if (prepared && owner && session && cursor && db) {
-      const saved: Saved = {
-        owner,
-        session,
-        generation,
-        inputs,
-        spent: [...spent],
-        last,
-        tree: sha(JSON.stringify(inventory(root))),
-      };
-      record("stopped", saved);
     }
-    release();
-    release = undefined;
+    const tools = bridge,
+      database = db;
+    const report = await stopDomain(
+      child,
+      tools ? () => tools.close() : undefined,
+      database?.systemID
+        ? async () => {
+            await pg.stopDatabase(database);
+            requireThat(
+              !pg.pgRunning(database) &&
+                pg.controlID(database) === database.systemID,
+              "S_PG_NOT_STOPPED",
+            );
+          }
+        : undefined,
+    );
+    const quarantined = !!h2?.h.failure;
+    if (formal && release)
+      record("termination", { owner, generation, quarantined, ...report });
+    requireThat(report.confirmed, "S_STOP_UNCONFIRMED");
+    if (!release) return;
+    try {
+      if (!report.graceful && !quarantined) throw Error("S_STOP_NOT_GRACEFUL");
+      // Never mint a PAUSED / resume witness for a failed run.
+      if (formal && quarantined && prepared && owner && session && cursor && db)
+        record("final-ledger", ledger.archive(), "host");
+      if (!quarantined && prepared && owner && session && cursor && db) {
+        const saved: Saved = {
+          owner,
+          session,
+          generation,
+          inputs,
+          spent: [...spent],
+          last,
+          tree: sha(JSON.stringify(inventory(root))),
+        };
+        if (formal) record("ledger", ledger.archive(), "host");
+        record("stopped", saved);
+      }
+    } finally {
+      release();
+      release = undefined;
+    }
   }
   async function start() {
     requireThat(!release && !stopped, "S_ALREADY_OPEN");
@@ -371,7 +526,12 @@ export function createAdapter(o: Options) {
       for (const phase of state.spent) spent.add(phase);
       for (const input of state.inputs) {
         inputs.push(input);
-        ledger.onInputDelivered(input.source, input.sequence);
+        if (!formal) ledger.onInputDelivered(input.source, input.sequence);
+      }
+      if (formal) {
+        const ref = refs.findLast((r) => r.source === "secretary.ledger");
+        requireThat(ref && "value" in ref.content, "S_RECOVERY_LEDGER");
+        ledger.restore(run.json(ref.content.value), ref.content.value.sha256);
       }
       for (const ref of refs)
         if (ref.source === "capture.receipt" && "value" in ref.content) {
@@ -383,7 +543,7 @@ export function createAdapter(o: Options) {
           w.body = run.json(w.request.content.value) as WireCapture["body"];
           w.receipt = ref;
           requireThat(
-            !w.assistantToolCalls.some((t) => enabled(t.name)),
+            formal || !w.assistantToolCalls.some((t) => enabled(t.name)),
             "S_LEDGER_RECOVERY_UNAVAILABLE",
           );
           previous.push(w);
@@ -468,6 +628,7 @@ export function createAdapter(o: Options) {
       plan.profile,
       snapshot.core.calls,
       all,
+      formal,
     );
     const facts = sourceEvidence(snapshot, inputs, all, links);
     const taskModes = taskEvidence(snapshot, plan, all, links);
@@ -543,6 +704,40 @@ export function createAdapter(o: Options) {
     const newCalls = new Set(
       links.filter((l) => l.seq > last).map((l) => l.callId),
     );
+    // Context.request_budget is the immutable assembly estimate. v4 exposes
+    // the estimate after Pi serialization, which can differ from assembly.
+    let assembly: Frame["assembly"];
+    if (formal && plan.lifecyclePolicy === pairPolicy && newCalls.size) {
+      assembly = (await child.call(
+        "assembly",
+        { ...cursor, ids: [...newCalls] },
+        AbortSignal.timeout(idleMs),
+      )) as NonNullable<Frame["assembly"]>;
+      requireThat(
+        assembly.length === newCalls.size &&
+          [...newCalls].every((id) => {
+            const rows = assembly!.filter((a) => a.id === id);
+            const call = core.calls.find((c) => c.id === id);
+            const b = rows[0]?.budget;
+            return (
+              rows.length === 1 &&
+              b &&
+              call?.budget &&
+              rows[0].context === call.context_id &&
+              b.role === call.role &&
+              b.effective_context_window ===
+                call.budget.effective_context_window &&
+              b.tool_reserve_tokens === call.budget.tool_reserve_tokens &&
+              b.effective_output_tokens ===
+                call.budget.effective_output_tokens &&
+              b.estimated_tokens > 0 &&
+              b.estimated_tokens <= b.usable_input_tokens
+            );
+          }),
+        "S_ASSEMBLY",
+      );
+      evidence.push(record("assembly", assembly, "diagnostic"));
+    }
     const messages = snapshot.messages.filter(
       (m) => m.role === "assistant" && m.call_id && newCalls.has(m.call_id),
     );
@@ -613,6 +808,7 @@ export function createAdapter(o: Options) {
     const result: Frame = {
       ...base,
       ...facts,
+      ...(assembly ? { assembly } : {}),
       transitions: [...facts.transitions, ...(extra.transitions ?? [])],
       evidence,
       wire,
@@ -650,6 +846,193 @@ export function createAdapter(o: Options) {
     );
     return result;
   }
+  async function recoverBlocked(frame: Frame, input: SourceRequest) {
+    const state = frame.snapshot?.identity.state;
+    if (
+      !h2 ||
+      plan.lifecyclePolicy !== pairPolicy ||
+      state !== "CAPACITY_BLOCKED"
+    )
+      return frame;
+    const snapshot = frame.snapshot;
+    requireThat(
+      snapshot && child && !retrying,
+      "FORMAL_SECRETARY_NATIVE_STATE",
+    );
+    const blocked = record(
+      "block",
+      {
+        state,
+        delivery: input.source,
+        watermark: frame.watermark,
+        evidence: frame.evidence,
+      },
+      "host",
+    );
+    const initial = record("block-frame", frame, "diagnostic");
+    const stable = () => {
+      (capture as FormalCapture).assertOpen();
+      const state = capture.state();
+      requireThat(
+        [...h2.h.wire.values()].every((w) => w.status === "COMPLETED") &&
+          !state.inFlight &&
+          !state.failures.length &&
+          previous.length + state.captures.length === h2.h.wire.size &&
+          state.captures.every((w) => w.complete && w.receipt) &&
+          !frame.issues.some(
+            (x) => x === "WIRE_PENDING" || x.startsWith("UNBOUND_HOST_EFFECT"),
+          ) &&
+          !frame.receipt &&
+          !frame.wire?.some((w) => w.role === "main"),
+        "FORMAL_SECRETARY_NATIVE_UNKNOWN",
+      );
+      return state;
+    };
+    const settled = () => {
+      h2.verify();
+      stable();
+    };
+    try {
+      settled();
+      const { at, ...first } = (await child.call(
+        "blocked",
+        {},
+        AbortSignal.timeout(idleMs),
+      )) as First & { at: number };
+      const proof = record(
+        "native-first",
+        { first, at, generation, owner, input },
+        "diagnostic",
+      );
+      const opportunity = eligibility(first, snapshot, input);
+      const deadline = Math.min(
+        ...plan.opportunities.map((o) => Date.parse(o.deadline)),
+      );
+      const proofHead = h2.h.head;
+      const waited = await awaitRetry(opportunity.due, deadline, signal);
+      const timing = new RetryTiming(opportunity.due, deadline);
+      const wait = timing.time("backoff", () =>
+        record("backoff", { ...opportunity, ...waited, deadline }, "runtime"),
+      );
+      const boundary = () => {
+        const host = ledger.snapshotState();
+        requireThat(
+          h2.h.head.count === proofHead.count + 1 &&
+            generation === frame.generation &&
+            owner === snapshot.identity.data_domain_id &&
+            session === first.session &&
+            isDeepStrictEqual(host.effects, frame.effects) &&
+            isDeepStrictEqual(host.fixtureState, frame.fixtureState) &&
+            isDeepStrictEqual(host.resourceReads, frame.resourceReads) &&
+            child &&
+            !child.interrupted &&
+            active &&
+            !stopped &&
+            !progress &&
+            !retrying &&
+            cursor?.sequence === first.sequence &&
+            cursor.digest === first.digest,
+          "FORMAL_SECRETARY_NATIVE_STATE",
+        );
+        return {
+          captures: stable(),
+          host,
+          cursor: structuredClone(cursor),
+          owner,
+          generation,
+          session,
+          pid: child.pid,
+          last,
+          position: o.position(),
+          projections: [...projections.keys()],
+        };
+      };
+      let result: Retry;
+      let measured;
+      try {
+        result = await h2.checkRetry(signal, timing, boundary, async () => {
+          retrying = first;
+          try {
+            return await work("retry", { first, deadline }, timing);
+          } finally {
+            retrying = undefined;
+          }
+        });
+      } finally {
+        // The existing wait receipt has already closed, even on worker refusal.
+        measured = record("native-timing", timing.snapshot(), "diagnostic");
+      }
+      const next = record("native-result", result, "diagnostic");
+      const fresh = await observe({}, input);
+      requireThat(fresh.snapshot, "FORMAL_SECRETARY_NATIVE_SNAPSHOT");
+      settled();
+      const recovered = verifyRetry(
+        first,
+        snapshot,
+        input,
+        result,
+        fresh.snapshot,
+        fresh,
+      );
+      const successor = fresh.wire?.find((w) => w.role === "main");
+      requireThat(
+        fresh.receipt &&
+          successor?.complete &&
+          fresh.core?.links?.some(
+            (l) => l.seq === successor.seq && l.callId === recovered.successor,
+          ) &&
+          fresh.generation === frame.generation &&
+          fresh.sequence === frame.sequence &&
+          fresh.phase === frame.phase,
+        "FORMAL_SECRETARY_NATIVE_ROUTE",
+      );
+      const confirmation = record(
+        "recovery",
+        {
+          ...recovered,
+          hostGeneration: generation,
+          hostOwner: owner,
+          delivery: input.source,
+          request: successor.seq,
+          watermark: fresh.watermark,
+          waited,
+        },
+        "host",
+      );
+      fresh.evidence.unshift(
+        ...frame.evidence,
+        blocked,
+        initial,
+        proof,
+        wait,
+        measured,
+        next,
+        confirmation,
+      );
+      fresh.wire = [...(frame.wire ?? []), ...(fresh.wire ?? [])];
+      fresh.assembly = [...(frame.assembly ?? []), ...(fresh.assembly ?? [])];
+      fresh.messages.unshift(...frame.messages);
+      if (fresh.core?.requestMemory)
+        fresh.core.requestMemory.unshift(...(frame.core?.requestMemory ?? []));
+      return fresh;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "unknown";
+      record(
+        "recovery-failure",
+        {
+          state,
+          delivery: input.source,
+          reason: /^(S_NATIVE|FORMAL_SECRETARY)_[A-Z_]+$/.test(reason)
+            ? reason
+            : "UNRESOLVED",
+          digest: sha(reason),
+        },
+        "host",
+      );
+      throw Error("FORMAL_SECRETARY_CAPACITY_BLOCKED", { cause: error });
+    }
+  }
+
   async function serial<T>(fn: () => Promise<T>) {
     requireThat(!active && !stopped, "S_BUSY_OR_STOPPED");
     active = true;
@@ -685,7 +1068,7 @@ export function createAdapter(o: Options) {
         );
         ledger.onInputDelivered(d.id, d.sequence);
         const request = randomUUID();
-        const ack = await child.call("deliver", {
+        const ack = await work("deliver", {
           request,
           producer: route.producer,
           text: route.text,
@@ -708,7 +1091,7 @@ export function createAdapter(o: Options) {
         };
         inputs.push(input);
         const delivery = record("delivery", { delivery: d, input }, "delivery");
-        const result = await observe({}, input);
+        const result = await recoverBlocked(await observe({}, input), input);
         result.evidence.unshift(delivery);
         const accepted = result.snapshot?.messages.findLast(
           (m) =>
@@ -738,6 +1121,7 @@ export function createAdapter(o: Options) {
           "S_UNFROZEN_ADVANCE",
         );
         spent.add(op.phase);
+        const begin = performance.now();
         const startedAt = now(),
           stopAt = Math.min(
             Date.parse(op.deadline),
@@ -748,16 +1132,30 @@ export function createAdapter(o: Options) {
           steps: 0,
         };
         while (advance.steps < op.maxSteps && Date.now() < stopAt) {
-          const result = await child.call(
-            "advance",
-            {},
-            Math.max(1, stopAt - Date.now()),
-          );
+          // The frozen opportunity limits new polls. Finish a started
+          // native operation and report an overrun through auditOpportunity.
+          const result = await work("advance");
           advance.steps++;
           advance.quiescent = result.quiescent;
-          if (result.quiescent) break;
+          if (!result.quiescent) continue;
+          // #8 grants both systems the same bounded opportunity. An idle
+          // queue is insufficient if no ordinary alignment tick has run.
+          if (
+            (!windowProbe &&
+              (plan.lifecyclePolicy !== pairPolicy || !plan.windowVersion)) ||
+            previous.some((w) => w.role === "alignment" && w.complete) ||
+            capture
+              .capturesSince(0)
+              .some((w) => w.role === "alignment" && w.complete) ||
+            Date.now() + 3000 >= stopAt
+          )
+            break;
+          await delay(1000, undefined, { signal });
         }
-        return observe({ advance });
+        const end = await observe({ advance });
+        if (formal && end.advance)
+          end.advance.elapsedMs = performance.now() - begin;
+        return end;
       }),
     restart: () =>
       serial(async () => {
@@ -771,6 +1169,28 @@ export function createAdapter(o: Options) {
       }),
     stop,
     onRequest,
+    onProgress: ({ sequence, seq }: { sequence: number; seq: number }) => {
+      if (
+        !progress ||
+        o.position().sequence !== sequence ||
+        seq <= commandStart
+      )
+        return;
+      const call = projections.get(seq)?.read?.call;
+      if (!call || call.state !== "IN_FLIGHT") return;
+      if (
+        retrying &&
+        (call.session_id !== retrying.session ||
+          !["summary", "main", "extraction"].includes(call.role))
+      )
+        return;
+      progress.wire();
+    },
+    requestKey: (r: ScriptRequest) => {
+      const id = projections.get(r.seq)?.read?.call?.id;
+      requireThat(formal && id, "FORMAL_SECRETARY_SLOT");
+      return id;
+    },
     ownWriteResult: (id: string) => ledger.ownWriteResult(id),
     exposeResource: (r: VisibleResource) => {
       requireThat(
@@ -781,10 +1201,19 @@ export function createAdapter(o: Options) {
           plan.materials.includes(r.id),
         "S_RESOURCE_NOT_FROZEN",
       );
-      return ledger.exposeResource(r);
+      const result = ledger.exposeResource(r);
+      if (formal)
+        record(
+          "resource",
+          { id: result.id, readOnly: result.readOnly, body: sha(result.body) },
+          "host",
+        );
+      return result;
     },
   } satisfies Adapter<Frame> & {
     onRequest: typeof onRequest;
+    onProgress: (active: { sequence: number; seq: number }) => void;
+    requestKey: (r: ScriptRequest) => string;
     ownWriteResult: (id: string) => unknown;
     exposeResource: (r: VisibleResource) => unknown;
   };
@@ -823,6 +1252,7 @@ export function longMemEvidence(frames: Frame[]) {
 export function windowCheck(
   profile: Plan["profile"],
   frames: Frame[],
+  requireAllRoles = false,
 ): import("../config.ts").WindowCheck {
   secretaryBudgetEnv(profile);
   const window = profile.roles.find((r) => r.role === "main")!.effectiveWindow;
@@ -850,9 +1280,11 @@ export function windowCheck(
         f.freeze !== frames[0].freeze ||
         f.arm !== arm,
     ) ||
-    !["main", "summary", "extraction"].every((role) =>
-      wire.some((w) => w.role === role),
-    )
+    !(
+      requireAllRoles
+        ? profile.roles.map((b) => b.role)
+        : ["main", "summary", "extraction"]
+    ).every((role) => wire.some((w) => w.role === role))
   )
     return unknown;
   for (const f of frames) checkSettings(profile, f.budget, f.core!.overview!);

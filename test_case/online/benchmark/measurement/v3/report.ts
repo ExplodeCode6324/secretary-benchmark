@@ -32,6 +32,8 @@ import {
   devBlock,
   schedule,
   parseConfig,
+  policyFor,
+  workload,
   profile,
   wireGuard,
   type Frame,
@@ -324,9 +326,11 @@ export function replaySample(
   );
   function equalFrozenPolicy() {
     return (
-      plan.lifecyclePolicy === s.lifecyclePolicy &&
+      plan.lifecyclePolicy === policyFor(s) &&
+      plan.windowVersion === inputs.config.windowVersion &&
       plan.profile.prokbotVariant === s.prokbotVariant &&
-      (!plan.prokbotBuild || isDeepStrictEqual(plan.profile, profile(s))) &&
+      ((!plan.prokbotBuild && s.scenario !== "pair") ||
+        isDeepStrictEqual(plan.profile, profile(s))) &&
       isDeepStrictEqual(
         plan.opportunities,
         actions
@@ -344,7 +348,11 @@ export function replaySample(
   const observation = plan.prokbotBuild
     ? observeProk(v, { actions, deliveries, trajectory }, frames as N.Frame[])
     : null;
-  const stops = v.refs.filter((r) => r.source === "operator.dev-stop");
+  const stops = v.refs.filter(
+    (r) =>
+      r.source ===
+      (s.scenario === "pair" ? "operator.pair-stop" : "operator.dev-stop"),
+  );
   const stopped =
     stops.length === 1
       ? json<{ reason: string; attempted: number; planned: number }>(
@@ -356,10 +364,12 @@ export function replaySample(
     const last = frames.at(-1)!;
     const action = actions[frames.length - 1];
     requireThat(
-      s.scenario === "dev" &&
+      (s.scenario === "dev" || s.scenario === "pair") &&
         action?.action === "deliver" &&
         stops[0].sequence === last.sequence &&
-        stopped.attempted === frames.length - 1 &&
+        stopped.attempted ===
+          actions.slice(0, frames.length).filter((a) => a.action === "deliver")
+            .length &&
         stopped.planned === deliveries.length &&
         devBlock(last, action.delivery) === stopped.reason &&
         !!stopped.reason &&
@@ -440,11 +450,45 @@ export function replaySample(
         reason: stopped.reason,
       }
     : s.arm === "secretary"
-      ? S.windowCheck(plan.profile, frames as S.Frame[])
+      ? S.windowCheck(plan.profile, frames as S.Frame[], !!plan.windowVersion)
       : (observation?.budget.window ?? N.windowCheck(plan.profile, wire));
   const issues = [...new Set(frames.flatMap((f) => f.issues))];
+  const pair =
+    s.scenario === "pair" ? workload(inputs.config, s).work : undefined;
+  const pairChecks =
+    pair && plan.windowVersion
+      ? {
+          tool:
+            frames
+              .at(-1)
+              ?.effects.filter(
+                (e) =>
+                  e.model_performed &&
+                  e.tool === "sandbox_task_registry" &&
+                  e.operation === "status" &&
+                  e.objectId === pair.fixtures[0].task_id &&
+                  e.outcome === "APPLIED" &&
+                  e.toolCallId &&
+                  wire.some((w) =>
+                    w.assistantToolCalls.some((t) => t.id === e.toolCallId),
+                  ),
+              ).length === 1,
+          restart:
+            frames.some((f) =>
+              f.transitions?.some((t) => t.kind === "restart"),
+            ) &&
+            frames.at(-1)?.generation === 2 &&
+            frames.at(-1)?.receipt?.id === deliveries.at(-1)?.id,
+          pressure:
+            (observation?.exits?.pressure ?? lifecycle?.pressure) === "MET",
+          roles: window.status === "FEASIBLE",
+        }
+      : undefined;
   const blockers = [
     ...(observation?.blockers ?? []),
+    ...Object.entries(pairChecks ?? {}).flatMap(([key, ok]) =>
+      ok ? [] : ["RB_UNVERIFIED_" + key.toUpperCase()],
+    ),
     ...(stopped ? [stopped.reason] : []),
     ...(!routes ? ["UNBOUND_DELIVERY"] : []),
     ...(host &&
@@ -484,7 +528,16 @@ export function replaySample(
   const receipt = {
     arm: s.arm,
     sample: plan.sample,
-    ...(s.lifecyclePolicy ? { lifecyclePolicy: s.lifecyclePolicy } : {}),
+    ...(policyFor(s) ? { lifecyclePolicy: policyFor(s) } : {}),
+    ...(pair
+      ? {
+          workload: pair.sha256,
+          ...(pairChecks
+            ? { windowVersion: plan.windowVersion, pairChecks }
+            : {}),
+          opportunities: digest(plan.opportunities),
+        }
+      : {}),
     ...(observation
       ? {
           build: observation.build,

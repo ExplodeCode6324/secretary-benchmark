@@ -478,9 +478,9 @@ export function observeProk(v: Evidence, script: Schedule, frames: Frame[]) {
         script.actions.filter((a) => a.action === "restart").length,
     "X_BOOT_COUNT",
   );
-  checkReadback(build, start);
+  checkReadback(build, start, false, plan.profile);
   if (r) {
-    checkReadback(build, r, true);
+    checkReadback(build, r, true, plan.profile);
     requireThat(equal(start.nativeBudget, r.nativeBudget), "X_BUILD_CHANGED");
   }
   const bot = start.bot.agentId;

@@ -4,7 +4,11 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sha } from "../../online/benchmark/io.ts";
-import { go } from "../../online/benchmark/measurement/formal/contract.ts";
+import {
+  go,
+  fixedWindowPolicy,
+  fixedWindow,
+} from "../../online/benchmark/measurement/formal/contract.ts";
 import { workload } from "../../online/benchmark/measurement/formal/wire.ts";
 import {
   pairProfile,
@@ -13,13 +17,21 @@ import {
 import { extractAssistantToolCallsFromResponseText } from "../../online/benchmark/measurement/v2/wire-forwarder.ts";
 import { fixture } from "./measurement-formal-exit-fixture.ts";
 
-function reader(f: ReturnType<typeof fixture>, window = 200000, zero = false) {
+function reader(
+  f: ReturnType<typeof fixture>,
+  {
+    window,
+    policy,
+    zero = false,
+  }: { window: number; policy?: typeof fixedWindowPolicy; zero?: boolean },
+) {
   const { v, w, proof, frames, life } = f,
     { arm } = proof;
   const S = arm === "secretary";
   const profile = pairProfile(arm, window);
   const spec: any = {
     purpose: "window",
+    ...(policy ? { windowPolicy: policy } : {}),
     plan: { arm, run: "offline-exit", windowVersion, profile },
     actions: w.actions,
     track: "private",
@@ -28,7 +40,10 @@ function reader(f: ReturnType<typeof fixture>, window = 200000, zero = false) {
       endpoint: "http://127.0.0.1:1/v1/chat/completions",
     },
   };
-  const schedule: any = { select: () => ({ spec, workload: w }) };
+  const schedule: any = {
+    select: () => ({ spec, workload: w }),
+    manifest: { conditions: policy ? { windowPolicy: policy } : {} },
+  };
   Object.assign(v, {
     seal: { result: "COMPLETE", members: [] },
     state: "FINISHED",
@@ -297,14 +312,41 @@ test("W4 strict and diagnostic replays share the cutoff, continuation and origin
     await import("../../online/benchmark/measurement/formal/host/audit.ts");
   const { projectWindowArm } =
     await import("../../online/benchmark/measurement/formal/host/diagnostic-window.ts");
+  const current = { window: fixedWindow, policy: fixedWindowPolicy };
   for (const arm of ["secretary", "prokbot"] as const) {
-    for (const when of ["exit", "late"] as const) {
-      f = fixture(arm, { when });
-      const { v, schedule, spec } = reader(f);
+    const cases: [string, Parameters<typeof fixture>[1], boolean][] = [
+      ["exit", {}, true],
+      ["late", { when: "late" }, false],
+      ["different at R", { swap: true }, false],
+      ["unbound other", {}, false],
+      ["second followup only", { blank: [28] }, true],
+    ];
+    if (arm === "secretary")
+      cases.push(
+        [
+          "multiple finals in only possible turn",
+          { conflict: true, blank: [29] },
+          false,
+        ],
+        ["prior restoration", { priorLoss: true }, false],
+      );
+    else
+      cases.push(
+        ["delayed adoption", { delayed: true }, true],
+        ["missing receipt", { missingReceipt: true }, false],
+      );
+    for (const [name, options, pass] of cases) {
+      f = fixture(arm, options);
+      if (name === "unbound other") {
+        if (arm === "secretary") f.life.originals[0].rows[1].bound = false;
+        else f.memory.origins[0].unbound.push(f.sources[1]);
+      }
+      const { v, schedule, spec } = reader(f, current);
       const strict = auditArm(v, schedule);
       assert.deepEqual(
         strict.issues,
-        when === "exit" ? [] : [arm.toUpperCase() + "_PRESSURE"],
+        pass ? [] : [arm.toUpperCase() + "_PRESSURE"],
+        name,
       );
       spec.track = "diagnostic";
       const diagnostic = projectWindowArm(
@@ -312,9 +354,9 @@ test("W4 strict and diagnostic replays share the cutoff, continuation and origin
         schedule,
         "diagnostic",
       );
-      assert.deepEqual(diagnostic.issues, strict.issues);
-      assert.deepEqual(diagnostic.exit, strict.exit);
-      assert.equal(diagnostic.status, when === "exit" ? "PASS" : "FAIL");
+      assert.deepEqual(diagnostic.issues, strict.issues, name);
+      assert.deepEqual(diagnostic.exit, strict.exit, name);
+      assert.equal(diagnostic.status, pass ? "PASS" : "FAIL", name);
       v.seal.result = "INCOMPLETE";
       v.failure = { reason: "STOPPED" };
       assert.equal(
@@ -326,15 +368,39 @@ test("W4 strict and diagnostic replays share the cutoff, continuation and origin
         "FAIL",
       );
     }
+    for (const window of [128000, 200000]) {
+      f = fixture(arm);
+      const old = reader(f, { window });
+      const historical = auditArm(old.v, old.schedule);
+      assert.equal(historical.exit, undefined);
+      assert.ok(historical.issues.includes(arm.toUpperCase() + "_PRESSURE"));
+      old.schedule.manifest.conditions.windowPolicy = fixedWindowPolicy;
+      assert.throws(
+        () => auditArm(old.v, old.schedule),
+        /FORMAL_W_EXIT_POLICY/,
+      );
+      // Old native two-source success does not acquire a new continuation gate.
+      f = fixture(arm, { removed: [0, 1], blank: [28, 29] });
+      f.life.pressure = arm === "secretary" ? "MET" : "OBSERVED";
+      const prior = reader(f, { window });
+      const success = auditArm(prior.v, prior.schedule);
+      assert.equal(success.exit, undefined);
+      assert.deepEqual(success.issues, []);
+    }
     f = fixture(arm);
-    const old = reader(f, 128000);
-    const historical = auditArm(old.v, old.schedule);
-    assert.equal(historical.exit, undefined);
-    assert.ok(historical.issues.includes(arm.toUpperCase() + "_PRESSURE"));
-    f = fixture(arm);
-    const exhausted = reader(f, 200000, true);
+    const exhausted = reader(f, { ...current, zero: true });
     assert.ok(
       auditArm(exhausted.v, exhausted.schedule).issues.includes("HEADROOM"),
+    );
+    delete exhausted.schedule.manifest.conditions.windowPolicy;
+    assert.throws(
+      () => auditArm(exhausted.v, exhausted.schedule),
+      /FORMAL_W_EXIT_POLICY/,
+    );
+    exhausted.spec.windowPolicy = "unrecognized";
+    assert.throws(
+      () => auditArm(exhausted.v, exhausted.schedule),
+      /FORMAL_W_EXIT_SCOPE/,
     );
   }
 });

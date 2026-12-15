@@ -44,6 +44,10 @@ type Scenario = {
   reappear?: "restart" | "followup";
   blank?: number[];
   conflict?: boolean;
+  delayed?: boolean;
+  swap?: boolean;
+  malformed?: boolean;
+  priorLoss?: boolean;
   missingReceipt?: boolean;
   stale?: boolean;
   truncate?: boolean;
@@ -186,25 +190,30 @@ export function fixture(arm: Arm, options: Scenario = {}) {
           (phase === "exit" &&
             ((when === "exit" && j === 0) || (when === "late" && j === 1))) ||
           (phase === "restart" && when === "restart" && j === 0);
+        if (!S && (options.delayed ? phase === "tool" : evict)) {
+          summary = calls.length + 1;
+          calls.push({
+            seq: summary,
+            step,
+            phase,
+            kind: "summary",
+            role: "summary",
+          });
+        }
         if (evict) {
           before = main.at(-1).seq;
-          if (!S) {
-            summary = calls.length + 1;
-            calls.push({
-              seq: summary,
-              step,
-              phase,
-              kind: "summary",
-              role: "summary",
-            });
-          }
           effective = calls.length + 1;
         }
         const seq = calls.length + 1;
         const visible = selected.filter(
           (x, k) =>
             x.sequence < d.sequence &&
-            (!effective || !removed.includes(k) || phase === options.reappear),
+            !(options.priorLoss && d.sequence === 24 && k === 0) &&
+            (phase === "restart" && options.swap
+              ? k === 0
+              : !effective ||
+                !removed.includes(k) ||
+                phase === options.reappear),
         );
         const messages: any[] = [...visible.map(message), message(d)];
         if (options.retrieval && follow)
@@ -245,9 +254,13 @@ export function fixture(arm: Arm, options: Scenario = {}) {
         const request = row("capture.request", body, seq);
         const response = row(
           "capture.response",
-          "data: " +
-            JSON.stringify({ choices: [{ delta, finish_reason: finish }] }) +
-            "\n\ndata: [DONE]\n",
+          options.malformed && follow
+            ? "data: {invalid}\n\ndata: [DONE]\n"
+            : "data: " +
+                JSON.stringify({
+                  choices: [{ delta, finish_reason: finish }],
+                }) +
+                "\n\ndata: [DONE]\n",
           seq,
         );
         const req = request.content.value.sha256;
@@ -354,10 +367,12 @@ export function fixture(arm: Arm, options: Scenario = {}) {
     sources.map((id, i) => {
       const seq = first(point);
       const exited =
-        !!effective &&
-        removed.includes(i) &&
-        effective <= seq &&
-        options.reappear !== point;
+        point === "restart" && options.swap
+          ? i === 1
+          : !!effective &&
+            removed.includes(i) &&
+            effective <= seq &&
+            options.reappear !== point;
       return {
         id,
         point,

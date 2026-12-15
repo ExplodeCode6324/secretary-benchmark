@@ -8,6 +8,7 @@ import type { Delivery, EvidenceRef } from "../../v3/contract.ts";
 import type { Frames, secretaryEvidence } from "../secretary/lifecycle.ts";
 import type { Main, SourceExit, Trace, Turn } from "./exit.ts";
 import type { FormalWire } from "../transport.ts";
+import { parseObject } from "../wire.ts";
 
 export type SecretaryProof = {
   arm: "secretary";
@@ -102,15 +103,21 @@ function continued(
           !c.sources.input_ids.includes(b.inputId)
         )
           return [];
-        const text = m.raw
-          .split(/\r?\n/)
-          .filter(
-            (line) =>
-              line.startsWith("data:") && line.slice(5).trim() !== "[DONE]",
-          )
-          .flatMap((line) => JSON.parse(line.slice(5)).choices)
-          .map((x) => x.delta?.content ?? "")
-          .join("");
+        let text = "";
+        try {
+          for (const line of m.raw.split(/\r?\n/)) {
+            if (!line.startsWith("data:") || line.slice(5).trim() === "[DONE]")
+              continue;
+            for (const x of parseObject(line.slice(5)).choices) {
+              const content = x.delta?.content ?? "";
+              if (typeof content !== "string") throw Error("FORMAL_W_DELTA");
+              text += content;
+            }
+          }
+        } catch {
+          t.gap("SECRETARY_CONTINUATION_WIRE_" + step);
+          return [];
+        }
         return f.messages
           .filter(
             (a) =>
@@ -223,7 +230,10 @@ export function secretaryExit(
           view.seq === seq &&
           original?.bound &&
           original.first === first &&
-          (p.rawExit !== "EXITED" || !original.resident)
+          original.resident === (p.rawExit === "PRESENT") &&
+          input &&
+          calls.get(seq)?.sources.resident_input_ids?.includes(input) ===
+            original.resident
         )
           return p;
       }
@@ -238,13 +248,14 @@ export function secretaryExit(
         calls.get(first)?.sources.resident_input_ids?.includes(input)
       );
       if (!bound) gap("SECRETARY_SOURCE_" + i);
-      // Start at the earliest effective transition. A later removal cannot
-      // hide an intervening restoration. Retain late pairs for observation.
-      const exitPair = exit?.pairs.find((p) => p.linked && p.natural);
-      const pair =
-        exitPair ??
-        restart?.pairs.find((p) => p.linked && p.natural) ??
-        exit?.pairs.at(-1);
+      // A report lists candidate comparisons, not a trusted order. Select
+      // the earliest natural transition, retaining later-only evidence for
+      // observation. An unlinked earlier disappearance is still audited.
+      const observed = [...(exit?.pairs ?? []), ...(restart?.pairs ?? [])]
+        .filter((p) => first && p.before >= first)
+        .sort((a, b) => a.after - b.after || a.before - b.before);
+      const pair = observed.find((p) => p.linked && p.natural) ?? observed[0];
+      const exitPair = exit?.pairs.some((p) => equal(p, pair));
       const after = pair?.after ?? null,
         before = pair?.before ?? null;
       const index = t.main.findIndex((m) => m.seq === after);
@@ -277,17 +288,23 @@ export function secretaryExit(
       );
       // A memory_read result is a tool message. It cannot restore the
       // original user turn. lifecycle.reads independently classifies receipts.
+      // Inspect the actual resident IDs from original acceptance as well.
+      // Missing or non-natural pairs must not mask a loss and reinstatement.
+      const resident = (m: Main) =>
+        input
+          ? calls.get(m.seq)?.sources.resident_input_ids?.includes(input)
+          : undefined;
+      const lost = t.main.find(
+        (m) => first && m.seq > first && resident(m) === false,
+      )?.seq;
+      const earliest = Math.min(
+        observed[0]?.after ?? Infinity,
+        lost ?? Infinity,
+      );
       const renewed =
-        !input || !after
-          ? null
-          : (t.main.find(
-              (m) =>
-                m.seq >= after &&
-                (calls
-                  .get(m.seq)
-                  ?.sources.resident_input_ids?.includes(input) ||
-                  user(m)),
-            )?.seq ?? null);
+        t.main.find((m) => m.seq >= earliest && (resident(m) || user(m)))
+          ?.seq ?? null;
+      if (renewed !== null) gap("SECRETARY_RENEWED_" + i);
       return {
         source,
         first,

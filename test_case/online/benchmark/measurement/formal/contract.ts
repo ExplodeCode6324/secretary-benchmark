@@ -16,6 +16,10 @@ import {
 } from "../v3/contract.ts";
 import { validateProfile } from "../v3/config.ts";
 
+// W4 is the workload version, not the admission rule. The frozen marker
+// distinguishes historical two-source evidence at the very same size.
+export const fixedWindowPolicy = "issue8-fixed-200000-v2" as const;
+export const fixedWindow = 200000;
 export const go = Object.freeze({
   provider: "opencode-go",
   model: "deepseek-v4.1-flash",
@@ -59,6 +63,7 @@ const descriptor = object({
   ]),
   track: T.Enum(["private", "longmem", "diagnostic"]),
   plan: T.Unknown(),
+  windowPolicy: T.Optional(T.Literal(fixedWindowPolicy)),
   actions: T.Array(action, { minItems: 1 }),
   bindings,
   // No private filenames enter the frozen record. Only the calling host resolves them.
@@ -247,9 +252,25 @@ function assertLivePlan(p: unknown, fixture: boolean): asserts p is Plan {
     );
   }
 }
+/** Unmarked seals retain their historical verdict. A caller cannot
+ * upgrade them by changing a size, a digest or the workload version. */
+export function singleExitPolicy(spec: FormalSpec) {
+  if (!("windowPolicy" in spec)) return false;
+  requireThat(
+    spec.windowPolicy === fixedWindowPolicy &&
+      spec.purpose === "window" &&
+      spec.plan.windowVersion === windowVersion &&
+      spec.plan.profile.roles.length > 0 &&
+      spec.plan.profile.roles.every((r) => r.effectiveWindow === fixedWindow),
+    "FORMAL_W_EXIT_SCOPE",
+  );
+  return true;
+}
+
 export function assertFormalSpec(spec: unknown): asserts spec is FormalSpec {
   requireThat(Check(descriptor, spec), "FORMAL_SPEC");
   assertLivePlan(spec.plan, spec.route.kind === "fixture");
+  singleExitPolicy({ ...spec, plan: spec.plan });
   const { route, actions } = spec;
   if (spec.plan.profile.workPolicy === workPolicy) {
     const p = spec.plan;

@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  fixedWindow,
+  fixedWindowPolicy,
+  freezeFormal,
+  verifyFrozen,
+} from "../../online/benchmark/measurement/formal/contract.ts";
+import {
+  disabledJudge,
+  windowSchedule,
+  replayWindowV3,
+  type WindowOptions,
+} from "../../online/benchmark/measurement/formal/schedule/batch.ts";
+import { verifySchedule } from "../../online/benchmark/measurement/formal/schedule/index.ts";
+import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
 import { fixture } from "./measurement-formal-exit-fixture.ts";
 
 for (const arm of ["secretary", "prokbot"] as const) {
@@ -58,25 +72,16 @@ for (const arm of ["secretary", "prokbot"] as const) {
       }
       for (const reappear of ["restart", "followup"] as const) {
         const x = fixture(arm, { reappear }).audit();
-        assert.equal(x.status, "PREREQUISITE_NOT_MET");
+        assert.equal(x.status, S ? "UNRESOLVED" : "PREREQUISITE_NOT_MET");
         assert.ok(x.sources[0].renewed);
       }
     },
   );
   test(arm + " W4 never substitutes a different original at restart", () => {
-    const { life, memory, sources, audit } = fixture(arm, {
-      reappear: "restart",
-    });
-    if (S) {
-      life.points[3].rawExit = "EXITED";
-      life.originals[1].rows[1].resident = false;
-    } else {
-      memory.origins[1].raw = [sources[0]];
-      memory.origins[1].rows.find((r: any) => r.source === sources[1]).raw =
-        false;
-      life.cuts[1].postRestartRawPresent = false;
-    }
-    assert.notEqual(audit().status, "MET");
+    const x = fixture(arm, { swap: true }).audit();
+    assert.equal(x.sources[0].atRestart, "PRESENT");
+    assert.equal(x.sources[1].atExit, "PRESENT");
+    assert.notEqual(x.status, "MET");
   });
   test(
     arm + " W4 keeps first-following and both 12-source coverage obligations",
@@ -235,4 +240,148 @@ test("A missing Main in the second followup vetoes an otherwise complete first t
     assert.equal(x.continuation, 32);
     assert.equal(x.status, "UNRESOLVED");
   }
+});
+
+test("Secretary uses the smallest after across unordered pairs, even when the last candidate would pass", () => {
+  const { life, E, audit } = fixture("secretary");
+  for (const point of [life.points[0], life.points[2]])
+    point.pairs.push({
+      before: E - 3,
+      after: E - 2,
+      natural: true,
+      linked: true,
+    });
+  const result = audit();
+  assert.equal(result.status, "UNRESOLVED");
+  assert.equal(result.sources[0].effective, E - 2);
+  assert.ok(result.gaps.includes("SECRETARY_RENEWED_0"));
+});
+
+test("Earlier loss and restoration invalidate a later natural removal, including omitted or unlinked pairs", () => {
+  for (const linked of [true, false, null]) {
+    const { life, E, audit } = fixture("secretary", { priorLoss: true });
+    if (linked !== null)
+      life.points[0].pairs.unshift({
+        before: E - 3,
+        after: E - 2,
+        natural: false,
+        linked,
+      });
+    const result = audit();
+    assert.equal(result.status, "UNRESOLVED");
+    assert.equal(result.sources[0].effective, E);
+    assert.equal(result.sources[0].renewed, E - 1);
+    assert.ok(result.gaps.includes("SECRETARY_RENEWED_0"));
+  }
+});
+
+test("Secretary resolves neither contradictory raw states nor malformed continuation SSE", () => {
+  for (const i of [0, 1]) {
+    const { life, audit } = fixture("secretary");
+    life.originals[0].rows[i].resident = i === 0;
+    assert.equal(audit().status, "UNRESOLVED");
+  }
+  const x = fixture("secretary", { malformed: true }).audit();
+  assert.equal(x.status, "UNRESOLVED");
+  assert.equal(x.continuation, null);
+  assert.ok(x.gaps.includes("SECRETARY_CONTINUATION_WIRE_32"));
+});
+test("ProkBot can adopt at E after an intervening Main still retained the original", () => {
+  const { life, E, audit, calls } = fixture("prokbot", { delayed: true });
+  const { request, adopted } = life.archive.rows[0];
+  assert.ok(
+    calls.some((c) => c.role === "main" && c.seq > request && c.seq < E),
+  );
+  assert.equal(adopted, E);
+  assert.equal(audit().status, "MET");
+});
+
+test("W4 explicitly freezes this policy for both arms without altering the workload or upgrading old seals", () => {
+  const h = "a".repeat(64);
+  const common = {
+    runtime: h,
+    adapter: h,
+    initial: h,
+    prompts: h,
+    permissions: ["isolated"],
+    tools: ["sandbox_mail", "sandbox_task_registry"],
+  };
+  const opts: WindowOptions = {
+    batch: "synthetic-exit",
+    purpose: "window",
+    seed: h,
+    semanticTime: "2026-01-01T00:00:00.000Z",
+    deadline: "2030-01-01T00:00:00.000Z",
+    maxSteps: 180,
+    maxDurationMs: 180000,
+    idleMs: 60000,
+    backoffMs: 1000,
+    route: {
+      kind: "fixture",
+      endpoint: "http://127.0.0.1:1/v1/chat/completions",
+    },
+    conditions: {
+      source: h,
+      tooling: h,
+      judge: disabledJudge,
+      policy: h,
+      evidence: h,
+      arms: {
+        secretary: {
+          ...common,
+          profile: pairProfile("secretary", fixedWindow),
+        },
+        prokbot: {
+          ...common,
+          profile: pairProfile("prokbot", fixedWindow),
+          prokbotBuild: {
+            variant: "original",
+            fingerprint: h,
+            manifestSha256: h,
+            hostImageId: "sha256:" + h,
+          },
+        },
+      },
+    },
+  };
+  const old = windowSchedule(opts);
+  opts.conditions.windowPolicy = fixedWindowPolicy;
+  const next = windowSchedule(opts);
+  assert.equal(next.manifest.conditions.windowPolicy, "issue8-fixed-200000-v2");
+  assert.notEqual(old.schedule, next.schedule);
+  assert.equal(old.materials, next.materials);
+  assert.throws(
+    () => verifySchedule(opts, old.manifest, old.schedule),
+    /SCHEDULE_DRIFT/,
+  );
+  for (const [i, r] of next.manifest.runs.entries()) {
+    assert.notEqual(old.manifest.runs[i].conditionSha256, r.conditionSha256);
+    const prior = freezeFormal(old.select(r.run).spec);
+    const sealed = freezeFormal(next.select(r.run).spec);
+    assert.equal("windowPolicy" in prior.spec, false);
+    assert.equal(verifyFrozen(sealed).spec.windowPolicy, fixedWindowPolicy);
+    assert.notEqual(sealed.freeze, prior.freeze);
+    const drift = structuredClone(sealed);
+    delete drift.spec.windowPolicy;
+    assert.throws(() => verifyFrozen(drift), /FREEZE_DRIFT/);
+    assert.throws(
+      () =>
+        freezeFormal({
+          ...sealed.spec,
+          windowPolicy: "issue8-fixed-200000-v1" as any,
+        }),
+      /FORMAL_SPEC/,
+    );
+    assert.throws(
+      () => freezeFormal({ ...sealed.spec, purpose: "formal" }),
+      /FORMAL_W_EXIT_SCOPE/,
+    );
+    const wrongVersion = structuredClone(sealed.spec);
+    delete wrongVersion.plan.windowVersion;
+    assert.throws(() => freezeFormal(wrongVersion), /FORMAL_W_EXIT_SCOPE/);
+  }
+  assert.throws(() => replayWindowV3(opts), /H4_WINDOW_POLICY/);
+  opts.conditions.arms.secretary.profile = pairProfile("secretary", 128000);
+  opts.conditions.arms.prokbot.profile = pairProfile("prokbot", 128000);
+  assert.throws(() => windowSchedule(opts), /FORMAL_W_EXIT_SCOPE/);
 });

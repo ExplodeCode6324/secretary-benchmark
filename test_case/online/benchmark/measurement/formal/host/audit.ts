@@ -1,7 +1,6 @@
 import { recoveredBlocks } from "./recovery.ts";
 import { resident } from "./sizing.ts";
 import { cyclesAt } from "../../v3/lifecycle/maintenance.ts";
-import { windowVersion } from "../../v3/pair.ts";
 import { windowExit } from "./exit.ts";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check, sha } from "../../../io.ts";
@@ -10,7 +9,7 @@ import type { Effect } from "../../v2/contract.ts";
 import type { EvidenceRef } from "../../v3/contract.ts";
 import { inspectRequest, outputCap } from "../../v3/runtime/script.ts";
 import { category } from "../../v3/runtime/reserve.ts";
-import { formalDigest, go } from "../contract.ts";
+import { formalDigest, go, singleExitPolicy } from "../contract.ts";
 import { formalRoot, type verifyFormal } from "../journal.ts";
 import { parseObject, parseResponse, checkCommon, workload } from "../wire.ts";
 import type { FormalWire } from "../transport.ts";
@@ -431,15 +430,11 @@ export function auditArm(v: Verified, s: Schedule) {
     "FORMAL_W_INCOMPLETE",
   );
   const a = checkW(v, w.fixtures[0].task_id);
-  // The host binds the executable policy and both profiles when freezing
-  // the schedule. Preserve the original two-source verdict on older windows.
-  const single = plan.profile.roles[0].effectiveWindow === 200000;
-  if (single)
-    check(
-      v.frozen.spec.purpose === "window" &&
-        plan.windowVersion === windowVersion,
-      "FORMAL_W_EXIT_SCOPE",
-    );
+  const single = singleExitPolicy(v.frozen.spec);
+  check(
+    s.manifest.conditions.windowPolicy === v.frozen.spec.windowPolicy,
+    "FORMAL_W_EXIT_POLICY",
+  );
   const root = formalRoot(plan.run),
     digest = v.digest;
   if (plan.arm === "secretary") {

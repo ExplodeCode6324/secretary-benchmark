@@ -54,6 +54,7 @@ type Reader = {
 type Plan = ReturnType<typeof descriptor>;
 type Ledger = { sessions: Set<string>; ids: Set<string> };
 export type Grades = {
+  pause?: boolean;
   identity: { model: string; revision: string };
   controls: ControlRecord[];
   attempts: Map<string, Attempt>;
@@ -208,7 +209,8 @@ export async function consume(
         id,
       );
       const d = path.join(dir, id);
-      if (o) await take(d, () => send(p, o, reader, basis, d, recheck));
+      const sent =
+        !!o && (await take(d, () => send(p, o, reader, basis, d, recheck)));
       if (!exists(d, "end")) {
         if (fs.existsSync(d)) result.faults[key] = "INTERRUPTED_READER";
         return null;
@@ -219,7 +221,7 @@ export async function consume(
       const replies = replay(p, v, profile, ledger);
       result.receipts.set(key, v.digest);
       if (v.failure) result.faults[key] = v.failure.reason;
-      return replies;
+      return { ...replies, sent };
     }
     const cal = await processPackets(
       initial,
@@ -271,7 +273,13 @@ export async function consume(
           );
           const a = reply?.attempts.get(key);
           if (a) result.attempts.set(key, a);
-          if (reply?.firstFailure?.reason === "FORMAL_QUOTA_BLOCKED") return;
+          if (
+            reply?.sent &&
+            reply.firstFailure?.reason === "FORMAL_QUOTA_BLOCKED"
+          ) {
+            result.pause = true;
+            return;
+          }
         } catch (err) {
           result.faults[key] = safe(err).reason;
         }

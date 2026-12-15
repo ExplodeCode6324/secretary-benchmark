@@ -1,6 +1,6 @@
 # 原生测量
 
-[#8 双臂私题与 W4 正式运行手册](formal.md)
+[#8 私题独立单元执行器](formal.md)
 
 [English](measurement.en.md) · [仓库首页](../README.zh-CN.md) · [计划与证据](fix/README.md)
 
@@ -34,7 +34,7 @@ Secretary 启动独立的 PG18 实例。另两臂预先安装[固定版 pi](pi-r
 
 从 [ProkBot 新测模板](../examples/measurement-v3/prokbot-default.json) 创建私有配置。使用 `measure-v3 preflight`、`scenario=pair` 和 `issue8-private-window-v4`。新模板仅省略 ProkBot 窗口，解析后冻结原版 128000，摘要阈值为 87040。与 Secretary 配对时两臂使用相同私有种子、语义时间、截止、180 步和 180000 ms。Secretary 样本显式指定相同窗口，五角色按实际工具和生成预留计算余量，逐请求核 `count_source` 和 `count_method`。无需 dev[0]、LongMemEval 或裁判。W1 至 W3 只读。其他场景、显式配置和旧冻结保留其原有含义。
 
-原生审批从全局能力列表取值。只声明 none 会使审批缺字段，不能证明已关闭。按 [P4 实验记录](fix/evidence/issue8-formal/P4-ProkBot.md)，工作路由要求 `reasoning_effort=none` 与 `thinking.type=disabled` 同时出现。唯一例外是与分类工具及提案绑定的原生审批，要求 `low/enabled`，单列次数、用量及上限。两版均核许可、固定镜像与清单、设置回读、重启和实际请求。先验证原版，缺 cap 时在出站前拒绝并封存，再用相同种子另冻 `prokbotVariant=native-budget-v1`，工作 4096、审批 16000。禁止混用、代理改写和自动重派。脚本结论仅限校准，共同窗口须按 [正式运行手册](formal.md) 复验。
+原生审批从全局能力列表取值。只声明 none 会使审批缺字段，不能证明已关闭。按 [P4 实验记录](fix/evidence/issue8-formal/P4-ProkBot.md)，工作路由要求 `reasoning_effort=none` 与 `thinking.type=disabled` 同时出现。唯一例外是与分类工具及提案绑定的原生审批，要求 `low/enabled`，单列次数、用量及上限。两版均核许可、固定镜像与清单、设置回读、重启和实际请求。先验证原版，缺 cap 时在出站前拒绝并封存，再用相同种子另冻 `prokbotVariant=native-budget-v1`，工作 4096、审批 16000。禁止混用、代理改写和自动重派。脚本结论仅限校准，新 #8 实验另见[独立单元执行器](formal.md)。
 
 本例只生成并运行受控本地回环，须在分配的专用 Lima 时段执行。种子写入私有文件且不回显。
 

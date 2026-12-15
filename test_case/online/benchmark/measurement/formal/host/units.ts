@@ -1,4 +1,4 @@
-import {inspectInstalledBuild} from "../../../prokbot/variant.ts";
+import { inspectInstalledBuild } from "../../../prokbot/variant.ts";
 /** The manifest is the denominator. No judge, calibration run, or previous score
  * is consulted here. Each arm consumes its name before the first driver call. */
 import fs from "node:fs";
@@ -146,7 +146,10 @@ function prepare(config: Config) {
   };
 }
 export function build() {
-  const build = process.env.BENCHMARK_DISABLE_TARGET === "1" ? inspectInstalledBuild(variant):prokbotSettings(variant, windowSize).prokbotBuild!;
+  const build =
+    process.env.BENCHMARK_DISABLE_TARGET === "1"
+      ? inspectInstalledBuild(variant)
+      : prokbotSettings(variant, windowSize).prokbotBuild!;
   check(
     build.hostImageId === image.hostImageId &&
       build.manifestSha256 === image.manifestSha256,

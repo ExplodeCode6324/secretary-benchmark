@@ -1,6 +1,6 @@
 # #8 · I9 暂停恢复后的预算验证
 
-[English](fix_20261215_issue8_paused.en.md) · [P9 主计划](fix_20261215_issue8_feedback.md) · [索引](README.md)
+[English](fix_20261215_issue8_paused.en.md) · [P9 主计划](fix_20261215_issue8_feedback.md) · [索引](README.md) · [离线实施记录](evidence/issue8-formal/I9-paused.md)
 
 2026-12-15 HKT。R3 合并稿。由本机 Claude Code 独立复审，结论为计划 PASS_PENDING_CI。R1 未证明隐藏的模型参数，R2 未证明 roleModel 保持参数不变，均要求修订。R3 以锁定源码和下述黄金测试解决。此结论只覆盖计划。
 

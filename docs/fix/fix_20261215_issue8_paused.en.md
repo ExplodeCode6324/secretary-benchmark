@@ -1,6 +1,6 @@
 # #8 · I9 budget verification after PAUSED
 
-[中文](fix_20261215_issue8_paused.md) · [P9](fix_20261215_issue8_feedback.en.md) · [Index](README.md)
+[中文](fix_20261215_issue8_paused.md) · [P9](fix_20261215_issue8_feedback.en.md) · [Index](README.md) · [Offline implementation](evidence/issue8-formal/I9-paused.md)
 
 2026-12-15 HKT. Consolidated R3. Independent local Claude Code plan review returned PASS_PENDING_CI. R1 required proof of hidden model inputs. R2 required proof that roleModel preserves these inputs. R3 addressed both with pinned source and the golden tests below. Implementation review is separate.
 

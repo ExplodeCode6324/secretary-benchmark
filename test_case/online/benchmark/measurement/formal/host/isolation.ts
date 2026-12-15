@@ -40,7 +40,7 @@ import {
   replayNative,
   type NativeAudit,
 } from "../secretary/native-proof.ts";
-import { pairPolicy } from "../../v3/pair.ts";
+import { pairPolicy, windowVersion } from "../../v3/pair.ts";
 import { usableInput } from "../../v3/config.ts";
 import { reportedStage, termination, type StageEvidence } from "./feedback.ts";
 import { checkBackoff, checkLaunch, recoveredBlocks } from "./recovery.ts";
@@ -1875,7 +1875,17 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
             "formal.route",
           ],
         });
-        result.blockers.push("FEEDBACK/POLICY_BLOCKED");
+        // Only the failed Secretary deliver in a current strict W may be
+        // contained. This proof neither retries it nor issues a successor.
+        if (
+          spec.track !== "private" ||
+          spec.purpose !== "window" ||
+          spec.plan.windowVersion !== windowVersion ||
+          s.manifest.diagnostic ||
+          s.manifest.purpose !== "window" ||
+          s.manifest.windowVersion !== windowVersion
+        )
+          result.blockers.push("FEEDBACK/POLICY_BLOCKED");
       });
     }
   });

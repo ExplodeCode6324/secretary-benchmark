@@ -38,8 +38,9 @@ export const build = {
   manifestSha256: h,
   hostImageId: "sha256:" + h,
 };
-export function scheduleFor(evidence: string) {
+export function scheduleFor(evidence: string, diagnostic = false) {
   return windowSchedule({
+    ...(diagnostic ? { diagnostic: "issue8-diagnostic-v1" } : {}),
     purpose: "window",
     batch: "offline-isolation-stock",
     seed: h,

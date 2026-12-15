@@ -10,6 +10,8 @@ import {
   recoverable,
   verifyFormal,
 } from "../../online/benchmark/measurement/formal/journal.ts";
+import { formalDigest } from "../../online/benchmark/measurement/formal/contract.ts";
+import { nativeEvidence } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
 import { inspectIsolation } from "../../online/benchmark/measurement/formal/host/isolation.ts";
 import { contained, isolationReport } from "../../online/benchmark/measurement/formal/host/continuation.ts";
 import { measure } from "../../online/benchmark/measurement/formal/host/campaign.ts";
@@ -18,6 +20,7 @@ import { schedule, scheduleFor } from "./measurement-formal-feedback-journal.ts"
 import { failure, feedbackFixture, observed } from "./measurement-formal-feedback-fixture.ts";
 
 const policy = "FEEDBACK/POLICY_BLOCKED";
+const b9 = "64f881bb716d53e20febcd7a7b5f6b4ad03708a31aafd2776fbcbcab5bbbd1bb";
 const a9 = "ec172f30163c56cca423782359478e6c30758f870a9d0e64b901677e59c214ed";
 
 function read(fault = "", early = false, frozen = schedule) {
@@ -56,8 +59,21 @@ function read(fault = "", early = false, frozen = schedule) {
     assert.equal(v.wire.size, early ? 5 : 3);
     assert.ok([...v.wire.values()].every((w) => w.status === "COMPLETED"));
     assert.equal(report.retry, null);
-    assert.equal(report.safe, false);
-    assert.throws(() => contained(report), /FORMAL_UNRECONCILED/);
+    const allowed = !fault && frozen === schedule;
+    assert.equal(report.safe, allowed, JSON.stringify(report.blockers));
+    if (allowed) {
+      contained(report);
+      assert.throws(
+        () => contained({ ...report, safe: false }),
+        /FORMAL_UNRECONCILED/,
+      );
+      assert.throws(
+        () => contained({ ...report, blockers: [policy] }),
+        /FORMAL_UNRECONCILED/,
+      );
+    } else {
+      assert.throws(() => contained(report), /FORMAL_UNRECONCILED/);
+    }
     const destination = path.join(tmp, "export");
     const exported = exportFormal(root, destination, pin);
     const rebuilt = verifyFormal(destination, pin);
@@ -152,12 +168,12 @@ for (const early of [false, true]) {
   test(
     "P9 sealed feedback with execution finishing " +
       (early ? "before" : "after") +
-      " HANDLED preserves strict failure and the policy block",
+      " HANDLED proves isolation and preserves strict failure",
     () => {
       const r = read("", early);
       const prior = early ? 1 : 0,
         sent = early ? 4 : 3;
-      assert.deepEqual(r.blockers, [policy]);
+      assert.deepEqual(r.blockers, []);
       assert.deepEqual(r.retryEvidence, {
         step: prior + 2,
         eligibility: "NOT_APPLICABLE",
@@ -216,9 +232,57 @@ function blocked(fault: string, expected: string, frozen = schedule) {
   assert.deepEqual(r.retryEvidence?.notProduced, [], fault);
   return r;
 }
-test("P9 an independent seal cannot upgrade A9 to the current pack", () => {
-  blocked("", "EFFECTS/NATIVE_VERSION", scheduleFor(a9));
-});
+for (const [label, pin] of [["A9", a9], ["B9", b9]]) {
+  test("P9 an independent seal cannot upgrade " + label + " to C9", () => {
+    blocked("", "EFFECTS/NATIVE_VERSION", scheduleFor(pin));
+  });
+}
+
+// Re-freeze the synthetic workload under each other purpose before writing
+// any H2 bytes. No private campaign materials or scores participate here.
+function outsideWindow(purpose: "preflight" | "formal") {
+  const { windowVersion, ...base } = schedule.manifest;
+  const manifest = { ...base, purpose };
+  const hash = formalDigest(manifest);
+  const batch = formalDigest({
+    version: manifest.version,
+    purpose,
+    batch: manifest.batch,
+    schedule: hash,
+  });
+  return {
+    ...schedule,
+    manifest,
+    batch,
+    schedule: hash,
+    select(run: string) {
+      const selected = schedule.select(run);
+      const { windowVersion, ...plan } = selected.spec.plan;
+      return {
+        ...selected,
+        spec: {
+          ...selected.spec,
+          purpose,
+          plan,
+          bindings: { ...selected.spec.bindings, schedule: hash, batch },
+        },
+      };
+    },
+  };
+}
+for (const [label, frozen] of [
+  ["diagnostic W", scheduleFor(nativeEvidence, true)],
+  ["preflight", outsideWindow("preflight")],
+  ["formal", outsideWindow("formal")],
+] as const) {
+  test("C9 retains the policy block with complete feedback evidence in " + label, () => {
+    const result = read("", false, frozen);
+    assert.deepEqual(result.blockers, [policy]);
+    assert.equal(result.retryEvidence?.proof, "COMPLETE");
+    assert.equal(result.retryEvidence?.eligibility, "NOT_APPLICABLE");
+    assert.equal(result.feedback?.subject, "INTERNAL_FEEDBACK_MAIN");
+  });
+}
 
 for (const [stage, reason] of Object.entries({
   GUARD: "UNSTABLE",

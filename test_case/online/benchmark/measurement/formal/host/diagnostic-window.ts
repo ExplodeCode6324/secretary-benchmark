@@ -6,6 +6,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { lease, read, sha, requireThat as check } from "../../../io.ts";
 import { formalDigest, type FrozenFormal } from "../contract.ts";
 import { formalRoot } from "../journal.ts";
+import { nativeEvidence } from "../secretary/native-store.ts";
 import { sourceFingerprint } from "../../v3/source.ts";
 import {
   area,
@@ -182,6 +183,13 @@ function strict(c: Input, initial: boolean) {
     "DIAGNOSTIC_STOCK",
   );
   const pair = stopped(dir, "pair", h, first.variant);
+  // Stock is ProkBot-only, so Secretary's native replay cannot detect a
+  // superseded evidence contract there. Require both independent freezes.
+  check(
+    stock.manifest.conditions.evidence === nativeEvidence &&
+      pair.manifest.conditions.evidence === nativeEvidence,
+    "DIAGNOSTIC_EVIDENCE",
+  );
   const [stockId, ...runs] = ids(p.batch);
   const { auth } = readPin<{ auth: FrozenFormal["auth"] }>(dir, "work-account");
   check(
@@ -401,12 +409,18 @@ export function diagnosticWindowStatus(batch: string, requestStop: boolean) {
       : null,
   };
 }
+/** Read-only initial admission. Dispatch must still hold the exclusive lease,
+ * check freshness and reserve the independent slot before sending. */
+export function readDiagnosticParent(file: string) {
+  const config = input(file);
+  const { basis } = strict(config, true);
+  return { config, basis };
+}
 export function diagnosticWindow(value: { file: string } | { batch: string }) {
   workLane();
   return lease(area, async (owner) => {
     if ("file" in value) {
-      const config = input(value.file);
-      const { basis } = offline(() => strict(config, true));
+      const { config, basis } = offline(() => readDiagnosticParent(value.file));
       freshDeadline(basis.deadline);
       openBatch(config.parent.batch);
       const dir = create(config.batch);

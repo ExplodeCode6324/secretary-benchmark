@@ -24,7 +24,7 @@ export const nativeEvidence = formalDigest({
   launch: 1,
   feedback: {
     version: feedbackVersion,
-    isolation: "blocked-v1",
+    isolation: "private-window-diagnostic-v1",
     shutdownTransactions: [],
   },
   effects: "workspace-first-create-v1",

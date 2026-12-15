@@ -38,6 +38,7 @@ export function launch(
     program,
     path.join(here, "environment.ts"),
     path.join(here, "native.ts"),
+    path.join(here, "native-schedule.ts"),
     exe,
     "/usr/bin",
     "/bin",
@@ -206,6 +207,16 @@ export function launch(
   return {
     call,
     pid: child.pid,
+    get running() {
+      return (
+        !interrupted &&
+        !failed &&
+        child.connected &&
+        child.exitCode === null &&
+        child.signalCode === null &&
+        !child.stdin!.destroyed
+      );
+    },
     get interrupted() {
       return interrupted || signal.aborted;
     },

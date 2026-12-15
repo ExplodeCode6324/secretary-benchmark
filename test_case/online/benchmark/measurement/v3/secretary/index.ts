@@ -33,6 +33,7 @@ import {
   type Observation,
   type Plan,
   type Delivery,
+  type EvidenceRef,
   type Opportunity,
 } from "../contract.ts";
 import { secretaryBudgetEnv } from "../config.ts";
@@ -49,6 +50,8 @@ import type {
 import type { Context } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import { launch, portNumber } from "./sandbox.ts";
+import { blockProbe } from "./block-probe.ts";
+import { closedTraffic, stableTraffic } from "./block-boundary.ts";
 import { eligibility, awaitRetry, verifyRetry } from "./opportunity.ts";
 import type { First, Retry } from "./native.ts";
 import { RetryTiming } from "./retry-timing.ts";
@@ -338,6 +341,16 @@ function adapter(
       if (formal) throw Error("FORMAL_SECRETARY_DIAGNOSTICS");
     }
   }
+  let startup:
+    | Readonly<{
+        generation: number;
+        owner: string;
+        instance: string;
+        pid: number;
+        group: number | undefined;
+        timer: boolean | null;
+      }>
+    | undefined;
   async function boot() {
     requireThat(db && bridge, "S_NEED_PG");
     const sources = verifySources();
@@ -396,13 +409,21 @@ function adapter(
     endpoint = e;
     owner = e.data_domain_id;
     budget = ack.budgets;
+    startup = Object.freeze({
+      generation,
+      owner,
+      instance: e.instance_id,
+      pid: e.pid,
+      group: child.pid,
+      timer: typeof ack.timer === "boolean" ? ack.timer : null,
+    });
     record("boot", {
       sources,
       generation,
       owner,
       instance: e.instance_id,
       pid: e.pid,
-      ...(formal ? { group: child.pid } : {}),
+      ...(formal ? { group: child.pid, timer: startup.timer } : {}),
       budget,
       containment: ack.containment,
       unauthenticated: denied.status,
@@ -910,7 +931,11 @@ function adapter(
     );
     return result;
   }
-  async function recoverBlocked(frame: Frame, input: SourceRequest) {
+  async function recoverBlocked(
+    frame: Frame,
+    input: SourceRequest,
+    delivery: EvidenceRef,
+  ) {
     const state = frame.snapshot?.identity.state;
     if (
       !h2 ||
@@ -935,19 +960,14 @@ function adapter(
     );
     const initial = record("block-frame", frame, "diagnostic");
     const stable = () => {
-      (capture as FormalCapture).assertOpen();
-      const state = capture.state();
+      const state = stableTraffic(
+        h2.h,
+        capture as FormalCapture,
+        previous,
+        frame,
+      );
       requireThat(
-        [...h2.h.wire.values()].every((w) => w.status === "COMPLETED") &&
-          !state.inFlight &&
-          !state.failures.length &&
-          previous.length + state.captures.length === h2.h.wire.size &&
-          state.captures.every((w) => w.complete && w.receipt) &&
-          !frame.issues.some(
-            (x) => x === "WIRE_PENDING" || x.startsWith("UNBOUND_HOST_EFFECT"),
-          ) &&
-          !frame.receipt &&
-          !frame.wire?.some((w) => w.role === "main"),
+        !frame.receipt && !frame.wire?.some((w) => w.role === "main"),
         "FORMAL_SECRETARY_NATIVE_UNKNOWN",
       );
       return state;
@@ -956,18 +976,90 @@ function adapter(
       h2.verify();
       stable();
     };
+    const worker = child;
+    const probe = blockProbe({
+      frame,
+      input,
+      owner: snapshot.identity.data_domain_id,
+      timer: startup?.timer ?? null,
+      refs: [delivery, blocked, initial],
+      boundary: () => {
+        signal.throwIfAborted();
+        h2.verify();
+        const { h } = h2;
+        const action = h.frozen.spec.actions[h.cursor];
+        const position = o.position();
+        const host = ledger.snapshotState();
+        requireThat(
+          h.state === "ACTIVE" &&
+            !h.failure &&
+            h.pending &&
+            action?.key === h.pending &&
+            h.actions.get(h.pending)?.dispatch === "RESERVED" &&
+            h.owners.has("secretary-domain") &&
+            h.owners.has("formal-endpoint") &&
+            !h2.run.stopping() &&
+            action.phase === position.phase &&
+            action.sequence === position.sequence &&
+            frame.phase === action.phase &&
+            frame.sequence === action.sequence &&
+            frame.freeze === h.frozen.freeze &&
+            frame.run === plan.run &&
+            active &&
+            prepared &&
+            !stopped &&
+            !progress &&
+            !retrying &&
+            inputs.at(-1) === input &&
+            child === worker &&
+            worker.running &&
+            !worker.interrupted &&
+            startup &&
+            startup.group === worker.pid &&
+            startup.pid === endpoint?.pid &&
+            startup.generation === generation &&
+            startup.owner === owner &&
+            startup.instance === endpoint.instance_id &&
+            startup.instance === snapshot.identity.instance_id &&
+            owner === snapshot.identity.data_domain_id &&
+            generation === frame.generation &&
+            session === snapshot.identity.session_id &&
+            cursor &&
+            cursor.owner === owner &&
+            isDeepStrictEqual(cursor, snapshot.cursor) &&
+            isDeepStrictEqual(host.effects, frame.effects) &&
+            isDeepStrictEqual(host.fixtureState, frame.fixtureState) &&
+            isDeepStrictEqual(host.resourceReads, frame.resourceReads),
+          "FORMAL_SECRETARY_NATIVE_STATE",
+        );
+        return {
+          head: h.head,
+          starts: h.starts,
+          owners: h.owners,
+          pending: h.pending,
+          action,
+          index: h.cursor,
+          wire: h.wire,
+          captures: closedTraffic(h, capture as FormalCapture, previous, frame),
+          host,
+          position,
+          startup,
+          session,
+          cursor,
+          last,
+          projections: [...projections.keys()],
+        };
+      },
+      read: () =>
+        worker.call(
+          "blocked",
+          { inputId: input.inputId },
+          AbortSignal.timeout(idleMs),
+        ),
+      record: (row) => record("native-first", row, "diagnostic"),
+    });
     try {
-      settled();
-      const { at, ...first } = (await child.call(
-        "blocked",
-        {},
-        AbortSignal.timeout(idleMs),
-      )) as First & { at: number };
-      const proof = record(
-        "native-first",
-        { first, at, generation, owner, input },
-        "diagnostic",
-      );
+      const { first, proof } = await probe.collect();
       const opportunity = eligibility(first, snapshot, input);
       const deadline = Math.min(
         ...plan.opportunities.map((o) => Date.parse(o.deadline)),
@@ -1080,19 +1172,13 @@ function adapter(
         fresh.core.requestMemory.unshift(...(frame.core?.requestMemory ?? []));
       return fresh;
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "unknown";
-      record(
-        "recovery-failure",
-        {
-          state,
-          delivery: input.source,
-          reason: /^(S_NATIVE|FORMAL_SECRETARY)_[A-Z_]+$/.test(reason)
-            ? reason
-            : "UNRESOLVED",
-          digest: sha(reason),
-        },
-        "host",
-      );
+      try {
+        record("recovery-failure", probe.failure(error), "host");
+      } catch (secondary) {
+        throw Error("FORMAL_SECRETARY_CAPACITY_BLOCKED", {
+          cause: new AggregateError([error, secondary]),
+        });
+      }
       throw Error("FORMAL_SECRETARY_CAPACITY_BLOCKED", { cause: error });
     }
   }
@@ -1156,7 +1242,11 @@ function adapter(
         };
         inputs.push(input);
         const delivery = record("delivery", { delivery: d, input }, "delivery");
-        const result = await recoverBlocked(await observe({}, input), input);
+        const result = await recoverBlocked(
+          await observe({}, input),
+          input,
+          delivery,
+        );
         result.evidence.unshift(delivery);
         const accepted = result.snapshot?.messages.findLast(
           (m) =>

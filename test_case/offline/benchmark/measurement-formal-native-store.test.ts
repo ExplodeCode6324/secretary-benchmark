@@ -493,16 +493,17 @@ test("one changed target invalidates the write with all four independent shell p
     [["NATIVE_TARGET", "APPLIED_UNSUPPORTED"]],
   );
 });
-test("legacy and audit-only freezes cannot gain first-create admission", (t) => {
+test("legacy and pre-feedback freezes fail collection and sealed replay", (t) => {
   const f = fixture(["write"]);
   t.after(f.remove);
   f.before();
   f.after();
   assert.equal(
     nativeEvidence,
-    "7dfaa61c2f42cc4bb9cade69dc96558c084695927c9679f0008b6bd715670fc4",
+    "ec172f30163c56cca423782359478e6c30758f870a9d0e64b901677e59c214ed",
   );
   for (const prior of [
+    "7dfaa61c2f42cc4bb9cade69dc96558c084695927c9679f0008b6bd715670fc4",
     "11508c921eb61caf736cbcc779e64461413d90c148fa78c65d37d861898d6efd",
     "c020aaad4a0804cedd3ee5a8f85378ecc731beaef77c56401a1cd153757a0232",
   ]) {

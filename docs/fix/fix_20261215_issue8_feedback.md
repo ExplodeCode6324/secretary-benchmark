@@ -2,7 +2,7 @@
 
 2026-12-15 HKT · [English](fix_20261215_issue8_feedback.en.md) · [索引](README.md) · [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [P7 诊断合同](fix_20261214_issue8_formal.md#b7--诊断入口隔离与计量) · [P8](fix_20261215_issue8_formal.md) · [手册](../formal.md)
 
-**仅计划，R2 待独立复核。** 建议先在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。当前交付仅计划。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
+**R2 计划复核 PASS_PENDING_CI。第 7 节记录 A9 离线实施。** 在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
 
 `codex/issue8-p9-feedback` 从 [#16](https://github.com/ExplodeCode6324/secretary-benchmark/pull/16) 合入的 `main@f5d2bece699f07ad45f027682f4530720078eab7` 建立，目标 main。与 W08 的 `e2a31677df5492fe42665d407b73538d5d5f3376` 同树。原样保留 [Core #193](https://github.com/ExplodeCode6324/Secretary/pull/193) 执行锁 `0cf1b6f703485298998689cb74fd36e6f7c4058a`、递归 Pi `16787ad5b2dc748047f314ca1bfe7708f30f54f3`、v2、七档与原模拟 cold。行号相对上述基线的 [measurement](../../test_case/online/benchmark/measurement/) 和 [Core 源码](https://github.com/ExplodeCode6324/Secretary/tree/0cf1b6f703485298998689cb74fd36e6f7c4058a/src/pi_secretary/src)。
 
@@ -142,4 +142,23 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 至少覆盖首切面不满的真实隔离前缀，经过动作 14 到后续 Task 反馈阻断，保留实际覆盖值。另做 8/12 的完整重建对照和全链完整但首段不满的拒选，后续帧不得追补。正常双臂 34/34、29/29、两段各 12、同域重启与后继作对照。C9 正例显式使用禁裁判的 `formal diagnostic window --config "$D_CONFIG"` 与双禁 `formal diagnostic window-report --run "$D_BATCH" --sha256 "$D_DIGEST"`，诊断全链保留原 W 失败，夹具永不签正式凭证。仅到动作 9、仅合成样本或没有触发指定阻断均不算该项通过。逐项区分脚本、真实 CLI、原生与历史只读。未覆盖标 NOT_TESTED。均为 FIXTURE_ONLY，无真实模型、裁判或能力成绩。
 
-**退出与复核。** 错放、漂移、重复派发或停机不明立即停相关链，保留首错、原件、归属、私有清单和恢复说明。只撤候选并恢复已验代码与锁，不回退数据、不重派。调度逐包验收后由未参与调度或编码的本机 Claude Code 独立复核准确实现头。记录计划和实现各轮意见、处置、CI、Master 终审、合并授权、合后 CI、真实放行及关闭，分别登记。当前未实施、未测试、未发 PR。
+**退出与复核。** 错放、漂移、重复派发或停机不明立即停相关链，保留首错、原件、归属、私有清单和恢复说明。只撤候选并恢复已验代码与锁，不回退数据、不重派。调度逐包验收后由未参与调度或编码的本机 Claude Code 独立复核准确实现头。记录计划和实现各轮意见、处置、CI、Master 终审、合并授权、合后 CI、真实放行及关闭，分别登记。本计划复核不代替实施复核。
+
+## 7 · A9 采集与停止的离线回执
+
+本机 Claude Code 对 `e261998ee0fad5f55d42ba41601328fedd894937` 的脱敏增量复核为 PASS_PENDING_CI。R1 两项阻断与六项修订均已解决。复核未覆盖诊断入口、注册表、维护周期和 Core 关闭写入。采纳 R2 建议，明细留私有诊断，OBSERVED 必须有四个引用、完整观察、排期和本代 timer=false。已到期的作业仍阻断隔离。核齐第 6 节列出的 31 个现有测试文件，含单独开关的 rehearsal。
+
+A9 基于 H9 `a493075`。采集版本 `feedback-v1` 和禁止隔离的 `blocked-v1` 连同空事务清单进入 nativeEvidence，原生包布局未变。适配器在首读前后核对 H2、启动回执、工作进程、账本和捕获。按请求标识核完整闭合，允许历史回执按完成顺序返回。worker 仅读取同一水位，沙箱新增只读挂载 `native-schedule.ts`。提取作业由周期 ID 列表和来源键关联，owner_id 可能是 Main loop。任何独立 Main、帧回执或 HANDLED 证据均终止原动作。未改原退避和启动时钟。
+
+新版 native-first 仅在外层增加 `feedback:{input,schedule}`，input 投影为 id、revision、session_id、producer、state。schedule 含按类型和 ID 排序的 rows 及毫秒 earliestDue。失败记录 refs 对四个完整 EvidenceRef 依序取 formalDigest。observed 中 main 是本步 Main 的 wire.seq 数组，receipt 是帧回执存在位，input 是原 Input 状态。失败记录的 schedule 仅含 rows 的 formalDigest 和 earliestDue。缺排期为无效读，timer 缺失或为 true 为核验失败。底层错误取 message 的 SHA-256，非 Error 取字符串摘要。无首读引用时末项为 null。
+
+- 未修复的执行闭包在三组合成输入上均未发首读，期望一次的断言首次退出 1，原因为 FORMAL_SECRETARY_NATIVE_UNKNOWN。独立摘要的合成 H2 封存复现 MISSING_NATIVE_FIRST 与 FINAL_NATIVE/MEMBER，单补首读转为 ISOLATION_BLOCK。私有夹具首次生成时替换位置不唯一，后一次被 OUTSIDE_BENCHMARK_ROOT 拒绝。改在正常测试根内构建并验封，再转移自建样本。旧读者对新版合成封存也拒绝隔离。
+- Node 22.22.0，隔离 HOME 和 TMPDIR，禁目标与裁判。首次类型检查 TS2322，补齐恢复捕获的可选正式字段类型。第一次定向测试 52/53，旧证据摘要仍作当前金样。更新金样并将旧值加入采集及重建双拒列表。下列命令复测退出 0，主组 53/53，另测重试守卫 1/1。新 7 项覆盖只读状态、精确载荷、分支否决、阶段故障、原字节与启动边界、最早到期和传输对应。
+- 私有合成依赖下执行适配器的采集和停止闭包 11 组。原三组均首读一次、重发零次。读前拒绝不发首读，首读、读后或落盘失败仍独立尝试末读。进程组、工具和 PG 联合失败时保留采证错误，未释放域。此处模拟进程与关闭回执。实际 H2 控制器、端点关闭、PG、Lima、原生回环、B9 因果复算、C9、CI 与实发均为 NOT_TESTED。无历史改判、后继或能力成绩。
+
+```sh
+npm run check
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{block-probe,isolation,secretary-recovery,secretary-wait,native-store}.test.ts
+node --import tsx --test --test-concurrency=1 --test-name-pattern='retry guard reports' test_case/offline/benchmark/measurement-formal-retry-host.test.ts
+git diff --check
+```

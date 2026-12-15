@@ -8,6 +8,7 @@ import { formalDigest } from "../contract.ts";
 import type { ActionSource } from "./native-action.ts";
 
 export const nativeVersion = "native-store-v1";
+export const feedbackVersion = "feedback-v1";
 export const nativeEvidence = formalDigest({
   version: pairPolicy,
   schema: "formal-seal-v1",
@@ -21,6 +22,11 @@ export const nativeEvidence = formalDigest({
   page: "resource-pages-v2",
   store: nativeVersion,
   launch: 1,
+  feedback: {
+    version: feedbackVersion,
+    isolation: "blocked-v1",
+    shutdownTransactions: [],
+  },
   effects: "workspace-first-create-v1",
 });
 export function coreRoot(domain: string) {

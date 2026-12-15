@@ -23,6 +23,7 @@ import {
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
 import {
   blockedState,
+  initialBlock,
   pumpRetry,
   settle,
   timerResult,
@@ -171,6 +172,7 @@ async function handle(command: string, data: any, timing?: WorkerTiming) {
   if (command === "start") return open(data);
   if (!app || !server) throw Error("S_NOT_STARTED");
   if (command === "blocked") {
+    if (data.inputId) return initialBlock(app, data.inputId);
     const native = blockedState(app);
     if (!data.inventory) return native;
     const list = (type: "Operation" | "AuthorizationRequest") =>

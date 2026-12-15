@@ -23,7 +23,7 @@ export const fixedWindow = 200000;
 export const go = Object.freeze({
   provider: "opencode-go",
   model: "deepseek-v4.1-flash",
-  announced: "deepseek/deepseek-v4.1-flash-1017",
+  announced: "deepseek/deepseek-v4.1-flash-1214",
   served: "deepseek-v4.1-flash",
   endpoint: "https://opencode.ai/inference/go/openai/v1/chat/completions",
 });

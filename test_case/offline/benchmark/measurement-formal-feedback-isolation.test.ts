@@ -16,7 +16,7 @@ import { inspectIsolation } from "../../online/benchmark/measurement/formal/host
 import { contained, isolationReport } from "../../online/benchmark/measurement/formal/host/continuation.ts";
 import { measure } from "../../online/benchmark/measurement/formal/host/campaign.ts";
 import { stoppedIsolation } from "../../online/benchmark/measurement/formal/host/window.ts";
-import { schedule, scheduleFor } from "./measurement-formal-feedback-journal.ts";
+import { feedbackSchedule as schedule, scheduleFor } from "./measurement-formal-feedback-journal.ts";
 import { failure, feedbackFixture, observed } from "./measurement-formal-feedback-fixture.ts";
 
 const policy = "FEEDBACK/POLICY_BLOCKED";
@@ -78,6 +78,14 @@ function read(fault = "", early = false, frozen = schedule) {
     const rebuilt = verifyFormal(destination, pin);
     assert.deepEqual(inspectIsolation(rebuilt, frozen), report);
     assert.deepEqual(rebuilt.seal, v.seal);
+    if (!fault && frozen.manifest.conditions.arms.secretary.profile.roles[0].effectiveWindow === 128000) {
+      const ref = v.refs.find((r) => r.source === "secretary.native-first")!;
+      assert.ok("value" in ref.content);
+      const { first } = v.json(ref.content.value) as Record<string, any>;
+      const refusal = first.block.payload.request_budget;
+      assert.equal(refusal.usable_input_tokens, 109312);
+      assert.ok(refusal.estimated_tokens > refusal.usable_input_tokens);
+    }
     if (fault || frozen !== schedule) return report;
 
     const value = (source: string) => {
@@ -114,7 +122,7 @@ function read(fault = "", early = false, frozen = schedule) {
     assert.notEqual(first.backlog[0].id, feedback.input.id);
     const refusal = first.block.payload.request_budget;
     assert.ok(refusal.estimated_tokens > refusal.usable_input_tokens);
-    assert.equal(refusal.usable_input_tokens, 109312);
+    assert.equal(refusal.usable_input_tokens, 177712);
 
     assert.throws(() => verifyFormal(root, sha("not the seal")), /FORMAL_SEAL_DIGEST/);
     const unpinned = verifyFormal(root);
@@ -238,7 +246,7 @@ test("I9 feedback at the first resumed delivery remains blocked by same-step pre
   assert.equal(r.effects?.writes, 0);
 });
 for (const [label, pin] of Object.entries(oldEvidence)) {
-  test("P9 an independent seal cannot upgrade " + label + " to capture-budget-v1", () => {
+  test("P9 an independent seal cannot upgrade " + label + " to D9", () => {
     blocked("", "EFFECTS/NATIVE_VERSION", scheduleFor(pin));
   });
 }
@@ -247,7 +255,8 @@ for (const [label, pin] of Object.entries(oldEvidence)) {
 // any H2 bytes. No private campaign materials or scores participate here.
 function outsideWindow(purpose: "preflight" | "formal") {
   const { windowVersion, ...base } = schedule.manifest;
-  const manifest = { ...base, purpose };
+  const { windowPolicy, ...conditions } = base.conditions;
+  const manifest = { ...base, conditions, purpose };
   const hash = formalDigest(manifest);
   const batch = formalDigest({
     version: manifest.version,
@@ -263,10 +272,11 @@ function outsideWindow(purpose: "preflight" | "formal") {
     select(run: string) {
       const selected = schedule.select(run);
       const { windowVersion, ...plan } = selected.spec.plan;
+      const { windowPolicy, ...spec } = selected.spec;
       return {
         ...selected,
         spec: {
-          ...selected.spec,
+          ...spec,
           purpose,
           plan,
           bindings: { ...selected.spec.bindings, schedule: hash, batch },
@@ -277,10 +287,12 @@ function outsideWindow(purpose: "preflight" | "formal") {
 }
 for (const [label, frozen] of [
   ["diagnostic W", scheduleFor(nativeEvidence, true)],
+  ["unmarked W 128000", scheduleFor(nativeEvidence, false, 128000, false)],
+  ["unmarked W 200000", scheduleFor(nativeEvidence, false, 200000, false)],
   ["preflight", outsideWindow("preflight")],
   ["formal", outsideWindow("formal")],
 ] as const) {
-  test("C9 retains the policy block with complete feedback evidence in " + label, () => {
+  test("D9 retains the policy block with complete feedback evidence in " + label, () => {
     const result = read("", false, frozen);
     assert.deepEqual(result.blockers, [policy]);
     assert.equal(result.retryEvidence?.proof, "COMPLETE");

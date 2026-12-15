@@ -12,7 +12,7 @@ import type { WindowOptions } from "../../online/benchmark/measurement/formal/sc
 
 import {prior as oldEvidence} from "./measurement-formal-prior-evidence.ts";
 
-test("C9 sealed strict W admission permits one new independent P slot only", async (t) => {
+test("D9 sealed strict W admission permits one new independent P slot only", async (t) => {
   const scratch = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "c9-")),
   );
@@ -79,18 +79,23 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
     lock: "a".repeat(64),
     dependencies: "b".repeat(64),
   };
+  Reflect.set(globalThis, probes, {
+    repository: temp,
+    capacities: () => capacity,
+    sourceFingerprint: () => source,
+  });
+  const { core, selected } =
+    await import("../../online/benchmark/measurement/formal/host/core.ts");
+  const capacity = [
+    { ...selected, peak: { headroom: 1, x: 189999, lowerBound: 199999 } },
+  ];
   const facts = {
-    v3: { ...pinFields, commit: "0cf1b6f703485298998689cb74fd36e6f7c4058a" },
+    v3: { ...pinFields, commit: core },
     v2: { ...pinFields, commit: "b".repeat(40) },
     benchmark: "a".repeat(40),
     node: process.version,
     dependencies: pinFields.dependencies,
   };
-  Reflect.set(globalThis, probes, {
-    repository: temp,
-    capacities: () => [],
-    sourceFingerprint: () => source,
-  });
   const { repository, sha, mkdir, writeJSON, inventory } =
     await import("../../online/benchmark/io.ts");
   assert.equal(repository, temp);
@@ -113,15 +118,20 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
     await import("../../online/benchmark/measurement/formal/host/store.ts");
   const { freezeChoices } =
     await import("../../online/benchmark/measurement/formal/host/choices.ts");
-  const { ids, admission, readWindow } =
+  const { ids, admission, readWindow, phaseOptions } =
     await import("../../online/benchmark/measurement/formal/host/window.ts");
   const { readDiagnosticParent, freshDeadline } =
     await import("../../online/benchmark/measurement/formal/host/diagnostic-window.ts");
   const registry =
     await import("../../online/benchmark/measurement/formal/host/registry.ts");
   const { stock } = await import("./measurement-formal-feedback-stock.ts");
-  const { journal, sealJournal, schedule, h, endpoint } =
-    await import("./measurement-formal-feedback-journal.ts");
+  const {
+    journal,
+    sealJournal,
+    feedbackSchedule: schedule,
+    h,
+    endpoint,
+  } = await import("./measurement-formal-feedback-journal.ts");
   const { feedbackFixture, failure } =
     await import("./measurement-formal-feedback-fixture.ts");
   assert.equal(area, path.join(temp, ".local/benchmark/formal-host-v1"));
@@ -134,7 +144,7 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
       : {
           ...prokbot,
           runtime,
-          profile: pairProfile("prokbot", 128000, variant),
+          profile: pairProfile("prokbot", selected.window, variant),
           prokbotBuild: {
             ...prokbot.prokbotBuild!,
             variant,
@@ -153,7 +163,7 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
     ["not-stopped", "", "", "pg"],
     ["current", "", "", ""],
   ] as const) {
-    const batch = "c9-" + name.toLowerCase();
+    const batch = "d9-" + name.toLowerCase();
     const child = batch + "-child";
     const dir = create(batch);
     const file = path.join(dir, "input.json");
@@ -163,8 +173,10 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
       version: pairPolicy,
       purpose: "window",
       workload: windowVersion,
-      window: 128000,
-      candidates: [128000],
+      window: selected.window,
+      windowPolicy: selected.windowPolicy,
+      expansion: null,
+      candidates: [selected.window],
       workPolicy,
       opportunityPolicy,
       approvalPolicy,
@@ -178,34 +190,24 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
       ...external(file),
       source,
       choices,
-      capacity: [],
+      capacity,
       seed: h,
     };
     const digest = pin(dir, "window", header);
     const [probe, failed, untouched] = ids(batch);
-    const stage = (phase: "stock" | "pair", evidence: string) => {
+    const stage = (
+      phase: "stock" | "pair",
+      evidence: string,
+      receipt: string | null = null,
+    ) => {
+      const variant = phase === "stock" ? "original" : "native-budget-v1";
+      const base = phaseOptions(header, phase, variant, receipt, () => ({
+        secretary,
+        prokbot: choices[variant],
+      }));
       const options: WindowOptions = {
-        batch: batch + "-" + phase,
-        purpose: "window",
-        seed: h,
-        semanticTime,
-        ...timing,
-        deadline: liveDeadline,
-        route,
-        idleMs: 120000,
-        backoffMs: 1000,
-        conditions: {
-          ...conditions,
-          evidence,
-          source: source.sha256,
-          arms: {
-            secretary,
-            prokbot:
-              phase === "stock"
-                ? choices.original
-                : choices["native-budget-v1"],
-          },
-        },
+        ...base,
+        conditions: { ...base.conditions, evidence },
       };
       const s = windowSchedule(options);
       pin(dir, phase + "-manifest", {
@@ -249,7 +251,11 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
     const decision = admission(header, dir, stockRow.s);
     assert.equal(decision.variant, "native-budget-v1");
     pin(dir, "admission", decision);
-    const pair = stage("pair", oldPair || conditions.evidence);
+    const pair = stage(
+      "pair",
+      oldPair || conditions.evidence,
+      formalDigest(decision),
+    );
     pin(dir, "work-account", { auth: null });
     pin(dir, "work-version", { returned: "UNKNOWN" });
     const parent = {
@@ -275,6 +281,16 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
     };
     const request = config();
     const snapshot = inventory(area);
+    if (oldPair || oldStock) {
+      assert.throws(
+        () => readWindow(batch, pair.v.digest),
+        /FORMAL_W_EVIDENCE/,
+      );
+      assert.throws(() => readDiagnosticParent(request), /FORMAL_W_EVIDENCE/);
+      assert.equal(registry.successor(batch), null);
+      assert.deepEqual(inventory(area), snapshot);
+      continue;
+    }
     const strict = readWindow(batch, pair.v.digest);
     assert.equal(strict.status, "INCOMPLETE");
     assert.ok(
@@ -286,11 +302,8 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
     assert.equal(strict.recovery, null);
     assert.equal(strict.calls, 3);
     assert.equal(strict.isolation.retry, null);
-    if (oldPair || oldStock || fault) {
-      assert.throws(
-        () => readDiagnosticParent(request),
-        fault ? /FORMAL_UNRECONCILED/ : /DIAGNOSTIC_EVIDENCE/,
-      );
+    if (fault) {
+      assert.throws(() => readDiagnosticParent(request), /FORMAL_UNRECONCILED/);
       assert.equal(registry.successor(batch), null);
       assert.deepEqual(inventory(area), snapshot);
       continue;
@@ -339,6 +352,7 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
     const id = diag.manifest.runs[1].run;
     const next = diag.select(id).spec;
     assert.equal(next.track, "diagnostic");
+    assert.equal(next.windowPolicy, selected.windowPolicy);
     assert.equal(next.plan.arm, "prokbot");
     assert.deepEqual(diag.manifest.conditions, basis.conditions);
     for (const prev of [

@@ -1,4 +1,8 @@
-import { core } from "../../online/benchmark/measurement/formal/host/core.ts";
+import { freezeChoices } from "../../online/benchmark/measurement/formal/host/choices.ts";
+import {
+  core,
+  selected,
+} from "../../online/benchmark/measurement/formal/host/core.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -35,6 +39,8 @@ import {
 import {
   ids,
   runWindow,
+  phaseOptions,
+  type WindowHeader,
 } from "../../online/benchmark/measurement/formal/host/window.ts";
 import {
   disabledJudge,
@@ -141,7 +147,7 @@ test("H9 rejects public retired stock, window, resume and diagnostic handoffs be
   );
   assert.equal(fs.existsSync(folder(batch)), false);
 });
-test("P8 refuses a P7 source in a new window even with a matching config digest", async (t) => {
+test("D9 refuses a P8 source in a new window even with a matching config digest", async (t) => {
   const batch = tag();
   const dir = create(batch);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -157,7 +163,7 @@ test("P8 refuses a P7 source in a new window even with a matching config digest"
   pin(dir, "window", {
     config,
     digest: formalDigest(config),
-    source: { v3: { commit: "6bdadd114f67d3af1aee37414e048da6bf2cb7a1" } },
+    source: { v3: { commit: "0cf1b6f703485298998689cb74fd36e6f7c4058a" } },
   });
   await assert.rejects(
     formalCommand(["status", "--run", batch]),
@@ -380,7 +386,14 @@ test("W01 double-disabled CLI replays an independently quarantined fixture seal,
       fs.rmSync(root, { recursive: true, force: true });
   });
   const h = sha(batch),
-    sourceFields = { v3: { commit: core }, benchmark: h.slice(0, 40) };
+    module = { commit: core, pi: core, lock: h, dependencies: h },
+    sourceFields = {
+      v2: module,
+      v3: module,
+      dependencies: h,
+      node: process.version,
+      benchmark: h.slice(0, 40),
+    };
   const source = { ...sourceFields, sha256: sha(JSON.stringify(sourceFields)) };
   const route = {
     kind: "fixture" as const,
@@ -396,39 +409,57 @@ test("W01 double-disabled CLI replays an independently quarantined fixture seal,
     tools: ["sandbox_mail", "sandbox_task_registry", "sandbox_resource_read"],
     permissions: ["isolated", "resource-pages-v2"],
   };
-  const conditions = {
-    source: source.sha256,
-    judge: disabledJudge,
-    tooling: h,
-    policy: h,
-    evidence: h,
-    arms: {
-      secretary: { ...common, profile: pairProfile("secretary", 128000) },
-      prokbot: {
-        ...common,
-        profile: pairProfile("prokbot", 128000),
-        prokbotBuild: {
-          variant: "original" as const,
-          fingerprint: h,
-          manifestSha256: h,
-          hostImageId: "sha256:" + h,
-        },
+  const choices = freezeChoices((variant) => {
+    const runtime = sha(variant);
+    return {
+      ...common,
+      runtime,
+      profile: pairProfile(
+        "prokbot",
+        selected.window,
+        variant === "original" ? undefined : variant,
+      ),
+      prokbotBuild: {
+        variant,
+        fingerprint: runtime,
+        manifestSha256: h,
+        hostImageId: "sha256:" + h,
       },
-    },
-  };
-  pin(dir, "window", { source, config, digest: formalDigest(config), seed: h });
-  pin(dir, "work-account", { auth: null });
-  const prepare = async (name: string, id: string) => {
-    const options = {
-      purpose: "window" as const,
-      batch: batch + "-" + name,
-      seed: h,
-      route,
-      semanticTime: example.semanticTime,
-      deadline: example.deadline,
-      ...controls,
-      conditions,
     };
+  });
+  const header: WindowHeader = {
+    source,
+    file: "fixture.json",
+    config,
+    digest: formalDigest(config),
+    seed: h,
+    choices,
+    capacity: [
+      { ...selected, peak: { headroom: 1, x: 189999, lowerBound: 199999 } },
+    ],
+  };
+  pin(dir, "window", header);
+  pin(dir, "work-account", { auth: null });
+  const prepare = async (name: "stock" | "pair", id: string) => {
+    const options = phaseOptions(
+      header,
+      name,
+      "original",
+      name === "stock"
+        ? null
+        : formalDigest(
+            JSON.parse(
+              fs.readFileSync(path.join(dir, "admission.json"), "utf8"),
+            ),
+          ),
+      () => ({
+        secretary: {
+          ...common,
+          profile: pairProfile("secretary", selected.window),
+        },
+        prokbot: choices.original,
+      }),
+    );
     const s = windowSchedule(options),
       { spec, workload } = s.select(id);
     pin(dir, name + "-manifest", {

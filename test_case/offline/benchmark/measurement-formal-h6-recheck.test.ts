@@ -21,13 +21,12 @@ import {
   validate,
 } from "../../online/benchmark/measurement/formal/host/store.ts";
 import {
-  conditions,
-  controls,
   readPin,
   stage,
 } from "../../online/benchmark/measurement/formal/host/work.ts";
 import {
   ids,
+  phaseOptions,
   type WindowHeader,
 } from "../../online/benchmark/measurement/formal/host/window.ts";
 import {
@@ -35,7 +34,7 @@ import {
   freezeFormal,
   type FormalSpec,
 } from "../../online/benchmark/measurement/formal/contract.ts";
-import { disabledJudge } from "../../online/benchmark/measurement/formal/schedule/index.ts";
+import { freezeChoices } from "../../online/benchmark/measurement/formal/host/choices.ts";
 import {
   executeFormal,
   host,
@@ -134,7 +133,13 @@ if (process.env.BENCHMARK_H6_RECHECK === "1")
       const dir = create(batch);
       const file = path.join(dir, "fixture.json");
       writeJSON(file, config);
-      const header = { ...external(file), source, capacity, seed };
+      const header = {
+        ...external(file),
+        source,
+        capacity,
+        seed,
+        choices: freezeChoices(),
+      };
       pin(dir, "window", header);
       pin(dir, "script", { variant, purpose: "HOST_CHECK_ONLY" });
       t.diagnostic(
@@ -152,27 +157,14 @@ if (process.env.BENCHMARK_H6_RECHECK === "1")
           },
         },
         "pair",
-        (readArms) => ({
-          batch: batch + "-pair",
-          purpose: "window",
-          route: config.route,
-          seed,
-          semanticTime: config.semanticTime,
-          deadline: config.deadline,
-          ...controls,
-          conditions: conditions(
-            source.sha256,
+        (readArms) =>
+          phaseOptions(
+            header,
+            "pair",
             variant,
-            {
-              name: "pair",
-              evidence: formalDigest(readPin(dir, "script")),
-              input: header.digest,
-              capacity,
-            },
-            disabledJudge,
+            formalDigest(readPin(dir, "script")),
             readArms,
           ),
-        }),
       );
       const current = () => s.current(id);
       const frozen = await prepareFormal({ current });

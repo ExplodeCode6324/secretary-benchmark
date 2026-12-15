@@ -1,3 +1,5 @@
+import { nativeEvidence } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
+import { windowScope } from "../../online/benchmark/measurement/formal/host/sizing.ts";
 import http from "node:http";
 import { once } from "node:events";
 import { scriptedGrader } from "../../online/benchmark/measurement/v3/grading/index.ts";
@@ -75,6 +77,7 @@ test("nine scheduler-reviewed proofs pin W, scope, status, gaps and exact bytes"
   const dir = isolated(t),
     file = path.join(dir, "matrix.json");
   const scope = {
+    ...windowScope,
     version,
     core,
     benchmark: "f".repeat(40),
@@ -116,6 +119,9 @@ test("nine scheduler-reviewed proofs pin W, scope, status, gaps and exact bytes"
   for (const delta of [
     { accepted: false },
     { benchmark: core },
+    { windowPolicy: "issue8-fixed-200000-v1" },
+    { window: 128000 },
+    { windowPolicy: undefined },
     { selectionHash: sha("else") },
     { matrix: matrix.slice(1) },
     { matrix: [matrix[1], ...matrix.slice(1)] },
@@ -128,6 +134,9 @@ test("nine scheduler-reviewed proofs pin W, scope, status, gaps and exact bytes"
     { coverage: " " },
     { status: "NOT_TESTED" },
     { core: scope.benchmark },
+    { windowPolicy: undefined },
+    { window: 128000 },
+    { windowPolicy: "issue8-fixed-200000-v1" },
   ]) {
     matrix[0] = row(1, delta);
     assert.throws(() => matrixProof(issue(), scope), /R_CORE_PROOF/);
@@ -264,10 +273,13 @@ test(
       "UNKNOWN",
     );
     const arms = {
-      secretary: { ...common, profile: pairProfile("secretary", 128000) },
+      secretary: {
+        ...common,
+        profile: pairProfile("secretary", windowScope.window),
+      },
       prokbot: {
         ...common,
-        profile: pairProfile("prokbot", 128000),
+        profile: pairProfile("prokbot", windowScope.window),
         prokbotBuild: {
           variant: "original" as const,
           fingerprint: h,
@@ -297,7 +309,7 @@ test(
           judge: formalDigest(profile),
           tooling: h,
           policy: h,
-          evidence: h,
+          evidence: nativeEvidence,
           arms,
         },
         route: {
@@ -342,6 +354,7 @@ test(
       copyTree(root!, path.join(out, "G"), inventory(root!));
       const file = path.join(out, "bundle.json");
       const bundle = {
+        ...windowScope,
         version,
         batch,
         purpose,
@@ -558,6 +571,7 @@ async function fullReplay(
   const h = options.conditions.source;
   const file = path.join(out, "bundle.json");
   writeJSON(file, {
+    ...windowScope,
     version,
     batch: options.batch,
     purpose: options.purpose,

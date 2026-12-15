@@ -21,7 +21,9 @@ import {
   mappedModel,
 } from "./measurement-formal-capture-budget.ts";
 
-const profile = pairProfile("secretary", 128000);
+import { core } from "../../online/benchmark/measurement/formal/host/core.ts";
+import { fixedWindow } from "../../online/benchmark/measurement/formal/contract.ts";
+const profile = pairProfile("secretary", fixedWindow);
 const firstUrl = "http://127.0.0.1:1/v1";
 const nextUrl = "http://127.0.0.1:2/v1";
 const rejected = { message: "FORMAL_CAPTURE_BUDGET" };
@@ -75,10 +77,12 @@ function* variants<T extends object>(
   }
 }
 
-test("pinned Core roleModel retains both frozen models and exact modelPolicy bytes", (t) => {
+test("D9 recursive source pins match the reviewed Core and Pi", () => {
   const { commit, pi } = verifySources().v3;
-  assert.equal(commit, "0cf1b6f703485298998689cb74fd36e6f7c4058a");
+  assert.equal(commit, core);
   assert.equal(pi, "16787ad5b2dc748047f314ca1bfe7708f30f54f3");
+});
+test("pinned Core roleModel retains both frozen models and exact modelPolicy bytes", (t) => {
   for (const role of ["main", "task"] as const) {
     const b = profile.roles.find((r) => r.role === role)!;
     const model = mappedModel("<capture>");
@@ -115,6 +119,41 @@ test("pinned Core roleModel retains both frozen models and exact modelPolicy byt
       count++;
     }
     t.diagnostic(role + " model mutations rejected: " + count);
+  }
+});
+
+// Digests of [role, Core policy ID] in role order, computed offline with
+// the literal <capture> address. Neither raw endpoint nor service is needed.
+test("D9 and 128000 controls have distinct stable five-role budget IDs and cannot borrow readbacks", () => {
+  const control = pairProfile("secretary", 128000);
+  for (const [p, other, golden] of [
+    [
+      profile,
+      control,
+      "151d1cbfe6e0852ac9c0983c1c86eb51aea4bfc6324cc3ad1afaf09837d5efaa",
+    ],
+    [
+      control,
+      profile,
+      "111f0de90f079d77f5a565ebf9f79c10d36814d654a2606a935f00db245fa7aa",
+    ],
+  ] as const) {
+    const stable = captureReadback(p, "<capture>");
+    assert.equal(stable.length, 5);
+    assert.equal(
+      fingerprintHash(stable.map((r) => [r.role, r.empty.policy_id])),
+      golden,
+    );
+    for (const url of [firstUrl, nextUrl]) {
+      const rows = captureReadback(p, url);
+      const projected = captureBudget(p, rows, url);
+      assert.equal(
+        fingerprintHash(projected.map((r) => [r.role, r.stable])),
+        golden,
+      );
+      assert.throws(() => captureBudget(other, rows, url), rejected);
+      assert.throws(() => captureBudget(other, rows), rejected);
+    }
   }
 });
 

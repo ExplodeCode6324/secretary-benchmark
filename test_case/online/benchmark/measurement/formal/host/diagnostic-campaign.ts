@@ -1,3 +1,5 @@
+import { requireWindowScope } from "./sizing.ts";
+import { checkPair } from "./choices.ts";
 /** Independent diagnostics. Only the H4/H2 schedule survives a mid-stage handoff.
  * The controller, parent ledger, calibration and result always belong to this child. */
 import path from "node:path";
@@ -92,6 +94,8 @@ type Input = {
 type W = ReturnType<typeof checkedWindow>["h"]["basis"];
 type Gate = Pick<
   W,
+  | "window"
+  | "windowPolicy"
   | "auth"
   | "source"
   | "route"
@@ -285,6 +289,8 @@ function derive(file: string, seed: string, initial: boolean): Diagnostic {
       "window",
     );
     gate = {
+      window: h.basis.window,
+      windowPolicy: h.basis.windowPolicy,
       auth,
       source,
       route,
@@ -303,6 +309,8 @@ function derive(file: string, seed: string, initial: boolean): Diagnostic {
     const { auth, source, served, variant, semanticTime, deadline, arms } =
       h.gate;
     gate = {
+      window: h.gate.scope.window,
+      windowPolicy: h.gate.scope.windowPolicy,
       auth,
       source,
       served,
@@ -364,6 +372,8 @@ function derive(file: string, seed: string, initial: boolean): Diagnostic {
 }
 function options(h: Diagnostic, readArms?: ReadArms): PrivateOptions {
   const g = h.gate;
+  requireWindowScope(g);
+  checkPair(g.arms, g.variant);
   if (h.input.purpose === "diagnostic-transfer")
     return strictOptions(loadBatch(h.input.parent.batch), readArms);
   const current = conditions(

@@ -23,7 +23,7 @@ import { stoppedTunnel } from "../prokbot/recovery.ts";
 import { preSend } from "../prokbot/evidence.ts";
 import type { Schedule, Selected } from "../schedule/batch.ts";
 import { routeEvidence } from "../schedule/route.ts";
-import { nativeEvidence } from "../secretary/native-store.ts";
+import { feedbackScope, nativeEvidence } from "../secretary/native-store.ts";
 import {
   checkCaptureProof,
   emptyPolicy,
@@ -43,7 +43,7 @@ import {
   replayNative,
   type NativeAudit,
 } from "../secretary/native-proof.ts";
-import { pairPolicy, windowVersion } from "../../v3/pair.ts";
+import { pairPolicy } from "../../v3/pair.ts";
 import { usableInput } from "../../v3/config.ts";
 import {
   reportedStage,
@@ -1994,15 +1994,24 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
             "formal.route",
           ],
         });
-        // Only the failed Secretary deliver in a current strict W may be
-        // contained. This proof neither retries it nor issues a successor.
+        // Only a proven failed Secretary deliver in the explicitly reviewed
+        // strict W freeze can leave an independent, unsent diagnostic P slot.
         if (
+          spec.plan.arm !== "secretary" ||
           spec.track !== "private" ||
           spec.purpose !== "window" ||
-          spec.plan.windowVersion !== windowVersion ||
+          spec.plan.lifecyclePolicy !== feedbackScope.version ||
+          spec.plan.windowVersion !== feedbackScope.workload ||
+          spec.windowPolicy !== feedbackScope.windowPolicy ||
+          spec.plan.profile.roles.some(
+            (r) => r.effectiveWindow !== feedbackScope.window,
+          ) ||
+          spec.bindings.evidence !== nativeEvidence ||
           s.manifest.diagnostic ||
           s.manifest.purpose !== "window" ||
-          s.manifest.windowVersion !== windowVersion
+          s.manifest.version !== feedbackScope.version ||
+          s.manifest.windowVersion !== feedbackScope.workload ||
+          s.manifest.conditions.windowPolicy !== feedbackScope.windowPolicy
         )
           result.blockers.push("FEEDBACK/POLICY_BLOCKED");
       });

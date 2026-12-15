@@ -1,3 +1,4 @@
+import { windowScope, requireWindowScope } from "./sizing.ts";
 /** W handoff is a new controller, never a retry of the sealed strict domain.
  * The input seed belongs to the original W. New E1/E2 stages get new seeds. */
 import fs from "node:fs";
@@ -188,7 +189,9 @@ function strict(c: Input, initial: boolean) {
   // Stock is ProkBot-only, so Secretary's native replay cannot detect a
   // superseded evidence contract there. Require both independent freezes.
   check(
-    stock.manifest.conditions.evidence === nativeEvidence &&
+    stock.manifest.conditions.windowPolicy === windowScope.windowPolicy &&
+      pair.manifest.conditions.windowPolicy === windowScope.windowPolicy &&
+      stock.manifest.conditions.evidence === nativeEvidence &&
       pair.manifest.conditions.evidence === nativeEvidence,
     "DIAGNOSTIC_EVIDENCE",
   );
@@ -251,6 +254,7 @@ function strict(c: Input, initial: boolean) {
           p.batch,
           {
             version,
+            ...windowScope,
             core,
             benchmark: h.source.benchmark,
             selectionHash: verdict.selectionHash,
@@ -268,6 +272,7 @@ function strict(c: Input, initial: boolean) {
     "DIAGNOSTIC_VERSION",
   );
   const basis = {
+    ...windowScope,
     version: diagnostic,
     purpose: c.purpose,
     batch: c.batch,
@@ -308,6 +313,7 @@ export function windowHeader(batch: string) {
   singleHeader(dir, "diagnostic-window");
   const header = readPin<Header>(dir, "diagnostic-window");
   fields(header, ["file", "config", "basis"]);
+  requireWindowScope(header.basis);
   check(
     header.config.batch === batch && equal(input(header.file), header.config),
     "DIAGNOSTIC_DRIFT",

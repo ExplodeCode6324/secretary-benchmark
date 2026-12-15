@@ -1,3 +1,6 @@
+import { core } from "./core.ts";
+import { requireWindowScope } from "./sizing.ts";
+import { checkPair } from "./choices.ts";
 import { reply } from "../secretary/witness.ts";
 import { framesOf } from "../secretary/lifecycle.ts";
 import { link, openBatch, untouchedSuffix } from "./registry.ts";
@@ -142,10 +145,29 @@ export function offline<T>(f: () => T) {
     });
   }
 }
+// validate before reproducing a saved schedule or obtaining either arm.
+// The full W, R-Core and live-cold readers run independently in historical().
+function checkHandoff(h: Header) {
+  const { config, gate } = h;
+  const w = config.prior.window;
+  requireWindowScope(gate.scope);
+  check(
+    gate.scope.core === core &&
+      gate.source.v3.commit === core &&
+      gate.scope.version === version &&
+      gate.scope.selectionHash === w.selectionHash &&
+      gate.cold.windowReceipt === w.selectionHash &&
+      gate.decision === w.decision &&
+      config.batch !== w.batch,
+    "FORMAL_PRIVATE_HANDOFF",
+  );
+  checkPair(gate.arms, gate.variant);
+}
 export function loadBatch(batch: string) {
   const dir = folder(batch);
   singleHeader(dir, "campaign");
   const h = readPin<Header>(dir, "campaign");
+  checkHandoff(h);
   check(
     h.config.batch === batch &&
       h.root === path.join(repository, ".local/benchmark/issue8-materials/G") &&
@@ -187,6 +209,7 @@ function fresh(h: Header) {
 }
 export function options(h: Header, readArms?: ReadArms): PrivateOptions {
   const { config: c, gate, seed, root, profile } = h;
+  checkHandoff(h);
   const conditionsNow = conditions(
     gate.source.sha256,
     gate.variant,

@@ -8,7 +8,11 @@ import { registerHooks } from "node:module";
 import { sha } from "../../online/benchmark/io.ts";
 import { pairProfile } from "../../online/benchmark/measurement/v3/pair.ts";
 import { prepareFormal } from "../../online/benchmark/measurement/formal/run.ts";
-import { formalDigest } from "../../online/benchmark/measurement/formal/contract.ts";
+import {
+  formalDigest,
+  fixedWindow,
+  fixedWindowPolicy,
+} from "../../online/benchmark/measurement/formal/contract.ts";
 import {
   formalRoot,
   load,
@@ -35,7 +39,7 @@ const secretary = {
   adapter: h,
   initial: h,
   prompts: h,
-  profile: pairProfile("secretary", 128000),
+  profile: pairProfile("secretary", fixedWindow),
   tools: ["sandbox_mail", "sandbox_task_registry", "sandbox_resource_read"],
   permissions: ["isolated", "resource-pages-v2"],
 };
@@ -55,6 +59,7 @@ function fixture() {
     maxDurationMs: 180000,
     maxSteps: 180,
     conditions: {
+      windowPolicy: fixedWindowPolicy,
       source: h,
       tooling: h,
       policy: h,
@@ -64,7 +69,7 @@ function fixture() {
         secretary,
         prokbot: {
           ...secretary,
-          profile: pairProfile("prokbot", 128000),
+          profile: pairProfile("prokbot", fixedWindow),
           prokbotBuild: {
             variant: "original",
             fingerprint: h,

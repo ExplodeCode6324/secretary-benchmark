@@ -10,6 +10,14 @@ import type { ActionSource } from "./native-action.ts";
 export const nativeVersion = "native-store-v2";
 export const feedbackVersion = "feedback-v1";
 export const captureBudgetVersion = "capture-budget-v1";
+// New policies and workloads require a separate review and evidence freeze.
+export const feedbackScope = Object.freeze({
+  isolation: "private-window-diagnostic-v2",
+  version: "issue8-private-pair-v2",
+  workload: "issue8-private-window-v4",
+  windowPolicy: "issue8-fixed-200000-v2",
+  window: 200000,
+} as const);
 export const nativeEvidence = formalDigest({
   version: pairPolicy,
   schema: "formal-seal-v1",
@@ -26,7 +34,7 @@ export const nativeEvidence = formalDigest({
   captureBudget: captureBudgetVersion,
   feedback: {
     version: feedbackVersion,
-    isolation: "private-window-diagnostic-v1",
+    scope: feedbackScope,
     shutdownTransactions: [],
   },
   effects: "workspace-first-create-v1",

@@ -1,10 +1,12 @@
 {
   "version": "issue8-private-pair-v2",
+  "windowPolicy": "issue8-fixed-200000-v2",
+  "window": 200000,
+  "expansion": null,
   "purpose": "window",
   "workload": "issue8-private-window-v4",
-  "window": 128000,
   "candidates": [
-    128000
+    200000
   ],
   "workPolicy": "off-v1",
   "opportunityPolicy": "issue8-native-recovery-v1",

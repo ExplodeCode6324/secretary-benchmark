@@ -18,6 +18,7 @@ import path from "node:path";
 import { sha } from "../../online/benchmark/io.ts";
 import {
   formalDigest,
+  fixedWindowPolicy,
   freezeFormal,
 } from "../../online/benchmark/measurement/formal/contract.ts";
 
@@ -43,7 +44,12 @@ export const build = {
   manifestSha256: h,
   hostImageId: "sha256:" + h,
 };
-export function scheduleFor(evidence: string, diagnostic = false) {
+export function scheduleFor(
+  evidence: string,
+  diagnostic = false,
+  window = 200000,
+  marked = true,
+) {
   return windowSchedule({
     ...(diagnostic ? { diagnostic: "issue8-diagnostic-v1" } : {}),
     purpose: "window",
@@ -57,23 +63,26 @@ export function scheduleFor(evidence: string, diagnostic = false) {
     maxDurationMs: 180000,
     maxSteps: 180,
     conditions: {
+      ...(marked ? { windowPolicy: fixedWindowPolicy } : {}),
       source: h,
       judge: disabledJudge,
       tooling: h,
       policy: h,
       evidence,
       arms: {
-        secretary: { ...common, profile: pairProfile("secretary", 128000) },
+        secretary: { ...common, profile: pairProfile("secretary", window) },
         prokbot: {
           ...common,
-          profile: pairProfile("prokbot", 128000),
+          profile: pairProfile("prokbot", window),
           prokbotBuild: build,
         },
       },
     },
   });
 }
-export const schedule = scheduleFor(nativeEvidence);
+// The P8 capacity control retains its 128000 profile and original rejection.
+export const schedule = scheduleFor(nativeEvidence, false, 128000, false);
+export const feedbackSchedule = scheduleFor(nativeEvidence);
 export function journal(
   root: string,
   armIndex: 0 | 1,

@@ -72,7 +72,7 @@ export function stock(
       boxNoHostSecretsOrDockerSocket: true,
     },
     operatorSettings: {
-      contextWindowTokens: 128000,
+      contextWindowTokens: spec.plan.profile.roles[0].effectiveWindow,
       model: go.model,
       summaryThresholdTokens: spec.plan.profile.summaryThreshold,
       route: { effort: "none", fallbacks: 0, adaptiveClassifier: false },

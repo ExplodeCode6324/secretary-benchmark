@@ -68,34 +68,38 @@ const common = {
   prompts: h,
   adapter: h,
 };
-const schedule = windowSchedule({
-  ...config,
-  batch: "synthetic",
-  purpose: "window",
-  route: { kind: "go" },
-  idleMs: 120000,
-  backoffMs: 1000,
-  conditions: {
-    source: h,
-    tooling: h,
-    judge: disabledJudge,
-    evidence: h,
-    policy: h,
-    arms: {
-      secretary: { ...common, profile: pairProfile("secretary", 128000) },
-      prokbot: {
-        ...common,
-        profile: pairProfile("prokbot", 128000, "native-budget-v1"),
-        prokbotBuild: {
-          variant: "native-budget-v1",
-          manifestSha256: h,
-          fingerprint: h,
-          hostImageId: "sha256:" + h,
+function frozenW(window: number, marker = false) {
+  return windowSchedule({
+    ...config,
+    batch: "synthetic",
+    purpose: "window",
+    route: { kind: "go" },
+    idleMs: 120000,
+    backoffMs: 1000,
+    conditions: {
+      ...(marker ? { windowPolicy: selected.windowPolicy } : {}),
+      source: h,
+      tooling: h,
+      judge: disabledJudge,
+      evidence: h,
+      policy: h,
+      arms: {
+        secretary: { ...common, profile: pairProfile("secretary", window) },
+        prokbot: {
+          ...common,
+          profile: pairProfile("prokbot", window, "native-budget-v1"),
+          prokbotBuild: {
+            variant: "native-budget-v1",
+            manifestSha256: h,
+            fingerprint: h,
+            hostImageId: "sha256:" + h,
+          },
         },
       },
     },
-  },
-});
+  });
+}
+const schedule = frozenW(128000);
 const spec = (arm: "secretary" | "prokbot") =>
   structuredClone(schedule.select("synthetic.window.W-" + arm).spec);
 test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action sequence and checks the same selection in S", () => {
@@ -108,7 +112,9 @@ test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action seq
     [12, 12],
   );
   assert.equal(schedule.manifest.approvalPolicy, approvalPolicy);
-  const p = spec("prokbot");
+  const w = frozenW(selected.window, true);
+  assert.equal(w.materials, schedule.materials);
+  const p = w.select("synthetic.window.W-prokbot").spec;
   const receipt = {
     version: pairPolicy,
     purpose: "W",
@@ -118,9 +124,10 @@ test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action seq
     benchmark: "e".repeat(40),
     configuration: selected.configuration,
     window: selected.window,
+    windowPolicy: selected.windowPolicy,
     variant: "native-budget-v1",
     servedVersion: "UNKNOWN",
-    materials: schedule.materials,
+    materials: w.materials,
     opportunities: formalDigest(p.plan.opportunities),
     decision: h,
     evidence: { secretary: sha("S"), prokbot: sha("P") },
@@ -137,6 +144,8 @@ test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action seq
     expansion: null,
   };
   assert.equal(checkSelection(receipt), sha(JSON.stringify(receipt)));
+  const stock = { ...receipt, variant: "original", excluded: [] };
+  assert.equal(checkSelection(stock), sha(JSON.stringify(stock)));
   for (const delta of [
     { core: "665f8d355b039b28d64da56e4b352468c9f7fdc2" },
     { coreCapacity: { ...receipt.coreCapacity, label: "s125-p4-cold" } },
@@ -148,6 +157,24 @@ test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action seq
       },
     },
     { workPolicy: "low" },
+    { windowPolicy: undefined },
+    { windowPolicy: "issue8-fixed-200000-v1" },
+    { window: 128000, candidates: [128000] },
+    {
+      expansion: {
+        arm: "prokbot",
+        reason: "HEALTHY_CAPACITY_OVERFLOW",
+        x: 200000,
+        evidence: h,
+        limit: 1000000,
+      },
+    },
+    {
+      excluded: [{ window: 128000, reason: "FORMAL_CAP_UNKNOWN", evidence: h }],
+    },
+    { excluded: [...receipt.excluded, ...receipt.excluded] },
+    { variant: "original" },
+    { core: "0cf1b6f703485298998689cb74fd36e6f7c4058a" },
     { deadline: "2098-01-01T00:00:00.000Z" },
     { identity: null },
     { excluded: [] },
@@ -156,20 +183,20 @@ test("P4 binds W4 and two twelve-source opportunities, keeps exact W3 action seq
     assert.throws(() => checkSelection({ ...receipt, ...delta }));
   }
 });
-test("P8 requires the sealed branch even at the pinned S commit", () => {
-  assert.equal(core, "0cf1b6f703485298998689cb74fd36e6f7c4058a");
-  assert.equal(selected.label, "s125-p8-cold");
+test("D9 requires the sealed branch even at the pinned S commit", () => {
+  assert.equal(core, "2c2cd4426512918b0ab364f63b34e61cc62a61a5");
+  assert.equal(selected.label, "s125-p9-exit-r2-cold");
   assert.equal(
     selected.closed,
-    "a93ea41edc8097fe927299a27e6301ef24d30ff919ce558e963974402549b5f1",
+    "cffc120bae35d47d0ae5a289ae4f6200615a3c18fd96573333cc8a44a3790120",
   );
   assert.equal(
     selected.configuration,
-    "f919e231360ed1b2ebc0824992dffa671f7f6d8772039e42be6d2f5d56192a10",
+    "052827124c6b1f40edf58e7cad803be4606f22b34d6b47c9700120ec04c88721",
   );
   assert.equal(
     selected.report,
-    "e646e45dae2f5ce4bf2abd2dd46856aaceccb51cb8108ecdc4a3e2617ad90d7f",
+    "03ac1e4b080fec53fcb0494118e035ac34269a12845a5d34c7a81ef7e98346f3",
   );
   // The recursive SUT is a detached reader, not the branch holding the seal.
   assert.throws(() => capacities(secretaryRoot), /FORMAL_CORE_CHECKOUT/);
@@ -179,6 +206,19 @@ test("P4 rejects unpinned windows, old dispatch, wrong cap, policy or deadline d
   validate(c);
   for (const change of [
     { window: 128001 },
+    { window: 128000, candidates: [128000] },
+    { window: 500000, candidates: [500000] },
+    { windowPolicy: undefined },
+    { windowPolicy: "issue8-fixed-200000-v1" },
+    {
+      expansion: {
+        arm: "prokbot",
+        reason: "HEALTHY_CAPACITY_OVERFLOW",
+        x: 200000,
+        evidence: h,
+        limit: 1000000,
+      },
+    },
     { window: 100000 },
     { approvalPolicy: "low" },
     { candidates: [128000, 128001] },

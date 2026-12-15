@@ -1,3 +1,6 @@
+import { windowScope, requireWindowScope } from "./sizing.ts";
+import { checkPair } from "./choices.ts";
+import { nativeEvidence } from "../secretary/native-store.ts";
 import path from "node:path";
 import { compareWSource } from "./lineage.ts";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -12,7 +15,7 @@ import { formalRoot, verifyFormal } from "../journal.ts";
 import { ids, windowReport, type WindowHeader } from "./window.ts";
 
 export type FilePin = { file: string; sha256: string };
-export type Scope = {
+export type Scope = typeof windowScope & {
   version: typeof version;
   core: string;
   benchmark: string;
@@ -56,9 +59,12 @@ export function pinned<T>(p: FilePin) {
   return data;
 }
 export function matrixProof(ref: FilePin, scope: Scope) {
+  requireWindowScope(scope);
   const m = pinned<Matrix>(ref);
   fields(m, [
     "version",
+    "windowPolicy",
+    "window",
     "core",
     "benchmark",
     "selectionHash",
@@ -68,7 +74,11 @@ export function matrixProof(ref: FilePin, scope: Scope) {
   ]);
   fields(m.cold, ["label", "closed"]);
   const scoped = (r: Scope) =>
-    r.version === scope.version &&
+    r.version === version &&
+    scope.version === version &&
+    r.windowPolicy === scope.windowPolicy &&
+    r.window === scope.window &&
+    scope.core === core &&
     r.core === core &&
     r.benchmark === scope.benchmark &&
     r.selectionHash === scope.selectionHash;
@@ -194,7 +204,9 @@ export function historical(batch: string, prior: Prerequisites) {
       batch !== w.batch,
     "FORMAL_W_NOT_ACCEPTED",
   );
+  requireWindowScope(result);
   const scope = {
+    ...windowScope,
     version,
     core,
     benchmark: h.source.benchmark,
@@ -212,10 +224,22 @@ export function historical(batch: string, prior: Prerequisites) {
   const pair = readPin<{
     options: import("../schedule/batch.ts").WindowOptions;
   }>(dir, "pair-manifest");
+  check(
+    pair.options.conditions.windowPolicy === scope.windowPolicy &&
+      pair.options.conditions.evidence === nativeEvidence,
+    "FORMAL_W_HANDOFF",
+  );
+  checkPair(pair.options.conditions.arms, result.variant);
   const windowTimes = ids(w.batch).map((id, i) => {
     const r = readPin<{ id: string; digest: string }>(dir, id + "-seal");
     const v = verifyFormal(formalRoot(id), r.digest);
-    check(r.id === id && v.frozen.spec.plan.run === id, "FORMAL_W_SEAL");
+    check(
+      r.id === id &&
+        v.frozen.spec.plan.run === id &&
+        v.frozen.spec.windowPolicy === scope.windowPolicy &&
+        v.frozen.spec.bindings.evidence === nativeEvidence,
+      "FORMAL_W_SEAL",
+    );
     return {
       stage: i ? "pair" : "stock",
       arm: v.frozen.spec.plan.arm,

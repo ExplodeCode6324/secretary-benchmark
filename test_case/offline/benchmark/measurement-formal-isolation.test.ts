@@ -2,7 +2,8 @@ import {
   h,
   endpoint,
   now,
-  schedule,
+  schedule as control,
+  feedbackSchedule as schedule,
   scheduleFor,
   journal,
   cursorFor,
@@ -52,12 +53,14 @@ function fixture(
   fault = "",
   mode: "stock" | "capacity" | "complete" = "stock",
   pauses: number[] = [],
+  frozen = schedule,
 ) {
+  const schedule = frozen;
   const base = path.join(repository, ".local/benchmark");
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   const root = fs.mkdtempSync(path.join(base, "test-isolation-"));
   try {
-    const log = journal(root, mode === "stock" ? 1 : 0, fault);
+    const log = journal(root, mode === "stock" ? 1 : 0, fault, schedule);
     if (mode === "stock") stock(log, fault);
     else secretary(log, fault, mode === "complete", pauses);
     const digest = sealJournal(root, log, mode === "complete");
@@ -371,6 +374,8 @@ function capacity(
   if (early) previous.push(early.call);
   const state = "CAPACITY_BLOCKED";
   const budget = coreBudget(spec.plan.profile.roles[0], false, 4096);
+  // Synthetic over-budget frame. The original control remains 124510 at 128000.
+  const estimate = budget.usable_input_tokens + (124510 - 109312);
   const jobs = [job];
   const first = {
     state,
@@ -394,8 +399,8 @@ function capacity(
         loop_id: "loop",
         request_budget: {
           ...budget,
-          estimated_tokens: 124510,
-          occupancy: 124510 / budget.usable_input_tokens,
+          estimated_tokens: estimate,
+          occupancy: estimate / budget.usable_input_tokens,
           usable_input_tokens:
             fault === "bad-budget" ? 0 : budget.usable_input_tokens,
         },
@@ -1516,7 +1521,31 @@ function secretary(
   if (fault === "after-order") record("secretary.wait", { command: "retry" });
   finish(false);
 }
-test("I9 sealed PAUSED captures keep budgets local across the scheduled restart", () => {
+test("128000 refusal and PAUSED controls preserve their original budgets without D9 admission", () => {
+  assert.equal(
+    control.manifest.conditions.arms.secretary.profile.roles[0].effectiveWindow,
+    128000,
+  );
+  assert.ok(!("windowPolicy" in control.manifest.conditions));
+  const refusal = fixture("", "capacity", [], control);
+  assert.deepEqual(refusal.blockers, []);
+  assert.equal(refusal.retry?.sent, false);
+  assert.equal(refusal.retry?.lastInput, "CLAIMED");
+  const paused = fixture("", "complete", [0, 0, 16], control);
+  assert.deepEqual(paused.blockers, []);
+  assert.equal(paused.bound, 29);
+  assert.deepEqual(paused.cuts, [0, 0]);
+});
+test("D9 sealed PAUSED captures keep budgets local across the scheduled restart", () => {
+  assert.equal(
+    schedule.manifest.conditions.windowPolicy,
+    "issue8-fixed-200000-v2",
+  );
+  assert.equal(
+    schedule.manifest.conditions.arms.secretary.profile.roles[0]
+      .effectiveWindow,
+    200000,
+  );
   const steps = schedule.select(schedule.manifest.runs[0].run).workload.steps;
   const restart = steps.findIndex((s) => s.action === "restart");
   for (const [fault, pauses] of [
@@ -1609,6 +1638,8 @@ test("I9 only completed PAUSED prefixes can enter recovery, never cleanup's ACTI
     "empty-orphan",
     "empty-scoped",
     "empty-old",
+    "empty-i9",
+    "empty-i9-marked",
   ]) {
     const base = path.join(repository, ".local/benchmark");
     fs.mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -1619,7 +1650,13 @@ test("I9 only completed PAUSED prefixes can enter recovery, never cleanup's ACTI
         root,
         0,
         fault,
-        fault === "empty-old" ? scheduleFor(prior.C9) : schedule,
+        fault === "empty-i9"
+          ? scheduleFor(prior.I9, false, 128000, false)
+          : fault === "empty-i9-marked"
+            ? scheduleFor(prior.I9)
+            : fault === "empty-old"
+              ? scheduleFor(prior.C9)
+              : schedule,
       );
       let checked = 0;
       secretary(j, fault, true, preboot ? [0, 0] : [1], (closing) => {

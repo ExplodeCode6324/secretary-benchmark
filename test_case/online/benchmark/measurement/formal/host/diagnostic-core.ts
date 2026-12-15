@@ -1,3 +1,5 @@
+import { windowScope, requireWindowScope } from "./sizing.ts";
+import { version } from "../schedule/index.ts";
 /** A selected W may enter diagnostics only via an explicitly frozen R-Core gap.
  * The input references the original assessment. It cannot mint acceptance. */
 import { requireThat as check } from "../../../io.ts";
@@ -5,13 +7,13 @@ import { formalDigest } from "../contract.ts";
 import { pinned, type FilePin, type Scope } from "./gate.ts";
 import { fields } from "./store.ts";
 import { diagnostic } from "./registry.ts";
-import { liveCold } from "./core.ts";
+import { core, liveCold } from "./core.ts";
 type Item = {
   item: number;
   status: "PASS" | "PASS_WITH_GAPS" | "FAIL" | "NOT_TESTED" | "BLOCKED";
   proof: FilePin | null;
 };
-type Gap = {
+type Gap = typeof windowScope & {
   version: typeof diagnostic;
   purpose: "diagnostic-r-core-gap";
   batch: string;
@@ -36,10 +38,13 @@ export function coreGap(
   variant: string,
 ) {
   check(ref, "DIAGNOSTIC_CORE_GAP_REQUIRED");
+  requireWindowScope(scope);
   const gap = pinned<Gap>(ref);
   fields(gap, [
     "version",
     "purpose",
+    "windowPolicy",
+    "window",
     "batch",
     "selectionHash",
     "matrix",
@@ -47,6 +52,10 @@ export function coreGap(
   ]);
   check(
     gap.version === diagnostic &&
+      scope.core === core &&
+      scope.version === version &&
+      gap.windowPolicy === scope.windowPolicy &&
+      gap.window === scope.window &&
       gap.purpose === "diagnostic-r-core-gap" &&
       gap.batch === batch &&
       gap.selectionHash === scope.selectionHash &&
@@ -68,6 +77,8 @@ export function coreGap(
       const p = pinned<Proof>(proof);
       fields(p, [
         "version",
+        "windowPolicy",
+        "window",
         "core",
         "benchmark",
         "selectionHash",
@@ -79,6 +90,8 @@ export function coreGap(
       ]);
       check(
         p.version === scope.version &&
+          p.windowPolicy === scope.windowPolicy &&
+          p.window === scope.window &&
           p.core === scope.core &&
           p.benchmark === scope.benchmark &&
           p.selectionHash === scope.selectionHash &&

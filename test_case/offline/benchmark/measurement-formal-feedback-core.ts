@@ -1,6 +1,7 @@
 /** Minimal Core history for a plain MASTER input and a distinct scheduler loop. */
 import assert from "node:assert/strict";
 import { randomUUID as id } from "node:crypto";
+import { usableInput } from "../../online/benchmark/measurement/v3/config.ts";
 import { sha } from "../../online/benchmark/io.ts";
 import { formalDigest, go } from "../../online/benchmark/measurement/formal/contract.ts";
 import type { SourceRequest } from "../../online/benchmark/measurement/v3/secretary/observer.ts";
@@ -92,9 +93,13 @@ export function core(j: Journal, s: Store, fault: string) {
         content_sha256: input.payload.sha256,
       },
     };
+    // Negative fixture only. Scale synthetic history for this byte-fallback
+    // estimate. This is not a tokenizer model or a measured W trajectory.
+    const mainBudget = j.spec.plan.profile.roles.find((b) => b.role === "main")!;
+    const history = 11500 + (usableInput(mainBudget) - 109312) / " history".length;
     const raw: Row[] = [
       systemMessage,
-      { role: "user", content: " history".repeat(11500), timestamp: 0 },
+      { role: "user", content: " history".repeat(history), timestamp: 0 },
       turn,
       message,
     ];

@@ -1,5 +1,23 @@
 import { requireThat as check } from "../../../io.ts";
 import { firstWindow, isP4Window } from "../../v3/pair.ts";
+import { fixedWindow, fixedWindowPolicy } from "../contract.ts";
+
+export const windowScope = Object.freeze({
+  window: fixedWindow,
+  windowPolicy: fixedWindowPolicy,
+});
+
+export function requireWindowScope(row: {
+  window?: unknown;
+  windowPolicy?: unknown;
+}) {
+  check(
+    row.windowPolicy === fixedWindowPolicy && row.window === fixedWindow,
+    "FORMAL_W_SCOPE",
+  );
+}
+
+// Historical P4 math only. A D9 execution cannot consume an expansion.
 export type Expansion = {
   reason: "HEALTHY_CAPACITY_OVERFLOW";
   arm: "secretary" | "prokbot";

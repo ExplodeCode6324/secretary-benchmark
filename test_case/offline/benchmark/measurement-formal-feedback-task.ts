@@ -233,7 +233,7 @@ export function proposeTask(j: Journal, s: Store, loop: string, index: number, t
       observed_at: now,
     });
     const feedback = row("Feedback", {
-      id: stable("task-feedback:RESULT:" + result.id),
+      id: fault === "feedback-id" ? id() : stable("task-feedback:RESULT:" + result.id),
       scope_id: null,
       task_id,
       execution_id,
@@ -246,8 +246,19 @@ export function proposeTask(j: Journal, s: Store, loop: string, index: number, t
       input_id: null,
       created_at: now,
     });
-    e = revise(e, { state: "SUCCEEDED", result_id: result.id, ended_at: now });
-    commit([result, e, feedback], [event("execution.finished", result, scope)]);
+    e = revise(e, {
+      state: fault === "execution-failed" ? "FAILED" : "SUCCEEDED",
+      result_id: fault === "execution-result" ? id() : result.id,
+      ended_at: now,
+    });
+    const finished = event("execution.finished", result, scope);
+    if (fault === "split-feedback") {
+      commit([result, e], [finished]);
+      commit([feedback]);
+    } else if (fault === "split-execution") {
+      commit([result, feedback], [finished]);
+      commit([e]);
+    } else commit([result, e, feedback], [finished]);
     const content = [
       {
         type: "text",

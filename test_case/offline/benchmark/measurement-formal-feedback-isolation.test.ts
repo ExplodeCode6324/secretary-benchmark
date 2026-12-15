@@ -205,6 +205,10 @@ for (const early of [false, true]) {
 function blocked(fault: string, expected: string, frozen = schedule) {
   const r = read(fault, false, frozen);
   assert.ok(r.blockers.includes(expected), fault + ": " + JSON.stringify(r.blockers));
+  if (expected.startsWith("FEEDBACK/")) {
+    assert.deepEqual(r.blockers, [expected], fault);
+    assert.equal(r.retryEvidence?.proof, "CONFLICT", fault);
+  }
   assert.ok(!r.blockers.includes(policy), fault);
   assert.equal(r.feedback, undefined, fault);
   assert.equal(r.retryEvidence?.eligibility, "UNVERIFIED", fault);
@@ -247,12 +251,16 @@ const conflicts: Record<string, string[]> = {
   "FEEDBACK/FEEDBACK_PROPOSAL_RESULT": ["proposal-index"],
   "FEEDBACK/ACTION_EXECUTION": ["attempt"],
   "FEEDBACK/FEEDBACK_SUBMIT": ["submission", "tool-failed", "duplicate-submit"],
-  "FEEDBACK/FEEDBACK_QUEUE": ["kind", "other-result"],
+  "FEEDBACK/FEEDBACK_QUEUE": ["kind", "other-result", "feedback-id", "split-feedback"],
+  "FEEDBACK/FEEDBACK_RESULT": ["split-execution", "execution-result", "execution-failed"],
+  "FEEDBACK/FEEDBACK_BACKLOG": ["active-loop", "claimed-inputs"],
+  "FEEDBACK/FEEDBACK_CALL_COUNT": ["extra-payload"],
+  "RETRY/FORMAL_ISOLATION_BLOCK": ["sent"],
   "FEEDBACK/FEEDBACK_ACCEPTANCE": ["producer", "reverse-link"],
   "FEEDBACK/FEEDBACK_DELIVERY": ["new-feedback"],
   "FEEDBACK/FEEDBACK_BOUNDARY": ["backlog", "extra-call"],
   "FEEDBACK/FEEDBACK_REFUSAL": ["stale-loop", "final"],
-  "FEEDBACK/FEEDBACK_SOURCE": ["substitute"],
+  "FEEDBACK/FEEDBACK_SOURCE": ["substitute", "content-hash"],
   "FEEDBACK/FEEDBACK_BUDGET": ["estimate", "estimator", "policy", "world"],
   "FEEDBACK/FEEDBACK_LOCAL_ERROR": ["no-local-error"],
   "FEEDBACK/FEEDBACK_GUARD": ["ancestor"],
@@ -278,8 +286,11 @@ const conflicts: Record<string, string[]> = {
   "EFFECTS/NATIVE_ORPHAN_OBJECT": ["orphan"],
   "EFFECTS/NATIVE_TASK_DIRECTORY": ["workspace"],
   "EFFECTS/LEDGER_CHECKPOINT_VERSION": ["ledger"],
-  "FEEDBACK/FEEDBACK_PUBLICATION": ["lifecycle"],
-  "FEEDBACK/FEEDBACK_TAIL": ["missing-pages"],
+  "FEEDBACK/FEEDBACK_PUBLICATION": [
+    "lifecycle", "publication-session", "publication-watermark", "publication-call", "publication-kind",
+  ],
+  "EFFECTS/NATIVE_MEMBER": ["store-kind"],
+  "FEEDBACK/FEEDBACK_TAIL": ["missing-pages", "closed-task"],
   "RESERVATIONS/FORMAL_ISOLATION_RESERVATIONS": ["late-wire", "duplicate-response"],
   "RETRY/FORMAL_ISOLATION_MISSING_NATIVE_FIRST": ["missing-first"],
 };

@@ -312,7 +312,13 @@ export function feedbackFixture(root: string, fault = "", early = false, frozenS
     const { checkpoints } = replay(root);
     const prefix = framesOf({ checkpoints, json: (ref) => JSON.parse(load(root, ref).toString()) });
     const life = lifecycle({ plan: spec.plan, freeze: frozen.freeze }, j.workload, prefix);
-    const meta = { sourceVersion: version, session: j.absent, watermark: j.absent };
+    const meta = {
+      sourceVersion: version,
+      session: fault === "publication-session" ? { value: session } : j.absent,
+      watermark: fault === "publication-watermark" ? watermark : j.absent,
+      ...(fault === "publication-call" ? { call: { value: current[0].call.id } } : {}),
+      ...(fault === "publication-kind" ? { kind: "runtime" as const } : {}),
+    };
     j.step(i - 1);
     record("secretary.lifecycle", fault === "lifecycle" ? { ...life, cuts: ["forged"] } : life, 1, meta);
     if (fault !== "missing-pages")
@@ -331,7 +337,7 @@ export function feedbackFixture(root: string, fault = "", early = false, frozenS
     if (fault === "workspace") closed.end.files = closed.end.files.filter((f) => !f.path.endsWith("/work"));
     if (fault === "cas")
       store.objects = store.objects.filter(([k]) => k !== first.block.payload.request_ref.sha256);
-    record("secretary.native-store", store);
+    record("secretary.native-store", store, 1, fault === "store-kind" ? { kind: "host" } : {});
     record("secretary.final-native", {
       owner,
       generation,
@@ -361,7 +367,8 @@ export function feedbackFixture(root: string, fault = "", early = false, frozenS
       1,
       { kind: "runtime" },
     );
-    record("secretary.native-closed", closed);
+    record("secretary.native-closed", closed, 1,
+      fault === "closed-task" ? { task: { value: blocked.task.task.id } } : {});
     const archive = host.archive();
     if (fault === "ledger") archive.pageDomain = h;
     record("secretary.final-ledger", archive);

@@ -317,6 +317,7 @@ export function core(j: Journal, s: Store, fault: string) {
     const request = structuredClone(next.request());
     if (fault === "substitute")
       request.at(-1)!.secretary_input = { ...request.at(-1)!.secretary_input, input_id: id() };
+    if (fault === "content-hash") request.at(-1)!.secretary_input.content_sha256 = sha("foreign");
     const d = budget(j, request);
     if (fault === "estimator") d.count_source = "usage_derived_estimate";
     if (fault === "policy") d.policy_id = sha("foreign policy");
@@ -343,10 +344,18 @@ export function core(j: Journal, s: Store, fault: string) {
       request_budget: d,
       source_context_id,
       error,
-      sent: false,
+      sent: fault === "sent",
       ...(fault === "final" ? { stage: "final" } : {}),
     };
     const [blocked] = commit([], [event("model.capacity_blocked", payload, main)]);
+    if (fault === "extra-payload")
+      commit([], [event("model.payload", {
+        call_id: id(),
+        loop_id: next.input.loop_id,
+        context_id: source_context_id,
+        payload_ref: payload.request_ref,
+        role: "main",
+      }, main)]);
     if (fault === "extra-call")
       commit([row("ModelCall", { scope: main, state: "IN_FLIGHT", context_id: source_context_id })]);
     // Pi Agent.handleRunFailure emits a local assistant and a checkpoint,
@@ -367,7 +376,13 @@ export function core(j: Journal, s: Store, fault: string) {
       });
     }
     commit(
-      [update({ state, recovery_error: error, model_blocked_call: null })],
+      [update({
+        state,
+        recovery_error: error,
+        model_blocked_call: null,
+        ...(fault === "active-loop" ? { active_loop_id: prior } : {}),
+        ...(fault === "claimed-inputs" ? { claimed_input_ids: [] } : {}),
+      })],
       [event("host.blocked", { error })],
     );
     const { sequence, digest } = s.cursor();

@@ -580,7 +580,9 @@ for (let bad = 0; bad < 4; bad++)
 
 for (const form of ["terminal", "stopped", "ledger"] as const)
   test(
-    "quarantine is permanent even across a later Session revision with " + form,
+    form === "ledger"
+      ? "a regular ledger after quarantine fails before any later generation"
+      : "quarantine forbids a later Session revision with " + form,
     (t) => {
       const f = fixture(["write"]);
       t.after(f.remove);

@@ -1827,9 +1827,10 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
                     y.state === "HANDLED",
                 ),
             )
-          )
+          ) {
+            detail.proof = "CONFLICT";
             candidate = b;
-          else result.retry = originalRetry(b);
+          } else result.retry = originalRetry(b);
         });
         if (detail.stage && detail.outcome === "MISSING")
           detail.proof = "MISSING";

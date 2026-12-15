@@ -56,6 +56,23 @@ function index(v: Verified, r: EvidenceRef) {
   );
 }
 
+// H2 run.record defaults for every slot the publisher does not bind.
+// Keep replay independent of the controller and its authorization module.
+const unbound = {
+  reason: "UNOBSERVED",
+  detail: "No independent binding at collection",
+};
+function noIds(r: EvidenceRef) {
+  return (
+    equal(r.call, unbound) &&
+    equal(r.task, unbound) &&
+    equal(r.execution, unbound)
+  );
+}
+function unscoped(r: EvidenceRef) {
+  return noIds(r) && equal(r.session, unbound) && equal(r.watermark, unbound);
+}
+
 function frameEvidence(b: Capacity) {
   const {
     v,
@@ -145,6 +162,7 @@ function frameEvidence(b: Capacity) {
     guards.length === wires.length &&
       calls.length === wires.length &&
       start === delivered + 4 + wires.length &&
+      [effects, snapshot, assembly, wait, deliveryRef].every(noIds) &&
       [effects, snapshot, assembly, wait, deliveryRef, ...calls].every(
         common,
       ) &&
@@ -204,6 +222,8 @@ function frameEvidence(b: Capacity) {
             ? "secretary.request-memory"
             : "secretary.request-budget") &&
         equal(ref.call, { value: call.id }) &&
+        equal(ref.task, unbound) &&
+        equal(ref.execution, unbound) &&
         equal(ref.watermark, { value: read.cursor }) &&
         positions.every((p, i) => p >= 0 && (!i || p > positions[i - 1])) &&
         index(v, calls[i]) === delivered + 4 + i &&
@@ -318,7 +338,8 @@ function tail(b: Capacity, s: Schedule) {
       record(meta, value) {
         const r = evidence(meta.source);
         check(
-          r.sequence === meta.sequence &&
+          unscoped(r) &&
+            r.sequence === meta.sequence &&
             r.phase === meta.phase &&
             r.sourceVersion === meta.sourceVersion &&
             r.kind === meta.kind &&
@@ -345,6 +366,9 @@ function tail(b: Capacity, s: Schedule) {
     [store, final, stop, closed, ledger, endpoint].every(
       (r) => r.sequence === step && r.phase === b.frame.phase,
     ) &&
+      [store, final, closed].every((r) => r.kind === "diagnostic") &&
+      [store, final, stop, closed, ledger].every(noIds) &&
+      unscoped(endpoint) &&
       stop.kind === "runtime" &&
       ledger.kind === "host" &&
       endpoint.kind === "host" &&
@@ -391,6 +415,7 @@ export function termination(b: Capacity, s: Schedule, native: NativeAudit) {
       boot.timer === false &&
       feedback?.schedule &&
       end === start + 3 &&
+      [blockRef, frameRef, firstRef, failureRef].every(noIds) &&
       blockRef.kind === "host" &&
       frameRef.kind === "diagnostic" &&
       firstRef.kind === "diagnostic" &&

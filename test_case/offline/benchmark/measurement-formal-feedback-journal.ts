@@ -80,7 +80,7 @@ export function journal(
   const frozen = freezeFormal(spec);
   const { run, schema, sample, arm, repeat } = spec.plan;
   const scope = { run, schema, sample, arm, repeat, freeze: frozen.freeze };
-  const absent = { reason: "UNOBSERVED" as const, detail: "offline fixture" };
+  const absent = { reason: "UNOBSERVED" as const, detail: "No independent binding at collection" };
   let at = fault === "expired" ? "2025-01-03T00:00:00.000Z" : now;
   function put(name: string, text: string | Buffer) {
     fs.writeFileSync(path.join(root, name), text, { mode: 0o600 });

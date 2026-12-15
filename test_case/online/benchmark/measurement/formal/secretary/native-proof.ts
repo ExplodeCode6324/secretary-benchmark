@@ -9,6 +9,7 @@ import { formalDigest, type FrozenFormal } from "../contract.ts";
 import type { verifyFormal } from "../journal.ts";
 import type { FormalWire } from "../transport.ts";
 import { nativeActions, type ActionSource } from "./native-action.ts";
+import { terminalProof, type FeedbackProof } from "./native-feedback.ts";
 import {
   base64,
   compareInventory,
@@ -71,6 +72,7 @@ type Result = { kind: "shell" | "write"; issues: string[] };
 // Only an in-process reconstruction can attest to a projected row. The
 // exported summary, a matching ID and a write count cannot do so.
 class Reconstruction {
+  readonly #prove?: FeedbackProof;
   readonly #created = new Map<string, string>();
   readonly nativeWrites: number;
   readonly operations: Map<string, Result>;
@@ -79,7 +81,9 @@ class Reconstruction {
     operations: Map<string, Result>,
     issues: string[],
     rows: ReturnType<typeof inventoryAt>["operations"],
+    prove?: FeedbackProof,
   ) {
+    this.#prove = prove;
     this.operations = operations;
     this.issues = issues;
     for (const row of rows) {
@@ -88,6 +92,10 @@ class Reconstruction {
         this.#created.set(row.id, formalDigest(row));
     }
     this.nativeWrites = this.#created.size;
+  }
+  feedback(observation: Parameters<FeedbackProof>[0]) {
+    check(this.#prove && this.complete, "FEEDBACK_NATIVE");
+    return this.#prove(observation);
   }
   get complete() {
     return (
@@ -368,6 +376,8 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     bytes: objectBytes(read),
     wires: [],
   };
+  const receipts: ActionSource["events"] = [];
+  let prove: FeedbackProof | undefined;
   const operations = new Map<string, Result>(),
     issues: string[] = [];
   let lastStop = -1,
@@ -563,6 +573,7 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     }
     source.mutations.push(...slice.mutations);
     source.events.push(...slice.events);
+    receipts.push(...slice.receipts);
     const identity = source.mutations.filter(
       (m) => m.row.record_type === "CoreIdentity",
     );
@@ -658,6 +669,20 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
           [...operations.values()].every((a) => !a.issues.length),
         "NATIVE_PRIOR",
       );
+    if (stop.data.quarantined && !chain.length && !restart) {
+      const before = snapshots.at(-2);
+      const step = store.ref.sequence;
+      if (last.ref.sequence === step && (!before || before.ref.sequence < step))
+        prove = terminalProof(
+          source,
+          receipts,
+          slice.points,
+          last.data,
+          before?.data.cursor.sequence ?? prior.sequence,
+          step,
+          spec.plan.profile.roles[0],
+        );
+    }
     previous = end;
     replayed++;
   }
@@ -669,5 +694,6 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     operations,
     issues,
     inventoryAt(source.mutations, previous!.point.sequence).operations,
+    prove,
   );
 }

@@ -33,7 +33,7 @@ const kind = (action: string) =>
     : action === "shell.run"
       ? "shell"
       : undefined;
-function stable(value: string) {
+export function stable(value: string) {
   const h = sha(value);
   return (
     h.slice(0, 8) +

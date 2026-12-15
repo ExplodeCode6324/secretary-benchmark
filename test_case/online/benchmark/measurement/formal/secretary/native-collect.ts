@@ -156,6 +156,13 @@ export function nativeCollector(run: FormalRun, root: string) {
   )) {
     check("value" in ref.content, "NATIVE_STORE");
     const pack = run.json(ref.content.value) as NativePack;
+    check(
+      pack.version === nativeVersion &&
+        pack.freeze === freeze &&
+        pack.run === spec.plan.run &&
+        pack.domain === domain,
+      "NATIVE_VERSION",
+    );
     for (const [id] of pack.objects) known.add(id);
     prior = pack.end;
   }

@@ -79,13 +79,18 @@ export function refusedBudget(
   );
   const resolved = [...transcriptTools(messages).values()];
   check(resolved.length && equal(resolved, tools), "FEEDBACK_TOOLS");
-  const main = messages
-    .filter((m) => m.role === "system")
-    .map((m) =>
-      typeof m.content === "string" ? m.content : JSON.stringify(m.content),
-    )
-    .find((text) => text.includes("sole main session"));
-  check(main, "FEEDBACK_WORLD");
+  // claim() binds index zero to this loop's MainPromptSnapshot by hash.
+  // Core budget.ts also uses this exact marker to activate its World reserve.
+  // Never infer the Main identity by searching for it in arbitrary text.
+  const first = messages[0];
+  const main =
+    typeof first?.content === "string"
+      ? first.content
+      : JSON.stringify(first?.content);
+  check(
+    first?.role === "system" && main?.includes("sole main session"),
+    "FEEDBACK_WORLD",
+  );
   let rendered = 0;
   for (const match of main.matchAll(
     /<(?:derived-world-profile|world-recall-data)>[\s\S]*?<\/(?:derived-world-profile|world-recall-data)>/g,
@@ -142,6 +147,8 @@ function scheduleAt(s: Span, snapshot: Snapshot, session: Row, first: First) {
   );
   const cycles = current(s, "MaintenanceCycle"),
     extractions = current(s, "MemoryExtractionJob");
+  // nativeSchedule requires FAILED for every current compaction, a unique
+  // PENDING owner cycle and all applicable extraction retry times.
   const schedule = nativeSchedule(
     s.session,
     prefix,

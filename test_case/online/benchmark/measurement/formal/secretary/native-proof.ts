@@ -377,13 +377,21 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     wires: [],
   };
   const receipts: ActionSource["events"] = [];
-  let prove: FeedbackProof | undefined;
+  let terminal:
+    | {
+        points: Point[];
+        snapshot: Parameters<typeof terminalProof>[3];
+        after: number;
+        step: number;
+      }
+    | undefined;
   const operations = new Map<string, Result>(),
     issues: string[] = [];
   let lastStop = -1,
     restart = false,
     lastCursor: Cursor | undefined;
   while (chain.length) {
+    terminal = undefined;
     const start = next("native-initial"),
       boot = next("boot");
     adjacent(start.i, boot.i);
@@ -673,15 +681,12 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
       const before = snapshots.at(-2);
       const step = store.ref.sequence;
       if (last.ref.sequence === step && (!before || before.ref.sequence < step))
-        prove = terminalProof(
-          source,
-          receipts,
-          slice.points,
-          last.data,
-          before?.data.cursor.sequence ?? prior.sequence,
+        terminal = {
+          points: slice.points,
+          snapshot: last.data,
+          after: before?.data.cursor.sequence ?? prior.sequence,
           step,
-          spec.plan.profile.roles[0],
-        );
+        };
     }
     previous = end;
     replayed++;
@@ -690,6 +695,37 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     !restart && replayed > 0 && source.wires.length === wires.length,
     "NATIVE_INCOMPLETE",
   );
+  // Only after the entire generation chain reconciles may the last stop
+  // bind a proof. Parsed journal entries and CAS buffers are private here.
+  // Snapshot the lists and detach all caller-owned observations and wires.
+  let prove: FeedbackProof | undefined;
+  if (terminal) {
+    const closed = {
+      ...source,
+      mutations: source.mutations.slice(),
+      events: source.events.slice(),
+      wires: structuredClone(
+        source.wires.filter((w) => w.request?.sequence === terminal.step),
+      ),
+    };
+    const accepted = receipts.slice();
+    for (const list of [
+      closed.mutations,
+      closed.events,
+      closed.wires,
+      accepted,
+    ])
+      Object.freeze(list);
+    prove = terminalProof(
+      closed,
+      accepted,
+      terminal.points,
+      structuredClone(terminal.snapshot),
+      terminal.after,
+      terminal.step,
+      structuredClone(spec.plan.profile.roles[0]),
+    );
+  }
   return new Reconstruction(
     operations,
     issues,

@@ -147,6 +147,17 @@ test("pre-send Main fallback counts UTF-8 bytes, exact tool declaration, and res
       estimate,
       usable,
     });
+    assert.throws(
+      () =>
+        refusedBudget(
+          role,
+          empty,
+          { messages: [{ role: "system", content: "other" }, ...messages] },
+          tools,
+          payload,
+        ),
+      /FEEDBACK_WORLD/,
+    );
     for (const patch of [
       { estimated_tokens: estimate + 1 },
       { world_reserve_tokens: world + 1 },

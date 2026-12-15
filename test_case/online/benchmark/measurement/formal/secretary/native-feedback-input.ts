@@ -96,6 +96,7 @@ export function claim(
   feedback?: Row,
 ) {
   const history = rows(s, "Input", inputID);
+  check(history.length === (feedback ? 2 : 3), "FEEDBACK_ACCEPTANCE");
   const [first, claimed, handled] = history;
   const source = first.row,
     id = claimed.row.loop_id;
@@ -105,8 +106,7 @@ export function claim(
     "FEEDBACK_ACCEPTANCE",
   );
   check(
-    history.length === (feedback ? 2 : 3) &&
-      first.tx > s.after &&
+    first.tx > s.after &&
       source.revision === 1 &&
       source.session_id === s.session &&
       uuid(inputID) &&
@@ -160,6 +160,7 @@ export function claim(
   const checkpoints = changes(s, "Context").filter(
     (m) => m.row.loop_id === id && m.row.capture_kind === "CHECKPOINT",
   );
+  check(checkpoints.length, "FEEDBACK_CLAIM");
   const cp = checkpoints[0],
     c = cp.row;
   check(

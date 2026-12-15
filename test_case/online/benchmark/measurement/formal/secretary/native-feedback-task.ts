@@ -230,6 +230,8 @@ export function successfulTask(s: Span, calls: Calls, handled: number) {
       ).length === 1,
     "FEEDBACK_DISPATCH",
   );
+  // submit_result terminates an authorized Execution. It is not a native
+  // Operation and carries no ACTION_AUTHORITY operation rule.
   const start = executionAuthority(
     s,
     attempt,
@@ -301,6 +303,8 @@ export function successfulTask(s: Span, calls: Calls, handled: number) {
       args.outcome === "SUCCEEDED" &&
       typeof args.summary === "string" &&
       args.summary &&
+      Array.isArray(args.criteria) &&
+      Array.isArray(args.limitations) &&
       args.criteria.length === criteria.length &&
       criteria.every(({ id }: { id: string }) =>
         args.criteria.some((c: Row) => c.id === id && c.met !== false),

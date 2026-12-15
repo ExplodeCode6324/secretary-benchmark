@@ -200,7 +200,7 @@ export function journalSlice(
           if (row.proposal_ref) {
             const proposal = json(bytes(row.proposal_ref));
             for (const ref of proposal.context_refs ?? [])
-              bytes(ref, ref.media_type);
+              bytes(ref, "text/plain");
           }
           break;
         case "MainPromptSnapshot":

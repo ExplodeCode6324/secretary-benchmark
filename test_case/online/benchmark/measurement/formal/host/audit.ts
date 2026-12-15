@@ -1,5 +1,8 @@
 import { recoveredBlocks } from "./recovery.ts";
 import { resident } from "./sizing.ts";
+import { cyclesAt } from "../../v3/lifecycle/maintenance.ts";
+import { windowVersion } from "../../v3/pair.ts";
+import { windowExit } from "./exit.ts";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check, sha } from "../../../io.ts";
 import { extractAssistantToolCallsFromResponseText } from "../../v2/wire-forwarder.ts";
@@ -428,11 +431,36 @@ export function auditArm(v: Verified, s: Schedule) {
     "FORMAL_W_INCOMPLETE",
   );
   const a = checkW(v, w.fixtures[0].task_id);
+  // The host binds the executable policy and both profiles when freezing
+  // the schedule. Preserve the original two-source verdict on older windows.
+  const single = plan.profile.roles[0].effectiveWindow === 200000;
+  if (single)
+    check(
+      v.frozen.spec.purpose === "window" &&
+        plan.windowVersion === windowVersion,
+      "FORMAL_W_EXIT_SCOPE",
+    );
   const root = formalRoot(plan.run),
     digest = v.digest;
   if (plan.arm === "secretary") {
     const life = secretaryEvidence(root, digest, s);
-    if (
+    let exit;
+    if (single) {
+      const frames = framesOf(v);
+      const ordinary = cyclesAt(
+        frames.slice(
+          0,
+          w.steps.findIndex((step) => step.phase === "exit"),
+        ),
+      );
+      exit = windowExit(v, w, a.calls, {
+        arm: "secretary",
+        life,
+        frames,
+        ordinary,
+      });
+      if (exit.status !== "MET") a.issues.push("SECRETARY_PRESSURE");
+    } else if (
       life.pressure !== "MET" ||
       !life.sameDomain ||
       life.points.length !== 4 ||
@@ -462,26 +490,39 @@ export function auditArm(v: Verified, s: Schedule) {
     const capacity = requestPressures(v, w, a.calls, life.calls);
     if (capacity.peak.headroom <= 0 || capacity.missing.length)
       a.issues.push("SECRETARY_CAPACITY");
-    return { ...a, digest, arm: plan.arm, life, capacity };
+    return {
+      ...a,
+      digest,
+      arm: plan.arm,
+      life,
+      capacity,
+      ...(exit ? { exit } : {}),
+    };
   }
   const life = replayProkbot(v, w),
     memory = auditProkbotMemory(root, digest);
+  const exit = single
+    ? windowExit(v, w, a.calls, { arm: "prokbot", life, memory })
+    : null;
   if (
-    !life.historyBound ||
-    life.pressure !== "OBSERVED" ||
-    life.recovered.length !== 1 ||
-    !life.recovered[0]?.proof ||
-    life.cuts.some((c) => c.postRestartRawPresent !== false) ||
-    memory.boundaries.length !== 2 ||
-    memory.boundaries.some(
-      (b) => !b.completed || b.planned !== 12 || b.missing,
-    ) ||
-    memory.origins.length !== 2 ||
-    memory.origins.some((point) =>
-      w.cuts.some(
-        (c) => point.raw.includes(c.source) || point.unbound.includes(c.source),
-      ),
-    )
+    exit
+      ? exit.status !== "MET"
+      : !life.historyBound ||
+        life.pressure !== "OBSERVED" ||
+        life.recovered.length !== 1 ||
+        !life.recovered[0]?.proof ||
+        life.cuts.some((c) => c.postRestartRawPresent !== false) ||
+        memory.boundaries.length !== 2 ||
+        memory.boundaries.some(
+          (b) => !b.completed || b.planned !== 12 || b.missing,
+        ) ||
+        memory.origins.length !== 2 ||
+        memory.origins.some((point) =>
+          w.cuts.some(
+            (c) =>
+              point.raw.includes(c.source) || point.unbound.includes(c.source),
+          ),
+        )
   )
     a.issues.push("PROKBOT_PRESSURE");
   return {
@@ -490,6 +531,7 @@ export function auditArm(v: Verified, s: Schedule) {
     arm: plan.arm,
     life,
     memory,
+    ...(exit ? { exit } : {}),
     capacity: requestPressures(v, w, a.calls),
   };
 }

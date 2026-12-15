@@ -110,7 +110,7 @@ export function workLane() {
 export function freshDeadline(deadline: string) {
   check(Date.parse(deadline) > Date.now(), "FORMAL_EXPIRED");
 }
-function projected(
+export function projectWindowArm(
   result: ReturnType<typeof reconcile>,
   s: ReturnType<typeof windowSchedule>,
   origin: "strict" | "diagnostic",
@@ -118,7 +118,8 @@ function projected(
   const { v, audit } = result;
   const { calls, ...rest } = audit;
   const complete = v.seal.result === "COMPLETE";
-  const issues = complete ? auditArm(v, s).issues : [v.failure!.reason];
+  const arm = complete ? auditArm(v, s) : null;
+  const issues = arm?.issues ?? [v.failure!.reason];
   return {
     origin,
     arm: v.frozen.spec.plan.arm,
@@ -131,6 +132,7 @@ function projected(
     recovery: v.seal.recovery,
     status: issues.length ? "FAIL" : "PASS",
     issues,
+    ...(arm?.exit ? { exit: arm.exit } : {}),
     ...runClock(v),
     ...rest,
     calls: calls.length,
@@ -204,7 +206,7 @@ function strict(c: Input, initial: boolean) {
     const verified = reconcile(dir, runs[i], pair, auth, arrivals);
     check(verified.v.digest === expected, "DIAGNOSTIC_ARM_SEAL");
     contained(verified.audit);
-    return projected(verified, pair, "strict");
+    return projectWindowArm(verified, pair, "strict");
   });
   const missing = remainingWindow(p.batch, rows, p.verdict);
   for (const id of missing) {
@@ -355,7 +357,7 @@ function terminal(h: Header, now: ReturnType<typeof state>) {
       "DIAGNOSTIC_WINDOW_DRIFT",
     );
     const arm = reconcile(dir, id, s, basis.auth, arrivals, origin);
-    rows.push(projected(arm, s, "diagnostic"));
+    rows.push(projectWindowArm(arm, s, "diagnostic"));
   }
   check(
     rows.length === 2 &&

@@ -523,11 +523,12 @@ const legacy = new Set([
   "issue8-w-20261215-05",
   "issue8-w-20261215-06",
 ]);
-// Retirement is independent of local folders. W07 has a private random
-// name. Store only its digest and never add it to legacy reader exceptions.
+// Retirement is independent of local folders. Keep W07 and W08 private
+// names out of source and their digests out of legacy reader exceptions.
 const retired = new Set([
   ...Array.from(legacy, sha),
   "0f93cf72dc1f8c90db17c376d8069e952da77f4ce498b93ce0855e0a06895c9f",
+  "890ac061de5cbfdba75104c1139ddbd41dcc6a9a59726fb1d578842696e46889",
 ]);
 export function requireUnretiredWindow(batch: string) {
   check(!retired.has(sha(batch)), "FORMAL_RETIRED_CAMPAIGN");

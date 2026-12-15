@@ -56,7 +56,8 @@ const example = JSON.parse(
   fs.readFileSync(path.join(repository, "examples/formal/window.json"), "utf8"),
 );
 const tag = () => "t-" + randomUUID();
-test("P8 rejects retired starts, resumes and diagnostic handoffs before creating a domain", async (t) => {
+// Private retirement names are exercised separately on isolated fixtures.
+test("H9 rejects public retired stock, window, resume and diagnostic handoffs before opening a domain", async (t) => {
   const { BENCHMARK_DISABLE_TARGET: target, BENCHMARK_DISABLE_JUDGE: judge } =
     process.env;
   process.env.BENCHMARK_DISABLE_JUDGE = "1";
@@ -71,7 +72,7 @@ test("P8 rejects retired starts, resumes and diagnostic handoffs before creating
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const { credential, ...rest } = example;
-  const start = (batch: string) => {
+  const writeConfig = (batch: string) => {
     const file = path.join(dir, batch + ".json");
     writeJSON(file, {
       ...rest,
@@ -83,7 +84,7 @@ test("P8 rejects retired starts, resumes and diagnostic handoffs before creating
         endpoint: "http://127.0.0.1:1/v1/chat/completions",
       },
     });
-    return formalCommand(["stock", "--config", file]);
+    return file;
   };
   for (const batch of [
     "issue8-w-20261214-01",
@@ -93,7 +94,16 @@ test("P8 rejects retired starts, resumes and diagnostic handoffs before creating
     "issue8-w-20261215-05",
     "issue8-w-20261215-06",
   ]) {
-    await assert.rejects(start(batch), /FORMAL_RETIRED_CAMPAIGN/);
+    const config = writeConfig(batch);
+    for (const command of ["stock", "window"])
+      await assert.rejects(
+        formalCommand([command, "--config", config]),
+        /FORMAL_RETIRED_CAMPAIGN/,
+      );
+    await assert.rejects(
+      formalCommand(["resume", "--run", batch]),
+      /FORMAL_RETIRED_CAMPAIGN/,
+    );
     assert.throws(
       () => runWindow({ resume: batch }),
       /FORMAL_RETIRED_CAMPAIGN/,
@@ -125,7 +135,10 @@ test("P8 rejects retired starts, resumes and diagnostic handoffs before creating
     assert.equal(fs.existsSync(folder(child)), false);
   }
   const batch = tag();
-  await assert.rejects(start(batch), /FORMAL_EXPIRED/);
+  await assert.rejects(
+    formalCommand(["stock", "--config", writeConfig(batch)]),
+    /FORMAL_EXPIRED/,
+  );
   assert.equal(fs.existsSync(folder(batch)), false);
 });
 test("P8 refuses a P7 source in a new window even with a matching config digest", async (t) => {

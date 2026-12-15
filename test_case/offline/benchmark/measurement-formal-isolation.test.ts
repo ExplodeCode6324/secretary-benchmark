@@ -1835,6 +1835,8 @@ test("P7 complete H2 closes an isolated Secretary arm despite an unmet business 
   assert.equal(r.bound, 29);
   assert.equal(r.meters.completeFrame, 29);
   assert.equal(r.effects?.approvals, 1);
+  assert.equal(r.nativeEvidence, true);
+  assert.equal(r.nativeWrites, 0);
   assert.deepEqual(r.cuts, [0, 0]);
 });
 test("P7 verified failed H2 preserves the claimed input and summary retry, missing native evidence never qualifies", () => {

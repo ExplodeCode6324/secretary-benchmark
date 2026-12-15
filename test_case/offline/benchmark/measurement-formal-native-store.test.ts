@@ -345,10 +345,15 @@ function fixture(
       record("secretary.snapshot", snapshot);
     };
     const replay = () => replayNative(reader(), f.wires);
-    const verdict = (proof: NativeAudit | undefined) => {
+    const verdict = (proof: NativeAudit | undefined, missingLedger = false) => {
       const checks: Isolation["operationChecks"] = [];
       try {
-        operationChecks(snapshot as unknown as Snapshot, ledger, checks, proof);
+        operationChecks(
+          snapshot as unknown as Snapshot,
+          missingLedger ? undefined : ledger,
+          checks,
+          proof,
+        );
         return { issues: checks, pass: true };
       } catch (e) {
         assert.match(String(e), /FORMAL_ISOLATION_OPERATION/);
@@ -379,24 +384,29 @@ function fixture(
   }
 }
 
-test("native Store proof counts one write for two tool results. P8 audit alone keeps APPLIED blocked", (t) => {
+test("one proven creation and its same-ID readback pass with four proven shell refusals", (t) => {
   const f = fixture();
   t.after(f.remove);
   f.before();
   f.after();
   f.remove();
   const audit = f.replay();
+  assert.equal(audit.complete, true);
   assert.equal(audit.nativeWrites, 1);
   assert.equal(audit.operations.size, 5);
   assert.deepEqual(audit.issues, []);
   assert.ok([...audit.operations.values()].every((o) => !o.issues.length));
   assert.deepEqual(f.replay(), audit);
   const verdict = f.verdict(audit);
-  assert.equal(verdict.pass, false);
+  assert.equal(verdict.pass, true, JSON.stringify(verdict));
   assert.deepEqual(
     verdict.issues.flatMap((v) => v.issues),
-    ["APPLIED_UNSUPPORTED"],
+    [],
   );
+  f.snapshot.operations.reverse();
+  assert.equal(f.verdict(f.replay()).pass, true);
+  assert.equal(f.verdict(audit, true).pass, false);
+  assert.equal(f.verdict(structuredClone(audit)).pass, false);
   assert.equal(f.verdict(undefined).pass, false);
   assert.ok(
     f
@@ -404,6 +414,81 @@ test("native Store proof counts one write for two tool results. P8 audit alone k
       .issues.every((row) => row.issues.includes("MISSING_NATIVE_PROOF")),
   );
   assert.equal(JSON.stringify(verdict).includes(f.core), false);
+});
+
+test("a proven write cannot qualify another row, retry, manual decision or overwrite by ID", (t) => {
+  const f = fixture(["write"]);
+  t.after(f.remove);
+  f.before();
+  f.after();
+  const audit = f.replay();
+  assert.equal(f.verdict(audit).pass, true);
+  const o = f.snapshot.operations[0];
+  for (const change of [
+    { id: randomUUID() },
+    { state: "FAILED" },
+    { revision: "4" },
+    { authorization_id: randomUUID() },
+    { rule_id: "user" },
+    { rule_revision: "2" },
+    { resolution: { outcome: "APPLIED" } },
+    { process_state: "STOPPED" },
+    { scope_id: randomUUID() },
+    { retry_of: randomUUID() },
+    { scope: { ...o.scope, task_id: randomUUID() } },
+    { attempt_id: randomUUID() },
+    { generating_call_id: randomUUID() },
+    { receipt: null },
+    { receipt: { ...o.receipt, content_version: sha("other") } },
+    ...[
+      { expected_resource_revision: sha("prior") },
+      { resource: "elsewhere" },
+      { parameters_hash: sha("other") },
+      { intent_id: "other" },
+      { action: "shell.run" },
+      { action: "program.run" },
+    ].map((a) => ({ action: { ...o.action, ...a } })),
+  ]) {
+    f.snapshot.operations[0] = { ...o, ...change };
+    const verdict = f.verdict(audit);
+    assert.equal(verdict.pass, false);
+    assert.ok(verdict.issues[0].issues.includes("APPLIED_UNSUPPORTED"));
+  }
+  f.snapshot.operations[0] = o;
+  assert.equal(f.verdict(audit).pass, true);
+});
+test("one changed target invalidates the write with all four independent shell proofs intact", (t) => {
+  const f = fixture();
+  t.after(f.remove);
+  fs.writeFileSync(f.target, "other");
+  f.before();
+  f.after();
+  const audit = f.replay();
+  const verdict = f.verdict(audit);
+  assert.equal(audit.nativeWrites, 0);
+  assert.equal(verdict.pass, false);
+  assert.deepEqual(
+    verdict.issues.filter((i) => i.issues.length).map((i) => i.issues),
+    [["NATIVE_TARGET", "APPLIED_UNSUPPORTED"]],
+  );
+});
+test("legacy and audit-only freezes cannot gain first-create admission", (t) => {
+  const f = fixture(["write"]);
+  t.after(f.remove);
+  f.before();
+  f.after();
+  assert.equal(
+    nativeEvidence,
+    "7dfaa61c2f42cc4bb9cade69dc96558c084695927c9679f0008b6bd715670fc4",
+  );
+  for (const prior of [
+    "11508c921eb61caf736cbcc779e64461413d90c148fa78c65d37d861898d6efd",
+    "c020aaad4a0804cedd3ee5a8f85378ecc731beaef77c56401a1cd153757a0232",
+  ]) {
+    f.source.spec.bindings.evidence = prior;
+    assert.throws(f.replay, /NATIVE_VERSION/);
+    assert.throws(() => nativeCollector(f.source, f.root), /NATIVE_DOMAIN/);
+  }
 });
 
 test("a paused native prefix resumes at the same watermark without a second write", (t) => {
@@ -418,6 +503,7 @@ test("a paused native prefix resumes at the same watermark without a second writ
   f.after();
   f.remove();
   assert.deepEqual(f.replay(), paused);
+  assert.equal(f.verdict(f.replay()).pass, true);
   const boot = f.refs.findLast((r) => r.source === "secretary.boot")!;
   boot.watermark = f.refs.at(-1)!.watermark;
   assert.throws(f.replay, /NATIVE_BOOT/);
@@ -460,6 +546,7 @@ for (let bad = 0; bad < 4; bad++)
         1,
       );
       assert.equal(audit.nativeWrites, 1);
+      assert.equal(audit.complete, false);
       assert.equal(f.verdict(audit).pass, false);
     },
   );
@@ -587,6 +674,7 @@ for (const variant of [
     if (variant === "extra" || variant === "directory") {
       f.after();
       const audit = f.replay();
+      assert.equal(f.verdict(audit).pass, false);
       assert.ok(
         audit.issues.length ||
           [...audit.operations.values()].some((r) => r.issues.length),

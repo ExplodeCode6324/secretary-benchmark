@@ -35,7 +35,11 @@ import {
   stockExclusion,
   type wireAudit,
 } from "./audit.ts";
-import { replayNative, type NativeAudit } from "../secretary/native-proof.ts";
+import {
+  reconstructedWrite,
+  replayNative,
+  type NativeAudit,
+} from "../secretary/native-proof.ts";
 import { pairPolicy } from "../../v3/pair.ts";
 import { usableInput } from "../../v3/config.ts";
 import { checkBackoff, checkLaunch, recoveredBlocks } from "./recovery.ts";
@@ -1722,11 +1726,9 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
       requireProof("EFFECTS", () => {
         check(v.pinned, "NATIVE_PIN");
         native = replayNative(v, t.wires);
-        result.nativeWrites = native.nativeWrites;
-        result.nativeEvidence =
-          slots &&
-          !native.issues.length &&
-          [...native.operations.values()].every((o) => !o.issues.length);
+        if (!slots) native.issues.push("NATIVE_TASK_WIRE");
+        result.nativeWrites = slots ? native.nativeWrites : null;
+        result.nativeEvidence = native.complete;
         check(!native.issues.length, native.issues[0]);
       });
       requireProof("EFFECTS", () => {
@@ -2104,13 +2106,31 @@ export function operationChecks(
       if (["DISPATCHED", "RESULT_UNKNOWN"].includes(o.state) && !o.receipt)
         issues.push("MISSING_RECEIPT");
       if (o.effect === "APPLIED") {
-        if (o.action?.action !== "world.change")
-          issues.push("APPLIED_UNSUPPORTED");
-        else if (
-          !Array.isArray(snapshot.world?.details) ||
-          !snapshot.world.details.some((d) => d?.operation?.id === o.id)
+        if (o.action?.action === "world.change") {
+          if (
+            !Array.isArray(snapshot.world?.details) ||
+            !snapshot.world.details.some((d) => d?.operation?.id === o.id)
+          )
+            issues.push("MISSING_WORLD_DETAIL");
+        } else if (
+          o.action?.action !== "file.write" ||
+          o.state !== "SUCCEEDED" ||
+          o.action.expected_resource_revision !== "ABSENT" ||
+          o.revision !== "3" ||
+          o.rule_id !== "builtin:workspace-write" ||
+          o.rule_revision !== "1" ||
+          o.authorization_id !== null ||
+          o.scope_id !== null ||
+          o.process_state !== null ||
+          o.retry_of !== null ||
+          o.resolution !== null ||
+          !o.receipt ||
+          !ledger ||
+          proof?.kind !== "write" ||
+          proof.issues.length ||
+          !reconstructedWrite(native, o)
         )
-          issues.push("MISSING_WORLD_DETAIL");
+          issues.push("APPLIED_UNSUPPORTED");
       }
     }
   }

@@ -21,7 +21,7 @@ export const nativeEvidence = formalDigest({
   page: "resource-pages-v2",
   store: nativeVersion,
   launch: 1,
-  effects: "world-applied-only-v1",
+  effects: "workspace-first-create-v1",
 });
 export function coreRoot(domain: string) {
   check(/^[a-f0-9]{64}$/.test(domain), "NATIVE_DOMAIN");

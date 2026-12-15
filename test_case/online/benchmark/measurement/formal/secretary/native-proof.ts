@@ -5,7 +5,7 @@ import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check, sha } from "../../../io.ts";
 import type { Cursor, EvidenceRef } from "../../v3/contract.ts";
-import type { FrozenFormal } from "../contract.ts";
+import { formalDigest, type FrozenFormal } from "../contract.ts";
 import type { verifyFormal } from "../journal.ts";
 import type { FormalWire } from "../transport.ts";
 import { nativeActions, type ActionSource } from "./native-action.ts";
@@ -68,11 +68,46 @@ type Source = {
   timeline: ReturnType<typeof verifyFormal>["timeline"];
 };
 type Result = { kind: "shell" | "write"; issues: string[] };
-export type NativeAudit = {
-  operations: Map<string, Result>;
-  nativeWrites: number;
-  issues: string[];
-};
+// Only an in-process reconstruction can attest to a projected row. The
+// exported summary, a matching ID and a write count cannot do so.
+class Reconstruction {
+  readonly #created = new Map<string, string>();
+  readonly nativeWrites: number;
+  readonly operations: Map<string, Result>;
+  readonly issues: string[];
+  constructor(
+    operations: Map<string, Result>,
+    issues: string[],
+    rows: ReturnType<typeof inventoryAt>["operations"],
+  ) {
+    this.operations = operations;
+    this.issues = issues;
+    for (const row of rows) {
+      const result = operations.get(row.id);
+      if (result?.kind === "write" && !result.issues.length)
+        this.#created.set(row.id, formalDigest(row));
+    }
+    this.nativeWrites = this.#created.size;
+  }
+  get complete() {
+    return (
+      !this.issues.length &&
+      [...this.operations.values()].every((o) => !o.issues.length)
+    );
+  }
+  matches(row: { id: string }) {
+    return (
+      !this.issues.length && this.#created.get(row.id) === formalDigest(row)
+    );
+  }
+}
+export type NativeAudit = Reconstruction;
+export function reconstructedWrite(
+  audit: NativeAudit | undefined,
+  row: { id: string },
+) {
+  return audit instanceof Reconstruction && audit.matches(row);
+}
 function validStamp(s: Stamp, kind: Stamp["kind"]) {
   check(
     s.kind === kind &&
@@ -630,11 +665,9 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     !restart && replayed > 0 && source.wires.length === wires.length,
     "NATIVE_INCOMPLETE",
   );
-  return {
+  return new Reconstruction(
     operations,
     issues,
-    nativeWrites: [...operations.values()].filter(
-      (r) => r.kind === "write" && !r.issues.length,
-    ).length,
-  };
+    inventoryAt(source.mutations, previous!.point.sequence).operations,
+  );
 }

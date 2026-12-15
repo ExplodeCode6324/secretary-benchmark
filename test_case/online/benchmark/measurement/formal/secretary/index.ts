@@ -55,11 +55,7 @@ function checkPausedPrefix(run: string, freeze: string) {
   check(wires.length === h.wire.size, "FORMAL_SECRETARY_WIRE");
   wires.forEach((w, i) => auditCall(source, w, i, bytes));
   const proof = replayNative(source, wires);
-  check(
-    !proof.issues.length &&
-      [...proof.operations.values()].every((r) => !r.issues.length),
-    "FORMAL_SECRETARY_PROOF",
-  );
+  check(proof.complete, "FORMAL_SECRETARY_PROOF");
 }
 
 function recovery(

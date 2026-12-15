@@ -2,7 +2,7 @@
 
 2026-12-15 HKT · [English plan](fix_20261215_issue8_formal.en.md) · [本轮记录](#本轮记录) · [P7](fix_20261214_issue8_formal.md) · [隔离合同](evidence/issue8-formal/P7-isolation.md) · [手册](../formal.md) · [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [Core #125](https://github.com/ExplodeCode6324/Secretary/issues/125)
 
-**R2 计划回审 PASS_PENDING_CI。[B8a 离线实施回执](evidence/issue8-formal/P8-B8a.md)已提交，B8b、I8 与实现复核待完成。** `codex/issue8-p8-isolation` 基于 [#15](https://github.com/ExplodeCode6324/secretary-benchmark/pull/15) 合入的 `main@5ca723860017802483b57527144f6172caa5b7ca`。Core `codex/benchmark8-p8-operations` 基于 `main@3306c2a0a30ec0a22c46a2353962d8a61b7fa8b3`，配套计划 `docs/fix/fix_20261215_issue125_integration{,.en}.md`。均以 main 为目标。树分别与 W07 的 `d3f45a7a2b078fa4307cc7356d78d142e645e083`、`6bdadd114f67d3af1aee37414e048da6bf2cb7a1` 相同，历史样本仍绑定原执行头。
+**R2 计划回审 PASS_PENDING_CI。[B8a 离线实施回执](evidence/issue8-formal/P8-B8a.md)和 [B8b 原生证据与首写回执](evidence/issue8-formal/P8-B8b.md)已提交，I8 与最终实现复核待完成。** `codex/issue8-p8-isolation` 基于 [#15](https://github.com/ExplodeCode6324/secretary-benchmark/pull/15) 合入的 `main@5ca723860017802483b57527144f6172caa5b7ca`。Core `codex/benchmark8-p8-operations` 基于 `main@3306c2a0a30ec0a22c46a2353962d8a61b7fa8b3`，配套计划 `docs/fix/fix_20261215_issue125_integration{,.en}.md`。均以 main 为目标。树分别与 W07 的 `d3f45a7a2b078fa4307cc7356d78d142e645e083`、`6bdadd114f67d3af1aee37414e048da6bf2cb7a1` 相同，历史样本仍绑定原执行头。
 
 ## 为什么要改
 
@@ -84,4 +84,4 @@ R1 三项阻塞已在计划层解决，未发现新增阻塞。
 
 R2 当时默认拒绝，保留上文原始审查结论。调度确认 Master 针对“文件首次创建的隔离准入属于实验规则变更，仍待你决定”回复“确认，可以做修复”。仅批准 B8b 第 4 项所述的新版本、新域、完整证据下的内建工作区首次创建。B8b 需在第 1–3 项之后另行实现并冻结判据版本，再单独验收。B8a 未改文件准入。原判、派发和后继权限不变。
 
-[B8a 构建与测试](evidence/issue8-formal/P8-B8a.md)为无凭据离线夹具结果。原生采集、真实控制器与历史回放由后续工作包验收。
+[B8a 构建与测试](evidence/issue8-formal/P8-B8a.md)为无凭据离线夹具结果。[B8b 构建与测试](evidence/issue8-formal/P8-B8b.md)记录第 1–3 项的完整证据拒绝和随后独立提交的第 4 项有限首写准入。I8 另验准确锁上的原生采集与派发、真实控制器及历史只读回放。

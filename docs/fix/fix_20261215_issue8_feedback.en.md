@@ -122,7 +122,7 @@ Leave private pack, historical replay and runtime switches unset by default. Run
 
 ```sh
 npm run check
-node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{isolation,retry-host,secretary-recovery,secretary,window,diagnostic-policy,diagnostic-fault,diagnostic-private,h2,h6,h6-fault,h6-private,h6-recheck,p4,native-store,native-action,failed-witness,ledger,schedule,originals,prokbot-lima,prokbot-progress,prokbot,secretary-history}.test.ts
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{block-adapter,block-probe,isolation,retry-host,secretary-recovery,secretary,window,diagnostic-policy,diagnostic-fault,diagnostic-private,h2,h6,h6-fault,h6-private,h6-recheck,p4,native-store,native-action,failed-witness,ledger,schedule,originals,prokbot-lima,prokbot-progress,prokbot,secretary-history}.test.ts
 node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-v3-{i-stop,i,pair,readback,s,x2}.test.ts
 git diff --check
 ```
@@ -146,7 +146,11 @@ Include a native isolated prefix with an incomplete first cut through action 14 
 
 ## 7 · A9 offline collection and shutdown evidence
 
+### R2 plan review
+
 Local Claude Code reviewed sanitized changes at `e261998ee0fad5f55d42ba41601328fedd894937` and returned PASS_PENDING_CI. Both R1 blockers and all six revisions were resolved. Review excluded the diagnostic entry, registry, maintenance cycle and Core shutdown writes. We adopted the R2 recommendations. Detailed evidence stays in private diagnostics. OBSERVED requires four references, full observations, a schedule and timer=false from this boot. Overdue work still blocks containment. All 31 existing test files in section 6 were present, including the separately gated rehearsal.
+
+### Initial A9 implementation and focused validation
 
 A9 builds on H9 `a493075`. NativeEvidence binds collection `feedback-v1`, blocking rule `blocked-v1` and an empty transaction allowlist. The native pack layout is unchanged. The adapter checks H2, boot, worker, ledger and captures around the initial read. Closure is checked by request identity, allowing prior receipts in completion order. The worker reads one watermark. The sandbox adds read-only access to `native-schedule.ts`. Extraction jobs join via cycle IDs and source keys since owner_id may refer to a Main loop. A Main call, frame receipt or HANDLED evidence independently ends the original action. Existing backoff and launch clocks are unchanged.
 
@@ -162,3 +166,14 @@ node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measur
 node --import tsx --test --test-concurrency=1 --test-name-pattern='retry guard reports' test_case/offline/benchmark/measurement-formal-retry-host.test.ts
 git diff --check
 ```
+
+### A9 implementation review round 1 · CHANGES_REQUIRED
+
+Local Claude Code reviewed only the sanitized `a493075..fc4d562` diff without running tests. B1 called for committed adapter coverage. M1–M4 requested startup driver, empty traffic and cumulative ledger, prior failure bytes and exact diff evidence. Independent re-review is pending.
+
+- B1 adds [adapter tests](../../test_case/offline/benchmark/measurement-formal-block-adapter.test.ts) through executeSecretary, actual H2, prepare → deliver, loopback endpoint and tool bridge closure, and independent seal digest verification. Test doubles cover the product, PG, settings, source verification, native collection and diagnostics. The five stages use guard, read, drift, record and ok. Additional cases are ack, timer, double and cleanup. These nine tests each check 20 assertions. Guard makes zero initial reads, all others one. Every case attempts final read and stop, with no redelivery, retry, retry wait, backoff or route. Combined faults preserve H2's first capacity error and domain ownership and prevent sealing. If both writes fail, the capacity error carries an AggregateError with both causes and the gap still blocks.
+- M1 at `v3/secretary/worker.ts:165–169` selects the actual serveCore branch by whether driver equals timer and returns that same boolean. Only this generation's startup acknowledgement supplies timer. VERIFY/DRIFT includes a missing or true timer and does not itself prove a race. Core `model-retry.ts:121–134` writes millisecond ISO UTC timestamps. OBSERVED currently covers only scheduled FAILED working-memory jobs, their PENDING cycles and verifiable linked extractions. Other unfinished states have no positive case. Cycles owned by other types are outside this schedule. B9 reuses nativeSchedule's ordering and earliest due and must independently prove zero new transactions during shutdown.
+- M2 at `v3/secretary/index.ts:653–697,895` and `v2/sandbox-ledger.ts:963–986` always emits a wire array, [] without traffic. Effects, fixtureState and resourceReads come from one cumulative snapshot. The pure readBoundary function checks these fields, H2 and generation identity. All 17 adapter cases verify empty traffic. HANDLED triggers ok. Independent Main and frame receipt vetoes retain unit coverage.
+- M3 loaded the two commits' original adapter and eligibility sources with identical synthetic dependencies and compared raw H2 failure bytes. Active, missing, withdrawn, both, invalid, pre-read, expired and late each check 18 assertions. Initially 6/8 matched the baseline. With the original input missing, the first candidate preempted S_NATIVE_UNKNOWN or S_NATIVE_BLOCK with S_NATIVE_PENDING for concurrent active work or an invalid block. The first adapter run passed 15/17. We removed the premature check and placed live corroboration in the original check order. Only a pending original can reach scheduling. Retest matched 8/8 baseline byte strings and passed 17/17 adapter cases, 324 assertions. Real MASTER requests missing Input resources fail in observeCore first. Initial type checking caught assertion narrowing in tests, resolved with explicit TestContext. The first historical load hook returned null. A resolve hook enabled the comparison.
+- M4 ran `git diff --stat a493075 fc4d562`. Twelve files, +1165 / −45, excluding window.ts and h6.test.ts.
+- Node 22.22.0, fresh empty HOME and TMPDIR per command, private, historical and runtime switches unset. Section 6 type check, both serial commands and diff check exited 0. Formal passed 316/331 with 15 skipped. V3 passed 34/43 with 9 skipped. Separate h6-rehearsal import without a mode executed no native rehearsal. Skips, actual worker loopback, B9, C9, CI and live dispatch remain NOT_TESTED.

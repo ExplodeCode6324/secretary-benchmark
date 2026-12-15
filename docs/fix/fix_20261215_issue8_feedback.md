@@ -122,7 +122,7 @@ B9 先核冻结版本和独立事实，再按分支精确比较整个载荷。�
 
 ```sh
 npm run check
-node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{isolation,retry-host,secretary-recovery,secretary,window,diagnostic-policy,diagnostic-fault,diagnostic-private,h2,h6,h6-fault,h6-private,h6-recheck,p4,native-store,native-action,failed-witness,ledger,schedule,originals,prokbot-lima,prokbot-progress,prokbot,secretary-history}.test.ts
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{block-adapter,block-probe,isolation,retry-host,secretary-recovery,secretary,window,diagnostic-policy,diagnostic-fault,diagnostic-private,h2,h6,h6-fault,h6-private,h6-recheck,p4,native-store,native-action,failed-witness,ledger,schedule,originals,prokbot-lima,prokbot-progress,prokbot,secretary-history}.test.ts
 node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-v3-{i-stop,i,pair,readback,s,x2}.test.ts
 git diff --check
 ```
@@ -146,7 +146,11 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 ## 7 · A9 采集与停止的离线回执
 
+### R2 计划复核
+
 本机 Claude Code 对 `e261998ee0fad5f55d42ba41601328fedd894937` 的脱敏增量复核为 PASS_PENDING_CI。R1 两项阻断与六项修订均已解决。复核未覆盖诊断入口、注册表、维护周期和 Core 关闭写入。采纳 R2 建议，明细留私有诊断，OBSERVED 必须有四个引用、完整观察、排期和本代 timer=false。已到期的作业仍阻断隔离。核齐第 6 节列出的 31 个现有测试文件，含单独开关的 rehearsal。
+
+### A9 初版实施与定向验证
 
 A9 基于 H9 `a493075`。采集版本 `feedback-v1` 和禁止隔离的 `blocked-v1` 连同空事务清单进入 nativeEvidence，原生包布局未变。适配器在首读前后核对 H2、启动回执、工作进程、账本和捕获。按请求标识核完整闭合，允许历史回执按完成顺序返回。worker 仅读取同一水位，沙箱新增只读挂载 `native-schedule.ts`。提取作业由周期 ID 列表和来源键关联，owner_id 可能是 Main loop。任何独立 Main、帧回执或 HANDLED 证据均终止原动作。未改原退避和启动时钟。
 
@@ -154,7 +158,7 @@ A9 基于 H9 `a493075`。采集版本 `feedback-v1` 和禁止隔离的 `blocked-
 
 - 未修复的执行闭包在三组合成输入上均未发首读，期望一次的断言首次退出 1，原因为 FORMAL_SECRETARY_NATIVE_UNKNOWN。独立摘要的合成 H2 封存复现 MISSING_NATIVE_FIRST 与 FINAL_NATIVE/MEMBER，单补首读转为 ISOLATION_BLOCK。私有夹具首次生成时替换位置不唯一，后一次被 OUTSIDE_BENCHMARK_ROOT 拒绝。改在正常测试根内构建并验封，再转移自建样本。旧读者对新版合成封存也拒绝隔离。
 - Node 22.22.0，隔离 HOME 和 TMPDIR，禁目标与裁判。首次类型检查 TS2322，补齐恢复捕获的可选正式字段类型。第一次定向测试 52/53，旧证据摘要仍作当前金样。更新金样并将旧值加入采集及重建双拒列表。下列命令复测退出 0，主组 53/53，另测重试守卫 1/1。新 7 项覆盖只读状态、精确载荷、分支否决、阶段故障、原字节与启动边界、最早到期和传输对应。
-- 私有合成依赖下执行适配器的采集和停止闭包 11 组。原三组均首读一次、重发零次。读前拒绝不发首读，首读、读后或落盘失败仍独立尝试末读。进程组、工具和 PG 联合失败时保留采证错误，未释放域。此处模拟进程与关闭回执。实际 H2 控制器、端点关闭、PG、Lima、原生回环、B9 因果复算、C9、CI 与实发均为 NOT_TESTED。无历史改判、后继或能力成绩。
+- 私有合成依赖下执行适配器的采集和停止闭包 11 组。原三组均首读一次、重发零次。读前拒绝不发首读，首读、读后或落盘失败仍独立尝试末读。进程组、工具和 PG 联合失败时保留采证错误，未释放域。此处模拟进程与关闭回执。初版未覆盖的实际 H2 控制器、端点关闭、PG、Lima、原生回环、B9 因果复算、C9、CI 与实发均为 NOT_TESTED。无历史改判、后继或能力成绩。
 
 ```sh
 npm run check
@@ -162,3 +166,14 @@ node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measur
 node --import tsx --test --test-concurrency=1 --test-name-pattern='retry guard reports' test_case/offline/benchmark/measurement-formal-retry-host.test.ts
 git diff --check
 ```
+
+### A9 实施复核第一轮 · CHANGES_REQUIRED
+
+本机 Claude Code 只读复核 `a493075..fc4d562` 的脱敏差异，未执行测试。B1 要求将适配器用例纳入仓库，M1–M4 要求补齐启动驱动、空流量与累计账本、旧失败字节和精确差异范围。修订版等待独立回审。
+
+- B1 采用 [适配器测试](../../test_case/offline/benchmark/measurement-formal-block-adapter.test.ts)。走 executeSecretary、真实 H2、prepare → deliver、回环端点和工具桥关闭，按独立 seal 摘要重验。仅在测试中替换产品、PG、设置、源核验、原生采集和诊断。实测五阶段分别为 guard、read、drift、record、ok，另有 ack、timer、double、cleanup。这九项每项 20 断言。guard 首读 0 次，其余各 1 次。所有用例均尝试末读和停机，未重投、未发 retry、无 retry wait、backoff 或 route。联合故障保留 H2 容量首错和域归属并拒绝封存。首读与失败记录均写入失败时仍抛容量首错，cause 为包含两错的 AggregateError，缺成员继续阻断。
+- M1 见 `v3/secretary/worker.ts:165–169`。open 以 driver 是否等于 timer 选择实际 serveCore 分支并返回同一布尔值，适配器只从本代启动回执取值。VERIFY/DRIFT 也涵盖 timer 缺失或为 true，不能据此推断发生竞态。Core `model-retry.ts:121–134` 使用毫秒 ISO UTC 字符串。当前 OBSERVED 只覆盖有确定排期的 FAILED 工作记忆作业、其 PENDING 周期和可核的关联提取。其他未完成状态没有此正例，非 CompactionJob 周期不参与排期。B9 复用 nativeSchedule 的排序和最早时刻，仍须独立证明停机期间零新事务。
+- M2 见 `v3/secretary/index.ts:653–697,895` 与 `v2/sandbox-ledger.ts:963–986`。观察总是产生 wire 数组，空流量为 []。effects、fixtureState、resourceReads 都源自同一累计快照。独立纯函数 readBoundary 核对这些字段、H2 和本代身份。仓内 17 组均验证空流量，ok 由 HANDLED 触发。Main 和帧回执各自的否决仍由单元夹具覆盖。
+- M3 同一合成依赖分别加载两个提交的原适配器和资格源码，比较 H2 失败成员原字节。active、missing、withdrawn、both、invalid、pre-read、expired、late 各 18 断言。初版与基线 6/8 相同。原输入缺失时，若并存活动调用或无效阻断，初版将 S_NATIVE_UNKNOWN 或 S_NATIVE_BLOCK 提前改为 S_NATIVE_PENDING。首次适配器 15/17 通过。移除抢先判定，将补充核验置于旧版对应顺序，只有原输入待处理才算重试排期。复测与基线 8/8 字节相同，适配器 17/17，共 324 断言。真实 MASTER 缺请求资源时 observeCore 会先拒绝。类型检查首轮发现测试断言类型未收窄，已显式标注 TestContext。历史对比首次加载钩子返回空值，改用解析钩子复测。
+- M4 执行 `git diff --stat a493075 fc4d562`，12 文件，+1165 / −45，不含 window.ts 或 h6.test.ts。
+- Node 22.22.0，逐命令隔离空 HOME 和 TMPDIR，未设置私有、历史或运行时开关。第 6 节类型检查、两组串行命令与差异检查均退出 0。formal 通过 316/331，跳过 15。v3 通过 34/43，跳过 9。单独加载 h6-rehearsal 未设置模式，未执行原生演练。跳过项、真实 worker 回环、B9、C9、CI 与实发均为 NOT_TESTED。

@@ -4,6 +4,7 @@ import { formalDigest } from "../../formal/contract.ts";
 import { feedbackVersion } from "../../formal/secretary/native-store.ts";
 import type { EvidenceRef } from "../contract.ts";
 import type { Frame } from "./index.ts";
+import { pendingOriginal } from "./opportunity.ts";
 import type { InitialBlock } from "./native.ts";
 import type { SourceRequest } from "./observer.ts";
 
@@ -141,19 +142,11 @@ export function blockProbe(p: Probe) {
       stage = "OBSERVED";
       throw Error(reasons.OBSERVED);
     }
-    const pending = first.backlog.filter((i) => i.id === input.inputId);
-    check(
-      source &&
-        (input.producer !== "MASTER" || original) &&
-        ["ACCEPTED", "CLAIMED"].includes(source.state) &&
-        pending.length === 1 &&
-        pending[0].producer === source.producer &&
-        pending[0].state === source.state &&
-        pending[0].revision === source.revision &&
-        pending[0].session_id === source.session_id,
-      "S_NATIVE_PENDING",
-    );
-    return { first, proof };
+    const pending = pendingOriginal(first, snapshot, input, {
+      source,
+      request: !!original,
+    });
+    return { first, proof, pending };
   }
   function failure(error: unknown) {
     if (!terminal()) return retryFailure(input.source, error);

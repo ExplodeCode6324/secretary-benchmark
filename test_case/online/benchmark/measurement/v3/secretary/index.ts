@@ -51,8 +51,13 @@ import type { Context } from "../../../../../../sut/secretary-v3/src/pi_secretar
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import { launch, portNumber } from "./sandbox.ts";
 import { blockProbe } from "./block-probe.ts";
-import { closedTraffic, stableTraffic } from "./block-boundary.ts";
-import { eligibility, awaitRetry, verifyRetry } from "./opportunity.ts";
+import {
+  closedTraffic,
+  stableTraffic,
+  readBoundary,
+  type Startup,
+} from "./block-boundary.ts";
+import { retrySchedule, awaitRetry, verifyRetry } from "./opportunity.ts";
 import type { First, Retry } from "./native.ts";
 import { RetryTiming } from "./retry-timing.ts";
 import { watchProgress } from "./progress.ts";
@@ -341,16 +346,7 @@ function adapter(
       if (formal) throw Error("FORMAL_SECRETARY_DIAGNOSTICS");
     }
   }
-  let startup:
-    | Readonly<{
-        generation: number;
-        owner: string;
-        instance: string;
-        pid: number;
-        group: number | undefined;
-        timer: boolean | null;
-      }>
-    | undefined;
+  let startup: Startup | undefined;
   async function boot() {
     requireThat(db && bridge, "S_NEED_PG");
     const sources = verifySources();
@@ -987,68 +983,36 @@ function adapter(
         signal.throwIfAborted();
         h2.verify();
         const { h } = h2;
-        const action = h.frozen.spec.actions[h.cursor];
-        const position = o.position();
-        const host = ledger.snapshotState();
-        requireThat(
-          h.state === "ACTIVE" &&
-            !h.failure &&
-            h.pending &&
-            action?.key === h.pending &&
-            h.actions.get(h.pending)?.dispatch === "RESERVED" &&
-            h.owners.has("secretary-domain") &&
-            h.owners.has("formal-endpoint") &&
-            !h2.run.stopping() &&
-            action.phase === position.phase &&
-            action.sequence === position.sequence &&
-            frame.phase === action.phase &&
-            frame.sequence === action.sequence &&
-            frame.freeze === h.frozen.freeze &&
-            frame.run === plan.run &&
-            active &&
-            prepared &&
-            !stopped &&
-            !progress &&
-            !retrying &&
-            inputs.at(-1) === input &&
-            child === worker &&
-            worker.running &&
-            !worker.interrupted &&
-            startup &&
-            startup.group === worker.pid &&
-            startup.pid === endpoint?.pid &&
-            startup.generation === generation &&
-            startup.owner === owner &&
-            startup.instance === endpoint.instance_id &&
-            startup.instance === snapshot.identity.instance_id &&
-            owner === snapshot.identity.data_domain_id &&
-            generation === frame.generation &&
-            session === snapshot.identity.session_id &&
-            cursor &&
-            cursor.owner === owner &&
-            isDeepStrictEqual(cursor, snapshot.cursor) &&
-            isDeepStrictEqual(host.effects, frame.effects) &&
-            isDeepStrictEqual(host.fixtureState, frame.fixtureState) &&
-            isDeepStrictEqual(host.resourceReads, frame.resourceReads),
-          "FORMAL_SECRETARY_NATIVE_STATE",
-        );
-        return {
-          head: h.head,
-          starts: h.starts,
-          owners: h.owners,
-          pending: h.pending,
-          action,
-          index: h.cursor,
-          wire: h.wire,
-          captures: closedTraffic(h, capture as FormalCapture, previous, frame),
-          host,
-          position,
+        return readBoundary(
+          h,
+          closedTraffic(h, capture as FormalCapture, previous, frame),
+          ledger.snapshotState(),
           startup,
-          session,
-          cursor,
-          last,
-          projections: [...projections.keys()],
-        };
+          frame,
+          {
+            position: o.position(),
+            generation,
+            owner,
+            session,
+            cursor,
+            last,
+            instance: endpoint?.instance_id,
+            pid: endpoint?.pid,
+            group: worker.pid,
+            projections: [...projections.keys()],
+            ready:
+              active &&
+              prepared &&
+              !stopped &&
+              !progress &&
+              !retrying &&
+              inputs.at(-1) === input &&
+              child === worker &&
+              worker.running &&
+              !worker.interrupted &&
+              !h2.run.stopping(),
+          },
+        );
       },
       read: () =>
         worker.call(
@@ -1059,8 +1023,8 @@ function adapter(
       record: (row) => record("native-first", row, "diagnostic"),
     });
     try {
-      const { first, proof } = await probe.collect();
-      const opportunity = eligibility(first, snapshot, input);
+      const { first, proof, pending } = await probe.collect();
+      const opportunity = retrySchedule(pending);
       const deadline = Math.min(
         ...plan.opportunities.map((o) => Date.parse(o.deadline)),
       );

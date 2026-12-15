@@ -4,7 +4,7 @@ import { requireThat as check } from "../../../io.ts";
 import type { FormalWire } from "../../formal/transport.ts";
 import type { Frame } from "./index.ts";
 import type { Snapshot, SourceRequest } from "./observer.ts";
-import type { First, Retry } from "./native.ts";
+import type { First, Retry, InitialBlock } from "./native.ts";
 
 /** Join the worker's private read and the independent v4 diagnostic read.
  * After settle has joined in-flight work only a scheduled retry is actionable. */
@@ -14,7 +14,14 @@ export function unstopped(o: Snapshot["operations"][number]) {
     : ["shell.run", "program.run"].includes(o.action?.action) &&
         ["SUCCEEDED", "FAILED"].includes(o.state);
 }
-export function eligibility(first: First, s: Snapshot, input: SourceRequest) {
+// Keep the original precedence for concurrent failures. The optional live
+// supplement can only veto a pending original, never establish eligibility.
+export function pendingOriginal(
+  first: First,
+  s: Snapshot,
+  input: SourceRequest,
+  live?: { source: InitialBlock["feedback"]["input"]; request: boolean },
+) {
   check(
     first.state === "CAPACITY_BLOCKED" &&
       first.state === s.identity.state &&
@@ -54,6 +61,28 @@ export function eligibility(first: First, s: Snapshot, input: SourceRequest) {
       ),
     "S_NATIVE_PENDING",
   );
+  if (live) {
+    const { source, request } = live;
+    const matches = pending.filter((i) => i.id === input.inputId);
+    check(
+      source &&
+        (input.producer !== "MASTER" || request) &&
+        matches.length === 1 &&
+        matches[0].state === source.state &&
+        matches[0].revision === source.revision,
+      "S_NATIVE_PENDING",
+    );
+  }
+  return { first, snapshot: s, block: b };
+}
+export function eligibility(first: First, s: Snapshot, input: SourceRequest) {
+  return retrySchedule(pendingOriginal(first, s, input));
+}
+export function retrySchedule({
+  first,
+  snapshot: s,
+  block: b,
+}: ReturnType<typeof pendingOriginal>) {
   const [j] = first.jobs;
   check(
     first.jobs.length === 1 &&

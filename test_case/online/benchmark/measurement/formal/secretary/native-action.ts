@@ -337,10 +337,8 @@ function prove(
     const args = tool.parsedArguments as Row;
     check(
       tool.name === (write ? "write" : "bash") &&
-        intent(s, op.scope.execution_id, tool, i ? result.tx : first.tx) ===
-          op.action.intent_id &&
         referenced(result.value) === op.id,
-      "ACTION_INTENT",
+      "ACTION_TOOL_BINDING",
     );
     const payload =
       write && !i
@@ -386,6 +384,10 @@ function prove(
     const cached = s.logs.filter(
       (e) => e.row.event_type === "executor.tool.result" && e.value.key === key,
     );
+    // A fresh intent is fixed by operation.prepared. A successful readback
+    // has no new preparation revision. Its latest possible intent boundary
+    // is executor.tool.result, before Pi emits the later agent.message.
+    let intentTx = first.tx;
     if (write) {
       check(
         JSON.stringify(params) === JSON.stringify(args),
@@ -397,9 +399,12 @@ function prove(
         saved.tx > previous &&
           saved.tx > final.tx &&
           saved.tx < result.tx &&
+          !s.mutations.some((m) => m.tx === saved.tx) &&
+          s.events.filter((e) => e.tx === saved.tx).length === 1 &&
           equal(saved.value, { key, result: { content, terminate: false } }),
         "ACTION_CACHE",
       );
+      if (i) intentTx = saved.tx;
     } else {
       check(!cached.length && op.action.resource === cwd, "ACTION_SHELL");
       shellParameters(s, first.tx, params, args, cwd, op.rule_id);
@@ -411,6 +416,10 @@ function prove(
         args.command,
       );
     }
+    check(
+      intent(s, op.scope.execution_id, tool, intentTx) === op.action.intent_id,
+      "ACTION_INTENT",
+    );
   }
   if (write) Object.assign(action, writeReceipt(s, op, params, cwd, receipt));
 }

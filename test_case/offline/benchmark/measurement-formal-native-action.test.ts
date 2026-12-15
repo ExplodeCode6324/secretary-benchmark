@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { sha } from "../../online/benchmark/io.ts";
 import { nativeActions } from "../../online/benchmark/measurement/formal/secretary/native-action.ts";
 import { nativeActionFixture } from "./measurement-formal-native-action-fixture.ts";
@@ -518,4 +521,133 @@ test("unexpected event sharing the result commit breaks the protected settlement
   record.row.event_type = "other";
   s.events.push(record);
   blocked(s, "ACTION_TRANSACTION");
+});
+
+// Use Core's recursively pinned Pi source, with no Model, Store, child,
+// sandbox or native controller. Only the JSON result survives Store.put.
+test("the pinned Pi write tool produces exactly the claimed receipt and bytes", async () => {
+  const src = new URL("../../../sut/secretary-v3/src/", import.meta.url);
+  const pi = new URL("pi_resource/packages/agent/src/harness/", src);
+  const { createWriteTool } = await import(new URL("tools/write.ts", pi).href);
+  const { NodeExecutionEnv } = await import(new URL("env/nodejs.ts", pi).href);
+  const { BACKGROUND_CONTEXT } = await import(new URL("context.ts", pi).href);
+  const { invocation } = await import(
+    new URL("pi_secretary/src/executor-invocation.ts", src).href
+  );
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "native-write-")),
+  );
+  try {
+    const s = nativeActionFixture(root, "isolated", ["write", "readback"]);
+    const op = operations(s).at(-1)!.row;
+    const args = read(s, op.action.parameters_ref);
+    const cwd = path.join(root, "workspaces", op.scope.task_id, "work");
+    fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    const target = path.join(cwd, args.path);
+    assert.equal(op.action.resource, target);
+    const result = await createWriteTool().execute(
+      op.id,
+      { ...args, path: target },
+      () => {},
+      { env: new NodeExecutionEnv({ cwd }) },
+      invocation(op.id),
+      BACKGROUND_CONTEXT,
+    );
+    const expected = read(s, op.receipt);
+    const bytes = fs.readFileSync(target);
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), expected.result);
+    assert.deepEqual(s.bytes(expected.evidence, "text/plain"), bytes);
+    const proofs = nativeActions(s);
+    assert.equal(proofs.size, 1);
+    assert.deepEqual(proofs.get(op.id)?.issues, []);
+    assert.deepEqual(proofs.get(op.id)?.content, bytes);
+  } finally {
+    fs.rmSync(root, { recursive: true });
+  }
+});
+
+test("wrapper exit zero does not populate the absent command's exit status", () => {
+  const s = build(["refused"]);
+  const value = read(s, operations(s).at(-1)!.row.receipt);
+  const proof = read(s, value.launch_ref);
+  assert.equal(proof.wrapper_exit_code, 0);
+  assert.equal(proof.native_not_started, true);
+  assert.equal(value.exit_code, null);
+  assert.equal(value.signal, null);
+  assert.deepEqual([...nativeActions(s).values()][0].issues, []);
+  receipt(s, (r) => (r.exit_code = 0));
+  blocked(s, "ACTION_SHELL_RECEIPT");
+});
+test("Main messages are distinct from the Task executor stream", () => {
+  const s = build(["write"]);
+  const first = structuredClone(
+    s.events.find((e) => e.row.event_type === "agent.message")!,
+  );
+  first.row.event_type = "main.message";
+  first.row.stream = "MAIN";
+  first.row.actor = "MAIN";
+  first.row.scope = {
+    session_id: s.session,
+    task_id: null,
+    execution_id: null,
+  };
+  first.row.payload = s.put({
+    role: "assistant",
+    content: [
+      {
+        type: "toolCall",
+        id: "main-bash",
+        name: "bash",
+        arguments: { command: "unused" },
+      },
+    ],
+  });
+  s.events.push(first);
+  const proofs = nativeActions(s);
+  assert.deepEqual(
+    [...proofs.values()].map((a) => a.issues),
+    [[]],
+  );
+  s.events.find((e) => e.row.event_type === "agent.message")!.row.stream =
+    "MAIN";
+  blocked(s, "ACTION_EVENT_SCOPE");
+});
+test("readback uses the executor result boundary before Pi records the message", () => {
+  const s = build(["write", "readback"]);
+  const last = s.events.at(-1)!;
+  const cache = s.events
+    .filter((e) => e.row.event_type === "executor.tool.result")
+    .at(-1)!;
+  assert.equal(last.tx, cache.tx + 1);
+  const guidance = {
+    tx: last.tx,
+    epoch: 1,
+    row: {
+      record_type: "Guidance",
+      id: "new-guidance",
+      revision: 1,
+      execution_id: last.row.scope.execution_id,
+    },
+  };
+  last.tx++;
+  s.mutations.at(-1)!.tx++;
+  s.mutations.splice(-1, 0, guidance);
+  assert.deepEqual([...nativeActions(s).values()][0].issues, []);
+  // The cache itself is a single log event with no competing mutation.
+  guidance.tx = cache.tx;
+  blocked(s, "ACTION_CACHE");
+});
+test("closed guidance stays in the execution index for intent derivation", () => {
+  const s = build(["write"]);
+  s.mutations.unshift({
+    tx: 1,
+    epoch: 1,
+    row: {
+      record_type: "Guidance",
+      id: "g",
+      closed_reason: "settled",
+      execution_id: operations(s)[0].row.scope.execution_id,
+    },
+  });
+  blocked(s, "ACTION_INTENT");
 });

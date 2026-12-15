@@ -14,6 +14,7 @@ import {
   compareInventory,
   coreRoot,
   emptyPoint,
+  absentBaseline,
   inventoryAt,
   journalSlice,
   nativeEvidence,
@@ -362,7 +363,7 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
         b.generation === generation &&
         b.instance &&
         !instances.has(b.instance) &&
-        equal(start.data, { ...id, initial: previous }) &&
+        equal(start.data, { ...id, initial: previous ?? absentBaseline }) &&
         start.ref.sequence === boot.ref.sequence &&
         equal(start.ref.session, boot.ref.session) &&
         equal(start.ref.watermark, boot.ref.watermark) &&

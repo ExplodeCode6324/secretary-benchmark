@@ -17,6 +17,7 @@ import {
   nativeVersion,
   journalSlice,
   emptyPoint,
+  absentBaseline,
 } from "./native-store.ts";
 import type { Boundary, FileEntry, NativePack, Stamp } from "./native-proof.ts";
 
@@ -164,7 +165,10 @@ export function nativeCollector(run: FormalRun, root: string) {
     if (!prior) {
       const core = coreRoot(domain);
       deploymentGuard(repository, core);
-      check(generation === 1 && !fs.existsSync(core), "NATIVE_REUSE");
+      check(
+        generation === 1 && !fs.lstatSync(core, { throwIfNoEntry: false }),
+        "NATIVE_REUSE",
+      );
     } else {
       const core = coreRoot(domain);
       deploymentGuard(repository, core);
@@ -176,7 +180,7 @@ export function nativeCollector(run: FormalRun, root: string) {
         "NATIVE_RECOVERY_DRIFT",
       );
     }
-    return { ...base, generation, initial: prior };
+    return { ...base, generation, initial: prior ?? absentBaseline };
   }
   function before(c: Context) {
     const state = collect(domain, c.generation, prior);

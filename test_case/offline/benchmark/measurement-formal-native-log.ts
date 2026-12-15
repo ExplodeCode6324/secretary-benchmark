@@ -4,7 +4,10 @@ import type {
   Boundary,
   Stamp,
 } from "../../online/benchmark/measurement/formal/secretary/native-proof.ts";
-import { nativeVersion } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
+import {
+  absentBaseline,
+  nativeVersion,
+} from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
 type Row = Record<string, any>;
 export function nativeLog(run: string, freeze: string, domain: string) {
   let sequence = 0,
@@ -36,7 +39,7 @@ export function nativeLog(run: string, freeze: string, domain: string) {
   const rows = new Map<string, Row>();
   function initial(generation: number) {
     epoch = generation;
-    return { ...base(), initial: prior };
+    return { ...base(), initial: prior ?? absentBaseline };
   }
   const stamp = (kind: Stamp["kind"], bytes: number): Stamp => ({
     kind,

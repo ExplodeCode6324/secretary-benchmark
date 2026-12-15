@@ -26,8 +26,8 @@ import { secretarySettings } from "./settings.ts";
 export { secretarySettings };
 export { secretaryEvidence } from "./lifecycle.ts";
 
-// Under the H2 lease, prove the closed prefix before publishing a pause and
-// again before recovery. Read only the current freeze, never a sealed failure.
+// capture.close() closes only the endpoint. executeFormal appends PAUSED
+// after the callback (including finally) exits. Verify here and on recovery.
 function checkPausedPrefix(run: string, freeze: string) {
   const timeline: ReturnType<typeof verifyFormal>["timeline"] = [];
   const root = formalRoot(run);

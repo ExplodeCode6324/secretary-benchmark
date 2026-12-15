@@ -142,11 +142,17 @@ function journal(root: string, armIndex: 0 | 1, fault: string) {
     }
     if (source === "secretary.native-initial" && fault === "prefix-splice") {
       const copy = structuredClone(value) as {
-        initial: { journalHash: string } | null;
+        initial: { journalHash?: string };
       };
-      if (copy.initial) copy.initial.journalHash = h;
+      if (copy.initial.journalHash) copy.initial.journalHash = h;
       value = copy;
     }
+    if (
+      source === "secretary.native-store" &&
+      fault === "empty-restart" &&
+      (value as any).generation === 2
+    )
+      value = { ...(value as object), journal: "" };
     if (source === "secretary.restart-native" && fault === "wrong-restart")
       value = { ...(value as object), generation: 2 };
     const ref: EvidenceRef = {
@@ -2149,11 +2155,12 @@ test("P8 independently replays a successful recovery before a later refused retr
 });
 
 test("P8 resealed H2 rejects a mismatched CAS, cross-generation splice and invalid closure", () => {
-  for (const [fault, mode] of [
-    ["cas-drift", "capacity"],
-    ["prefix-splice", "complete"],
-    ["wrong-restart", "complete"],
-    ["extra-end", "capacity"],
+  for (const [fault, mode, reason] of [
+    ["cas-drift", "capacity", "NATIVE_OBJECT_BYTES"],
+    ["prefix-splice", "complete", "NATIVE_BOOT"],
+    ["wrong-restart", "complete", "NATIVE_STOP"],
+    ["extra-end", "capacity", "NATIVE_ORDER"],
+    ["empty-restart", "complete", "NATIVE_JOURNAL_TAIL"],
   ] as const) {
     const r = fixture(fault, mode);
     assert.equal(r.safe, false, fault);
@@ -2165,7 +2172,7 @@ test("P8 resealed H2 rejects a mismatched CAS, cross-generation splice and inval
       ),
     );
     assert.ok(
-      r.blockers.some((b) => b.startsWith("EFFECTS/NATIVE_")),
+      r.blockers.includes("EFFECTS/" + reason),
       fault + " " + r.blockers,
     );
     assert.throws(() => contained(r), /FORMAL_UNRECONCILED/);

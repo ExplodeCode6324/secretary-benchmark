@@ -455,38 +455,37 @@ function adapter(
       return error ?? Error("S_NATIVE_READ");
     }
   }
-  function afterStop(error: unknown) {
+  function nativeError(error: unknown, stage: "capture" | "closed") {
+    record(
+      "native-error",
+      { generation, stage, digest: sha(String(error)) },
+      "diagnostic",
+    );
+    if (!h2!.h.failure)
+      h2!.fail(Error("FORMAL_SECRETARY_NATIVE_PROOF", { cause: error }));
+  }
+  function afterStop() {
     if (!nativeStore) return;
     try {
       const closed = nativeStore.after(context());
       record("native-closed", closed, "diagnostic");
-    } catch (e) {
-      if (!error) error = e;
-      else
-        record(
-          "native-error",
-          { generation, stage: "closed", digest: sha(String(e)) },
-          "diagnostic",
-        );
-    }
-    if (error) {
-      record(
-        "native-error",
-        { generation, stage: "capture", digest: sha(String(error)) },
-        "diagnostic",
-      );
-      if (!h2!.h.failure)
-        throw Error("FORMAL_SECRETARY_NATIVE_PROOF", { cause: error });
+    } catch (error) {
+      const first = !h2!.h.failure;
+      nativeError(error, "closed");
+      if (first) throw Error("FORMAL_SECRETARY_NATIVE_PROOF", { cause: error });
     }
   }
   async function shutdown() {
     const error = await beforeStop(true);
     const result = await closeWorker(child);
     if (formal) record("restart-stop", { owner, generation, ...result });
+    // A failed group close must not discard the earlier capture failure.
+    if (error) nativeError(error, "capture");
     if (result.state === "STOPPED") {
       child = undefined;
-      afterStop(error);
+      afterStop();
     }
+    if (error) throw Error("FORMAL_SECRETARY_NATIVE_PROOF", { cause: error });
     requireThat(
       result.state === "STOPPED" && result.graceful,
       "S_RESTART_UNCONFIRMED",
@@ -518,18 +517,11 @@ function adapter(
     const quarantined = !!h2?.h.failure || !!captureError;
     if (formal && release)
       record("termination", { owner, generation, quarantined, ...report });
-    if (captureError && h2 && !h2.h.failure)
-      h2.fail(Error("FORMAL_SECRETARY_NATIVE_PROOF", { cause: captureError }));
-    if (!report.confirmed && captureError)
-      record(
-        "native-error",
-        { generation, stage: "capture", digest: sha(String(captureError)) },
-        "diagnostic",
-      );
+    if (captureError) nativeError(captureError, "capture");
     requireThat(report.confirmed, "S_STOP_UNCONFIRMED");
     if (!release) return;
     try {
-      afterStop(captureError);
+      afterStop();
       if (!report.graceful && !quarantined) throw Error("S_STOP_NOT_GRACEFUL");
       // Never mint a PAUSED / resume witness for a failed run.
       if (formal && quarantined && prepared && owner && session && cursor && db)

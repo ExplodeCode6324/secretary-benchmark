@@ -60,17 +60,28 @@ function fixture(
     frozen: { spec, freeze },
     spec,
   } as unknown as FormalRun;
+  let pausedAt = -1;
   const reader = () => ({
     refs,
     json,
     frozen: { spec: source.spec, freeze },
     timeline: [
       { entry: { type: "open", name: "secretary-domain" } },
-      ...refs.map((ref) => ({ entry: { type: "evidence", ref } })),
+      ...refs.flatMap((ref, index) => [
+        ...(index === pausedAt
+          ? [
+              { entry: { type: "closed", name: "secretary-domain" } },
+              { entry: { type: "exit", state: "PAUSED" } },
+              { entry: { type: "start" } },
+              { entry: { type: "open", name: "secretary-domain" } },
+            ]
+          : []),
+        { entry: { type: "evidence", ref } },
+      ]),
       { entry: { type: "closed", name: "secretary-domain" } },
     ] as Parameters<typeof replayNative>[0]["timeline"],
   });
-  const collect = nativeCollector(source, root);
+  let collect = nativeCollector(source, root);
   const initial = collect.initial(1);
   const f = nativeActionFixture(core, session, tools);
   mutate?.(f);
@@ -203,7 +214,7 @@ function fixture(
         source: name,
         sourceVersion: "core-v4",
         session: { value: session },
-        watermark: { value: cursor },
+        watermark: { value: c.cursor },
         content: store(data),
       } as EvidenceRef;
       refs.push(ref);
@@ -227,27 +238,27 @@ function fixture(
       record("secretary.final-native", {
         owner,
         domain,
-        generation: 1,
+        generation: c.generation,
         native: {
           session,
           state: "IDLE",
-          epoch: 1,
-          sequence,
-          digest,
+          epoch: c.generation,
+          sequence: c.cursor.sequence,
+          digest: c.cursor.digest,
           active: [],
           unresolved: [],
         },
       });
       record("secretary.termination", {
         owner,
-        generation: 1,
+        generation: c.generation,
         quarantined: false,
         confirmed: true,
         graceful: true,
         tools: { state: "STOPPED" },
         pg: { state: "STOPPED" },
         process: {
-          group: 321,
+          group: 320 + c.generation,
           state: "STOPPED",
           acknowledged: true,
           graceful: true,
@@ -260,7 +271,78 @@ function fixture(
     const after = () => {
       record("secretary.native-closed", collect.after(c));
       ledger = record("secretary.ledger", {});
-      record("secretary.stopped", { owner, generation: 1, session });
+      record("secretary.stopped", { owner, generation: c.generation, session });
+    };
+    const resume = () => {
+      pausedAt = refs.length;
+      collect = nativeCollector(source, root);
+      const generation = ++c.generation;
+      c.instance = randomUUID();
+      record("secretary.native-initial", collect.initial(generation));
+      record("secretary.boot", {
+        owner,
+        generation,
+        instance: c.instance,
+        group: 320 + generation,
+      });
+      const next = f.put({
+        schema_version: 1,
+        record_type: "Session",
+        id: session,
+        state: "IDLE",
+        revision: 2,
+        owner_epoch: generation,
+      });
+      fs.writeFileSync(
+        path.join(core, "objects", next.sha256),
+        f.objects.get(next.sha256)!,
+      );
+      const sequence = c.cursor.sequence + 1;
+      const raw = Buffer.from(
+        JSON.stringify({
+          record_type: "JournalTransaction",
+          schema_version: 1,
+          txn_id: randomUUID(),
+          sequence,
+          owner_epoch: generation,
+          previous_digest: c.cursor.digest,
+          mutations: [
+            {
+              object_type: "Session",
+              object_id: session,
+              expected_revision: 1,
+              new_revision: 2,
+              snapshot: next,
+            },
+          ],
+          log_records: [],
+          receipts: [],
+        }),
+      );
+      const digest = sha(raw);
+      fs.appendFileSync(
+        journalFile,
+        JSON.stringify({
+          payload_b64: raw.toString("base64"),
+          sha256: digest,
+        }) + "\n",
+      );
+      c.cursor = {
+        owner,
+        sequence,
+        digest,
+        token: Buffer.from(
+          JSON.stringify({ owner_id: owner, sequence, digest }),
+        ).toString("base64url"),
+      };
+      snapshot.cursor = c.cursor;
+      snapshot.identity.instance_id = c.instance;
+      Object.assign(snapshot.core.overview.watermark, {
+        journal_digest: digest,
+        journal_sequence: String(sequence),
+        owner_epoch: String(generation),
+      });
+      record("secretary.snapshot", snapshot);
     };
     const replay = () => replayNative(reader(), f.wires);
     const verdict = (proof: NativeAudit | undefined) => {
@@ -285,6 +367,7 @@ function fixture(
       snapshot,
       before,
       after,
+      resume,
       replay,
       verdict,
       journalFile,
@@ -321,6 +404,23 @@ test("native Store proof counts one write for two tool results. P8 audit alone k
       .issues.every((row) => row.issues.includes("MISSING_NATIVE_PROOF")),
   );
   assert.equal(JSON.stringify(verdict).includes(f.core), false);
+});
+
+test("a paused native prefix resumes at the same watermark without a second write", (t) => {
+  const f = fixture(["write", "readback"]);
+  t.after(f.remove);
+  f.before();
+  f.after();
+  const paused = f.replay();
+  assert.equal(paused.nativeWrites, 1);
+  f.resume();
+  f.before();
+  f.after();
+  f.remove();
+  assert.deepEqual(f.replay(), paused);
+  const boot = f.refs.findLast((r) => r.source === "secretary.boot")!;
+  boot.watermark = f.refs.at(-1)!.watermark;
+  assert.throws(f.replay, /NATIVE_BOOT/);
 });
 
 test("native Store without files verifies every shell independently in either inventory order", (t) => {
@@ -389,6 +489,11 @@ test("a rehashed snapshot, missing CAS, splice, extra member or unsafe file neve
       (r: Row) => (r.journal = Buffer.from("x").toString("base64")),
     ],
     ["native-initial", (r: Row) => (r.initial = r.generation)],
+    ["native-initial", (r: Row) => (r.initial = null)],
+    [
+      "native-initial",
+      (r: Row) => r.initial.files.push({ path: "workspaces" }),
+    ],
     ["native-initial", (r: Row) => (r.domain = sha("other"))],
     ["native-closed", (r: Row) => r.generation++],
     ["native-closed", (r: Row) => r.end.files.pop()],

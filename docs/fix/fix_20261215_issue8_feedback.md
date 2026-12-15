@@ -2,7 +2,7 @@
 
 2026-12-15 HKT · [English](fix_20261215_issue8_feedback.en.md) · [索引](README.md) · [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [P7 诊断合同](fix_20261214_issue8_formal.md#b7--诊断入口隔离与计量) · [P8](fix_20261215_issue8_formal.md) · [手册](../formal.md)
 
-**R2 计划复核 PASS_PENDING_CI。第 7 节记录 A9 离线实施。** 在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
+**R2 计划复核 PASS_PENDING_CI。第 7–8 节记录 A9 和 B9 离线实施。** 在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
 
 `codex/issue8-p9-feedback` 从 [#16](https://github.com/ExplodeCode6324/secretary-benchmark/pull/16) 合入的 `main@f5d2bece699f07ad45f027682f4530720078eab7` 建立，目标 main。与 W08 的 `e2a31677df5492fe42665d407b73538d5d5f3376` 同树。原样保留 [Core #193](https://github.com/ExplodeCode6324/Secretary/pull/193) 执行锁 `0cf1b6f703485298998689cb74fd36e6f7c4058a`、递归 Pi `16787ad5b2dc748047f314ca1bfe7708f30f54f3`、v2、七档与原模拟 cold。行号相对上述基线的 [measurement](../../test_case/online/benchmark/measurement/) 和 [Core 源码](https://github.com/ExplodeCode6324/Secretary/tree/0cf1b6f703485298998689cb74fd36e6f7c4058a/src/pi_secretary/src)。
 
@@ -177,3 +177,32 @@ git diff --check
 - M3 同一合成依赖分别加载两个提交的原适配器和资格源码，比较 H2 失败成员原字节。active、missing、withdrawn、both、invalid、pre-read、expired、late 各 18 断言。初版与基线 6/8 相同。原输入缺失时，若并存活动调用或无效阻断，初版将 S_NATIVE_UNKNOWN 或 S_NATIVE_BLOCK 提前改为 S_NATIVE_PENDING。首次适配器 15/17 通过。移除抢先判定，将补充核验置于旧版对应顺序，只有原输入待处理才算重试排期。复测与基线 8/8 字节相同，适配器 17/17，共 324 断言。真实 MASTER 缺请求资源时 observeCore 会先拒绝。类型检查首轮发现测试断言类型未收窄，已显式标注 TestContext。历史对比首次加载钩子返回空值，改用解析钩子复测。
 - M4 执行 `git diff --stat a493075 fc4d562`，12 文件，+1165 / −45，不含 window.ts 或 h6.test.ts。
 - Node 22.22.0，逐命令隔离空 HOME 和 TMPDIR，未设置私有、历史或运行时开关。第 6 节类型检查、两组串行命令与差异检查均退出 0。formal 通过 316/331，跳过 15。v3 通过 34/43，跳过 9。单独加载 h6-rehearsal 未设置模式，未执行原生演练。跳过项、真实 worker 回环、B9、C9、CI 与实发均为 NOT_TESTED。
+
+### A9 实施增量复核 · PASS_PENDING_CI
+
+本机 Claude Code 复核 `fc4d562..1fe774f` 的脱敏差异、源码片段和测试摘要，确认 B1 和 M1–4 已处理。复核未运行测试。
+
+## 8 · B9 封存证明与宿主审计的离线回执
+
+**B9 仍禁止续行。** 新证据固定为 `native-store-v2`、`feedback-v1` 和 `blocked-v1`，摘要 `64f881bb716d53e20febcd7a7b5f6b4ad03708a31aafd2776fbcbcab5bbbd1bb`。拒绝 A9 冻结。完整证明保留 `FEEDBACK/POLICY_BLOCKED`、safe=false、retry=null 和原始 UNKNOWN。未授权新动作，未转换历史记录。
+
+- `1e47f1e` 与 `dabd1c9` 在同一次原生重建中核对消息、任务、执行与反馈的事务、对象、事件、请求和结果。只在整条代际链完成后为隔离的末代构造证明。私有解码后的行不再修改，冻结列表副本，另行复制调用方的请求、快照和预算。按本步请求序号选取所有角色。Main 系统消息按本轮快照摘要定位，World 预留沿用锁定 Core 的预算激活条件。Pi 在本地拒绝后生成零用量错误消息并推进检查点，拒绝请求仍指向之前的检查点。
+- `145e38c` 与 `9dc69a8` 把 [宿主终止核验](../../test_case/online/benchmark/measurement/formal/host/feedback.ts) 与原动作资格分开。必须是配对策略且有新调用，故组帧一定有 assembly。按顺序检查请求、按调用关联的内存和预算、实发、回执、组帧及完整元数据。重放前缀发布时只用记录前的引用快照，回调逐项核对封存成员。原发布也只读取一次引用副本。投影共用 isolationReport，仅将 calls 换为数量。campaign 单列本地反馈 Main 保护。contained 继续要求 safe 且无阻断。只有另行冻结的 C9 才能在完全复算后按第 5 节判断。
+- `unchanged` 要求首末读除时刻外相同。末水位匹配日志序号、摘要和事件总数，进程组退出前后两次采集要求日志、工作区、对象和边界相同，空事务同样阻断。按每个实发请求核调用、上下文、载荷和捕获，排除反馈循环发送或预约。Core 的 retryNow 在该 worker 未被替换，使用 Date.now。H2 使用同机 UTC 毫秒时间，执行第 3 节的严格到期界限。
+- 本机 Claude Code 对原生初版给出 CHANGES_REQUIRED，担心后代借用证明。增量复核 `dabd1c9`、宿主 `145e38c` 和测试 `6f31898` 分别为 PASS_PENDING_CI，均只审脱敏差异。原生隔离后再接一代，无论是否保留 stopped，均命中 NATIVE_QUARANTINE。保留一般 ledger 则更早命中 NATIVE_ORDER，见 `bb83db7`。
+
+元数据增量 `6f31898..9dc69a8` 的脱敏复核同为 PASS_PENDING_CI。原生停止和账本的会话与水位已由 `native-proof.ts:479–480,519–520` 绑定。帧内各项按来源匹配前一水位、当前快照或调用时水位，见 `host/feedback.ts:129–170,227` 和 `host/isolation.ts:833–839,951`。未绑定标记与 H2 `run.ts:67,237` 一致，变化会阻断复算。`v3/secretary/index.ts:301–320,845–875` 的 request-budget 在三个标识中只设置 call，后续调用记录另设 Task 和执行标识，真实字节待 I9 验证。store-kind 和 sent 变体分别在更早的原生成员和重试检查被拒。missing-pages 已封存的下一项是 native-store，与应发布的 pages 顺序矛盾，故为 CONFLICT。缺失 native-first 则为 MISSING。
+
+### 定向测试与首错
+
+[合成 H2 测试](../../test_case/offline/benchmark/measurement-formal-feedback-isolation.test.ts) 由独立执行者基于 `5ccae5d`、`6f31898` 组装，`9dc69a8` 补反例。82 例均通过，含两种执行完成顺序、一个旧冻结、四种缺首读阶段及 75 个指定错误码的重哈希冲突。步骤 2 和 3 的本步实发分别为 3、4 笔，另有 0、1 笔历史调用。本地估计分别为 118178、119778，可用 109312。核对源封印、导出重建、窗口投影与 campaign 计量。旧冻结用例只证明当前读取器拒收。四个阶段各自保留首读缺失及末读关联错误，不据此断言后续记录均未生成。
+
+首轮夹具类型检查报 TS2339，宿主提取漏掉 boot 报 TS2304，均修复。首次原生复算因校验遗漏 Pi 的 usage.cost.total=0 报 FEEDBACK_LOCAL_ERROR。首轮独立测试 65/66，反向关联先报 MALFORMED，增加历史长度检查后报 FEEDBACK_ACCEPTANCE，专项 1/1。最初伪造发布 session 和关闭记录的 task 两例均误标完整，策略仍阻断。补齐未绑定字段与类型核验后定向 19/19。
+
+Node 22.22.0，隔离 HOME、TMPDIR，禁用目标和评审。以下命令退出 0。共 301 项，通过 296，失败 0，私人排期 5 项跳过。上述均为 FIXTURE_ONLY。跳过项、历史域重放、原生服务回环、PG、Lima、C9、CI、真实派发和能力评分均为本包 NOT_TESTED。
+
+```sh
+npm run check
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{feedback-isolation,isolation,native-feedback,native-store,native-action,block-probe,failed-witness,ledger,secretary-recovery,schedule}.test.ts
+git diff --check 1fe774f 9dc69a8
+```

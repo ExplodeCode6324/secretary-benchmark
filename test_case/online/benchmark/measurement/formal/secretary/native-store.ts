@@ -34,12 +34,16 @@ export function coreRoot(domain: string) {
 }
 type Row = Record<string, any>;
 export type Point = { sequence: number; digest: string; events: number };
-export const emptyPoint = { sequence: 0, digest: "0".repeat(64), events: 0 };
-export const absentBaseline = {
+export const emptyPoint = Object.freeze({
+  sequence: 0,
+  digest: "0".repeat(64),
+  events: 0,
+});
+export const absentBaseline = Object.freeze({
   state: "ABSENT",
   point: emptyPoint,
-  files: [],
-};
+  files: Object.freeze([]),
+});
 export type ObjectReader = (digest: string) => Buffer;
 export function objectBytes(read: ObjectReader) {
   return (ref: Row, media = "application/json") => {

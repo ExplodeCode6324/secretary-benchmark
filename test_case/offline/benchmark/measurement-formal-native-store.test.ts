@@ -17,10 +17,12 @@ import {
 import { nativeCollector } from "../../online/benchmark/measurement/formal/secretary/native-collect.ts";
 import {
   replayNative,
+  reconstructedWrite,
   type NativeAudit,
 } from "../../online/benchmark/measurement/formal/secretary/native-proof.ts";
 import {
   coreRoot,
+  absentBaseline,
   nativeEvidence,
   inventoryAt,
 } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
@@ -384,6 +386,17 @@ function fixture(
   }
 }
 
+test("no caller can change the absent first generation for the next replay", () => {
+  for (const item of [
+    absentBaseline,
+    absentBaseline.point,
+    absentBaseline.files,
+  ])
+    assert.ok(Object.isFrozen(item));
+  assert.equal(Reflect.set(absentBaseline.point, "sequence", 1), false);
+  assert.equal(Reflect.set(absentBaseline.files, 0, {}), false);
+});
+
 test("one proven creation and its same-ID readback pass with four proven shell refusals", (t) => {
   const f = fixture();
   t.after(f.remove);
@@ -396,7 +409,15 @@ test("one proven creation and its same-ID readback pass with four proven shell r
   assert.equal(audit.operations.size, 5);
   assert.deepEqual(audit.issues, []);
   assert.ok([...audit.operations.values()].every((o) => !o.issues.length));
-  assert.deepEqual(f.replay(), audit);
+  const replay = f.replay();
+  assert.deepEqual(replay, audit);
+  for (const item of f.snapshot.operations) {
+    const row = item as { id: string };
+    const expected = item.action.action === "file.write";
+    assert.equal(reconstructedWrite(audit, row), expected);
+    assert.equal(reconstructedWrite(replay, row), expected);
+    assert.equal(reconstructedWrite(structuredClone(audit), row), false);
+  }
   const verdict = f.verdict(audit);
   assert.equal(verdict.pass, true, JSON.stringify(verdict));
   assert.deepEqual(
@@ -502,8 +523,12 @@ test("a paused native prefix resumes at the same watermark without a second writ
   f.before();
   f.after();
   f.remove();
-  assert.deepEqual(f.replay(), paused);
-  assert.equal(f.verdict(f.replay()).pass, true);
+  const resumed = f.replay();
+  assert.deepEqual(resumed, paused);
+  const row = f.snapshot.operations[0] as { id: string };
+  assert.equal(reconstructedWrite(paused, row), true);
+  assert.equal(reconstructedWrite(resumed, row), true);
+  assert.equal(f.verdict(resumed).pass, true);
   const boot = f.refs.findLast((r) => r.source === "secretary.boot")!;
   boot.watermark = f.refs.at(-1)!.watermark;
   assert.throws(f.replay, /NATIVE_BOOT/);
@@ -674,7 +699,20 @@ for (const variant of [
     if (variant === "extra" || variant === "directory") {
       f.after();
       const audit = f.replay();
-      assert.equal(f.verdict(audit).pass, false);
+      const verdict = f.verdict(audit);
+      assert.equal(verdict.pass, false);
+      if (variant === "extra") {
+        const row = f.snapshot.operations[0] as { id: string };
+        assert.equal(audit.nativeWrites, 1);
+        assert.equal(audit.complete, false);
+        assert.deepEqual(audit.operations.get(row.id), {
+          kind: "write",
+          issues: [],
+        });
+        assert.deepEqual(audit.issues, ["NATIVE_UNEXPLAINED_CHANGE"]);
+        assert.equal(reconstructedWrite(audit, row), false);
+        assert.deepEqual(verdict.issues[0].issues, ["APPLIED_UNSUPPORTED"]);
+      }
       assert.ok(
         audit.issues.length ||
           [...audit.operations.values()].some((r) => r.issues.length),

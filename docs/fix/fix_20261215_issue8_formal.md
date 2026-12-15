@@ -2,7 +2,7 @@
 
 2026-12-15 HKT · [English plan](fix_20261215_issue8_formal.en.md) · [本轮记录](#本轮记录) · [P7](fix_20261214_issue8_formal.md) · [隔离合同](evidence/issue8-formal/P7-isolation.md) · [手册](../formal.md) · [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [Core #125](https://github.com/ExplodeCode6324/Secretary/issues/125)
 
-**R2 计划待回审，未实施。** `codex/issue8-p8-isolation` 基于 [#15](https://github.com/ExplodeCode6324/secretary-benchmark/pull/15) 合入的 `main@5ca723860017802483b57527144f6172caa5b7ca`。Core `codex/benchmark8-p8-operations` 基于 `main@3306c2a0a30ec0a22c46a2353962d8a61b7fa8b3`，配套计划 `docs/fix/fix_20261215_issue125_integration{,.en}.md`。均以 main 为目标。树分别与 W07 的 `d3f45a7a2b078fa4307cc7356d78d142e645e083`、`6bdadd114f67d3af1aee37414e048da6bf2cb7a1` 相同，历史样本仍绑定原执行头。
+**R2 计划回审 PASS_PENDING_CI，未实施。** `codex/issue8-p8-isolation` 基于 [#15](https://github.com/ExplodeCode6324/secretary-benchmark/pull/15) 合入的 `main@5ca723860017802483b57527144f6172caa5b7ca`。Core `codex/benchmark8-p8-operations` 基于 `main@3306c2a0a30ec0a22c46a2353962d8a61b7fa8b3`，配套计划 `docs/fix/fix_20261215_issue125_integration{,.en}.md`。均以 main 为目标。树分别与 W07 的 `d3f45a7a2b078fa4307cc7356d78d142e645e083`、`6bdadd114f67d3af1aee37414e048da6bf2cb7a1` 相同，历史样本仍绑定原执行头。
 
 ## 为什么要改
 
@@ -66,6 +66,16 @@ FINAL_NATIVE 独立核每个停域前最后原生观察、快照、终止和原�
 
 **R1 · CHANGES_REQUIRED。** 本机 Claude Code 复核 Core `9e9ff8f2e88bdbc674e66b019da3995b32e56410` 和 benchmark `634b3e40445692004682de3df72b2ca6381fe492` 的双语方案、所附差异与片段，私有原文 SHA-256 `c0d6967570d5c5001711ff0696ff52d2dbd249b92c3f07353893235390c76c1c`。未看完整包装器、状态表、Store 提交冲突语义及资格与恢复源码，未运行测试。
 
-**R2 处置，待回审。** 采纳三项阻塞意见。配套 C8a 区分无就绪身份时的启动与停机结论，纳入受保护的授权结果事务，补迟到 ready 独立用例并核模式。B8b 对应核验停机，独立列出 Master 对首次创建准入的决定，默认只读审计，保留原拒绝。R1 认可 B8a 的分类、逐项核查和最终原生检查方向。
+**R2 · PASS_PENDING_CI，仅计划回审。** 本机 Claude Code 核对 Core `36e40d8a4a566588e1ba12830fb6407d3e28f5c3` 与 benchmark `b5a3f43488b802d1b6c34b88328740222fcd9e6f` 相对 R1 的修订。私有回执原文 SHA-256 `8c3d340d99357c39c54ec28168e33cc3c8f0b680bfded4c829258119c6f409d2`。仅查阅所附双语计划、差异和源码片段，核对命令写端、状态枚举与模式、同步提交条件、决策门和分包依赖。未见 `catalog.json`、`opportunity.ts`、`recovery.ts` 全文及 `inspectProcess`、`persistStop` 实现。未运行测试或读取运行域。
+
+R1 三项阻塞已在计划层解决，未发现新增阻塞。
+
+1. 准备就绪前包装器退出，经唯一写端证明未尝试交付才可认定 FAILED/NOT_APPLIED。无 ready 身份时组停默认 UNCONFIRMED，已创建的本次 detached 组只有独立探测明确不存在（ESRCH）才可记 STOPPED。
+2. 受保护收尾纳入 `authorization.ts`。最后一次异步后同步核验预期修订并整笔提交。不得先单独提交停止，正常存储下不得遗留 DISPATCHED。
+3. B8b 第 4 项单独等候 Master 决定。尚未获准，默认只读核对，APPLIED 文件继续阻断，不实现放行分支或开关。Tx1141 及 W01–07 原判不变，不重派、不开新真实 W、无自动后继。
+
+**采纳的非阻塞实施建议。** 缺 ready 身份时，pid/pgid 仅记私有回执，禁止向 `Operation.process` 填入不完整身份。以可证未创建子进程的同步 spawn 失败，或无 child.pid 且有明确创建失败证据（如 ENOENT）等可核情形固定测试，单有 error 或无 PID 均不够。以包装器 exit 为退出观察，管道尚未 close 不得误记启动超时。两者均不能单独证明组停。
+
+**仍待实施后验证。** 迟到或重复 ready 无新增 RUNNING 或重复结果，ESRCH、EPERM、组仍存活和无可信 PID，同修订争用与提交前后崩溃，C8b 父执行阻断、B8a 逐项变异、未批准时 B8b 的 EFFECTS 阻断、Linux 与 macOS 分列结果及 I8 历史只读回放。实施独立复核与 CI 尚未进行。
 
 按 Master 授权进入实施。后续双语复核处置和构建证据追加到 `evidence/issue8-formal/` 并互链。调度整体验收后独立复核两仓准确 HEAD。现行 Benchmark correctness 的 Ubuntu/macOS、continuation 矩阵、配套 Core Verify、PR CI、Master 终审及合并授权、合入后 CI、issue 关闭分列。

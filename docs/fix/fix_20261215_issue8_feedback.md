@@ -2,7 +2,7 @@
 
 2026-12-15 HKT · [English](fix_20261215_issue8_feedback.en.md) · [索引](README.md) · [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [P7 诊断合同](fix_20261214_issue8_formal.md#b7--诊断入口隔离与计量) · [P8](fix_20261215_issue8_formal.md) · [手册](../formal.md)
 
-**R2 计划复核 PASS_PENDING_CI。第 7–8 节记录 A9 和 B9 离线实施。** 在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
+**R2 计划复核 PASS_PENDING_CI。第 7–9 节记录 A9、B9 和 C9 的离线实施。** 在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
 
 `codex/issue8-p9-feedback` 从 [#16](https://github.com/ExplodeCode6324/secretary-benchmark/pull/16) 合入的 `main@f5d2bece699f07ad45f027682f4530720078eab7` 建立，目标 main。与 W08 的 `e2a31677df5492fe42665d407b73538d5d5f3376` 同树。原样保留 [Core #193](https://github.com/ExplodeCode6324/Secretary/pull/193) 执行锁 `0cf1b6f703485298998689cb74fd36e6f7c4058a`、递归 Pi `16787ad5b2dc748047f314ca1bfe7708f30f54f3`、v2、七档与原模拟 cold。行号相对上述基线的 [measurement](../../test_case/online/benchmark/measurement/) 和 [Core 源码](https://github.com/ExplodeCode6324/Secretary/tree/0cf1b6f703485298998689cb74fd36e6f7c4058a/src/pi_secretary/src)。
 
@@ -205,4 +205,21 @@ Node 22.22.0，隔离 HOME、TMPDIR，禁用目标和评审。以下命令退出
 npm run check
 node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{feedback-isolation,isolation,native-feedback,native-store,native-action,block-probe,failed-witness,ledger,secretary-recovery,schedule}.test.ts
 git diff --check 1fe774f 9dc69a8
+```
+
+## 9 · C9 新冻结严格 W 的隔离判定
+
+Master 仅授权在证明完整后继续独立诊断单元。`99f1e99` 之后的 `0b83d6a` 单独冻结 `private-window-diagnostic-v1`，证据摘要 `65dc3a30ca1bb414ebc761a50f1d68a8725dc94fef188a74ec34826e1fc8ddb1`。采集、载荷和封包布局沿用第 8 节。终止核验使用同一次可信原生重建，所有独立检查仍须通过。仅当前版本、私有轨的严格 W 中，S 投递失败满足上述证明时可通过隔离判定。诊断 W、预检及正式批即便证据完整也保留 `FEEDBACK/POLICY_BLOCKED`。旧冻结不能升级。stock 只有 P，不走 S 的原生重放，因此[诊断父链读取器](../../test_case/online/benchmark/measurement/formal/host/diagnostic-window.ts)同时核对 stock 和 pair 的证据版本。
+
+- [封存测试](../../test_case/offline/benchmark/measurement-formal-feedback-isolation.test.ts)涵盖两种执行完成顺序、A9 和 B9 旧版拒绝、三个范围反例、四个中断阶段和 75 个重哈希冲突。预检和正式反例对合成工作负载按相应用途重新冻结。两项正例的 H2、独立导出重建、窗口投影和 campaign 计量一致。隔离通过，retry=null，反馈未发送，封停期间事务为空。原动作仍为 UNKNOWN，严格 W 仍为 INCOMPLETE、不可恢复，无选择或评分。
+- [父链测试](../../test_case/offline/benchmark/measurement-formal-feedback-parent.test.ts)复用 P7 零发送 stock 写入函数原字节和 B9 失败 S 写入器，仅替换测试根目录、外部源码及容量探针。A9、B9、旧 stock 混入当前 pair、未完成封停及各项父链摘要变化均在新增槽位前被拒。当前封印的窗口结果与诊断父行保留相同失败和隔离字段，父链仅列未派发的 P。另在相同条件、新诊断域下，测试登记一次后继和一个逻辑槽。中断后由另一进程验证拒绝重开。未新建后继 H2 域，未启动控制器或派发。已有的两臂均已尝试用例返回零剩余臂。
+- 改动前首轮 1/4 通过，两个正例和预期旧 B9 拒绝仍命中原策略阻断。含新摘要的定向复测 5/5。父链夹具初版缺公开评分提示文件，跨进程首轮 HOME 与测试仓库重叠触发部署保护，分别补齐公开 runner 文件、分设同级 HOME 和测试仓库后通过。类型检查 TS2345 涉及夹具源码字段不全、只读臂列表和诊断字面量类型，补齐字段并显式标注类型后通过。未放宽校验。
+
+Node 22.22.0，每条命令隔离 HOME 及 TMPDIR，无凭据，双禁。以下命令退出 0。定向 142/142，另选四项诊断门槛测试 4/4，均无跳过。均为 FIXTURE_ONLY。原生回环、控制器租约争用、P 实际派发及诊断终报、PG、Lima、历史重放、私有标本、CI、真实模型及能力评分均为本包 NOT_TESTED。128000、锁、标本、产品、重试规则和正式门槛未变。I9 与独立实施复核另行记录。
+
+```sh
+npm run check
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-{feedback-isolation,feedback-parent,isolation,native-store,native-feedback,block-probe,secretary-recovery,failed-witness,ledger}.test.ts
+node --import tsx --test --test-concurrency=1 --test-name-pattern='^P7 binds|^W never retries|^a selected W|^interruption, adjacent' test_case/offline/benchmark/measurement-formal-diagnostic-policy.test.ts
+git diff --check 99f1e99 0b83d6a
 ```

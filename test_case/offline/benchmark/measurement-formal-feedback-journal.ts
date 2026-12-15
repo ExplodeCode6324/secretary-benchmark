@@ -38,42 +38,50 @@ export const build = {
   manifestSha256: h,
   hostImageId: "sha256:" + h,
 };
-export const schedule = windowSchedule({
-  purpose: "window",
-  batch: "offline-isolation-stock",
-  seed: h,
-  route: { kind: "fixture", endpoint },
-  semanticTime: "2025-01-01T00:00:00.000Z",
-  deadline: "2025-01-02T00:00:00.000Z",
-  idleMs: 60000,
-  backoffMs: 10,
-  maxDurationMs: 180000,
-  maxSteps: 180,
-  conditions: {
-    source: h,
-    judge: disabledJudge,
-    tooling: h,
-    policy: h,
-    evidence: nativeEvidence,
-    arms: {
-      secretary: { ...common, profile: pairProfile("secretary", 128000) },
-      prokbot: {
-        ...common,
-        profile: pairProfile("prokbot", 128000),
-        prokbotBuild: build,
+export function scheduleFor(evidence: string) {
+  return windowSchedule({
+    purpose: "window",
+    batch: "offline-isolation-stock",
+    seed: h,
+    route: { kind: "fixture", endpoint },
+    semanticTime: "2025-01-01T00:00:00.000Z",
+    deadline: "2025-01-02T00:00:00.000Z",
+    idleMs: 60000,
+    backoffMs: 10,
+    maxDurationMs: 180000,
+    maxSteps: 180,
+    conditions: {
+      source: h,
+      judge: disabledJudge,
+      tooling: h,
+      policy: h,
+      evidence,
+      arms: {
+        secretary: { ...common, profile: pairProfile("secretary", 128000) },
+        prokbot: {
+          ...common,
+          profile: pairProfile("prokbot", 128000),
+          prokbotBuild: build,
+        },
       },
     },
-  },
-});
-export function journal(root: string, armIndex: 0 | 1, fault: string) {
-  const { spec, workload } = schedule.select(
-    schedule.manifest.runs[armIndex].run,
+  });
+}
+export const schedule = scheduleFor(nativeEvidence);
+export function journal(
+  root: string,
+  armIndex: 0 | 1,
+  fault: string,
+  frozenSchedule = schedule,
+) {
+  const { spec, workload } = frozenSchedule.select(
+    frozenSchedule.manifest.runs[armIndex].run,
   );
   const frozen = freezeFormal(spec);
   const { run, schema, sample, arm, repeat } = spec.plan;
   const scope = { run, schema, sample, arm, repeat, freeze: frozen.freeze };
   const absent = { reason: "UNOBSERVED" as const, detail: "offline fixture" };
-  const at = fault === "expired" ? "2025-01-03T00:00:00.000Z" : now;
+  let at = fault === "expired" ? "2025-01-03T00:00:00.000Z" : now;
   function put(name: string, text: string | Buffer) {
     fs.writeFileSync(path.join(root, name), text, { mode: 0o600 });
     return sha(text);
@@ -105,7 +113,23 @@ export function journal(root: string, armIndex: 0 | 1, fault: string) {
   const refs: EvidenceRef[] = [];
   let step = spec.actions[0];
   let mark: EvidenceRef["watermark"] = absent;
-  function record(source: string, value: unknown, seq = 1) {
+  function record(
+    source: string,
+    value: unknown,
+    seq = 1,
+    metadata: Partial<
+      Pick<
+        EvidenceRef,
+        | "kind"
+        | "watermark"
+        | "call"
+        | "task"
+        | "execution"
+        | "session"
+        | "sourceVersion"
+      >
+    > = {},
+  ) {
     const wire = source.startsWith("capture.");
     if (source === "secretary.native-store" && fault === "cas-drift") {
       const copy = structuredClone(value) as { objects: [string, string][] };
@@ -144,6 +168,7 @@ export function journal(root: string, armIndex: 0 | 1, fault: string) {
       task: absent,
       watermark: source.startsWith("secretary.") ? mark : absent,
       call: wire ? { value: "wire-" + seq } : absent,
+      ...metadata,
       content: { value: blob(value) },
     };
     refs.push(ref);
@@ -198,6 +223,9 @@ export function journal(root: string, armIndex: 0 | 1, fault: string) {
     },
     refs: () => [...refs],
     head: () => head,
+    advanceClock: (ms: number) => {
+      at = new Date(Date.parse(at) + ms).toISOString();
+    },
     step: (i: number) => {
       step = spec.actions[i];
     },

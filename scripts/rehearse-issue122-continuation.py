@@ -16,8 +16,26 @@ parser.add_argument("--inputs", type=Path)
 parser.add_argument("--carry-source", type=Path)
 parser.add_argument("--crash-after-unknown", action="store_true")
 parser.add_argument("--damage-checkpoint", action="store_true")
-parser.add_argument("--mode", choices=["NORMAL", "CONTINUATION_CONTROLS", "EXHAUST_C16", "INTERRUPT_C16", "SYSTEM_C16", "IDENTITY_C16", "TRANSIENT_PG", "PREPARATION_PG"], required=True)
+public_cases = {
+    # Each case runs in an independent PG domain with the same public inputs.
+    "provider-controls": ("CONTINUATION_CONTROLS", False, False),
+    "request-window": ("EXHAUST_C16", False, False),
+    "version-transition": ("IDENTITY_C16", False, False),
+    "system-failure": ("SYSTEM_C16", False, False),
+    "controller-interruption": ("NORMAL", True, False),
+    "database-restart": ("TRANSIENT_PG", False, False),
+    "checkpoint-tamper": ("TRANSIENT_PG", False, True),
+    "preparation-failure": ("PREPARATION_PG", False, False),
+    "preparation-interruption": ("PREPARATION_PG", True, False),
+}
+scenario = parser.add_mutually_exclusive_group(required=True)
+scenario.add_argument("--public-case", choices=public_cases)
+scenario.add_argument("--mode", choices=["NORMAL", "CONTINUATION_CONTROLS", "EXHAUST_C16", "INTERRUPT_C16", "SYSTEM_C16", "IDENTITY_C16", "TRANSIENT_PG", "PREPARATION_PG"])
 args = parser.parse_args()
+if args.public_case:
+    if args.inputs or args.carry_source or args.crash_after_unknown or args.damage_checkpoint:
+        parser.error("The public case fixes all inputs and fault injections")
+    args.mode, args.crash_after_unknown, args.damage_checkpoint = public_cases[args.public_case]
 os.umask(0o077)
 checkout = args.checkout.resolve(strict=True)
 root = checkout / ".local/benchmark/tests" / ("go-retest-rehearsal-" + str(uuid.uuid4()))
@@ -104,6 +122,8 @@ else:
     state=json.loads(run(dispatch))
 print(json.dumps(state),flush=True)
 assert state["ended"] and state["current"] is None
+if args.public_case:
+    assert set(state["terminals"]) == {"r1-C12b--deepseek-flash", "r1-C16-combined--deepseek-flash"}
 for lane, row in state["terminals"].items():
     evidence=root/"evidence"/row["run"]
     raw=(evidence/"stage-c-trial.json").read_bytes()
@@ -138,7 +158,13 @@ for lane, row in state["terminals"].items():
     else:
         assert len(trial["trail"]["cycles"])==2 and len(trial["trail"]["inputs"])==64
         if args.mode in ["EXHAUST_C16","INTERRUPT_C16"]:
-            assert state["history"][lane][0]["run"]==row["run"] and '"ACCEPTED"' in (evidence/"stage-c-resumes.jsonl").read_text()
+            first = state["history"][lane][0]
+            assert first["run"] == row["run"]
+            resumes = [json.loads(line) for line in (evidence/"stage-c-resumes.jsonl").read_text().splitlines()]
+            assert any(r["acceptance"] == "ACCEPTED" for r in resumes)
+            if args.mode == "EXHAUST_C16":
+                assert first["reason"] == first["interruption"]["reason"] == "GO_REQUEST_WINDOW_EXHAUSTED"
+                assert first["report_sha256"] != row["report_sha256"]
     if args.mode=="CONTINUATION_CONTROLS":
         retries=[json.loads(x) for x in (evidence/"stage-c-model-retries.jsonl").read_text().splitlines()]
         assert {"HTTP_429","GO_METADATA_UNAVAILABLE"} <= {x["reason"] for x in retries}

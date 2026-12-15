@@ -6,6 +6,7 @@ import path from "node:path";
 import { appendJSON, sha, writeJSON } from "../../online/benchmark/io.ts";
 import {
   boundModelBlock,
+  waitForResumeObservation,
   requirePinnedIdentity,
   externalOutcome,
   resumableLaneFailure,
@@ -13,6 +14,42 @@ import {
   providerRetryAt,
 } from "../../online/benchmark/stage-c-continuation.ts";
 import type { Run } from "../../online/benchmark/domain.ts";
+
+test("accepted resume waits for the same worker and a newer session revision", async (t) => {
+  const evidence = mkdtempSync(
+    path.join(realpathSync(os.tmpdir()), "resume-observation-"),
+  );
+  t.after(() => rmSync(evidence, { recursive: true }));
+  const run = { evidence, process: { pid: 41 } } as Run;
+  const session = { id: "main", revision: 7 };
+  const record = (revision: number, state: string, pid = 41, id = session.id) =>
+    writeJSON(path.join(evidence, "observed.json"), {
+      pid,
+      session_id: id,
+      sessions: [{ id, revision, state }],
+    });
+  for (const stale of [
+    () => record(8, "IDLE", 40),
+    () => record(8, "IDLE", 41, "other"),
+    () => record(7, "RECOVERY_BLOCKED"),
+  ]) {
+    stale();
+    await assert.rejects(
+      waitForResumeObservation(run, session, 0),
+      /CONTINUATION_RESUME_OBSERVATION_TIMEOUT/,
+    );
+  }
+  const waiting = waitForResumeObservation(run, session);
+  record(8, "IDLE");
+  await waiting;
+  for (const state of ["RECOVERY_BLOCKED", "CAPACITY_BLOCKED"]) {
+    record(8, state);
+    await assert.rejects(
+      waitForResumeObservation(run, session),
+      /SCENARIO_PRODUCT_BLOCKED/,
+    );
+  }
+});
 
 test("only the failed call and matching context authorize a product resume", (t) => {
   const root = mkdtempSync(
@@ -58,6 +95,7 @@ test("only the failed call and matching context authorize a product resume", (t)
   assert.equal(boundModelBlock(root, run)?.call.id, "call");
   assert.equal(resumableLaneFailure("SCENARIO_PRODUCT_BLOCKED", true), true);
   for (const reason of [
+    "CONTINUATION_RESUME_OBSERVATION_TIMEOUT",
     "C12B_FINISHED_WITHOUT_WRITE",
     "C12B_PREFAULT_CONTENT_MISMATCH",
     "CAPACITY_BLOCKED",

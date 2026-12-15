@@ -1,4 +1,5 @@
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { ledger } from "./campaign.ts";
 import { appendJSON, requireThat } from "./io.ts";
@@ -222,6 +223,36 @@ export function resumableLaneFailure(reason: string, bound: boolean) {
     )
   );
 }
+// ACCEPTED queues the resume. The worker publishes observed.json every 200 ms.
+// Never feed the previous RECOVERY_BLOCKED snapshot back to the scenario.
+export async function waitForResumeObservation(
+  run: Run,
+  session: { id: string; revision: number },
+  timeoutMs = 5000,
+) {
+  const until = performance.now() + timeoutMs;
+  const pid = run.process?.pid;
+  for (;;) {
+    const o = readJSON(path.join(run.evidence, "observed.json"));
+    if (pid && o.pid === pid && o.session_id === session.id) {
+      const current = o.sessions.find(
+        (s: { id: string }) => s.id === session.id,
+      );
+      if (current && current.revision > session.revision) {
+        requireThat(
+          !["RECOVERY_BLOCKED", "CAPACITY_BLOCKED"].includes(current.state),
+          "SCENARIO_PRODUCT_BLOCKED",
+        );
+        return;
+      }
+    }
+    requireThat(
+      performance.now() < until,
+      "CONTINUATION_RESUME_OBSERVATION_TIMEOUT",
+    );
+    await delay(25);
+  }
+}
 export async function resumeModelBlock(root: string, run: Run) {
   const match = boundModelBlock(root, run);
   if (!match) return;
@@ -245,6 +276,7 @@ export async function resumeModelBlock(root: string, run: Run) {
     receipt.acceptance === "ACCEPTED",
     "CONTINUATION_RESUME_REJECTED",
   );
+  await waitForResumeObservation(run, session);
 }
 export function externalOutcome(outcome: string | undefined) {
   if (outcome?.startsWith("HTTP_"))

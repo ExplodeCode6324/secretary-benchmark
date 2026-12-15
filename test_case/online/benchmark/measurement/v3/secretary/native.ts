@@ -14,6 +14,8 @@ import type {
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
 import { retryNow } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/model-retry.ts";
 
+import { nativeSchedule } from "./native-schedule.ts";
+
 type Refusal = {
   loop_id: string;
   purpose: string;
@@ -98,6 +100,38 @@ export function blockedState(app: App) {
   const first = observation(app);
   return { ...first, at: retryNow(app.store) };
 }
+
+// No await, pump or persistence between this observation and its supplements.
+// Keep the original First untouched for retries, timers and final reads.
+export function initialBlock(app: App, inputId: string) {
+  const native = blockedState(app);
+  const { store } = app;
+  const original = store.find<Input>("Input", inputId);
+  const input = original
+    ? {
+        id: original.id,
+        revision: original.revision,
+        session_id: original.session_id,
+        producer: original.producer,
+        state: original.state,
+      }
+    : null;
+  const schedule = nativeSchedule(
+    native.session,
+    native.prefix,
+    store.all<CompactionJob>("CompactionJob"),
+    store.all<MaintenanceCycle>("MaintenanceCycle"),
+    store.all<MemoryExtractionJob>("MemoryExtractionJob"),
+  );
+  if (
+    native.sequence !== store.sequence ||
+    native.digest !== store.digest ||
+    native.epoch !== store.epoch
+  )
+    throw Error("S_NATIVE_WATERMARK");
+  return { native, feedback: { input, schedule } };
+}
+export type InitialBlock = ReturnType<typeof initialBlock>;
 
 export function retryRejections(
   first: First,

@@ -1,51 +1,54 @@
 # #8 双臂私题运行手册
 
-[English](formal.en.md) · [P8 计划](fix/fix_20261215_issue8_formal.md) · [P6 验收](fix/evidence/issue8-formal/P6-isolated.md) · [P7 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P5 回环](fix/evidence/issue8-formal/P5-B2.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
+[English](formal.en.md) · [P9 / D9 证据](fix/fix_20261215_issue8_feedback.md) · [P8 历史](fix/fix_20261215_issue8_formal.md) · [P6 验收](fix/evidence/issue8-formal/P6-isolated.md) · [P7 计划](fix/fix_20261214_issue8_formal.md) · [P5 固定版本](fix/evidence/issue8-formal/P5-B1.md) · [P5 回环](fix/evidence/issue8-formal/P5-B2.md) · [P4 回执](fix/evidence/issue8-formal/P4.md) · [W 配置模板](../examples/formal/window.json)
 
 ## W4 选窗
 
-**P8 范围。** W01–07 已永久封停。仅获授权的新 W 可使用本入口。I8 绑定 S 提交、干净分支、七档和同版模拟 cold。实发重冻前须重核。`coreRoot` 使用 I8 交接指定的封存检出规范路径。此手册不授权任何实发。
+**D9 新冻结。** W01–08 已永久封停，按各自原冻结读者双禁复算。D9-B 已固定执行锁，Core 200000 模拟 cold 已通过。真实 W 须先完成候选头原生验收，并为本次执行取得授权。阶段结果见 [P9 / D9 证据](fix/fix_20261215_issue8_feedback.md)。
 
-由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 [I8](fix/evidence/issue8-formal/P8-integration.md) 的 S、候选清单和 cold 封存。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
+由获授权的实发执行者在干净、非部署的候选检出中执行。调度者在各检出之间独占安排 PG18、专用无挂载 Lima 和服务访问。保留规范 origin、两个 SUT 及递归 Pi，核对 S 执行锁 `2c2cd4426512918b0ab364f63b34e61cc62a61a5`、候选清单与同头模拟 cold 封存。正式操作前按此锁双禁复读容量。使用 Node 22.19+、Python 3、Git 和 `npm ci --ignore-scripts`。需要本机许可的 [ProkBot](prokbot-runtime.md) 的原版及修订版运行库。禁止借用部署实例、其服务与凭据，禁止从路径别名启动。
 
-在本检出的 `.local/benchmark/` 下新建 0700 目录，将模板复制为 0600 普通文件。把 `batch` 换成从未使用过的 1–38 位小写字母、数字和连字符，首位不能为连字符。把 `coreRoot` 换成拥有当前候选档封存的干净 S 检出的规范绝对路径。保留时点和截止，实际等待最多 180 步、180 秒。出站无进展 120 秒停止，明确未连接时退避 1 秒。两臂配置、材料和处理机会由程序生成并冻结。运行中保持代码、安装、配置和身份引用不变。
+在本检出的 `.local/benchmark/` 下新建 0700 目录，将模板复制为 0600 普通文件。把 `batch` 换成从未使用过的 1–38 位小写字母、数字和连字符，首位不能为连字符。把 `coreRoot` 换成拥有当前候选档封存的干净 S 检出的规范绝对路径。使用模板中的 `window=200000`、`windowPolicy=issue8-fixed-200000-v2`、`expansion=null` 和 `candidates=[200000]`。保留时点和截止，实际等待最多 180 步、180 秒。出站无进展 120 秒停止，明确未连接时退避 1 秒。两臂配置、材料和处理机会由程序生成并冻结。运行中保持代码、安装、配置和身份引用不变。
 
-实发路由 `go` 仅取配置中的两个文件名，指向本检出 Git 忽略的 `.local/test-credentials/`，权限 0700/0600。`billing` 沿用原文件名，核验既有工作区、账户、来源、时点、同一 Hermes Go 身份、端点及模型。身份摘要绑定工作密钥摘要，评分另用同账户不同密钥。工作和评分均不查余额或额度，无需资金确认或刷新账单。额度或余额错误实际阻断时立即暂停相关派发，保留原件并通知 Master。不读取 Hermes 私有配置。使用清洁终端，不导出模型密钥或 PG、Secretary、Git 覆盖项。回环验证时删除整个 `credential`，把 `route` 改成含 `kind=fixture` 和本机专属 `endpoint=http://127.0.0.1:PORT/v1/chat/completions` 的对象。回环服务必须由测试者控制。夹具不会生成选窗收据。
+新冻结的 Go 公告由 1017 更新为 1214。请求模型和预期返回标识仍为 `deepseek-v4.1-flash`，实际返回版本独立记录。实发路由 `go` 仅取配置中的两个文件名，指向本检出 Git 忽略的 `.local/test-credentials/`，权限 0700/0600。`billing` 沿用原文件名，核验既有工作区、账户、来源、时点、同一 Hermes Go 身份、端点及模型。身份摘要绑定工作密钥摘要，评分另用同账户不同密钥。工作和评分均不查余额或额度，无需资金确认或刷新账单。额度或余额错误实际阻断时立即暂停相关派发，保留原件并通知 Master。不读取 Hermes 私有配置。使用清洁终端，不导出模型密钥或 PG、Secretary、Git 覆盖项。回环验证时删除整个 `credential`，把 `route` 改成含 `kind=fixture` 和本机专属 `endpoint=http://127.0.0.1:PORT/v1/chat/completions` 的对象。回环服务必须由测试者控制。夹具不会生成选窗收据。
 
-**新测默认。** ProkBot 从原版 128000/87040 开始，摘要阈值为 `floor(68 × W / 100)`。按 [P4-ProkBot](fix/evidence/issue8-formal/P4-ProkBot.md) 分别核许可、镜像及运行文件摘要、回读、重启与原始 wire。两臂共用 `off-v1`。Secretary 五个工作角色关闭思考，ProkBot 主、摘要、提取等使用原生 `none/disabled`。唯一例外 `native-auto-review-low-v1` 限可绑定分类工具和提案的原生自动审批，按 `low/enabled` 逐次单列，含请求、响应、上限及可得用量。禁止由代理改写。独立 H5 保持 ultra → max。
+**新测默认。** ProkBot 从原版 200000/136000 开始，摘要阈值为 `floor(68 × W / 100)`。按 [P4-ProkBot](fix/evidence/issue8-formal/P4-ProkBot.md) 分别核许可、镜像及运行文件摘要、回读、重启与原始 wire。两臂共用 `off-v1`。Secretary 五个工作角色关闭思考，ProkBot 主、摘要、提取等使用原生 `none/disabled`。唯一例外 `native-auto-review-low-v1` 限可绑定分类工具和提案的原生自动审批，按 `low/enabled` 逐次单列，含请求、响应、上限及可得用量。禁止由代理改写。独立 H5 保持 ultra → max。
 
 首笔实发前，在干净集成检出运行 `BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal variants`。独立保管四项摘要。在私有 W 配置增加 `choiceDigest`，取回执原值 `digest`。实发入口重读两套本机构建，缺少摘要或摘要不符均拒绝。仅本机回环允许省略该字段，stock 和 resume 仍核对两套构建。以下命令获授权后才能执行。
 
 ```sh
 umask 077
+unset BENCHMARK_DISABLE_TARGET
 export BENCHMARK_DISABLE_JUDGE=1
 npm run benchmark -- formal stock --config "$W_CONFIG"
 npm run benchmark -- formal status --run "$BATCH"
+# 核对 STOCK_CHECKED 与原版准入证据后继续
 npm run benchmark -- formal resume --run "$BATCH"
-BENCHMARK_DISABLE_TARGET=1 npm run benchmark -- formal window-report --run "$BATCH" --sha256 "$DECISION"
+BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 \
+  npm run benchmark -- formal window-report --run "$BATCH" --sha256 "$REPORT_DIGEST"
 ```
 
-- 按 `stock` → `resume` → 双禁 `window-report` 执行。原版成功则沿用。先将两版构建、配置、镜像和切换规则写入 window.json 的 choices，逐字核对 `variants.digest`、配置 `choiceDigest` 和 `status.switchDigest` 相同。仅当原版确实缺少上限、在预留前拒绝、全臂零发送且有原始请求和停域封存时，才切换至已冻同档 `native-budget-v1`，工作上限 4096、审批 16000。两种分支均需新域双臂复验，保持相同私有种子和机会。设施故障先停止查因。不得混用镜像或按成绩换臂。
-- P8 保持 128000 和原负载。原生处理机会在同一动作内，封存首帧、唯一相关工作、退避与后继。未知发送或效果、原因不明、重复阻断或维护停滞均不允许扩窗。W01–W07 永久只读，各批均使用原冻结读者双禁复算，不用新版本补证或重判。
+- 先运行 `stock`，核对 `STOCK_CHECKED` 和冻结的原版准入，再由 `resume` 以同一种子和同一组机会开始新域双臂。核对 `variants.digest`、配置 `choiceDigest` 和 `status.switchDigest` 一致。原版通过则沿用。仅同窗首个拒绝为 `FORMAL_CAP_UNKNOWN`、零预留、零发送且原请求和停域证据齐全时，采用已冻的 `native-budget-v1`，工作上限 4096、审批 16000。异常即停，保留原件。双禁报告在两臂完成时使用独立保存的 decision 摘要，失败臂使用其已对账 H2 封存摘要。
+- W4 两段仍各核 12/12 来源和维护证据。两臂各须证明两个既定来源中至少一个最迟在重启前首个 `exit` Main 自然退出，同一来源在重启后首个 `restart` Main 仍退出，期间无原文重驻。两个重启后步骤均须有 Main，至少一个有绑定的新输入及持久非空答复。每臂独立取证。
 - `status` 在另一终端查看游标、首错、进程所有者、未决动作、请求状态和摘要。只在活动臂使用 `stop`，等动作结束、域已停、状态 PAUSED 才 `resume`。续跑前核原件和宿主效果。断电、未决预留或未证实停域时保留全部目录，双禁下用 H2 的 `formalPrefix` 对账，禁止直接重发。完整或失败的域均不重开。
-- 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、两个来源上界、真实工具、角色、窗口、重启及后续请求。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域后留存的卷。ProkBot 成功停止时先导出再释放本域临时卷，异常域留卷待核。原件和许可材料不得提交。
+- 在 `.local/benchmark/formal-host-v1/<batch>/` 保存本批专用种子、承诺、原版排除和逐臂封存摘要，H2 原件在同级 `formal-v1/`。另存输出的 `decision`，用双禁 `window-report` 重算。两臂均须完成 34 步、29 投递、来源覆盖、一次自然退出、真实工具、角色、窗口、重启及独立续作。缺面记录在 `decision.json`。无返回版本记 UNKNOWN。只有真实 SELECTED 才将 0600 的 `selection.json` 与独立 `selectionHash` 交给 Core，摘要是解析后按原键序序列化的 SHA-256。须经调度验收才开 R-Core。保留首错、所有前缀及停域后留存的卷。ProkBot 成功停止时先导出再释放本域临时卷，异常域留卷待核。原件和许可材料不得提交。
 
-Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。新 W 在 I8 验收后另冻新域、新种子和新台账，禁止复用夹具决定或历史批号。每个受阻动作及其唯一合格作业只允许一次原生到期机会，5 秒只约束启动。再次失败、停滞、待人工裁决或发送与效果不明即停相关链，保留首帧与错误。待人工裁决单列。需要特殊干预时先留证并交 Master 决定。
+Master 已确认 Secretary 批跑沿用 `pump:false`，按实钟等待原定退避到期后由驱动调用 settle。日常服务定时器的独立对照见 [S 回执](fix/evidence/issue8-formal/P4-Secretary.md)。新 W 在整合验收及另获授权后冻结新域、新种子和新台账，禁止复用夹具决定或历史批号。每个受阻动作及其唯一合格作业只允许一次原生到期机会，5 秒只约束启动。再次失败、停滞、待人工裁决或发送与效果不明即停相关链，保留首帧与错误。待人工裁决单列。需要特殊干预时先留证并交 Master 决定。
 
-### P8 原生操作与重试证据
+### 原生操作与重试证据
 
-新域在派发前冻结 [原生证据版本与首次创建判据](fix/evidence/issue8-formal/P8-B8b.md)。每次启动、重启和停域都绑定同域清单、水位、原生事务与对象。停妥后复核文件与日志无漂移。私有 H2 含原始对象、命令和工作区字节。原件及导出副本仅放在受控目录。用独立保存的摘要双禁复算，不需重启 Core、访问数据库或重新执行工具。
+新域在派发前冻结与 D9 政策、W4 及 200000 绑定的当前 `nativeEvidence`，含 `capture-budget-v1` 及 `private-window-diagnostic-v2`。原生首次创建判据见 [P8 历史回执](fix/evidence/issue8-formal/P8-B8b.md)。每次启动、重启和停域都绑定同域清单、水位、原生事务与对象。停妥后复核文件与日志无漂移。私有 H2 含原始对象、命令和工作区字节。原件及导出副本仅放在受控目录。用独立保存的摘要双禁复算，不需重启 Core、访问数据库或重新执行工具。
 
 - 先核 `retryEvidence`。原生状态与快照均能证明在途、未决或未确认停止，且首错与停域证据一致时，`INELIGIBLE` 表示资格前拒绝。此时没有等待或启动时间。`MISSING` 表示缺少应有记录，`CONFLICT` 表示证据矛盾。三者均阻断。已有真实重试仍核对唯一原生启动及 +5000 ms 界限。
 - 对照 `nativeStops` 和 `operationChecks` 逐次核停域、逐笔核操作与授权。shell 未启动和进程组已停分别取证。仅有 STOPPED 或错误文本不证明未执行。只有源码锁定版本的未启动回执与独立停机证据同时成立，才可通过该项。
 - `nativeEvidence` 和 `nativeWrites` 分别报告原生证据与持久首写次数。新域仅允许内建工作区的首次创建通过该项。须核默认模式、内建授权规则、ABSENT 前态、唯一派发、原生成功回执，以及请求、对象和停域文件的字节一致性。同一操作 ID 的成功读回不增加写入数，模拟账本的 `effects.writes` 单列。覆盖、越界、人工替代或缺证均阻断。
-- 只有 `isolation.safe=true` 且阻断项为空才证明隔离成立。失败域不可恢复，不自动启动后继。诊断前须独立核原父批和未发槽位。W07 原判 INCOMPLETE、隔离不安全且不可续，修订 P 未发，无后继或选窗。
+- `isolation.safe=true` 且阻断项为空才证明隔离成立。完全证实未发的 Secretary 内部反馈 Main 拒发，只有在新冻结的严格 W 且政策及原生证据匹配时，才可能允许登记一个从未派发的独立诊断 P 槽。失败域不可恢复、重试或选窗。
 
 ### P6 宿主重验及隔离验收
 
 原生到期且原退避回执持久化后，专用线程只读本检出的安装依赖，沿用完整清单与根 `.bin` 排除。宿主同时核 S 其余设置及 P 运行库和镜像。固定入口、空环境和白名单参数限制线程，Node 线程本身无安全隔离保证。宿主核唯一回传、顺序、摘要及正常退出，复核双层租约、输入、日志头、游标、捕捉、效果与活动，再用同一入口重编日程并核来源、身份与冻结。失败即停，不回退。每次实际发送仍独立、同步重验。保留 `pump:false`、原 300 秒退避、到期起算的 5000 ms 启动门限、原总截止和独立流监督。
 
-在专用环境中设置 `H6_CORE_ROOT` 为上述干净 Core 检出。按 P8 逐项验收，单独串行运行，任一意外失败立即封停。所有夹具均禁裁判、无凭据，保留私有原件。每次只指定一种模式。
+在专用环境中设置 `H6_CORE_ROOT` 为上述干净 Core 检出。按当前候选逐项验收，单独串行运行，任一意外失败立即封停。所有夹具均禁裁判、无凭据，保留私有原件。每次只指定一种模式。
 
 ```sh
 umask 077
@@ -65,7 +68,7 @@ W 已结束且双禁复算为 SELECTED 后，调度者核实工作 S、原始 be
 
 | JSON 对象 | 必需字段和约束 |
 | --- | --- |
-| 共用身份 | 总表及九份单项均有 `version` 值 `issue8-private-pair-v2`、`core` 值 S 完整提交、`benchmark` 值 W 实发的完整 40 位提交、`selectionHash` 值选窗收据的 64 位摘要。 |
+| 共用身份 | 总表及九份单项均有 `version` 值 `issue8-private-pair-v2`、`core` 值 S 完整提交、`benchmark` 值 W 实发的完整 40 位提交、`selectionHash` 值选窗收据的 64 位摘要、`windowPolicy` 值 `issue8-fixed-200000-v2` 和 `window` 值 200000。 |
 | 总表 | 除共用身份外仅有布尔 `accepted`、`cold`、`matrix`。仅调度者在查验九份文件、首错及各自必要链后确认 `accepted=true`。 `cold` 仅含真实 cold 的 `label`、独立保管的 `closed` 摘要。宿主离线复验同一 W、所选共同窗、配置、重启与实际边界。 |
 | matrix | 恰好九行，`item` 按 1 至 9 的整数排序。每行另有 `status`、`file` 和 `proof`。file 为同一 0700 目录内各自不同的 0600 JSON 基名，proof 为其原字节 SHA-256。禁用链接。 |
 | 单项 | 共用身份、与总表一致的 `item` 和 `status`、非空字符串 `coverage`、字符串数组 `notTested` 和 `blocking`。可增加可追溯的封存编号、首错与能力结果。coverage 须说明实际覆盖面和可复核的证据位置。 |
@@ -112,7 +115,7 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 ## 诊断续跑
 
-**不可撤销的后继。** 严格 W 已 SELECTED 时，只有确认存在下游缺口才走此路。在交接文件 `parent` 内额外指定 `rCore`，包含[缺口表](../examples/formal/diagnostic-r-core-gap.json)的绝对路径 `file` 与原始文件 `sha256`。表中绑定 W 批号与原 selectionHash。九项按原序填写，未执行或受阻项分别写 NOT_TESTED 或 BLOCKED、proof 为 null。实测项 PASS、PASS_WITH_GAPS 或可隔离能力失败 FAIL 逐项用 `proof` 指向原单项 JSON 的 file、sha256。须与同版 S 和 W 一致、覆盖说明非空且 blocking 为空。liveCold 通过时 cold 填 status 为 PASS、原 label 和 closed，重验原封存。缺有效实测写 NOT_TESTED 或 BLOCKED。不得把有未决效果或停止存疑的实测写成未测。无缺口不得转移。未选窗时禁止传 rCore。占用后继后原路禁止再启动。
+**不可撤销的后继。** 严格 W 已 SELECTED 时，只有确认存在下游缺口才走此路。在交接文件 `parent` 内额外指定 `rCore`，包含[缺口表](../examples/formal/diagnostic-r-core-gap.json)的绝对路径 `file` 与原始文件 `sha256`。表中绑定 W 批号、原 selectionHash、同一 `windowPolicy` 和 `window`。九项按原序填写，未执行或受阻项分别写 NOT_TESTED 或 BLOCKED、proof 为 null。实测项 PASS、PASS_WITH_GAPS 或可隔离能力失败 FAIL 逐项用 `proof` 指向原单项 JSON 的 file、sha256。须与同版 S 和 W 一致、覆盖说明非空且 blocking 为空。liveCold 通过时 cold 填 status 为 PASS、原 label 和 closed，重验原封存。缺有效实测写 NOT_TESTED 或 BLOCKED。不得把有未决效果或停止存疑的实测写成未测。无缺口不得转移。未选窗时禁止传 rCore。占用后继后原路禁止再启动。
 
 仅诊断 E1 在首个可用臂完成两个动作后自动请求停止。严格 E1 沿用操作者手动停续。转移后子控制器 status 原位计入父批已封前缀，stop 仅停止子控制器活动槽或本批活动裁判。已暂停的裁判保留原阶段并追加 `--resume-grade "$JUDGE_ID"`。已完成或已失败的裁判只可按同一冻结编号完成封存和报告。冻结缺失、效果未对账或派发不明时禁止恢复。
 
@@ -143,9 +146,9 @@ BENCHMARK_DISABLE_TARGET=1 BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal
 
 严格 E1/E2 已启动且有可隔离失败时，用 `BENCHMARK_DISABLE_JUDGE=1 npm run benchmark -- formal diagnostic transfer --config "$TRANSFER"` 代替对应阶段的诊断启动。[接管模板](../examples/formal/diagnostic-transfer.json) 填入新控制器编号和严格 status 的批号、schedule 摘要与完整有序 prefix 封存。沿用原日程和键，已封存槽位保留原址，只能继续未发的独立槽位。PAUSED_FOR_REVIEW 时保留连续失败组并报 Master，复核后使用该组准确摘要随 resume 加 `--ack "$SHA256"`。确认不能解锁不安全的域。阻断时只能双禁 export/report 已封存前缀。DIAGNOSTIC_ONLY 保留失败项，无正式资格。
 
-## W01 后续诊断
+## W01–08 历史复算
 
-- 同一检出升级后，双禁下 `window-report --run "$BATCH" --sha256 "$FAILED_SEAL"` 重算已失败的工作臂，使用其已对账 H2 封存摘要。预期返回原提交、INCOMPLETE、不可恢复并退出 1。未封存前缀仍走 H2 只读核验。
+- 使用每批原冻结检出和原裁决读者，双禁下以独立保留的摘要复算。D9 入口拒读旧域，也拒绝其后继。[原冻结检出及回放索引](fix/fix_20261215_issue8_feedback.md#历史读者)。W08 的原结果为 INCOMPLETE、隔离不安全、不可恢复，无选窗和后继。未封存前缀用对应版本 H2 只读核验。
 - 宿主按真实请求、预留、响应进度和适配器已核实的活动重置空闲计时。普通维护机会、启动与关停独立核算。S 产品每次模型调用仍有原生 120 秒超时，真实上游缓慢时可能早于空闲门限停止。出现未知预留时保留原件，禁止重发。
 
 ## Secretary 闭合后的来源补证

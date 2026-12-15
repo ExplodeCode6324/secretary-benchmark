@@ -1,3 +1,4 @@
+import { windowScope } from "../../online/benchmark/measurement/formal/host/sizing.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -32,7 +33,7 @@ const build = (variant: "original" | "native-budget-v1") => {
   return {
     profile: pairProfile(
       "prokbot",
-      128000,
+      windowScope.window,
       variant === "original" ? undefined : variant,
     ),
     tools: ["sandbox_mail", "sandbox_task_registry"],
@@ -245,6 +246,7 @@ test("a selected W requires explicit, selection-bound evidence of a downstream g
   const dir = mkdtempSync(path.join(base, "test-gap-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const scope = {
+    ...windowScope,
     version,
     core,
     benchmark: "c".repeat(40),
@@ -268,6 +270,12 @@ test("a selected W requires explicit, selection-bound evidence of a downstream g
   );
   assert.throws(() => run(store(sample)), /CORE_SCOPE/);
   const gap = { ...sample, batch, selectionHash: scope.selectionHash };
+  for (const delta of [
+    { window: 128000 },
+    { windowPolicy: undefined },
+    { windowPolicy: "issue8-fixed-200000-v1" },
+  ])
+    assert.throws(() => run(store({ ...gap, ...delta })));
   assert.equal(
     run(store(gap)).filter((g) => g.status === "NOT_TESTED").length,
     10,
@@ -286,6 +294,14 @@ test("a selected W requires explicit, selection-bound evidence of a downstream g
   assert.throws(() => run(store(gap)), /CORE_PROOF/);
   gap.matrix[0].proof = store({ ...proof, selectionHash: sha("another W") });
   assert.throws(() => run(store(gap)), /CORE_PROOF/);
+  for (const delta of [
+    { window: 128000 },
+    { windowPolicy: "issue8-fixed-200000-v1" },
+    { windowPolicy: undefined },
+  ]) {
+    gap.matrix[0].proof = store({ ...proof, ...delta });
+    assert.throws(() => run(store(gap)), /CORE_PROOF|HOST_FIELDS/);
+  }
   gap.matrix[0].proof = store(proof);
   assert.deepEqual(run(store(gap))[0], {
     gate: "R-Core-1",

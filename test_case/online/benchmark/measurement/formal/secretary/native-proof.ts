@@ -9,6 +9,7 @@ import { formalDigest, type FrozenFormal } from "../contract.ts";
 import type { verifyFormal } from "../journal.ts";
 import type { FormalWire } from "../transport.ts";
 import { nativeActions, type ActionSource } from "./native-action.ts";
+import { terminalProof, type FeedbackProof } from "./native-feedback.ts";
 import {
   base64,
   compareInventory,
@@ -71,6 +72,7 @@ type Result = { kind: "shell" | "write"; issues: string[] };
 // Only an in-process reconstruction can attest to a projected row. The
 // exported summary, a matching ID and a write count cannot do so.
 class Reconstruction {
+  readonly #prove?: FeedbackProof;
   readonly #created = new Map<string, string>();
   readonly nativeWrites: number;
   readonly operations: Map<string, Result>;
@@ -79,7 +81,9 @@ class Reconstruction {
     operations: Map<string, Result>,
     issues: string[],
     rows: ReturnType<typeof inventoryAt>["operations"],
+    prove?: FeedbackProof,
   ) {
+    this.#prove = prove;
     this.operations = operations;
     this.issues = issues;
     for (const row of rows) {
@@ -88,6 +92,10 @@ class Reconstruction {
         this.#created.set(row.id, formalDigest(row));
     }
     this.nativeWrites = this.#created.size;
+  }
+  feedback(observation: Parameters<FeedbackProof>[0]) {
+    check(this.#prove && this.complete, "FEEDBACK_NATIVE");
+    return this.#prove(observation);
   }
   get complete() {
     return (
@@ -368,12 +376,22 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     bytes: objectBytes(read),
     wires: [],
   };
+  const receipts: ActionSource["events"] = [];
+  let terminal:
+    | {
+        points: Point[];
+        snapshot: Parameters<typeof terminalProof>[3];
+        after: number;
+        step: number;
+      }
+    | undefined;
   const operations = new Map<string, Result>(),
     issues: string[] = [];
   let lastStop = -1,
     restart = false,
     lastCursor: Cursor | undefined;
   while (chain.length) {
+    terminal = undefined;
     const start = next("native-initial"),
       boot = next("boot");
     adjacent(start.i, boot.i);
@@ -563,6 +581,7 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     }
     source.mutations.push(...slice.mutations);
     source.events.push(...slice.events);
+    receipts.push(...slice.receipts);
     const identity = source.mutations.filter(
       (m) => m.row.record_type === "CoreIdentity",
     );
@@ -658,6 +677,17 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
           [...operations.values()].every((a) => !a.issues.length),
         "NATIVE_PRIOR",
       );
+    if (stop.data.quarantined && !chain.length && !restart) {
+      const before = snapshots.at(-2);
+      const step = store.ref.sequence;
+      if (last.ref.sequence === step && (!before || before.ref.sequence < step))
+        terminal = {
+          points: slice.points,
+          snapshot: last.data,
+          after: before?.data.cursor.sequence ?? prior.sequence,
+          step,
+        };
+    }
     previous = end;
     replayed++;
   }
@@ -665,9 +695,41 @@ export function replayNative(v: Source, wires: FormalWire[]): NativeAudit {
     !restart && replayed > 0 && source.wires.length === wires.length,
     "NATIVE_INCOMPLETE",
   );
+  // Only after the entire generation chain reconciles may the last stop
+  // bind a proof. Parsed journal entries and CAS buffers are private here.
+  // Snapshot the lists and detach all caller-owned observations and wires.
+  let prove: FeedbackProof | undefined;
+  if (terminal) {
+    const closed = {
+      ...source,
+      mutations: source.mutations.slice(),
+      events: source.events.slice(),
+      wires: structuredClone(
+        source.wires.filter((w) => w.request?.sequence === terminal.step),
+      ),
+    };
+    const accepted = receipts.slice();
+    for (const list of [
+      closed.mutations,
+      closed.events,
+      closed.wires,
+      accepted,
+    ])
+      Object.freeze(list);
+    prove = terminalProof(
+      closed,
+      accepted,
+      terminal.points,
+      structuredClone(terminal.snapshot),
+      terminal.after,
+      terminal.step,
+      structuredClone(spec.plan.profile.roles[0]),
+    );
+  }
   return new Reconstruction(
     operations,
     issues,
     inventoryAt(source.mutations, previous!.point.sequence).operations,
+    prove,
   );
 }

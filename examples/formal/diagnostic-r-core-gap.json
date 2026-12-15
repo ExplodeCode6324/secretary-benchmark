@@ -1,5 +1,7 @@
 {
   "version": "issue8-diagnostic-v1",
+  "windowPolicy": "issue8-fixed-200000-v2",
+  "window": 200000,
   "purpose": "diagnostic-r-core-gap",
   "batch": "replace-strict-w",
   "selectionHash": "0000000000000000000000000000000000000000000000000000000000000000",

@@ -1,5 +1,7 @@
 import { recoveredBlocks } from "./recovery.ts";
 import { resident } from "./sizing.ts";
+import { cyclesAt } from "../../v3/lifecycle/maintenance.ts";
+import { windowExit } from "./exit.ts";
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check, sha } from "../../../io.ts";
 import { extractAssistantToolCallsFromResponseText } from "../../v2/wire-forwarder.ts";
@@ -7,7 +9,7 @@ import type { Effect } from "../../v2/contract.ts";
 import type { EvidenceRef } from "../../v3/contract.ts";
 import { inspectRequest, outputCap } from "../../v3/runtime/script.ts";
 import { category } from "../../v3/runtime/reserve.ts";
-import { formalDigest, go } from "../contract.ts";
+import { formalDigest, go, singleExitPolicy } from "../contract.ts";
 import { formalRoot, type verifyFormal } from "../journal.ts";
 import { parseObject, parseResponse, checkCommon, workload } from "../wire.ts";
 import type { FormalWire } from "../transport.ts";
@@ -428,11 +430,32 @@ export function auditArm(v: Verified, s: Schedule) {
     "FORMAL_W_INCOMPLETE",
   );
   const a = checkW(v, w.fixtures[0].task_id);
+  const single = singleExitPolicy(v.frozen.spec);
+  check(
+    s.manifest.conditions.windowPolicy === v.frozen.spec.windowPolicy,
+    "FORMAL_W_EXIT_POLICY",
+  );
   const root = formalRoot(plan.run),
     digest = v.digest;
   if (plan.arm === "secretary") {
     const life = secretaryEvidence(root, digest, s);
-    if (
+    let exit;
+    if (single) {
+      const frames = framesOf(v);
+      const ordinary = cyclesAt(
+        frames.slice(
+          0,
+          w.steps.findIndex((step) => step.phase === "exit"),
+        ),
+      );
+      exit = windowExit(v, w, a.calls, {
+        arm: "secretary",
+        life,
+        frames,
+        ordinary,
+      });
+      if (exit.status !== "MET") a.issues.push("SECRETARY_PRESSURE");
+    } else if (
       life.pressure !== "MET" ||
       !life.sameDomain ||
       life.points.length !== 4 ||
@@ -462,26 +485,39 @@ export function auditArm(v: Verified, s: Schedule) {
     const capacity = requestPressures(v, w, a.calls, life.calls);
     if (capacity.peak.headroom <= 0 || capacity.missing.length)
       a.issues.push("SECRETARY_CAPACITY");
-    return { ...a, digest, arm: plan.arm, life, capacity };
+    return {
+      ...a,
+      digest,
+      arm: plan.arm,
+      life,
+      capacity,
+      ...(exit ? { exit } : {}),
+    };
   }
   const life = replayProkbot(v, w),
     memory = auditProkbotMemory(root, digest);
+  const exit = single
+    ? windowExit(v, w, a.calls, { arm: "prokbot", life, memory })
+    : null;
   if (
-    !life.historyBound ||
-    life.pressure !== "OBSERVED" ||
-    life.recovered.length !== 1 ||
-    !life.recovered[0]?.proof ||
-    life.cuts.some((c) => c.postRestartRawPresent !== false) ||
-    memory.boundaries.length !== 2 ||
-    memory.boundaries.some(
-      (b) => !b.completed || b.planned !== 12 || b.missing,
-    ) ||
-    memory.origins.length !== 2 ||
-    memory.origins.some((point) =>
-      w.cuts.some(
-        (c) => point.raw.includes(c.source) || point.unbound.includes(c.source),
-      ),
-    )
+    exit
+      ? exit.status !== "MET"
+      : !life.historyBound ||
+        life.pressure !== "OBSERVED" ||
+        life.recovered.length !== 1 ||
+        !life.recovered[0]?.proof ||
+        life.cuts.some((c) => c.postRestartRawPresent !== false) ||
+        memory.boundaries.length !== 2 ||
+        memory.boundaries.some(
+          (b) => !b.completed || b.planned !== 12 || b.missing,
+        ) ||
+        memory.origins.length !== 2 ||
+        memory.origins.some((point) =>
+          w.cuts.some(
+            (c) =>
+              point.raw.includes(c.source) || point.unbound.includes(c.source),
+          ),
+        )
   )
     a.issues.push("PROKBOT_PRESSURE");
   return {
@@ -490,6 +526,7 @@ export function auditArm(v: Verified, s: Schedule) {
     arm: plan.arm,
     life,
     memory,
+    ...(exit ? { exit } : {}),
     capacity: requestPressures(v, w, a.calls),
   };
 }

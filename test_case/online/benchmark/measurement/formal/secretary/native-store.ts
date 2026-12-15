@@ -7,7 +7,17 @@ import { pairPolicy } from "../../v3/pair.ts";
 import { formalDigest } from "../contract.ts";
 import type { ActionSource } from "./native-action.ts";
 
-export const nativeVersion = "native-store-v1";
+export const nativeVersion = "native-store-v2";
+export const feedbackVersion = "feedback-v1";
+export const captureBudgetVersion = "capture-budget-v1";
+// New policies and workloads require a separate review and evidence freeze.
+export const feedbackScope = Object.freeze({
+  isolation: "private-window-diagnostic-v2",
+  version: "issue8-private-pair-v2",
+  workload: "issue8-private-window-v4",
+  windowPolicy: "issue8-fixed-200000-v2",
+  window: 200000,
+} as const);
 export const nativeEvidence = formalDigest({
   version: pairPolicy,
   schema: "formal-seal-v1",
@@ -21,6 +31,12 @@ export const nativeEvidence = formalDigest({
   page: "resource-pages-v2",
   store: nativeVersion,
   launch: 1,
+  captureBudget: captureBudgetVersion,
+  feedback: {
+    version: feedbackVersion,
+    scope: feedbackScope,
+    shutdownTransactions: [],
+  },
   effects: "workspace-first-create-v1",
 });
 export function coreRoot(domain: string) {
@@ -81,6 +97,7 @@ function json(bytes: Buffer) {
 export type Slice = Pick<ActionSource, "mutations" | "events"> & {
   points: Point[];
   txIDs: string[];
+  receipts: ActionSource["events"];
 };
 export function journalSlice(
   data: Buffer,
@@ -113,7 +130,22 @@ export function journalSlice(
     }
     for (const child of Object.values(v)) refs(child);
   };
-  const out: Slice = { mutations: [], events: [], points: [], txIDs: [] };
+  // Follow only the known fields of this Core version. Text, tool arguments,
+  // transcripts and serialized model bodies can themselves contain arbitrary
+  // JSON or paths. Never treat those values as additional object references.
+  const supplied = (
+    ref: Row | null | undefined,
+    media = "application/json",
+  ) => {
+    if (ref != null) bytes(ref, media);
+  };
+  const out: Slice = {
+    mutations: [],
+    events: [],
+    points: [],
+    txIDs: [],
+    receipts: [],
+  };
   let point = prior;
   check(data.length && data.at(-1) === 10, "NATIVE_JOURNAL_TAIL");
   for (const line of data.toString().slice(0, -1).split("\n")) {
@@ -136,6 +168,7 @@ export function journalSlice(
     );
     out.txIDs.push(tx.txn_id);
     const mark = { tx: tx.sequence, epoch: tx.owner_epoch };
+    for (const row of tx.receipts) out.receipts.push({ ...mark, row });
     for (const m of tx.mutations) {
       const row = json(bytes(m.snapshot));
       check(
@@ -161,6 +194,44 @@ export function journalSlice(
         (row.record_type === "Context" && row.execution_id)
       )
         refs(row);
+      switch (row.record_type) {
+        case "ApiCommand":
+          if (row.command === "messages") supplied(row.arguments_ref);
+          break;
+        case "Input":
+          supplied(row.payload, "text/plain");
+          break;
+        case "TaskResult":
+        case "Feedback":
+          if (row.record_type === "TaskResult" || row.kind === "RESULT")
+            supplied(row.detail_ref);
+          break;
+        case "TaskPlan":
+          if (row.proposal_ref) {
+            const proposal = json(bytes(row.proposal_ref));
+            for (const ref of proposal.context_refs ?? [])
+              bytes(ref, "text/plain");
+          }
+          break;
+        case "MainPromptSnapshot":
+          supplied(row.turn_context_message);
+          supplied(row.system_message);
+          supplied(row.memory_message_ref);
+          break;
+        case "Context":
+          if (row.purpose === "MAIN") {
+            for (const message of row.messages) supplied(message.content);
+            supplied(row.tools_schema);
+            supplied(row.memory_message_ref);
+            if (row.raw_context) refs(row.raw_context);
+          }
+          break;
+        case "ModelCall":
+          if (!row.scope.execution_id) {
+            supplied(row.request);
+            supplied(row.response);
+          }
+      }
       if (row.record_type === "Operation" && row.receipt) {
         const receipt = json(bytes(row.receipt));
         check(!receipt.resolved_by, "NATIVE_RESOLUTION");
@@ -180,6 +251,10 @@ export function journalSlice(
       const payload = bytes(row.payload);
       if (row.scope.execution_id || row.event_type.startsWith("operation."))
         refs(json(payload));
+      if (row.event_type === "model.payload")
+        supplied(json(payload).payload_ref);
+      if (row.event_type === "model.capacity_blocked")
+        supplied(json(payload).request_ref);
       out.events.push({ ...mark, row });
     }
     point = {

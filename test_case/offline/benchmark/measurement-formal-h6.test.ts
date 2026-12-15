@@ -1,4 +1,8 @@
-import { core } from "../../online/benchmark/measurement/formal/host/core.ts";
+import { freezeChoices } from "../../online/benchmark/measurement/formal/host/choices.ts";
+import {
+  core,
+  selected,
+} from "../../online/benchmark/measurement/formal/host/core.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -35,6 +39,8 @@ import {
 import {
   ids,
   runWindow,
+  phaseOptions,
+  type WindowHeader,
 } from "../../online/benchmark/measurement/formal/host/window.ts";
 import {
   disabledJudge,
@@ -56,7 +62,8 @@ const example = JSON.parse(
   fs.readFileSync(path.join(repository, "examples/formal/window.json"), "utf8"),
 );
 const tag = () => "t-" + randomUUID();
-test("P8 rejects retired starts, resumes and diagnostic handoffs before creating a domain", async (t) => {
+// Private retirement names are exercised separately on isolated fixtures.
+test("H9 rejects public retired stock, window, resume and diagnostic handoffs before opening a domain", async (t) => {
   const { BENCHMARK_DISABLE_TARGET: target, BENCHMARK_DISABLE_JUDGE: judge } =
     process.env;
   process.env.BENCHMARK_DISABLE_JUDGE = "1";
@@ -71,7 +78,7 @@ test("P8 rejects retired starts, resumes and diagnostic handoffs before creating
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const { credential, ...rest } = example;
-  const start = (batch: string) => {
+  const writeConfig = (batch: string) => {
     const file = path.join(dir, batch + ".json");
     writeJSON(file, {
       ...rest,
@@ -83,7 +90,7 @@ test("P8 rejects retired starts, resumes and diagnostic handoffs before creating
         endpoint: "http://127.0.0.1:1/v1/chat/completions",
       },
     });
-    return formalCommand(["stock", "--config", file]);
+    return file;
   };
   for (const batch of [
     "issue8-w-20261214-01",
@@ -93,7 +100,16 @@ test("P8 rejects retired starts, resumes and diagnostic handoffs before creating
     "issue8-w-20261215-05",
     "issue8-w-20261215-06",
   ]) {
-    await assert.rejects(start(batch), /FORMAL_RETIRED_CAMPAIGN/);
+    const config = writeConfig(batch);
+    for (const command of ["stock", "window"])
+      await assert.rejects(
+        formalCommand([command, "--config", config]),
+        /FORMAL_RETIRED_CAMPAIGN/,
+      );
+    await assert.rejects(
+      formalCommand(["resume", "--run", batch]),
+      /FORMAL_RETIRED_CAMPAIGN/,
+    );
     assert.throws(
       () => runWindow({ resume: batch }),
       /FORMAL_RETIRED_CAMPAIGN/,
@@ -125,10 +141,13 @@ test("P8 rejects retired starts, resumes and diagnostic handoffs before creating
     assert.equal(fs.existsSync(folder(child)), false);
   }
   const batch = tag();
-  await assert.rejects(start(batch), /FORMAL_EXPIRED/);
+  await assert.rejects(
+    formalCommand(["stock", "--config", writeConfig(batch)]),
+    /FORMAL_EXPIRED/,
+  );
   assert.equal(fs.existsSync(folder(batch)), false);
 });
-test("P8 refuses a P7 source in a new window even with a matching config digest", async (t) => {
+test("D9 refuses a P8 source in a new window even with a matching config digest", async (t) => {
   const batch = tag();
   const dir = create(batch);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -144,7 +163,7 @@ test("P8 refuses a P7 source in a new window even with a matching config digest"
   pin(dir, "window", {
     config,
     digest: formalDigest(config),
-    source: { v3: { commit: "6bdadd114f67d3af1aee37414e048da6bf2cb7a1" } },
+    source: { v3: { commit: "0cf1b6f703485298998689cb74fd36e6f7c4058a" } },
   });
   await assert.rejects(
     formalCommand(["status", "--run", batch]),
@@ -367,7 +386,14 @@ test("W01 double-disabled CLI replays an independently quarantined fixture seal,
       fs.rmSync(root, { recursive: true, force: true });
   });
   const h = sha(batch),
-    sourceFields = { v3: { commit: core }, benchmark: h.slice(0, 40) };
+    module = { commit: core, pi: core, lock: h, dependencies: h },
+    sourceFields = {
+      v2: module,
+      v3: module,
+      dependencies: h,
+      node: process.version,
+      benchmark: h.slice(0, 40),
+    };
   const source = { ...sourceFields, sha256: sha(JSON.stringify(sourceFields)) };
   const route = {
     kind: "fixture" as const,
@@ -383,39 +409,57 @@ test("W01 double-disabled CLI replays an independently quarantined fixture seal,
     tools: ["sandbox_mail", "sandbox_task_registry", "sandbox_resource_read"],
     permissions: ["isolated", "resource-pages-v2"],
   };
-  const conditions = {
-    source: source.sha256,
-    judge: disabledJudge,
-    tooling: h,
-    policy: h,
-    evidence: h,
-    arms: {
-      secretary: { ...common, profile: pairProfile("secretary", 128000) },
-      prokbot: {
-        ...common,
-        profile: pairProfile("prokbot", 128000),
-        prokbotBuild: {
-          variant: "original" as const,
-          fingerprint: h,
-          manifestSha256: h,
-          hostImageId: "sha256:" + h,
-        },
+  const choices = freezeChoices((variant) => {
+    const runtime = sha(variant);
+    return {
+      ...common,
+      runtime,
+      profile: pairProfile(
+        "prokbot",
+        selected.window,
+        variant === "original" ? undefined : variant,
+      ),
+      prokbotBuild: {
+        variant,
+        fingerprint: runtime,
+        manifestSha256: h,
+        hostImageId: "sha256:" + h,
       },
-    },
-  };
-  pin(dir, "window", { source, config, digest: formalDigest(config), seed: h });
-  pin(dir, "work-account", { auth: null });
-  const prepare = async (name: string, id: string) => {
-    const options = {
-      purpose: "window" as const,
-      batch: batch + "-" + name,
-      seed: h,
-      route,
-      semanticTime: example.semanticTime,
-      deadline: example.deadline,
-      ...controls,
-      conditions,
     };
+  });
+  const header: WindowHeader = {
+    source,
+    file: "fixture.json",
+    config,
+    digest: formalDigest(config),
+    seed: h,
+    choices,
+    capacity: [
+      { ...selected, peak: { headroom: 1, x: 189999, lowerBound: 199999 } },
+    ],
+  };
+  pin(dir, "window", header);
+  pin(dir, "work-account", { auth: null });
+  const prepare = async (name: "stock" | "pair", id: string) => {
+    const options = phaseOptions(
+      header,
+      name,
+      "original",
+      name === "stock"
+        ? null
+        : formalDigest(
+            JSON.parse(
+              fs.readFileSync(path.join(dir, "admission.json"), "utf8"),
+            ),
+          ),
+      () => ({
+        secretary: {
+          ...common,
+          profile: pairProfile("secretary", selected.window),
+        },
+        prokbot: choices.original,
+      }),
+    );
     const s = windowSchedule(options),
       { spec, workload } = s.select(id);
     pin(dir, name + "-manifest", {

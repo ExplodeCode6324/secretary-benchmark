@@ -1,3 +1,4 @@
+import { windowScope, requireWindowScope } from "./sizing.ts";
 /** W handoff is a new controller, never a retry of the sealed strict domain.
  * The input seed belongs to the original W. New E1/E2 stages get new seeds. */
 import fs from "node:fs";
@@ -6,6 +7,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { lease, read, sha, requireThat as check } from "../../../io.ts";
 import { formalDigest, type FrozenFormal } from "../contract.ts";
 import { formalRoot } from "../journal.ts";
+import { nativeEvidence } from "../secretary/native-store.ts";
 import { sourceFingerprint } from "../../v3/source.ts";
 import {
   area,
@@ -109,7 +111,7 @@ export function workLane() {
 export function freshDeadline(deadline: string) {
   check(Date.parse(deadline) > Date.now(), "FORMAL_EXPIRED");
 }
-function projected(
+export function projectWindowArm(
   result: ReturnType<typeof reconcile>,
   s: ReturnType<typeof windowSchedule>,
   origin: "strict" | "diagnostic",
@@ -117,7 +119,8 @@ function projected(
   const { v, audit } = result;
   const { calls, ...rest } = audit;
   const complete = v.seal.result === "COMPLETE";
-  const issues = complete ? auditArm(v, s).issues : [v.failure!.reason];
+  const arm = complete ? auditArm(v, s) : null;
+  const issues = arm?.issues ?? [v.failure!.reason];
   return {
     origin,
     arm: v.frozen.spec.plan.arm,
@@ -130,6 +133,7 @@ function projected(
     recovery: v.seal.recovery,
     status: issues.length ? "FAIL" : "PASS",
     issues,
+    ...(arm?.exit ? { exit: arm.exit } : {}),
     ...runClock(v),
     ...rest,
     calls: calls.length,
@@ -182,6 +186,15 @@ function strict(c: Input, initial: boolean) {
     "DIAGNOSTIC_STOCK",
   );
   const pair = stopped(dir, "pair", h, first.variant);
+  // Stock is ProkBot-only, so Secretary's native replay cannot detect a
+  // superseded evidence contract there. Require both independent freezes.
+  check(
+    stock.manifest.conditions.windowPolicy === windowScope.windowPolicy &&
+      pair.manifest.conditions.windowPolicy === windowScope.windowPolicy &&
+      stock.manifest.conditions.evidence === nativeEvidence &&
+      pair.manifest.conditions.evidence === nativeEvidence,
+    "DIAGNOSTIC_EVIDENCE",
+  );
   const [stockId, ...runs] = ids(p.batch);
   const { auth } = readPin<{ auth: FrozenFormal["auth"] }>(dir, "work-account");
   check(
@@ -196,7 +209,7 @@ function strict(c: Input, initial: boolean) {
     const verified = reconcile(dir, runs[i], pair, auth, arrivals);
     check(verified.v.digest === expected, "DIAGNOSTIC_ARM_SEAL");
     contained(verified.audit);
-    return projected(verified, pair, "strict");
+    return projectWindowArm(verified, pair, "strict");
   });
   const missing = remainingWindow(p.batch, rows, p.verdict);
   for (const id of missing) {
@@ -241,6 +254,7 @@ function strict(c: Input, initial: boolean) {
           p.batch,
           {
             version,
+            ...windowScope,
             core,
             benchmark: h.source.benchmark,
             selectionHash: verdict.selectionHash,
@@ -258,6 +272,7 @@ function strict(c: Input, initial: boolean) {
     "DIAGNOSTIC_VERSION",
   );
   const basis = {
+    ...windowScope,
     version: diagnostic,
     purpose: c.purpose,
     batch: c.batch,
@@ -298,6 +313,7 @@ export function windowHeader(batch: string) {
   singleHeader(dir, "diagnostic-window");
   const header = readPin<Header>(dir, "diagnostic-window");
   fields(header, ["file", "config", "basis"]);
+  requireWindowScope(header.basis);
   check(
     header.config.batch === batch && equal(input(header.file), header.config),
     "DIAGNOSTIC_DRIFT",
@@ -347,7 +363,7 @@ function terminal(h: Header, now: ReturnType<typeof state>) {
       "DIAGNOSTIC_WINDOW_DRIFT",
     );
     const arm = reconcile(dir, id, s, basis.auth, arrivals, origin);
-    rows.push(projected(arm, s, "diagnostic"));
+    rows.push(projectWindowArm(arm, s, "diagnostic"));
   }
   check(
     rows.length === 2 &&
@@ -401,12 +417,18 @@ export function diagnosticWindowStatus(batch: string, requestStop: boolean) {
       : null,
   };
 }
+/** Read-only initial admission. Dispatch must still hold the exclusive lease,
+ * check freshness and reserve the independent slot before sending. */
+export function readDiagnosticParent(file: string) {
+  const config = input(file);
+  const { basis } = strict(config, true);
+  return { config, basis };
+}
 export function diagnosticWindow(value: { file: string } | { batch: string }) {
   workLane();
   return lease(area, async (owner) => {
     if ("file" in value) {
-      const config = input(value.file);
-      const { basis } = offline(() => strict(config, true));
+      const { config, basis } = offline(() => readDiagnosticParent(value.file));
       freshDeadline(basis.deadline);
       openBatch(config.parent.batch);
       const dir = create(config.batch);

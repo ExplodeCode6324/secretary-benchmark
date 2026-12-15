@@ -12,11 +12,7 @@ import { checkReadback } from "../../v3/native/variant.ts";
 import { reserve } from "../../v3/runtime/reserve.ts";
 import { auditOpportunity } from "../schedule/execute.ts";
 import { inspectRequest } from "../../v3/runtime/script.ts";
-import {
-  authorizeCall,
-  linkRequests,
-  checkSettings,
-} from "../../v3/secretary/budget.ts";
+import { authorizeCall, linkRequests } from "../../v3/secretary/budget.ts";
 import type { Frame } from "../../v3/secretary/index.ts";
 import type { Snapshot, SourceRequest } from "../../v3/secretary/observer.ts";
 import type { First, Retry } from "../../v3/secretary/native.ts";
@@ -27,6 +23,13 @@ import { stoppedTunnel } from "../prokbot/recovery.ts";
 import { preSend } from "../prokbot/evidence.ts";
 import type { Schedule, Selected } from "../schedule/batch.ts";
 import { routeEvidence } from "../schedule/route.ts";
+import { feedbackScope, nativeEvidence } from "../secretary/native-store.ts";
+import {
+  checkCaptureProof,
+  emptyPolicy,
+  type Span,
+} from "../secretary/capture-proof.ts";
+import type { WorkStep } from "../schedule/workload.ts";
 import { framesOf, lifecycle } from "../secretary/lifecycle.ts";
 import { quotaFailure, type FormalWire } from "../transport.ts";
 import {
@@ -42,6 +45,12 @@ import {
 } from "../secretary/native-proof.ts";
 import { pairPolicy } from "../../v3/pair.ts";
 import { usableInput } from "../../v3/config.ts";
+import {
+  reportedStage,
+  termination,
+  unscoped,
+  type StageEvidence,
+} from "./feedback.ts";
 import { checkBackoff, checkLaunch, recoveredBlocks } from "./recovery.ts";
 
 type Verified = ReturnType<typeof verifyFormal>;
@@ -89,19 +98,23 @@ export type Isolation = {
     unresolved: number | null;
     issues: string[];
   }[];
-  retryEvidence: {
-    step: number;
-    eligibility: "UNVERIFIED" | "REFUSED" | "PASSED";
-    outcome:
-      | "MISSING"
-      | "CONFLICT"
-      | "INELIGIBLE"
-      | "WAIT_REFUSED"
-      | "LAUNCH_REFUSED"
-      | "STILL_BLOCKED";
-    reason: string | null;
-    notProduced: string[];
-  } | null;
+  feedback?: ReturnType<typeof termination>;
+  retryEvidence:
+    | (StageEvidence & {
+        step: number;
+        eligibility: "UNVERIFIED" | "REFUSED" | "PASSED" | "NOT_APPLICABLE";
+        outcome:
+          | "MISSING"
+          | "CONFLICT"
+          | "INELIGIBLE"
+          | "WAIT_REFUSED"
+          | "LAUNCH_REFUSED"
+          | "FEEDBACK_BLOCKED"
+          | "STILL_BLOCKED";
+        reason: string | null;
+        notProduced: string[];
+      })
+    | null;
   retry: {
     launchMs: number;
     state: string;
@@ -115,7 +128,21 @@ export type Isolation = {
 };
 
 // All lookups are by source + H2 action, never by a file supplied in evidence.
-function archive(v: Verified) {
+type Prefix = Pick<
+  Verified,
+  | "frozen"
+  | "timeline"
+  | "refs"
+  | "load"
+  | "json"
+  | "starts"
+  | "cursor"
+  | "failure"
+  | "head"
+  | "pending"
+  | "state"
+>;
+function archive(v: Prefix) {
   const { bytes } = evidence(v);
   const refs = (source: string, step?: number) =>
     v.refs.filter(
@@ -286,7 +313,9 @@ function traffic(
 type Traffic = ReturnType<typeof traffic>;
 
 // Never use the resume proof of an earlier epoch to close the current epoch.
-function epochs(v: Verified, a: Archive, t: Traffic) {
+function epochs(v: Prefix, a: Archive, receipts: number, closing = false) {
+  const spans: Span[] = [];
+  let start = 0;
   const { spec } = v.frozen;
   const domain = spec.bindings.domain;
   const adapter = spec.plan.arm + "-domain";
@@ -294,7 +323,7 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
     endpoint = false,
     target = false,
     started = false,
-    beforeBoot = false,
+    beforeBoot = 0,
     closed = false;
   let calls: { id: string; complete: boolean; error?: string }[] = [];
   let errors = 0,
@@ -309,6 +338,16 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
         !epoch || v.timeline[index - 1].entry.type === "exit",
         "FORMAL_ISOLATION_EPOCH",
       );
+      // replay() already checks recovery head, domain, cursor, owners,
+      // pending work, checkpoint evidence and freeze. Secretary additionally
+      // requires an actual PAUSED exit, never an ACTIVE recovery gap.
+      const prior = v.timeline[index - 1]?.entry;
+      if (epoch && spec.plan.arm === "secretary")
+        check(
+          prior?.type === "exit" && prior.state === "PAUSED",
+          "FORMAL_CAPTURE_PAUSE",
+        );
+      start = index;
       epoch++;
       started = false;
       closed = false;
@@ -327,6 +366,8 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
         opens++;
       }
     }
+    if (e.type === "checkpoint" && spec.plan.arm === "secretary")
+      check(endpoint && !closed && e.key, "FORMAL_CAPTURE_SCOPE");
     if (e.type === "checkpoint" && e.key) {
       if (e.value.dispatch === "RESERVED") {
         check(!pending, "FORMAL_ISOLATION_RESERVATION");
@@ -337,6 +378,8 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
     if (e.type === "error") errors++;
     if (e.type === "evidence") {
       const r = e.ref;
+      if (spec.plan.arm === "secretary" && r.source.startsWith("secretary."))
+        check(endpoint && !closed, "FORMAL_CAPTURE_SCOPE");
       if (
         r.source.startsWith("capture.") ||
         r.source === spec.plan.arm + ".tool"
@@ -372,6 +415,38 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
             equal(sorted(f.calls), sorted(calls)),
           "FORMAL_ENDPOINT_SHUTDOWN",
         );
+        if (spec.plan.arm === "secretary") {
+          check(
+            r.kind === "host" && r.sourceVersion === "formal-v1",
+            "FORMAL_CAPTURE_SCOPE",
+          );
+          check(
+            typeof f.secretaryPolicy === "string" &&
+              Object.keys(f).length === 7,
+            "FORMAL_CAPTURE_POLICY",
+          );
+          if (started)
+            spans.push({ epoch, start, end: index, policy: f.secretaryPolicy });
+          else {
+            // A stop can precede open, even repeatedly. Only an exact
+            // no-domain prefix is valid, never an empty later capture.
+            check(
+              !opens &&
+                index === start + 2 &&
+                r.sequence === 1 &&
+                r.phase === spec.actions[0].phase &&
+                unscoped(r) &&
+                equal(f.calls, []) &&
+                !pending &&
+                !calls.length &&
+                spec.plan.lifecyclePolicy === pairPolicy &&
+                spec.bindings.evidence === nativeEvidence &&
+                f.secretaryPolicy === emptyPolicy(v.frozen, epoch),
+              "FORMAL_ISOLATION_PREBOOT",
+            );
+            beforeBoot++;
+          }
+        }
         closed = true;
       }
     }
@@ -391,37 +466,75 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
     if (e.type === "exit") {
       check(!target && !endpoint && closed, "FORMAL_ISOLATION_EXIT");
       if (!started) {
-        // verifyPause accepts an empty prefix only. This exact five-event
-        // epoch has no domain, actions, traffic or other evidence to close.
+        // ProkBot's existing single first preboot pause remains unchanged.
         check(
-          spec.plan.arm === "prokbot" &&
-            epoch === 1 &&
-            index === 4 &&
+          (spec.plan.arm === "secretary" ||
+            (spec.plan.arm === "prokbot" && epoch === 1)) &&
+            index === start + 4 &&
             e.state === "PAUSED" &&
             !pending &&
             !calls.length,
           "FORMAL_ISOLATION_PREBOOT",
         );
-        beforeBoot = true;
+        if (spec.plan.arm === "prokbot") beforeBoot++;
       }
     }
   }
+  const tail = v.timeline.at(-1)?.entry;
   check(
     epoch === v.starts &&
       epoch > 0 &&
       !endpoint &&
       !target &&
       opens === stops &&
-      opens > 0 &&
-      opens + Number(beforeBoot) === epoch &&
+      (opens > 0 ||
+        (spec.plan.arm === "secretary" &&
+          !v.cursor &&
+          (closing || v.state === "PAUSED"))) &&
+      opens + beforeBoot === epoch &&
       unsent === a.refs("capture.unsent").length &&
       errors === Number(!!v.failure) &&
-      v.timeline.at(-1)?.entry.type === "exit" &&
+      (closing
+        ? tail?.type === "closed" &&
+          tail.name === "formal-endpoint" &&
+          closed &&
+          (started || v.timeline.length === start + 4)
+        : tail?.type === "exit") &&
       pending === v.pending &&
       v.timeline.length === v.head.count &&
-      t.receipts.length === a.refs("capture.receipt").length,
+      receipts === a.refs("capture.receipt").length,
     "FORMAL_ISOLATION_EPOCH",
   );
+  return spans;
+}
+
+export function checkSecretaryPrefix(
+  v: Prefix,
+  steps: WorkStep[],
+  wires: FormalWire[],
+  closing: boolean,
+) {
+  const tail = v.timeline.at(-1)?.entry;
+  check(
+    closing
+      ? v.state === "ACTIVE"
+      : v.state === "PAUSED" &&
+          tail?.type === "exit" &&
+          tail.state === "PAUSED",
+    "FORMAL_CAPTURE_PAUSE",
+  );
+  const a = archive(v);
+  const spans = epochs(v, a, wires.length, closing);
+  if (!v.cursor) {
+    check(
+      !spans.length && !wires.length && v.refs.length === v.starts,
+      "FORMAL_ISOLATION_PREBOOT",
+    );
+    return;
+  }
+  checkCaptureProof(v, spans, steps, wires, a.read);
+  secretary(v, a);
+  secretaryCalls(v, a, wires);
 }
 
 function actions(
@@ -702,7 +815,7 @@ function position(v: Verified, ref: EvidenceRef) {
 // A missing member alone never proves that the adapter refused a retry.
 // Require the exact prefix written by recoverBlocked and the corresponding
 // first error and UNKNOWN checkpoint. No wall-clock or worker calls here.
-function capacityFailure(
+function capacityBoundary(
   v: Verified,
   a: Archive,
   t: Traffic,
@@ -827,7 +940,6 @@ function capacityFailure(
       [deliveryRef, failureRef].every((r) =>
         equal(r.session, { value: first.session }),
       ) &&
-      equal(frame.evidence, before.slice(before.indexOf(deliveryRef) + 1)) &&
       equal(frame.watermark, { value: prior.cursor }) &&
       [snapshotRef, blockRef, frameRef, firstRef].every(
         (r) =>
@@ -845,7 +957,6 @@ function capacityFailure(
         sequence: request.delivery.sequence,
         ...mapRoute("secretary", request.delivery),
       }) &&
-      !frame.receipt &&
       !frame.issues.some(
         (x) => x === "WIRE_PENDING" || x.startsWith("UNBOUND_HOST_EFFECT"),
       ) &&
@@ -870,40 +981,10 @@ function capacityFailure(
       at <= Date.parse(firstRef.at) &&
       native.payload.sent === false &&
       native.payload.purpose === "MAIN" &&
-      native.payload.loop_id &&
-      first.backlog.filter(
-        (row) =>
-          row.id === input.inputId &&
-          row.session_id === first.session &&
-          row.producer === input.producer &&
-          (row.state === "ACCEPTED" ||
-            (row.state === "CLAIMED" &&
-              row.loop_id === native.payload.loop_id)),
-      ).length === 1,
+      native.payload.loop_id,
     "FORMAL_ISOLATION_BLOCK",
   );
   matchNative(first, prior, owner, boot.instance);
-  const heldInput = first.backlog.find((row) => row.id === input.inputId)!;
-  check(
-    input.producer === "MASTER"
-      ? prior.requests.filter(
-          (x) =>
-            x.receipt.request_id === input.request &&
-            x.resources.filter(
-              (y) =>
-                y.type === "Input" &&
-                y.id === heldInput.id &&
-                y.state === heldInput.state,
-            ).length === 1,
-        ).length === 1
-      : prior.messages.some(
-          (m) =>
-            m.source_kind === "system_input" &&
-            m.persistence === "durable" &&
-            m.text === input.text,
-        ),
-    "FORMAL_ISOLATION_BLOCK_INPUT",
-  );
   check(
     budget &&
       budget.role === "main" &&
@@ -946,7 +1027,6 @@ function capacityFailure(
         frame.wire,
         priorWires.filter((w) => w.request!.sequence === step),
       ) &&
-      !t.wires.some((w) => w.request!.sequence === step && w.role === "main") &&
       t.wires.length === v.wire.size &&
       t.receipts.length === v.wire.size &&
       reservations.length === v.wire.size &&
@@ -958,13 +1038,6 @@ function capacityFailure(
       !a.refs("capture.partial-response").length,
     "FORMAL_ISOLATION_RETRY_TRAFFIC",
   );
-  const proved = (reason: string, digest = sha(reason)) =>
-    equal(failure, {
-      state: first.state,
-      delivery: input.source,
-      reason,
-      digest,
-    });
   const unchanged = () => {
     const reads = a
       .refs("secretary.final-native", step)
@@ -993,6 +1066,128 @@ function capacityFailure(
   const retryWaits = a
     .refs("secretary.wait", step)
     .filter((r) => a.read(r).command === "retry");
+
+  return {
+    v,
+    a,
+    t,
+    detail,
+    step,
+    plan,
+    prior,
+    frame,
+    first,
+    input,
+    boot,
+    links,
+    priorWires,
+    member,
+    start,
+    end,
+    at,
+    blockRef,
+    frameRef,
+    firstRef,
+    deliveryRef,
+    failureRef,
+    failure,
+    owner,
+    generation,
+    delivery,
+    waitRefs,
+    retryWaits,
+    timingRefs,
+    resultRefs,
+    unchanged,
+    budget,
+    before,
+    snapshots,
+    native,
+  };
+}
+export type Capacity = ReturnType<typeof capacityBoundary>;
+
+// The retry branch requires a still-pending original delivery. A handled
+// delivery or a current Main wire can never acquire this authority.
+function originalRetry(boundary: Capacity) {
+  const {
+    v,
+    a,
+    t,
+    detail,
+    step,
+    plan,
+    prior,
+    frame,
+    first,
+    input,
+    boot,
+    priorWires,
+    member,
+    start,
+    end,
+    at,
+    deliveryRef,
+    failureRef,
+    failure,
+    generation,
+    owner,
+    waitRefs,
+    retryWaits,
+    timingRefs,
+    resultRefs,
+    unchanged,
+    budget,
+    before,
+    snapshots,
+    native,
+  } = boundary;
+  check(
+    equal(frame.evidence, before.slice(before.indexOf(deliveryRef) + 1)) &&
+      !frame.receipt &&
+      first.backlog.filter(
+        (row) =>
+          row.id === input.inputId &&
+          row.session_id === first.session &&
+          row.producer === input.producer &&
+          (row.state === "ACCEPTED" ||
+            (row.state === "CLAIMED" &&
+              row.loop_id === native.payload.loop_id)),
+      ).length === 1,
+    "FORMAL_ISOLATION_BLOCK",
+  );
+  const heldInput = first.backlog.find((row) => row.id === input.inputId)!;
+  check(
+    input.producer === "MASTER"
+      ? prior.requests.filter(
+          (x) =>
+            x.receipt.request_id === input.request &&
+            x.resources.filter(
+              (y) =>
+                y.type === "Input" &&
+                y.id === heldInput.id &&
+                y.state === heldInput.state,
+            ).length === 1,
+        ).length === 1
+      : prior.messages.some(
+          (m) =>
+            m.source_kind === "system_input" &&
+            m.persistence === "durable" &&
+            m.text === input.text,
+        ),
+    "FORMAL_ISOLATION_BLOCK_INPUT",
+  );
+  check(
+    !t.wires.some((w) => w.request!.sequence === step && w.role === "main"),
+    "FORMAL_ISOLATION_RETRY_TRAFFIC",
+  );
+  const proved = (reason: string, digest = sha(reason)) =>
+    equal(failure, {
+      state: first.state,
+      delivery: input.source,
+      reason,
+      digest,
+    });
   const stop = (
     outcome: RetryEvidence["outcome"],
     reason: string,
@@ -1177,7 +1372,14 @@ function capacityFailure(
   };
 }
 
-function secretary(v: Verified, a: Archive) {
+// A confirmed endpoint stop before open has no worker, native stop or ledger.
+function secretaryDomains(v: Prefix) {
+  return v.timeline.filter(
+    ({ entry: e }) => e.type === "open" && e.name === "secretary-domain",
+  ).length;
+}
+
+function secretary(v: Prefix, a: Archive) {
   const { plan } = v.frozen.spec;
   const boot = a.one("secretary.boot", 1);
   const last = a.last<Snapshot>("secretary.snapshot");
@@ -1196,7 +1398,7 @@ function secretary(v: Verified, a: Archive) {
   );
   check(
     stops.length === boots.length &&
-      a.refs("secretary.termination").length === v.starts,
+      a.refs("secretary.termination").length === secretaryDomains(v),
     "FORMAL_ISOLATION_CORE_STOP",
   );
   for (const [i, r] of boots.entries()) {
@@ -1234,7 +1436,6 @@ function secretary(v: Verified, a: Archive) {
             z.quarantined === (!!v.failure && i === boots.length - 1))),
       "FORMAL_ISOLATION_CORE_STOP",
     );
-    checkSettings(plan.profile, b.budget, last.core.overview);
   }
   check(
     a.last("secretary.boot").instance === last.identity.instance_id &&
@@ -1245,25 +1446,25 @@ function secretary(v: Verified, a: Archive) {
 
 // Even when an active call independently blocks shutdown, the already
 // completed transport must still match all held and saved native slots.
-function secretaryCalls(v: Verified, a: Archive, t: Traffic) {
+function secretaryCalls(v: Prefix, a: Archive, wires: FormalWire[]) {
   const { plan, route } = v.frozen.spec;
   const last = a.last<Snapshot>("secretary.snapshot");
   const savedCalls = last.core.calls.filter(
     (c) => c.state === "RESPONSE_SAVED",
   );
   check(
-    t.wires.length === a.refs("secretary.call").length &&
-      t.wires.length === savedCalls.length,
+    wires.length === a.refs("secretary.call").length &&
+      wires.length === savedCalls.length,
     "FORMAL_ISOLATION_CORE_CALLS",
   );
   const { links, missing } = linkRequests(
     plan.profile,
     savedCalls,
-    t.wires,
+    wires,
     route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE",
   );
   check(
-    !missing.length && links.length === t.wires.length,
+    !missing.length && links.length === wires.length,
     "FORMAL_ISOLATION_CORE_LINKS",
   );
   const saved = a.refs("secretary.call").map((r) => a.read(r));
@@ -1271,8 +1472,8 @@ function secretaryCalls(v: Verified, a: Archive, t: Traffic) {
     ...a.refs("secretary.request-memory"),
     ...a.refs("secretary.request-budget"),
   ].map((r) => a.read(r));
-  check(held.length === t.wires.length, "FORMAL_ISOLATION_CORE_HELD");
-  for (const w of t.wires) {
+  check(held.length === wires.length, "FORMAL_ISOLATION_CORE_HELD");
+  for (const w of wires) {
     const l = links.find((x) => x.seq === w.seq)!;
     const h = held.filter((x) => x.seq === w.seq);
     const c = saved.filter((x) => x.link.seq === w.seq);
@@ -1319,13 +1520,14 @@ function finalNative(
 ) {
   const stops = a.refs("secretary.termination");
   const reads = a.refs("secretary.final-native");
+  const domains = secretaryDomains(v);
   requireProof("FINAL_NATIVE", () =>
     check(
-      stops.length === reads.length && stops.length === v.starts,
+      stops.length === reads.length && stops.length === domains,
       "FORMAL_ISOLATION_NATIVE_MISSING",
     ),
   );
-  for (let i = 0; i < Math.max(stops.length, reads.length, v.starts); i++) {
+  for (let i = 0; i < Math.max(stops.length, reads.length, domains); i++) {
     const entry: Isolation["nativeStops"][number] = {
       ordinal: i + 1,
       active: null,
@@ -1681,13 +1883,19 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
         );
       }
     });
-    requireProof("EPOCHS", () => epochs(v, a, t));
+    requireProof("EPOCHS", () => {
+      const spans = epochs(v, a, t.receipts.length);
+      if (arm === "secretary")
+        checkCaptureProof(v, spans, selected.workload.steps, t.wires, a.read);
+    });
     requireProof("ACTIONS", () => actions(v, a, selected, t, result));
+    let candidate: Capacity | undefined;
+    let native: NativeAudit | undefined;
     if (arm === "secretary") {
       requireProof("NATIVE", () => secretary(v, a));
       let slots = false;
       requireProof("NATIVE", () => {
-        secretaryCalls(v, a, t);
+        secretaryCalls(v, a, t.wires);
         slots = true;
       });
       // Always audit earlier successful blocks, even if this step has no retry.
@@ -1717,12 +1925,36 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
         };
         result.retryEvidence = detail;
         requireProof("RETRY", () => {
+          const stage = reportedStage(v, detail.step);
+          if (stage) Object.assign(detail, stage, { proof: "CONFLICT" });
           check(slots, "FORMAL_ISOLATION_RETRY_TRAFFIC");
-          result.retry = capacityFailure(v, a, t, selected, detail);
+          const b = capacityBoundary(v, a, t, selected, detail);
+          if (
+            b.frame.receipt ||
+            "feedback" in a.read(b.firstRef) ||
+            "version" in b.failure ||
+            t.wires.some(
+              (w) => w.request!.sequence === detail.step && w.role === "main",
+            ) ||
+            b.prior.requests.some(
+              (x) =>
+                x.receipt.request_id === b.input.request &&
+                x.resources.some(
+                  (y) =>
+                    y.type === "Input" &&
+                    y.id === b.input.inputId &&
+                    y.state === "HANDLED",
+                ),
+            )
+          ) {
+            detail.proof = "CONFLICT";
+            candidate = b;
+          } else result.retry = originalRetry(b);
         });
+        if (detail.stage && detail.outcome === "MISSING")
+          detail.proof = "MISSING";
       }
       finalNative(v, a, result, requireProof);
-      let native: NativeAudit | undefined;
       requireProof("EFFECTS", () => {
         check(v.pinned, "NATIVE_PIN");
         native = replayNative(v, t.wires);
@@ -1742,6 +1974,48 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
     requireProof("EFFECTS", () => {
       result.effects = effects(v, a, t, selected);
     });
+    if (candidate) {
+      const b = candidate;
+      requireProof("FEEDBACK", () => {
+        check(native?.complete, "FEEDBACK_NATIVE");
+        const verified = termination(b, s, native);
+        if (result.blockers.length) return;
+        result.feedback = verified;
+        Object.assign(b.detail, {
+          proof: "COMPLETE",
+          eligibility: "NOT_APPLICABLE",
+          outcome: "FEEDBACK_BLOCKED",
+          notProduced: [
+            "backoff",
+            "wait:retry",
+            "native-timing",
+            "native-result",
+            "recovery",
+            "formal.route",
+          ],
+        });
+        // Only a proven failed Secretary deliver in the explicitly reviewed
+        // strict W freeze can leave an independent, unsent diagnostic P slot.
+        if (
+          spec.plan.arm !== "secretary" ||
+          spec.track !== "private" ||
+          spec.purpose !== "window" ||
+          spec.plan.lifecyclePolicy !== feedbackScope.version ||
+          spec.plan.windowVersion !== feedbackScope.workload ||
+          spec.windowPolicy !== feedbackScope.windowPolicy ||
+          spec.plan.profile.roles.some(
+            (r) => r.effectiveWindow !== feedbackScope.window,
+          ) ||
+          spec.bindings.evidence !== nativeEvidence ||
+          s.manifest.diagnostic ||
+          s.manifest.purpose !== "window" ||
+          s.manifest.version !== feedbackScope.version ||
+          s.manifest.windowVersion !== feedbackScope.workload ||
+          s.manifest.conditions.windowPolicy !== feedbackScope.windowPolicy
+        )
+          result.blockers.push("FEEDBACK/POLICY_BLOCKED");
+      });
+    }
   });
   result.safe = result.blockers.length === 0;
   return result;
@@ -1763,7 +2037,7 @@ function effects(
   check(
     ref &&
       "value" in ref.content &&
-      refs.length === (source === "secretary.ledger" ? v.starts : 1),
+      refs.length === (source === "secretary.ledger" ? secretaryDomains(v) : 1),
     "FORMAL_ISOLATION_LEDGER",
   );
   if (arm === "secretary") {

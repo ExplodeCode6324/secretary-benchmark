@@ -4,6 +4,8 @@ import { noLinks, requireThat } from "../../io.ts";
 import { isolatedLima, reverseBroker } from "../../operator/prok-tunnel.ts";
 import type { ProkBotExecutorConfig } from "../../prokbot/guest.ts";
 import type { Capture } from "../v3/runtime/capture.ts";
+import { pairPolicy } from "../v3/pair.ts";
+import { closePolicy } from "./secretary/capture-proof.ts";
 import { isJudge } from "./contract.ts";
 import { host, failure } from "./run.ts";
 import {
@@ -26,7 +28,10 @@ export async function startFormalCapture(options: FormalCaptureOptions) {
   const controller = new AbortController();
   const records: FormalWire[] = [];
   const active = new Set<Promise<void>>();
-  let sequence = run.refs.filter((r) => r.source === "capture.receipt").length;
+  const first = service.h.refs.length;
+  let sequence = service.h.refs.filter(
+    (r) => r.source === "capture.receipt",
+  ).length;
   let closing: Promise<void> | undefined,
     failed = false;
   let tunnel: Awaited<ReturnType<typeof reverseBroker>> | undefined;
@@ -155,6 +160,7 @@ export async function startFormalCapture(options: FormalCaptureOptions) {
       // Seal what actually stopped, even when the target is quarantined.
       const action =
         run.spec.actions[Math.min(run.cursor(), run.spec.actions.length - 1)];
+      const { plan } = run.spec;
       run.record(
         {
           phase: action.phase,
@@ -166,6 +172,22 @@ export async function startFormalCapture(options: FormalCaptureOptions) {
         {
           domain: run.spec.bindings.domain,
           epoch: service.h.starts,
+          ...(plan.arm === "secretary" && plan.lifecyclePolicy === pairPolicy
+            ? {
+                secretaryPolicy: closePolicy(
+                  service.h.frozen,
+                  service.h.starts,
+                  service.h.refs.slice(first),
+                  run.json,
+                  baseUrl,
+                  !service.h.cursor &&
+                    !service.h.checkpoints.length &&
+                    !service.h.failure &&
+                    !records.length &&
+                    service.h.owners.size === 1,
+                ),
+              }
+            : {}),
           listening: server.listening,
           active: active.size,
           tunnel: tunnel ? (tunnel.alive() ? "ACTIVE" : "STOPPED") : "ABSENT",

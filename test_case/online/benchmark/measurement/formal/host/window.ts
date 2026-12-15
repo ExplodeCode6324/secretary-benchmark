@@ -1,4 +1,11 @@
-import { freezeChoices, verifyChoice, checkDigest } from "./choices.ts";
+import { windowScope } from "./sizing.ts";
+import { nativeEvidence } from "../secretary/native-store.ts";
+import {
+  freezeChoices,
+  verifyChoice,
+  checkDigest,
+  checkPair,
+} from "./choices.ts";
 import { contained, isolationReport, reconcile } from "./continuation.ts";
 import { inspectIsolation } from "./isolation.ts";
 import { openBatch, untouchedSuffix } from "./registry.ts";
@@ -86,19 +93,23 @@ export function load(batch: string) {
   const dir = folder(batch);
   singleHeader(dir, "window");
   const header = readPin<WindowHeader>(dir, "window");
-  const cfg = validate(header.config);
-  if (header.choices) checkDigest(header.choices, cfg);
+  checkHeader(header, batch);
+  return header;
+}
+function checkHeader(h: WindowHeader, batch: string) {
+  const cfg = validate(h.config);
+  requireUnretiredWindow(batch);
   check(
     cfg.batch === batch &&
-      header.digest === formalDigest(cfg) &&
-      (header.source.v3.commit === core ||
-        (!header.choices &&
-          legacy.has(batch) &&
-          header.source.v3.commit ===
-            "bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81")),
+      h.digest === formalDigest(cfg) &&
+      h.source.v3.commit === core &&
+      h.choices &&
+      h.capacity.length === 1,
     "FORMAL_HOST_HEADER",
   );
-  return header;
+  const { peak, ...p } = h.capacity[0];
+  check(equal(p, selected) && peak.headroom > 0, "FORMAL_W_CAPACITY");
+  checkDigest(h.choices, cfg);
 }
 export function ids(batch: string) {
   folder(batch);
@@ -116,6 +127,13 @@ export function phaseOptions(
   readArms?: ReadArms,
 ): WindowOptions {
   const { batch, route, semanticTime, deadline } = h.config;
+  checkHeader(h, batch);
+  check(
+    name === "stock"
+      ? variant === "original" && evidence === null
+      : typeof evidence === "string" && /^[a-f0-9]{64}$/.test(evidence),
+    "FORMAL_W_ADMISSION",
+  );
   const bound = conditions(
     h.source.sha256,
     variant,
@@ -129,6 +147,7 @@ export function phaseOptions(
     disabledJudge,
     readArms,
   );
+  checkPair(bound.arms, variant);
   verifyChoice(h.choices, variant, bound.arms.prokbot);
   return {
     batch: batch + "-" + name,
@@ -138,18 +157,22 @@ export function phaseOptions(
     semanticTime,
     deadline,
     ...controls,
-    conditions: bound,
+    conditions: { ...bound, windowPolicy: h.config.windowPolicy },
   };
 }
 export function contract(s: Schedule, variant: Variant, h: WindowHeader) {
   const m = s.manifest,
     p = m.conditions.arms.prokbot;
-  if (h.choices) verifyChoice(h.choices, variant, p);
+  checkHeader(h, h.config.batch);
+  checkPair(m.conditions.arms, variant);
+  verifyChoice(h.choices, variant, p);
+  check(m.conditions.evidence === nativeEvidence, "FORMAL_W_EVIDENCE");
   check(
     !m.diagnostic &&
       m.version === version &&
       m.windowVersion === windowVersion &&
       m.purpose === "window" &&
+      m.conditions.windowPolicy === h.config.windowPolicy &&
       m.conditions.source === h.source.sha256 &&
       m.conditions.judge === disabledJudge &&
       equal(m.route, h.config.route) &&
@@ -161,9 +184,10 @@ export function contract(s: Schedule, variant: Variant, h: WindowHeader) {
       m.timing.deadline === h.config.deadline &&
       m.timing.maxDurationMs === controls.maxDurationMs &&
       m.timing.maxSteps === controls.maxSteps &&
-      p.profile.roles[0].effectiveWindow === selected.window &&
+      m.runs.length === 2 &&
       m.runs.every(
         (r) =>
+          s.select(r.run).spec.windowPolicy === h.config.windowPolicy &&
           r.actions.length === 34 &&
           r.inputs === s.materials &&
           r.cuts.length === 2 &&
@@ -174,7 +198,7 @@ export function contract(s: Schedule, variant: Variant, h: WindowHeader) {
 }
 export function stopped(
   dir: string,
-  name: string,
+  name: "stock" | "pair",
   h: WindowHeader,
   variant: Variant,
 ) {
@@ -184,16 +208,22 @@ export function stopped(
     schedule: string;
   }>(dir, name + "-manifest");
   const s = windowSchedule(saved.options);
+  contract(s, variant, h);
+  // Recompute the policy digest using the actual stock decision. Comparing a
+  // manifest only to its saved options would admit a self-consistent splice.
+  const fresh = phaseOptions(
+    h,
+    name,
+    variant,
+    name === "stock" ? null : formalDigest(readPin(dir, "admission")),
+    () => s.manifest.conditions.arms,
+  );
   check(
     saved.schedule === s.schedule &&
       equal(saved.manifest, s.manifest) &&
-      saved.options.seed === h.seed &&
-      saved.options.batch === h.config.batch + "-" + name &&
-      saved.options.semanticTime === h.config.semanticTime &&
-      saved.options.deadline === h.config.deadline,
+      equal(saved.options, fresh),
     "FORMAL_W_MANIFEST",
   );
-  contract(s, variant, h);
   return s;
 }
 export function admission(h: WindowHeader, dir: string, stock: Schedule) {
@@ -223,16 +253,7 @@ export function admission(h: WindowHeader, dir: string, stock: Schedule) {
   );
   const rejection = stockExclusion(v);
   const variant: Variant = rejection ? "native-budget-v1" : "original";
-  const excluded: { window: number; reason: string; evidence: string }[] =
-    selected.expansion
-      ? [
-          {
-            window: candidates[0],
-            reason: selected.expansion.reason,
-            evidence: selected.expansion.evidence,
-          },
-        ]
-      : [];
+  const excluded: { window: number; reason: string; evidence: string }[] = [];
   if (rejection) {
     check(
       rejection.sent === 0 && rejection.window === selected.window,
@@ -292,11 +313,9 @@ export function windowReport(
       equal(recorded(dir, ids(batch)[0], stock).frozen.auth, account),
     "FORMAL_W_ACCOUNT",
   );
-  if (h.choices) {
-    const idsSeen = new Set<string>();
-    for (const [i, id] of ids(batch).entries())
-      contained(reconcile(dir, id, i ? pair : stock, account, idsSeen).audit);
-  }
+  const idsSeen = new Set<string>();
+  for (const [i, id] of ids(batch).entries())
+    contained(reconcile(dir, id, i ? pair : stock, account, idsSeen).audit);
   const arms = verified.map((v) => auditArm(v, pair));
   const issues = arms.flatMap((a) =>
     a.issues.map((issue) => a.arm + "." + issue),
@@ -310,6 +329,7 @@ export function windowReport(
   );
   const decision = snapshot({
     version,
+    ...windowScope,
     workload: windowVersion,
     workPolicy,
     approvalPolicy,
@@ -341,7 +361,7 @@ export function windowReport(
     variant: first.variant,
     servedVersion,
     live,
-    window: selected.window,
+    ...windowScope,
     candidates,
     workPolicy,
     approvalPolicy,
@@ -359,7 +379,7 @@ export function windowReport(
     })),
   };
   if (!accepted) return result;
-  const { label, closed, configuration } = h.capacity.at(-1)!;
+  const { label, closed, configuration } = h.capacity[0];
   const selection = {
     version,
     purpose: "W",
@@ -368,7 +388,7 @@ export function windowReport(
     core,
     benchmark: source.benchmark,
     configuration,
-    window: selected.window,
+    ...windowScope,
     workload: windowVersion,
     workPolicy,
     opportunityPolicy,
@@ -494,40 +514,22 @@ async function dispatch(
     delete process.env.BENCHMARK_DISABLE_TARGET;
   }
 }
-/** The two abandoned W3 domains have independently published stock and
- * failed-pair seal pins. No private config, credential, controller or S
- * checkout is needed to inspect them. No manifest or dispatch handle escapes. */
-const abandoned = new Map([
-  [
-    "issue8-w-20261214-01",
-    [
-      "49d5140afde31ad63b48485a779f3d98b88eefeac39dff2c4586c39e47da8802",
-      "51df4f976f3ddbaf2db76551aa15803dd1f67a01c47c422c500e2b35750b594b",
-      "a236e2ba8b40e59654a6550e6aa29547b6ebd05a",
-    ],
-  ],
-  [
-    "issue8-w-20261214-02",
-    [
-      "3322664be5d1fffcc683ccdef454df9c6f13aa315e39a6b18f2d183766c8d992",
-      "c7ececcee1c7c7b2f437ae70f600c846f415582ee7b6e8c5ca8eeaf04dbef8e5",
-      "2653e9f59f5cf44bf445612e130d6510e602d43f",
-    ],
-  ],
-]);
-// W03 and W04 remain readable on their P4 and P5 checkouts respectively.
+// Earlier seals (including the old announcement) require the original
+// frozen readers. Never rebuild or promote a retired domain on this tree.
 const legacy = new Set([
-  ...abandoned.keys(),
+  "issue8-w-20261214-01",
+  "issue8-w-20261214-02",
   "issue8-w-20261214-03",
   "issue8-w-20261215-04",
   "issue8-w-20261215-05",
   "issue8-w-20261215-06",
 ]);
-// Retirement is independent of local folders. W07 has a private random
-// name. Store only its digest and never add it to legacy reader exceptions.
+// Retirement is independent of local folders. Keep W07 and W08 private
+// names out of source and their digests out of legacy reader exceptions.
 const retired = new Set([
   ...Array.from(legacy, sha),
   "0f93cf72dc1f8c90db17c376d8069e952da77f4ce498b93ce0855e0a06895c9f",
+  "890ac061de5cbfdba75104c1139ddbd41dcc6a9a59726fb1d578842696e46889",
 ]);
 export function requireUnretiredWindow(batch: string) {
   check(!retired.has(sha(batch)), "FORMAL_RETIRED_CAMPAIGN");
@@ -538,32 +540,7 @@ export function requireUnretiredWindow(batch: string) {
 export function readWindow(batch: string, expected: string) {
   disabled();
   const dir = folder(batch);
-  const prior = abandoned.get(batch);
-  if (prior) {
-    const [stock, id] = ids(batch);
-    check(expected === prior[1], "FORMAL_W_PIN");
-    const a = verifyFormal(formalRoot(stock), prior[0]),
-      b = verifyFormal(formalRoot(id), expected);
-    check(
-      a.frozen.spec.plan.run === stock &&
-        b.frozen.spec.plan.run === id &&
-        equal(a.frozen.auth, b.frozen.auth) &&
-        stockExclusion(a)?.sent === 0 &&
-        b.state === "FAILED" &&
-        b.seal.result === "INCOMPLETE" &&
-        b.frozen.spec.plan.profile.roles[0].effectiveWindow === 100000,
-      "FORMAL_W_FAILED_SCOPE",
-    );
-    return {
-      version: "issue8-private-pair-v1",
-      source: prior[2],
-      batch,
-      status: "INCOMPLETE",
-      resumable: false,
-      ...summary(id),
-      recovery: b.seal.recovery,
-    };
-  }
+  requireUnretiredWindow(batch);
   for (const id of ids(batch).slice(1)) {
     const root = formalRoot(id);
     if (!exists(root, "seal")) continue;
@@ -595,6 +572,7 @@ export function readWindow(batch: string, expected: string) {
     if (exists(dir, id + "-seal")) recorded(dir, id, pair);
     return {
       version,
+      ...windowScope,
       batch,
       source: source.benchmark,
       status: "INCOMPLETE",
@@ -613,7 +591,6 @@ export function windowStatus(batch: string, requestStop = false) {
   const domainIds = ids(batch);
   if (requestStop) {
     requireUnretiredWindow(batch);
-    check(h.choices, "FORMAL_RETIRED_CAMPAIGN");
     openBatch(batch);
     return stop(domainIds);
   }
@@ -622,7 +599,8 @@ export function windowStatus(batch: string, requestStop = false) {
     source: h.source.benchmark,
     route: h.config.route.kind,
     header: sha(read(path.join(dir, "window.json"))),
-    switchDigest: h.choices?.digest ?? null,
+    ...windowScope,
+    switchDigest: h.choices.digest,
     runs: domainIds.map(summary),
     decision: exists(dir, "decision")
       ? formalDigest(readPin(dir, "decision"))
@@ -654,7 +632,7 @@ export function runWindow(
           check(replay(root, true).state !== "FAILED", "FORMAL_W_QUARANTINED");
       }
     }
-    check(h.choices && !exists(dir, "first-error"), "FORMAL_RETIRED_CAMPAIGN");
+    check(!exists(dir, "first-error"), "FORMAL_RETIRED_CAMPAIGN");
     try {
       return await dispatch(
         h,

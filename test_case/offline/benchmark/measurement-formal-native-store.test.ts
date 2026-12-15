@@ -493,16 +493,24 @@ test("one changed target invalidates the write with all four independent shell p
     [["NATIVE_TARGET", "APPLIED_UNSUPPORTED"]],
   );
 });
-test("legacy and audit-only freezes cannot gain first-create admission", (t) => {
+test("missing, unknown, legacy, A9, B9, C9, I9 and pre-capture D9 freezes fail collection and sealed replay", (t) => {
   const f = fixture(["write"]);
   t.after(f.remove);
   f.before();
   f.after();
   assert.equal(
     nativeEvidence,
-    "7dfaa61c2f42cc4bb9cade69dc96558c084695927c9679f0008b6bd715670fc4",
+    "8e9001a0b57e8b8e3a9c3d7f8eb4acd1bd5d0d8a263daff5c92e772f6e76ca19",
   );
   for (const prior of [
+    "",
+    sha("unknown"),
+    "9887a507dd6eb202ad68bbf27dc2c645552583024105c3b20cecf17947865904",
+    "a76759bc0a5fb85928d0aba9299e426c88ed090687b44fbd747316422e8151fd",
+    "65dc3a30ca1bb414ebc761a50f1d68a8725dc94fef188a74ec34826e1fc8ddb1",
+    "64f881bb716d53e20febcd7a7b5f6b4ad03708a31aafd2776fbcbcab5bbbd1bb",
+    "ec172f30163c56cca423782359478e6c30758f870a9d0e64b901677e59c214ed",
+    "7dfaa61c2f42cc4bb9cade69dc96558c084695927c9679f0008b6bd715670fc4",
     "11508c921eb61caf736cbcc779e64461413d90c148fa78c65d37d861898d6efd",
     "c020aaad4a0804cedd3ee5a8f85378ecc731beaef77c56401a1cd153757a0232",
   ]) {
@@ -573,6 +581,33 @@ for (let bad = 0; bad < 4; bad++)
       assert.equal(audit.nativeWrites, 1);
       assert.equal(audit.complete, false);
       assert.equal(f.verdict(audit).pass, false);
+    },
+  );
+
+for (const form of ["terminal", "stopped", "ledger"] as const)
+  test(
+    form === "ledger"
+      ? "a regular ledger after quarantine fails before any later generation"
+      : "quarantine forbids a later Session revision with " + form,
+    (t) => {
+      const f = fixture(["write"]);
+      t.after(f.remove);
+      f.before();
+      f.after();
+      const stopped = f.refs.findIndex((r) => r.source === "secretary.stopped");
+      if (form === "terminal") f.refs.splice(stopped, 1);
+      if (form !== "ledger")
+        f.refs[stopped - 1].source = "secretary.final-ledger";
+      f.alter("secretary.termination", (r) => {
+        r.quarantined = true;
+      });
+      f.resume(); // Adds only a later Session revision. There is no extra input or wire.
+      f.before();
+      f.after();
+      assert.throws(
+        () => f.replay().feedback({} as never),
+        form === "ledger" ? /NATIVE_ORDER/ : /NATIVE_QUARANTINE/,
+      );
     },
   );
 

@@ -1,4 +1,5 @@
 import { nativeCollector } from "../../formal/secretary/native-collect.ts";
+import { captureBudget } from "../../formal/secretary/capture-budget.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { pairPolicy } from "../pair.ts";
 import { randomUUID } from "node:crypto";
@@ -33,6 +34,7 @@ import {
   type Observation,
   type Plan,
   type Delivery,
+  type EvidenceRef,
   type Opportunity,
 } from "../contract.ts";
 import { secretaryBudgetEnv } from "../config.ts";
@@ -49,7 +51,14 @@ import type {
 import type { Context } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
 import type { CoreEndpoint } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
 import { launch, portNumber } from "./sandbox.ts";
-import { eligibility, awaitRetry, verifyRetry } from "./opportunity.ts";
+import { blockProbe } from "./block-probe.ts";
+import {
+  closedTraffic,
+  stableTraffic,
+  readBoundary,
+  type Startup,
+} from "./block-boundary.ts";
+import { retrySchedule, awaitRetry, verifyRetry } from "./opportunity.ts";
 import type { First, Retry } from "./native.ts";
 import { RetryTiming } from "./retry-timing.ts";
 import { watchProgress } from "./progress.ts";
@@ -338,6 +347,7 @@ function adapter(
       if (formal) throw Error("FORMAL_SECRETARY_DIAGNOSTICS");
     }
   }
+  let startup: Startup | undefined;
   async function boot() {
     requireThat(db && bridge, "S_NEED_PG");
     const sources = verifySources();
@@ -356,23 +366,20 @@ function adapter(
       [db.port, capture.port, bridge.port],
       signal,
     );
-    const ack = await child.call(
-      "start",
-      {
-        port,
-        control: read(path.join(dir, "control")).toString(),
-        denied: forbidden,
-        deniedPort: await portNumber(),
-        profile: plan.profile,
-        env,
-        dsn: pg.coreDSN(db),
-        endpoint: capture.baseUrl,
-        token: capture.token,
-        tools,
-        bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
-      },
-      AbortSignal.timeout(idleMs),
-    );
+    const data = {
+      port,
+      control: read(path.join(dir, "control")).toString(),
+      denied: forbidden,
+      deniedPort: await portNumber(),
+      profile: plan.profile,
+      env,
+      dsn: pg.coreDSN(db),
+      endpoint: capture.baseUrl,
+      token: capture.token,
+      tools,
+      bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
+    };
+    const ack = await child.call("start", data, AbortSignal.timeout(idleMs));
     const e = ack.endpoint as CoreEndpoint;
     requireThat(
       ack.containment &&
@@ -393,16 +400,28 @@ function adapter(
     });
     await denied.arrayBuffer();
     requireThat(denied.status === 401, "S_OWNER_GATE");
+    if (formal && plan.lifecyclePolicy === pairPolicy) {
+      requireThat(data.endpoint === capture.baseUrl, "FORMAL_CAPTURE_BUDGET");
+      captureBudget(plan.profile, ack.budgets, capture.baseUrl);
+    }
     endpoint = e;
     owner = e.data_domain_id;
     budget = ack.budgets;
+    startup = Object.freeze({
+      generation,
+      owner,
+      instance: e.instance_id,
+      pid: e.pid,
+      group: child.pid,
+      timer: typeof ack.timer === "boolean" ? ack.timer : null,
+    });
     record("boot", {
       sources,
       generation,
       owner,
       instance: e.instance_id,
       pid: e.pid,
-      ...(formal ? { group: child.pid } : {}),
+      ...(formal ? { group: child.pid, timer: startup.timer } : {}),
       budget,
       containment: ack.containment,
       unauthenticated: denied.status,
@@ -910,7 +929,11 @@ function adapter(
     );
     return result;
   }
-  async function recoverBlocked(frame: Frame, input: SourceRequest) {
+  async function recoverBlocked(
+    frame: Frame,
+    input: SourceRequest,
+    delivery: EvidenceRef,
+  ) {
     const state = frame.snapshot?.identity.state;
     if (
       !h2 ||
@@ -935,19 +958,14 @@ function adapter(
     );
     const initial = record("block-frame", frame, "diagnostic");
     const stable = () => {
-      (capture as FormalCapture).assertOpen();
-      const state = capture.state();
+      const state = stableTraffic(
+        h2.h,
+        capture as FormalCapture,
+        previous,
+        frame,
+      );
       requireThat(
-        [...h2.h.wire.values()].every((w) => w.status === "COMPLETED") &&
-          !state.inFlight &&
-          !state.failures.length &&
-          previous.length + state.captures.length === h2.h.wire.size &&
-          state.captures.every((w) => w.complete && w.receipt) &&
-          !frame.issues.some(
-            (x) => x === "WIRE_PENDING" || x.startsWith("UNBOUND_HOST_EFFECT"),
-          ) &&
-          !frame.receipt &&
-          !frame.wire?.some((w) => w.role === "main"),
+        !frame.receipt && !frame.wire?.some((w) => w.role === "main"),
         "FORMAL_SECRETARY_NATIVE_UNKNOWN",
       );
       return state;
@@ -956,19 +974,59 @@ function adapter(
       h2.verify();
       stable();
     };
+    const worker = child;
+    const probe = blockProbe({
+      frame,
+      input,
+      owner: snapshot.identity.data_domain_id,
+      timer: startup?.timer ?? null,
+      refs: [delivery, blocked, initial],
+      boundary: () => {
+        signal.throwIfAborted();
+        h2.verify();
+        const { h } = h2;
+        return readBoundary(
+          h,
+          closedTraffic(h, capture as FormalCapture, previous, frame),
+          ledger.snapshotState(),
+          startup,
+          frame,
+          {
+            position: o.position(),
+            generation,
+            owner,
+            session,
+            cursor,
+            last,
+            instance: endpoint?.instance_id,
+            pid: endpoint?.pid,
+            group: worker.pid,
+            projections: [...projections.keys()],
+            ready:
+              active &&
+              prepared &&
+              !stopped &&
+              !progress &&
+              !retrying &&
+              inputs.at(-1) === input &&
+              child === worker &&
+              worker.running &&
+              !worker.interrupted &&
+              !h2.run.stopping(),
+          },
+        );
+      },
+      read: () =>
+        worker.call(
+          "blocked",
+          { inputId: input.inputId },
+          AbortSignal.timeout(idleMs),
+        ),
+      record: (row) => record("native-first", row, "diagnostic"),
+    });
     try {
-      settled();
-      const { at, ...first } = (await child.call(
-        "blocked",
-        {},
-        AbortSignal.timeout(idleMs),
-      )) as First & { at: number };
-      const proof = record(
-        "native-first",
-        { first, at, generation, owner, input },
-        "diagnostic",
-      );
-      const opportunity = eligibility(first, snapshot, input);
+      const { first, proof, pending } = await probe.collect();
+      const opportunity = retrySchedule(pending);
       const deadline = Math.min(
         ...plan.opportunities.map((o) => Date.parse(o.deadline)),
       );
@@ -1080,19 +1138,13 @@ function adapter(
         fresh.core.requestMemory.unshift(...(frame.core?.requestMemory ?? []));
       return fresh;
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "unknown";
-      record(
-        "recovery-failure",
-        {
-          state,
-          delivery: input.source,
-          reason: /^(S_NATIVE|FORMAL_SECRETARY)_[A-Z_]+$/.test(reason)
-            ? reason
-            : "UNRESOLVED",
-          digest: sha(reason),
-        },
-        "host",
-      );
+      try {
+        record("recovery-failure", probe.failure(error), "host");
+      } catch (secondary) {
+        throw Error("FORMAL_SECRETARY_CAPACITY_BLOCKED", {
+          cause: new AggregateError([error, secondary]),
+        });
+      }
       throw Error("FORMAL_SECRETARY_CAPACITY_BLOCKED", { cause: error });
     }
   }
@@ -1156,7 +1208,11 @@ function adapter(
         };
         inputs.push(input);
         const delivery = record("delivery", { delivery: d, input }, "delivery");
-        const result = await recoverBlocked(await observe({}, input), input);
+        const result = await recoverBlocked(
+          await observe({}, input),
+          input,
+          delivery,
+        );
         result.evidence.unshift(delivery);
         const accepted = result.snapshot?.messages.findLast(
           (m) =>

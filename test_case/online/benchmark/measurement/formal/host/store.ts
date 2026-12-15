@@ -97,7 +97,9 @@ export type Config = {
   version: typeof version;
   purpose: "window";
   workload: typeof windowVersion;
-  window: number;
+  window: typeof selected.window;
+  windowPolicy: typeof selected.windowPolicy;
+  expansion: null;
   candidates: number[];
   workPolicy: typeof workPolicy;
   opportunityPolicy: typeof opportunityPolicy;
@@ -117,6 +119,8 @@ export function validate(c: Config) {
     "purpose",
     "workload",
     "window",
+    "windowPolicy",
+    "expansion",
     "candidates",
     "workPolicy",
     "approvalPolicy",
@@ -138,6 +142,8 @@ export function validate(c: Config) {
           /^[a-f0-9]{64}$/.test(c.choiceDigest))) &&
       c.workload === windowVersion &&
       c.window === selected.window &&
+      c.windowPolicy === selected.windowPolicy &&
+      c.expansion === null &&
       equal(c.candidates, candidates) &&
       c.workPolicy === workPolicy &&
       c.opportunityPolicy === opportunityPolicy &&

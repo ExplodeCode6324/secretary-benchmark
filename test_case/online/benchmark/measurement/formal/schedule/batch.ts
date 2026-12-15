@@ -11,6 +11,7 @@ import type { ScheduledRun } from "../../v2/contract.ts";
 import type { Plan } from "../../v3/contract.ts";
 import {
   assertFormalSpec,
+  fixedWindowPolicy,
   formalDigest,
   immutable,
   type FormalSpec,
@@ -43,6 +44,8 @@ type ArmSettings = Pick<
   prompts: string;
 };
 export type Conditions = {
+  /** W only. This also enters the immutable experiment and schedule digests. */
+  windowPolicy?: typeof fixedWindowPolicy;
   source: string;
   tooling: string;
   judge: string;
@@ -166,6 +169,13 @@ function validate(o: ScheduleOptions, historical = false) {
   );
   const timing = opportunity(o, "frozen");
   const c = o.conditions;
+  if ("windowPolicy" in c)
+    check(
+      !historical &&
+        o.purpose === "window" &&
+        c.windowPolicy === fixedWindowPolicy,
+      "H4_WINDOW_POLICY",
+    );
   const digest = (v: string) =>
     check(typeof v === "string" && /^[a-f0-9]{64}$/.test(v), "H4_CONDITIONS");
   [c.source, c.tooling, c.judge, c.policy, c.evidence].forEach(digest);
@@ -369,6 +379,9 @@ export function assemble(o: ScheduleOptions, t: Table) {
       conditions.arms[r.arm];
     const spec: FormalSpec = {
       schema: "formal-v1",
+      ...("windowPolicy" in conditions
+        ? { windowPolicy: conditions.windowPolicy }
+        : {}),
       purpose,
       track: o.diagnostic ? "diagnostic" : "private",
       route,

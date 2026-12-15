@@ -15,6 +15,9 @@ import { executeFormal, host, type ExecutionOptions } from "../run.ts";
 import { formalDigest } from "../contract.ts";
 import { formalRoot, load, replay, type verifyFormal } from "../journal.ts";
 import { auditCall, evidence } from "../host/audit.ts";
+import { pairPolicy } from "../../v3/pair.ts";
+import { checkSecretaryPrefix } from "../host/isolation.ts";
+import type { WorkStep } from "../schedule/workload.ts";
 import { replayNative } from "./native-proof.ts";
 import type { FormalWire } from "../transport.ts";
 import { startFormalCapture } from "../capture.ts";
@@ -28,7 +31,12 @@ export { secretaryEvidence } from "./lifecycle.ts";
 
 // capture.close() closes only the endpoint. executeFormal appends PAUSED
 // after the callback (including finally) exits. Verify here and on recovery.
-function checkPausedPrefix(run: string, freeze: string) {
+function checkPausedPrefix(
+  run: string,
+  freeze: string,
+  steps: WorkStep[],
+  closing: boolean,
+) {
   const timeline: ReturnType<typeof verifyFormal>["timeline"] = [];
   const root = formalRoot(run);
   const h = replay(root, false, timeline);
@@ -54,6 +62,9 @@ function checkPausedPrefix(run: string, freeze: string) {
     .sort((a, b) => a.seq - b.seq);
   check(wires.length === h.wire.size, "FORMAL_SECRETARY_WIRE");
   wires.forEach((w, i) => auditCall(source, w, i, bytes));
+  if (h.frozen.spec.plan.lifecyclePolicy === pairPolicy)
+    checkSecretaryPrefix(source, steps, wires, closing);
+  if (!h.cursor) return;
   const proof = replayNative(source, wires);
   check(proof.complete, "FORMAL_SECRETARY_PROOF");
 }
@@ -75,8 +86,8 @@ function recovery(
         value: JSON.parse(load(formalRoot(spec.plan.run), pin).toString()),
       };
     };
+    checkPausedPrefix(spec.plan.run, frozen.freeze, workload.steps, false);
     if (cursor) {
-      checkPausedPrefix(spec.plan.run, frozen.freeze);
       const stop = evidence("secretary.stopped");
       const ledger = evidence("secretary.ledger");
       const boot = evidence("secretary.boot");
@@ -184,7 +195,7 @@ export async function executeSecretary(
   schedule: Schedule,
   signal?: AbortSignal,
 ) {
-  const { spec } = schedule.select(options.id);
+  const { spec, workload } = schedule.select(options.id);
   check(
     spec.plan.arm === "secretary" &&
       equal(
@@ -298,8 +309,17 @@ export async function executeSecretary(
         } finally {
           await capture.close();
         }
-        if (run.cursor() && run.cursor() < total && !host(run).h.failure)
-          checkPausedPrefix(spec.plan.run, run.frozen.freeze);
+        if (
+          run.cursor() < total &&
+          !host(run).h.failure &&
+          (run.cursor() || spec.plan.lifecyclePolicy === pairPolicy)
+        )
+          checkPausedPrefix(
+            spec.plan.run,
+            run.frozen.freeze,
+            workload.steps,
+            true,
+          );
       }
     },
   );

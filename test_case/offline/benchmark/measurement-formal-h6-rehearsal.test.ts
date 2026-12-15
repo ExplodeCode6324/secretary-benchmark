@@ -216,13 +216,14 @@ if (mode === "stock" || mode === "window" || fault)
     assert.equal(stock.variant, "native-budget-v1");
     assert.deepEqual(
       stock.excluded.map((r: { window: number }) => r.window),
-      [128000],
+      [200000],
     );
     assert.equal(stock.rejection.sent, 0);
     assert.equal(counts.stock, 0);
     assert.ok(!unauthorized);
     const header = privateJSON<WindowHeader>(path.join(dir, "window.json"));
     assert.equal(header.config.route.kind, "fixture");
+    assert.equal(header.config.windowPolicy, "issue8-fixed-200000-v2");
     const first = await cli("status", "--run", batch);
     assert.equal(first.runs[0].first.reason, "FORMAL_CAP_UNKNOWN");
     assert.equal(first.runs[0].seal, stock.digest);

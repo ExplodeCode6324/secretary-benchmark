@@ -75,7 +75,7 @@ function mode(r: Row) {
 
 // Task scope has no session_id. Prove continuity through both proposal
 // references, the dispatch for this attempt, and the active execution.
-export function authority(
+export function executionAuthority(
   s: Source,
   op: Row,
   cwd: string,
@@ -184,6 +184,17 @@ export function authority(
         "ACTION_EXECUTION",
       );
   }
+  return dispatch.tx;
+}
+
+export function authority(
+  s: Source,
+  op: Row,
+  cwd: string,
+  from: number,
+  through: number,
+) {
+  const tx = executionAuthority(s, op, cwd, from, through);
   // A built-in grant cannot account for a one-shot approval, an enabled
   // competing rule or a manually resolved or retried operation.
   check(
@@ -202,50 +213,16 @@ export function authority(
     ),
     "ACTION_AUTHORITY",
   );
-  return dispatch.tx;
+  return tx;
 }
 
 // The pinned Core saves the transcript, the resolved schema and the provider
 // payload separately. Rebuild Pi's getCurrentTools over the sealed bytes,
 // without loading any SUT code in the offline reader.
-function taskTools(
-  s: Source,
-  c: Row,
-  request: Row,
-  w: FormalWire,
-  target: string,
-) {
-  check(
-    equal(Object.keys(request), ["messages"]) &&
-      Array.isArray(request.messages) &&
-      Array.isArray(c.messages) &&
-      request.messages.length === c.messages.length,
-    "ACTION_CONTEXT",
-  );
+export function transcriptTools(messages: Row[]) {
   const tools = new Map<string, Row>();
-  for (const [i, message] of request.messages.entries()) {
-    const entry = c.messages[i];
+  for (const message of messages) {
     const { role } = message;
-    const savedRole =
-      role === "toolResult"
-        ? "tool"
-        : role === "assistant" || role === "system"
-          ? role
-          : "user";
-    check(
-      typeof role === "string" &&
-        role.length > 0 &&
-        entry.role === savedRole &&
-        entry.tool_call_id ===
-          (role === "toolResult" ? message.toolCallId : null) &&
-        (role !== "toolResult" ||
-          (typeof message.toolCallId === "string" &&
-            message.toolCallId.length > 0)) &&
-        s
-          .bytes(entry.content, "application/json")
-          .equals(Buffer.from(JSON.stringify(message))),
-      "ACTION_CONTEXT",
-    );
     if (role !== "system") continue;
     const { toolsRemoved = [], toolsAdded = [] } = message;
     check(
@@ -275,6 +252,49 @@ function taskTools(
     }
   }
 
+  return tools;
+}
+
+export function taskTools(
+  s: Source,
+  c: Row,
+  request: Row,
+  w: FormalWire,
+  target?: string,
+) {
+  check(
+    equal(Object.keys(request), ["messages"]) &&
+      Array.isArray(request.messages) &&
+      Array.isArray(c.messages) &&
+      request.messages.length === c.messages.length,
+    "ACTION_CONTEXT",
+  );
+  for (const [i, message] of request.messages.entries()) {
+    const entry = c.messages[i];
+    const { role } = message;
+    const savedRole =
+      role === "toolResult"
+        ? "tool"
+        : role === "assistant" || role === "system"
+          ? role
+          : "user";
+    check(
+      typeof role === "string" &&
+        role.length > 0 &&
+        entry.role === savedRole &&
+        entry.tool_call_id ===
+          (role === "toolResult" ? message.toolCallId : null) &&
+        (role !== "toolResult" ||
+          (typeof message.toolCallId === "string" &&
+            message.toolCallId.length > 0)) &&
+        s
+          .bytes(entry.content, "application/json")
+          .equals(Buffer.from(JSON.stringify(message))),
+      "ACTION_CONTEXT",
+    );
+  }
+  const tools = transcriptTools(request.messages);
+
   // A byte comparison to the compact replay array also rejects duplicate
   // keys, noncanonical encoding and changed key order in the schema CAS.
   const raw = s.bytes(c.tools_schema, "application/json");
@@ -298,7 +318,7 @@ function taskTools(
   check(
     JSON.stringify(w.body.tools) === JSON.stringify(provider) &&
       JSON.stringify(w.tools) === JSON.stringify(projection) &&
-      tools.has(target) &&
+      (target === undefined || tools.has(target)) &&
       w.assistantToolCalls.every((call) => tools.has(call.name)),
     "ACTION_TOOLS",
   );

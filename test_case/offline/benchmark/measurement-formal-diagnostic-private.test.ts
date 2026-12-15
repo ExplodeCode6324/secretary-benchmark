@@ -41,7 +41,7 @@ test(
       await import("../../online/benchmark/measurement/formal/schedule/index.ts");
     const { materials } =
       await import("../../online/benchmark/measurement/formal/grading/source.ts");
-    const { core } =
+    const { core, selected } =
       await import("../../online/benchmark/measurement/formal/host/core.ts");
     const { area, folder, create } =
       await import("../../online/benchmark/measurement/formal/host/store.ts");
@@ -161,13 +161,16 @@ test(
       ),
       permissions: ["resource-pages-v2", "task-default"],
     };
-    const secretary = { ...common, profile: pairProfile("secretary", 128000) };
+    const secretary = {
+      ...common,
+      profile: pairProfile("secretary", selected.window),
+    };
     const prokbot = (variant: "original" | "native-budget-v1") => ({
       ...common,
       runtime: sha(variant),
       profile: pairProfile(
         "prokbot",
-        128000,
+        selected.window,
         variant === "original" ? undefined : variant,
       ),
       prokbotBuild: {
@@ -427,7 +430,9 @@ test(
         ...source,
         sha256: sha(JSON.stringify(source)),
       }),
-      capacities: () => [{ label: "fixture", configuration: h, closed: h }],
+      capacities: () => [
+        { ...selected, peak: { headroom: 1, x: 189999, lowerBound: 199999 } },
+      ],
       prokbotSettings: prokbot,
       secretaryInputs: () => () => secretary,
       dependencies: () => [],

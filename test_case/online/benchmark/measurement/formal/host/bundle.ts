@@ -1,3 +1,6 @@
+import { windowScope, requireWindowScope } from "./sizing.ts";
+import { checkPair } from "./choices.ts";
+import { nativeEvidence } from "../secretary/native-store.ts";
 import { coverage, observed, pairClocks } from "./diagnostic-report.ts";
 import { diagnostic } from "./registry.ts";
 import {
@@ -57,7 +60,7 @@ type Evidence = {
   rows: ReturnType<typeof measure>[];
   first: unknown;
 };
-type Bundle = {
+type Bundle = typeof windowScope & {
   diagnostic?: Evidence;
   version: typeof version;
   batch: string;
@@ -135,8 +138,11 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
       b.purpose === b.options.purpose,
     "FORMAL_BUNDLE_PIN",
   );
+  requireWindowScope(b);
   fields(b, [
     "version",
+    "windowPolicy",
+    "window",
     "batch",
     "purpose",
     "options",
@@ -188,6 +194,14 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
       "DIAGNOSTIC_EXPORT_SCOPE",
     );
   } else check(!b.options.diagnostic, "FORMAL_BUNDLE_TRACK");
+  const conditions = b.options.conditions;
+  const variant = conditions.arms.prokbot.prokbotBuild?.variant;
+  check(
+    conditions.evidence === nativeEvidence &&
+      (variant === "original" || variant === "native-budget-v1"),
+    "FORMAL_BUNDLE_EVIDENCE",
+  );
+  checkPair(conditions.arms, variant);
   const s = compileSchedule({ ...b.options, root: path.join(dir, "G") });
   check(
     s.schedule === b.schedule &&
@@ -312,6 +326,8 @@ function rebuild(dir: string, digest: string, asDiagnostic: boolean) {
     : null;
   return {
     version: d ? diagnostic : version,
+    windowPolicy: b.windowPolicy,
+    window: b.window,
     batch: d?.controller ?? b.batch,
     fixture: b.options.route.kind === "fixture",
     purpose: d?.purpose ?? b.purpose,
@@ -373,8 +389,12 @@ export function exportBatch(
       dir,
       "work-manifest",
     ).options;
+    const scope = "input" in h ? h.gate : h.gate.scope;
+    requireWindowScope(scope);
     const b: Bundle = {
       version,
+      windowPolicy: scope.windowPolicy,
+      window: scope.window,
       batch: s.manifest.batch,
       ...("input" in h
         ? {

@@ -1,3 +1,4 @@
+import { windowScope } from "./sizing.ts";
 import { nativeEvidence } from "../secretary/native-store.ts";
 import { reserve, registered } from "./registry.ts";
 import { selected } from "./core.ts";
@@ -115,6 +116,7 @@ export function conditions(
     }),
     policy: formalDigest({
       version,
+      ...windowScope,
       variant,
       policy,
       go,

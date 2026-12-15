@@ -12,7 +12,13 @@ import type {
   ModelCall,
   Operation,
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
-const {retryNow}:typeof import("../../../../../../sut/secretary-v3/src/pi_secretary/src/model-retry.ts")=await import((process.env.BENCHMARK_UNIT_CORE ?? "../../../../../../sut/secretary-v3")+"/src/pi_secretary/src/model-retry.ts");
+const {
+  retryNow,
+}: typeof import("../../../../../../sut/secretary-v3/src/pi_secretary/src/model-retry.ts") =
+  await import(
+    (process.env.BENCHMARK_UNIT_CORE ?? "../../../../../../sut/secretary-v3") +
+      "/src/pi_secretary/src/model-retry.ts"
+  );
 
 type Refusal = {
   loop_id: string;

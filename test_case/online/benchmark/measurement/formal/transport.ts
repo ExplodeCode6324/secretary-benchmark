@@ -482,14 +482,24 @@ async function transmit(
     event("COMPLETED", parsed.ids);
     // Keep actual usage and the original proposal. Never release an out-of-domain
     // effect to a native worker. This does not rewrite prompts or native tools.
-    if (spec.purpose==="formal" && spec.plan.arm==="prokbot" && record.kind!=="auto_review"){
-      for(const call of record.assistantToolCalls){
-        const args=parseObject(call.argumentsText);
-        const allowed=call.name==="SendToUser"
-          ? args.type==="text"&&typeof args.content==="string"&&Object.keys(args).every(k=>["type","content"].includes(k))
-          : call.name==="GetMcpTools" ? args.server==="benchmark-sandbox"
-          : call.name==="CallMcpTool"&&args.server==="benchmark-sandbox"&&spec.plan.tools.includes(args.toolName);
-        requireThat(allowed,"UNIT_OUT_OF_SCOPE_TOOL");
+    if (
+      spec.purpose === "formal" &&
+      spec.plan.arm === "prokbot" &&
+      record.kind !== "auto_review"
+    ) {
+      for (const call of record.assistantToolCalls) {
+        const args = parseObject(call.argumentsText);
+        const allowed =
+          call.name === "SendToUser"
+            ? args.type === "text" &&
+              typeof args.content === "string" &&
+              Object.keys(args).every((k) => ["type", "content"].includes(k))
+            : call.name === "GetMcpTools"
+              ? args.server === "benchmark-sandbox"
+              : call.name === "CallMcpTool" &&
+                args.server === "benchmark-sandbox" &&
+                spec.plan.tools.includes(args.toolName);
+        requireThat(allowed, "UNIT_OUT_OF_SCOPE_TOOL");
       }
     }
     if (work && record.assistantToolCalls.length)

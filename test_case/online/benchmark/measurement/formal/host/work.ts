@@ -1,5 +1,5 @@
 import { nativeEvidence } from "../secretary/native-store.ts";
-import { reserve, registered } from "./registry.ts";
+
 export const windowSize = 300000;
 import {
   workPolicy,
@@ -30,26 +30,14 @@ import {
   type FrozenFormal,
 } from "../contract.ts";
 import { parseObject } from "../wire.ts";
-import {
-  formalRoot,
-  replay,
-  sealFormal,
-
-  verifyFormal,
-} from "../journal.ts";
+import { formalRoot, replay, sealFormal, verifyFormal } from "../journal.ts";
 import { prepareFormal, type ExecutionOptions } from "../run.ts";
 import { dependencies, parallelInventory } from "../secretary/inventory.ts";
 import { secretaryInputs } from "../secretary/settings.ts";
 import { timed, type RetryTiming } from "../../v3/secretary/retry-timing.ts";
 import { executeSecretary } from "../secretary/index.ts";
 import { executeProkbot, prokbotSettings } from "../prokbot/index.ts";
-import {
-  type Schedule,
-  type Conditions,
-
-
-  version,
-} from "../schedule/index.ts";
+import { type Schedule, type Conditions, version } from "../schedule/index.ts";
 import { area, privateJSON, pin, safe, fields } from "./store.ts";
 
 export type Variant = "original" | "native-budget-v1";
@@ -58,7 +46,6 @@ export type Context = {
   lease: LeaseContext;
   credential?: CredentialRef;
   recheck: () => void;
-
 };
 export const controls = {
   maxSteps: 180,
@@ -150,17 +137,18 @@ export function active(c: Context) {
   );
   c.recheck();
 }
-export function stage(
-  c: Context,
-  schedule: Schedule,
-) {
+export function stage(c: Context, schedule: Schedule) {
   active(c);
-  const current = (id:string, readArms:ReadArms,trace?:RetryTiming)=>{
-    timed(trace,"hostAfter",()=>active(c));
-    const arms=timed(trace,"conditions",()=>readArms("native-budget-v1"));
-    timed(trace,"manifest",()=>check(equal(arms,schedule.manifest.conditions.arms),"UNIT_DRIVER_DRIFT"));
+  const current = (id: string, readArms: ReadArms, trace?: RetryTiming) => {
+    timed(trace, "hostAfter", () => active(c));
+    const arms = timed(trace, "conditions", () => readArms("native-budget-v1"));
+    timed(trace, "manifest", () =>
+      check(
+        equal(arms, schedule.manifest.conditions.arms),
+        "UNIT_DRIVER_DRIFT",
+      ),
+    );
     return schedule.select(id).spec;
-
   };
 
   async function retryCurrent(
@@ -170,7 +158,6 @@ export function stage(
   ) {
     trace.time("hostBefore", () => {
       active(c);
-
     });
     const variant =
       schedule.manifest.conditions.arms.prokbot.prokbotBuild?.variant;
@@ -183,11 +170,10 @@ export function stage(
     try {
       joined = await parallelInventory(
         () => ({
-          finish: trace.time("secretary", () =>
-            secretaryInputs(windowSize),
-          ),
-          prokbot: trace.time("prokbot", () =>
-            schedule.manifest.conditions.arms.prokbot,
+          finish: trace.time("secretary", () => secretaryInputs(windowSize)),
+          prokbot: trace.time(
+            "prokbot",
+            () => schedule.manifest.conditions.arms.prokbot,
           ),
         }),
         signal,
@@ -220,7 +206,19 @@ export function stage(
   return {
     schedule,
     current: (id: string, trace?: RetryTiming) =>
-      current(id, (variant) => {const arms=schedule.manifest.conditions.arms;return schedule.select(id).spec.plan.arm==="secretary" ? checkedArms(secretaryInputs(windowSize)(dependencies()),arms.prokbot) : checkedArms(arms.secretary,prokbotSettings(variant,windowSize))}, trace),
+      current(
+        id,
+        (variant) => {
+          const arms = schedule.manifest.conditions.arms;
+          return schedule.select(id).spec.plan.arm === "secretary"
+            ? checkedArms(
+                secretaryInputs(windowSize)(dependencies()),
+                arms.prokbot,
+              )
+            : checkedArms(arms.secretary, prokbotSettings(variant, windowSize));
+        },
+        trace,
+      ),
     retryCurrent,
   };
 }
@@ -250,37 +248,34 @@ export function recorded(dir: string, id: string, schedule: Schedule) {
   );
   return v;
 }
-export async function work(
-  c: Context,
-  s: Stage,
-  id: string,
-
-) {
+export async function work(c: Context, s: Stage, id: string) {
   active(c);
-  const origin = id;
-  reserve(c.dir, s.schedule, id, origin);
   const root = formalRoot(id);
+  check(!fs.existsSync(root), "UNIT_ALREADY_TOUCHED");
   const options = {
     id,
     current: () => {
-      registered(c.dir, s.schedule, id, origin);
       return s.current(id);
     },
     retryCurrent: (signal: AbortSignal, trace: RetryTiming) => {
-      registered(c.dir, s.schedule, id, origin);
       return s.retryCurrent(id, signal, trace);
     },
     credential: c.credential,
   };
-  const prepared=await prepareFormal(options);
-  pin(c.dir,id+"-freeze",prepared);
+  const prepared = await prepareFormal(options);
+  pin(c.dir, id + "-freeze", prepared);
   const h = replay(root),
     freeze = h.frozen.freeze;
   const { plan } = h.frozen.spec;
   check(equal(h.frozen.spec, s.schedule.select(id).spec), "FORMAL_HOST_RUN");
-  check(h.state==="READY" && h.head.count===0 && h.frozen.freeze===prepared.freeze, "UNIT_ALREADY_TOUCHED");
+  check(
+    h.state === "READY" &&
+      h.head.count === 0 &&
+      h.frozen.freeze === prepared.freeze,
+    "UNIT_ALREADY_TOUCHED",
+  );
   {
-    const mode="run";
+    const mode = "run";
     const execute =
       plan.arm === "secretary" ? executeSecretary : executeProkbot;
     const call: ExecutionOptions = {

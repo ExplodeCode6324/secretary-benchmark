@@ -29,18 +29,38 @@ const pins = {
 };
 // Only the #8 executor uses a private, immutable checkout inside the
 // benchmark dependency tree. Never silently fall back to the v3 submodule.
-export const unitCore="0fd78858ae022308f0870ccd94bbc67276f65e8d";
-export const units=process.argv[2]==="units";
-export const secretaryRoot = units ? path.join(repository,".local/issue8-core") : path.join(repository, "sut", pins.v3.module);
-export function verifyUnitCore(){
- const root=secretaryRoot;
- deploymentGuard(repository); deploymentGuard(root);
- noLinks(root);
- requireThat(units && git(root,"rev-parse","--show-toplevel")===root && git(root,"rev-parse","HEAD")===unitCore && !git(root,"status","--porcelain","--untracked-files=all","--ignored","--ignore-submodules=all"),"UNIT_CORE_PIN");
- checkModule(root,"demo_pi/pi_resource",piPath,piUrl,pi);
- const lock=sha(read(path.join(root,"package-lock.json")));
- requireThat(lock===sha(read(path.join(repository,"sut/secretary-v3/package-lock.json"))),"UNIT_CORE_DEPENDENCIES");
- return {commit:unitCore,pi,dependencies:lock};
+export const unitCore = "0fd78858ae022308f0870ccd94bbc67276f65e8d";
+export const units = process.argv[2] === "units";
+export const secretaryRoot = units
+  ? path.join(repository, ".local/issue8-core")
+  : path.join(repository, "sut", pins.v3.module);
+export function verifyUnitCore() {
+  const root = secretaryRoot;
+  deploymentGuard(repository);
+  deploymentGuard(root);
+  noLinks(root);
+  requireThat(
+    units &&
+      git(root, "rev-parse", "--show-toplevel") === root &&
+      git(root, "rev-parse", "HEAD") === unitCore &&
+      !git(
+        root,
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--ignored",
+        "--ignore-submodules=all",
+      ),
+    "UNIT_CORE_PIN",
+  );
+  checkModule(root, "demo_pi/pi_resource", piPath, piUrl, pi);
+  const lock = sha(read(path.join(root, "package-lock.json")));
+  requireThat(
+    lock ===
+      sha(read(path.join(repository, "sut/secretary-v3/package-lock.json"))),
+    "UNIT_CORE_DEPENDENCIES",
+  );
+  return { commit: unitCore, pi, dependencies: lock };
 }
 
 function git(cwd: string, ...args: string[]) {

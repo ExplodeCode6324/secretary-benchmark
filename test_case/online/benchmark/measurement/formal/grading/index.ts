@@ -109,12 +109,13 @@ export function descriptor(
   packets: Packet[],
   parents: unknown,
   qualifying = false,
-  unit?:string,
+  unit?: string,
 ) {
   const { basis, profile } = task;
   const { plan, route, idleMs, backoffMs, bindings } = basis.spec;
   const run =
-    unit ?? "h5-" + (qualifying ? "controls-" : "") + phase + "-" + bindings.batch;
+    unit ??
+    "h5-" + (qualifying ? "controls-" : "") + phase + "-" + bindings.batch;
   const inputs = packets.map(({ key, request, answerSha256 }) => ({
     key,
     answerSha256,
@@ -195,7 +196,12 @@ function pair(
     }
 }
 type Ledger = { sessions: Set<string>; ids: Set<string> };
-export function replay(plan: Plan, v: Store, profile: JudgeProfile, ledger: Ledger) {
+export function replay(
+  plan: Plan,
+  v: Store,
+  profile: JudgeProfile,
+  ledger: Ledger,
+) {
   check(same(v.frozen.spec, plan.spec), "FORMAL_GRADE_INPUT_DRIFT");
   const calls = readCalls(v, profile.returnedVersion);
   const attempts = new Map<string, Attempt>();

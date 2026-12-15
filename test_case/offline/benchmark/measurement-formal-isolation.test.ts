@@ -276,7 +276,10 @@ function fixture(
       ].includes(fault)
     ) {
       const { calls, ...projection } = report;
-      assert.deepEqual(isolationReport(report), {isolation:projection,calls:calls.length});
+      assert.deepEqual(isolationReport(report), {
+        isolation: projection,
+        calls: calls.length,
+      });
       assert.equal(v.pending, v.frozen.spec.actions[1].key);
       assert.equal(v.cursor, 1);
       assert.equal(v.failure?.reason, "FORMAL_SECRETARY_CAPACITY_BLOCKED");

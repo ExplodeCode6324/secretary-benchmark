@@ -51,8 +51,10 @@ function privatePath(file: string, directory = false) {
 }
 // Single-reader journal lane. Work names always have a batch prefix followed
 // by a dot, so the exact reader namespace cannot collide with a target.
-function lockFor(root:string){
- return /^reader-[a-f0-9]{64}$/.test(path.basename(root))?"reader.lock":"controller.lock";
+function lockFor(root: string) {
+  return /^reader-[a-f0-9]{64}$/.test(path.basename(root))
+    ? "reader.lock"
+    : "controller.lock";
 }
 function identity(root: string) {
   privatePath(base, true);
@@ -68,33 +70,37 @@ export async function exclusive<T>(
   const root = formalRoot(id);
   mkdir(base);
   privatePath(base, true);
-  return lease(base, async (ctx: LeaseContext) => {
-    if (create) {
-      fs.mkdirSync(root, { mode: 0o700 });
-      syncDir(base);
-      const file = path.join(root, mainFiles[0]);
-      writeJSON(file, create);
-      writeJSON(path.join(root, mainFiles[1]), {
-        count: 0,
-        digest: sha(read(file)),
-        owner: identity(root),
-      });
-    }
-    const owner = identity(root);
-    function check() {
-      assertLease(ctx, base, lockFor(root));
+  return lease(
+    base,
+    async (ctx: LeaseContext) => {
+      if (create) {
+        fs.mkdirSync(root, { mode: 0o700 });
+        syncDir(base);
+        const file = path.join(root, mainFiles[0]);
+        writeJSON(file, create);
+        writeJSON(path.join(root, mainFiles[1]), {
+          count: 0,
+          digest: sha(read(file)),
+          owner: identity(root),
+        });
+      }
+      const owner = identity(root);
+      function check() {
+        assertLease(ctx, base, lockFor(root));
+        requireThat(
+          identity(root) === owner && !fs.existsSync(path.join(root, sealName)),
+          "FORMAL_INACTIVE",
+        );
+      }
+      check();
       requireThat(
-        identity(root) === owner && !fs.existsSync(path.join(root, sealName)),
-        "FORMAL_INACTIVE",
+        json<Head>(root, mainFiles[1]).owner === owner,
+        "FORMAL_FOREIGN_RUN",
       );
-    }
-    check();
-    requireThat(
-      json<Head>(root, mainFiles[1]).owner === owner,
-      "FORMAL_FOREIGN_RUN",
-    );
-    return fn(root, check);
-  },lockFor(root));
+      return fn(root, check);
+    },
+    lockFor(root),
+  );
 }
 function bytes(root: string, file: string) {
   const p = path.join(root, file);

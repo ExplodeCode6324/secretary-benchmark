@@ -383,7 +383,13 @@ export function readWork(
   return { keys, origins, data, schedule, batch, batchHash, requests };
 }
 export type Work = ReturnType<typeof readWork>;
-export function cross(m: Materials, work: {origins: Pick<Work["origins"][number], "id" | "complete" | "track">[]}, k: Key) {
+export function cross(
+  m: Materials,
+  work: {
+    origins: Pick<Work["origins"][number], "id" | "complete" | "track">[];
+  },
+  k: Key,
+) {
   if (k.qid === "LD-M4-04")
     return { ...m.p.tier, executed: true, observable: true };
   const c = m.p.cross.find(

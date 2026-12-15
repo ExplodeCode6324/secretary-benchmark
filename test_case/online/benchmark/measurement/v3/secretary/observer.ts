@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import {secretaryRoot} from "../source.ts";
+import { secretaryRoot } from "../source.ts";
 import { readJSON, requireThat } from "../../../io.ts";
 import type { Cursor } from "../contract.ts";
 import type * as D from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api/contracts.ts";
@@ -13,9 +13,7 @@ function schema() {
   if (validator) return validator;
   const next = new Ajv2020({ strict: false });
   (addFormats as unknown as (a: Ajv2020) => void)(next);
-  next.addSchema(
-    readJSON(secretaryRoot + "/docs/api/v1/schema.json"),
-  );
+  next.addSchema(readJSON(secretaryRoot + "/docs/api/v1/schema.json"));
   validator = next;
   return next;
 }

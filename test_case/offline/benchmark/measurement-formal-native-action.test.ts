@@ -654,3 +654,235 @@ test("closed guidance stays in the execution index for intent derivation", () =>
   });
   blocked(s, "ACTION_INTENT");
 });
+
+// Rehash each changed object, its snapshots and event references. Mutations
+// must still fail after the individual CAS and payload checks succeed.
+function editTask(
+  s: Fixture,
+  edit: (data: {
+    request: RecordValue;
+    context: RecordValue;
+    schema: RecordValue[];
+    provider: RecordValue[];
+    wire: Fixture["wires"][number];
+  }) => void,
+) {
+  const wire = s.wires[0];
+  const models = s.mutations.filter((m) => m.row.record_type === "ModelCall");
+  const context = s.mutations.find((m) => m.row.record_type === "Context")!.row;
+  const request = read(s, models[0].row.request);
+  const schema = read(s, context.tools_schema),
+    ref = context.tools_schema;
+  assert.ok(Array.isArray(wire.body.tools));
+  edit({ request, context, schema, wire, provider: wire.body.tools });
+  if (context.tools_schema === ref) context.tools_schema = s.put(schema);
+  for (const model of models) model.row.request = s.put(request);
+  event(s, "model.context", (e) => Object.assign(e, context));
+  const payload = s.put(wire.body);
+  event(s, "model.payload", (e) => (e.payload_ref = payload));
+  wire.jsonSha256 = payload.sha256;
+  wire.jsonBytes = payload.bytes;
+}
+function recapture(s: Fixture, context: RecordValue, messages: RecordValue[]) {
+  context.messages = messages.map((m) => ({
+    role: m.role,
+    content: s.put(m),
+    tool_call_id: null,
+  }));
+}
+
+test("sealed transcript matches the pinned Pi tool order for repeated and replaced declarations", async () => {
+  verifySources();
+  const transcript = new URL(
+    "../../../sut/secretary-v3/src/pi_resource/packages/ai/src/utils/transcript.ts",
+    import.meta.url,
+  );
+  const { getCurrentTools } = await import(transcript.href);
+  for (const mode of ["repeat", "replace", "readd"]) {
+    const s = build();
+    editTask(s, ({ request, context, schema }) => {
+      const [write, read] = schema;
+      const previous = { ...write, description: "old" };
+      const initial = request.messages[0];
+      if (mode === "repeat") initial.toolsAdded = [previous, read, write];
+      else {
+        initial.toolsAdded = [previous, read];
+        const readd = mode === "readd";
+        request.messages.push({
+          role: "system",
+          content: "",
+          ...(readd ? { toolsRemoved: [{ name: read.name }] } : {}),
+          toolsAdded: readd ? [write, read] : [write],
+        });
+        // Make the removed item first so its new position is observable.
+        if (readd) initial.toolsAdded.reverse();
+      }
+      recapture(s, context, request.messages);
+      assert.equal(
+        JSON.stringify(getCurrentTools(request.messages)),
+        JSON.stringify(schema),
+      );
+    });
+    assert.deepEqual(
+      [...nativeActions(s).values()].map((x) => x.issues),
+      [[]],
+      mode,
+    );
+  }
+});
+
+for (const [name, change] of Object.entries<Parameters<typeof editTask>[1]>({
+  "old top-level tools": ({ request, schema }) => (request.tools = schema),
+  "extra request key": ({ request }) => (request.extra = true),
+  "wrong role": ({ context }) => (context.messages[0].role = "user"),
+  "foreign tool reference": ({ context }) =>
+    (context.messages[1].tool_call_id = "foreign"),
+  "missing schema": ({ context }) => (context.tools_schema = null),
+  "conflicting declaration": ({ schema }) => (schema[0].name = "other"),
+  "changed description": ({ schema }) => (schema[0].description = "other"),
+  "changed parameters": ({ schema }) => (schema[0].parameters.type = "number"),
+  "duplicate schema": ({ schema }) => schema.push(schema[0]),
+  "schema order": ({ schema }) => schema.reverse(),
+  "provider order": ({ provider }) => provider.reverse(),
+  "extra provider tool": ({ provider }) => provider.push(provider[0]),
+  "missing strict": ({ provider }) => delete provider[0].function.strict,
+  "changed strict": ({ provider }) => (provider[0].function.strict = true),
+  "custom provider": ({ provider }) => (provider[0].type = "custom"),
+  "provider extension": ({ provider }) => (provider[0].extra = true),
+  "provider description": ({ provider }) =>
+    (provider[0].function.description = "other"),
+  "provider parameter order": ({ provider }) =>
+    (provider[0].function.parameters = { properties: {}, type: "object" }),
+  "wire order": ({ wire }) => wire.tools.reverse(),
+  "wire duplicate": ({ wire }) => wire.tools.push(wire.tools[0]),
+  "wire parameters": ({ wire }) => delete wire.tools[0].parameters,
+}))
+  test("reject rehashed Task declaration " + name, () => {
+    const s = build();
+    editTask(s, change);
+    blocked(s);
+  });
+
+test("the raw tool schema is an ordered compact array with no duplicate keys", () => {
+  for (const rewrite of [
+    (raw: string) => raw + " ",
+    (raw: string) => raw.replace('"name":', '"name":"other","name":'),
+    (raw: string) =>
+      raw.replace(
+        '"type":"object","properties":{}',
+        '"properties":{},"type":"object"',
+      ),
+    () => "{}",
+  ]) {
+    const s = build();
+    editTask(s, ({ context, schema }) => {
+      const raw = JSON.stringify(schema),
+        next = rewrite(raw);
+      assert.notEqual(raw, next);
+      context.tools_schema = s.put(Buffer.from(next));
+    });
+    blocked(s, "ACTION_SCHEMA");
+  }
+});
+
+test("a matching schema and provider cannot supply an absent transcript declaration", () => {
+  for (const mode of [
+    "missing",
+    "removed",
+    "nonsystem",
+    "top-level-only",
+    "out-of-order",
+  ]) {
+    const s = build();
+    editTask(s, ({ request, context, schema }) => {
+      const { messages } = request;
+      if (mode === "missing") delete messages[0].toolsAdded;
+      if (mode === "removed")
+        messages.push({ role: "system", toolsRemoved: [{ name: "write" }] });
+      if (mode === "nonsystem") messages[0].role = "user";
+      if (mode === "top-level-only") {
+        delete messages[0].toolsAdded;
+        request.tools = schema;
+      }
+      if (mode === "out-of-order") messages[0].toolsAdded.reverse();
+      recapture(s, context, messages);
+    });
+    blocked(s, mode === "top-level-only" ? "ACTION_CONTEXT" : "ACTION_SCHEMA");
+  }
+});
+
+test("every call in a multi-call response needs a resolved tool", () => {
+  for (const name of ["read", "undeclared"]) {
+    const s = build(),
+      wire = s.wires[0];
+    const saved = s.mutations.find(
+      (m) => m.row.state === "RESPONSE_SAVED",
+    )!.row;
+    const add = (message: RecordValue) =>
+      message.content.push({
+        type: "toolCall",
+        id: "second",
+        name,
+        arguments: {},
+      });
+    const response = read(s, saved.response);
+    add(response);
+    saved.response = s.put(response);
+    event(s, "agent.message", add);
+    event(s, "model.response", add);
+    wire.assistantToolCalls.push({
+      seq: wire.seq,
+      id: "second",
+      name,
+      argumentsText: "{}",
+      parsedArguments: {},
+    });
+    if (name === "read")
+      assert.deepEqual(
+        [...nativeActions(s).values()].map((x) => x.issues),
+        [[]],
+      );
+    else blocked(s, "ACTION_TOOLS");
+  }
+});
+
+test("all four tool lists can agree and still lack the invocation target", () => {
+  const s = build();
+  editTask(s, ({ request, context, schema, provider, wire }) => {
+    request.messages[0].toolsAdded.shift();
+    recapture(s, context, request.messages);
+    schema.shift();
+    provider.shift();
+    wire.tools.shift();
+  });
+  blocked(s, "ACTION_TOOLS");
+});
+
+test("Task context retains Core role projection and the tool result ID", () => {
+  for (const wrong of [false, true]) {
+    const s = build();
+    editTask(s, ({ request, context }) => {
+      const add = (
+        raw: RecordValue,
+        role: string,
+        tool_call_id: string | null,
+      ) => {
+        request.messages.push(raw);
+        context.messages.push({ role, tool_call_id, content: s.put(raw) });
+      };
+      add({ role: "assistant", content: [] }, "assistant", null);
+      add(
+        { role: "toolResult", toolCallId: "prior", content: [] },
+        "tool",
+        wrong ? "elsewhere" : "prior",
+      );
+      add({ role: "custom", content: "fixture" }, "user", null);
+    });
+    if (wrong) blocked(s, "ACTION_CONTEXT");
+    else
+      assert.deepEqual(
+        [...nativeActions(s).values()].map((x) => x.issues),
+        [[]],
+      );
+  }
+});

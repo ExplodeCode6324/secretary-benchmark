@@ -172,9 +172,22 @@ export function nativeActionFixture(
       toolID = id(),
       name = write ? "write" : "bash",
       seq = wires.length + 1;
+    const schema = [name, "read"].map((key) => ({
+      name: key,
+      description: "fixture " + key,
+      parameters: { type: "object", properties: {} },
+    }));
+    const user = { role: "user", content: "fixture " + seq };
+    const messages = [
+      { role: "system", content: "", toolsAdded: schema },
+      user,
+    ];
     const body = {
-      messages: [{ role: "user", content: "fixture " + seq }],
-      tools: [{ type: "function", function: { name } }],
+      messages: [user],
+      tools: schema.map((t) => ({
+        type: "function",
+        function: { ...t, strict: false },
+      })),
     };
     const payload_ref = put(body);
     const message = {
@@ -195,7 +208,9 @@ export function nativeActionFixture(
       body,
       jsonSha256: payload_ref.sha256,
       jsonBytes: payload_ref.bytes,
-      tools: [{ name }],
+      tools: structuredClone(
+        schema.map(({ name, parameters }) => ({ name, parameters })),
+      ),
       assistantToolCalls: [
         {
           seq,
@@ -216,7 +231,12 @@ export function nativeActionFixture(
       execution_id: execution,
       session_id: null,
       capture_kind: "MODEL_REQUEST",
-      messages: body.messages.map((m) => ({ role: m.role, content: put(m) })),
+      messages: messages.map((m) => ({
+        role: m.role,
+        content: put(m),
+        tool_call_id: null,
+      })),
+      tools_schema: put(schema),
     });
     commit([context], event("model.context", context));
     const model = row("ModelCall", {
@@ -224,7 +244,7 @@ export function nativeActionFixture(
       context_id: context.id,
       scope,
       state: "PREPARED",
-      request: put({ messages: body.messages, tools: [{ name }] }),
+      request: put({ messages }),
       response: null,
       started_at: null,
       completed_at: null,

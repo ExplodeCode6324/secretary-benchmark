@@ -34,3 +34,21 @@ S uses the branch above. The S object came from the clean local checkout for thi
 以上为模拟证据。新域回环、离线回归、历史对照与最终独立复核另验。此处不签发选窗、liveCold 或正式资格。
 
 These pins are simulated evidence. New-domain loopback, offline regression, historical replay and independent final review are verified separately. No selection, liveCold or formal qualification is issued here.
+
+## I8-T · 首次回环与纠偏 / First loopback and correction
+
+B `74dd4e6fb7644363d8bca6b7ec93d7962594e44e` 的锁与退役增量复核 PASS_PENDING_CI。首次无注入 CLI 回环在请求暂停后，前缀核验报 `FORMAL_SECRETARY_PROOF`，以 FAILED 封存，摘要 `fc1bfecf0bfaa30fd589b38b3ce98a966431af65f3f3edd87b146ef060c8494d`。未获 PAUSED，不恢复。已停 PG、端点和进程组，Lima 无活动资源。四次真实包装进程分别在就绪前退出 1，启动门均关闭、未尝试传入命令、独立组探针均为 DETACHED_ESRCH。上述证据不证明 shell 能执行。
+
+双禁只读复查 186 笔原生交易。五笔操作均在同处报 ACTION_INVALID。夹具误设 ModelCall.request.tools，实际请求只有 messages。锁定 Pi 与七次 Task、每次六项工具声明逐字节对照全部相符，脱敏回执 `9a9b6c9436074d01129c277a567c1c094d748ddc56ec0639316e44bb6980f281`。首轮增量方案复核 CHANGES_REQUIRED。修订并复核工具重放顺序、同名覆盖、数组 CAS、供应方映射、顶层替代及多调用，R2 PASS_PENDING_CI。保留锁、权限、证据版本和实时时钟。执行头、来源及工具重冻，另开新域，不更改首次判定。
+
+The lock and retirement delta at the B head above received PASS_PENDING_CI. The first CLI loopback used an unmodified local script route. Pause verification failed with the error and seal above. No PAUSED state or resume. PG, endpoint and groups stopped, with no active Lima workload. Four independent wrapper exits had code 1 before readiness, each with a closed gate, no attempted command transfer and DETACHED_ESRCH. This does not demonstrate shell execution.
+
+A double-disabled read-only scan of 186 native transactions traced all five ACTION_INVALID results to the same access. A synthetic fixture had invented a top-level tools field absent from the saved request. The verified Pi source reproduced all 42 declarations byte for byte. The initial correction plan received CHANGES_REQUIRED. R2 received PASS_PENDING_CI after specifying ordered replacement and deletion, canonical CAS array bytes, strict provider projection, rejection of top-level alternatives and checks on every call.
+
+离线读者在封存消息上复现 Pi `transcript.ts` 的 Map 规则。先删后加，同名覆盖不移位。按 Core `context.ts` 对齐消息、角色、工具调用标识和 tools_schema 字节。仅接受实测的有序 function 映射，strict 为 false，保留参数原样，逐项核对线上的名称和参数。每个调用都要求唯一对应。仅测试对照导入锁定 Pi。
+
+The offline reader reproduces the pinned Map semantics over the saved messages, deleting before adding and replacing existing names in place. Match Core message bytes, role mapping, tool call ID and the compact tools_schema array. Require the observed ordered function mapping with strict false and unmodified parameters. Compare each wire name and parameter object. Every call must resolve uniquely. Only tests import pinned Pi. Authority, evidence version and real clocks are unchanged. Refreeze the execution head, sources and tooling in new domains. The original verdict stands.
+
+首轮类型检查发现变异辅助函数直接使用 unknown，补数组断言。复查 `npm run check` 通过，双禁 native-action 与 native-store 串行 179/179。修订读者只读诊断原失败封存，原生总项及五笔分项均无差异。仅作定位，未用于准入。
+
+Initial type checking caught an unnarrowed unknown in the mutation helper. An explicit array assertion fixed it. Type checking passed and the two focused double-disabled suites passed 179/179 in sequence. Read-only diagnosis of the failed seal with the corrected reader found no remaining global or per-operation mismatch. This comparison grants no admission.

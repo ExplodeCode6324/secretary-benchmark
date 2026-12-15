@@ -205,6 +205,105 @@ export function authority(
   return dispatch.tx;
 }
 
+// The pinned Core saves the transcript, the resolved schema and the provider
+// payload separately. Rebuild Pi's getCurrentTools over the sealed bytes,
+// without loading any SUT code in the offline reader.
+function taskTools(
+  s: Source,
+  c: Row,
+  request: Row,
+  w: FormalWire,
+  target: string,
+) {
+  check(
+    equal(Object.keys(request), ["messages"]) &&
+      Array.isArray(request.messages) &&
+      Array.isArray(c.messages) &&
+      request.messages.length === c.messages.length,
+    "ACTION_CONTEXT",
+  );
+  const tools = new Map<string, Row>();
+  for (const [i, message] of request.messages.entries()) {
+    const entry = c.messages[i];
+    const { role } = message;
+    const savedRole =
+      role === "toolResult"
+        ? "tool"
+        : role === "assistant" || role === "system"
+          ? role
+          : "user";
+    check(
+      typeof role === "string" &&
+        role.length > 0 &&
+        entry.role === savedRole &&
+        entry.tool_call_id ===
+          (role === "toolResult" ? message.toolCallId : null) &&
+        (role !== "toolResult" ||
+          (typeof message.toolCallId === "string" &&
+            message.toolCallId.length > 0)) &&
+        s
+          .bytes(entry.content, "application/json")
+          .equals(Buffer.from(JSON.stringify(message))),
+      "ACTION_CONTEXT",
+    );
+    if (role !== "system") continue;
+    const { toolsRemoved = [], toolsAdded = [] } = message;
+    check(
+      Array.isArray(toolsRemoved) && Array.isArray(toolsAdded),
+      "ACTION_DELTA",
+    );
+    // set replaces in place. Only deletion followed by addition moves a key.
+    for (const tool of toolsRemoved) {
+      check(
+        typeof tool.name === "string" && tool.name.length > 0,
+        "ACTION_DELTA",
+      );
+      tools.delete(tool.name);
+    }
+    for (const tool of toolsAdded) {
+      check(
+        typeof tool.name === "string" &&
+          tool.name.length > 0 &&
+          typeof tool.description === "string" &&
+          tool.parameters &&
+          typeof tool.parameters === "object" &&
+          !Array.isArray(tool.parameters) &&
+          equal(Object.keys(tool), ["name", "description", "parameters"]),
+        "ACTION_DELTA",
+      );
+      tools.set(tool.name, tool);
+    }
+  }
+
+  // A byte comparison to the compact replay array also rejects duplicate
+  // keys, noncanonical encoding and changed key order in the schema CAS.
+  const raw = s.bytes(c.tools_schema, "application/json");
+  const schema = JSON.parse(raw.toString());
+  const resolved = [...tools.values()];
+  check(
+    Array.isArray(schema) &&
+      raw.equals(Buffer.from(JSON.stringify(schema))) &&
+      raw.equals(Buffer.from(JSON.stringify(resolved))),
+    "ACTION_SCHEMA",
+  );
+  // Pinned OpenAI completions with strict=false uses unmodified parameters.
+  const provider = resolved.map(({ name, description, parameters }) => ({
+    type: "function",
+    function: { name, description, parameters, strict: false },
+  }));
+  const projection = resolved.map(({ name, parameters }) => ({
+    name,
+    parameters,
+  }));
+  check(
+    JSON.stringify(w.body.tools) === JSON.stringify(provider) &&
+      JSON.stringify(w.tools) === JSON.stringify(projection) &&
+      tools.has(target) &&
+      w.assistantToolCalls.every((call) => tools.has(call.name)),
+    "ACTION_TOOLS",
+  );
+}
+
 export type Call = {
   wire: FormalWire;
   tool: FormalWire["assistantToolCalls"][number];
@@ -306,16 +405,7 @@ export function verifyCall(
     "ACTION_MODEL",
   );
   const request = json(s, m.request);
-  check(
-    request.messages.length === c.messages.length &&
-      c.messages.every((entry: Row, i: number) =>
-        s
-          .bytes(entry.content, "application/json")
-          .equals(Buffer.from(JSON.stringify(request.messages[i]))),
-      ) &&
-      request.tools.some((t: Row) => t.name === tool.name),
-    "ACTION_CONTEXT",
-  );
+  taskTools(s, c, request, w, tool.name);
   const ref = payload.value.payload_ref;
   check(
     w.requestKey === sha(id) &&
@@ -327,7 +417,6 @@ export function verifyCall(
       w.http === 200 &&
       w.complete &&
       !w.error &&
-      w.tools.some((t) => t.name === tool.name) &&
       payload.value.context_id === c.id &&
       payload.value.role === "task" &&
       ref.sha256 === w.jsonSha256 &&

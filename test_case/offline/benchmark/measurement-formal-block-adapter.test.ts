@@ -11,6 +11,7 @@ import { prepareFormal } from "../../online/benchmark/measurement/formal/run.ts"
 import { formalDigest } from "../../online/benchmark/measurement/formal/contract.ts";
 import {
   formalRoot,
+  load,
   replay,
   sealFormal,
   verifyFormal,
@@ -25,6 +26,7 @@ import {
 } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
 import { initialBlock } from "../../online/benchmark/measurement/v3/secretary/native.ts";
 import { worker } from "./measurement-formal-block-worker.ts";
+import { captureReadback } from "./measurement-formal-capture-budget.ts";
 
 const h = sha("test");
 const secretary = {
@@ -93,6 +95,7 @@ function product(fault: string, reason?: string) {
     live = true,
     failWrites = 0;
   const commands: string[] = [];
+  let budgets: ReturnType<typeof captureReadback>;
   const owner = "test-owner",
     instance = "test-instance";
   function observeCore() {
@@ -126,7 +129,14 @@ function product(fault: string, reason?: string) {
           ]
         : [],
       core: {
-        overview: { session: { state } },
+        overview: {
+          session: { state },
+          roles: budgets.map(({ role, empty }) => ({
+            role,
+            status: "available",
+            configured_budget: structuredClone(empty),
+          })),
+        },
         calls: [],
         alignment: [],
         maintenance: [
@@ -160,10 +170,14 @@ function product(fault: string, reason?: string) {
       commands.push(
         command === "blocked" ? (data.inventory ? "final" : "first") : command,
       );
-      if (command === "start")
+      if (command === "start") {
+        budgets = captureReadback(secretary.profile, data.endpoint);
+        if (fault === "budget" || fault === "budget-close")
+          budgets.at(-1)!.empty.policy_id = sha("different policy");
+        if (fault === "endpoint") data.endpoint += "/other";
         return {
           containment: true,
-          budgets: [],
+          budgets,
           ...(fault === "ack" ? {} : { timer: fault === "timer" }),
           endpoint: {
             api_version: "1",
@@ -174,6 +188,7 @@ function product(fault: string, reason?: string) {
             instance_id: instance,
           },
         };
+      }
       if (command === "deliver") {
         request = data.request;
         if (fault === "guard") live = false;
@@ -200,7 +215,7 @@ function product(fault: string, reason?: string) {
     },
     async close() {
       commands.push("group");
-      if (fault === "cleanup") throw Error("GROUP");
+      if (fault === "cleanup" || fault === "budget-close") throw Error("GROUP");
       return { forced: false };
     },
   };
@@ -226,7 +241,6 @@ test("sealed blocked adapter", async (t) => {
   const noop = () => {};
   const fake = {
     secretarySettings: () => secretary,
-    checkSettings: noop,
     verifySources: () => ({}),
     observeCore: () => target.observeCore(),
     portNumber: () => 40001,
@@ -252,7 +266,6 @@ test("sealed blocked adapter", async (t) => {
     "/v3/source.ts": ["verifySources"],
     "/v3/secretary/sandbox.ts": ["launch", "portNumber"],
     "/v3/secretary/observer.ts": ["observeCore"],
-    "/v3/secretary/budget.ts": ["checkSettings"],
     "/benchmark/postgres.ts": [
       "newDatabase",
       "initializeDatabase",
@@ -312,6 +325,94 @@ test("sealed blocked adapter", async (t) => {
       throw Error("NETWORK");
     return new Response("", { status: 401 });
   });
+  async function prepare(t: TestContext, fault: string, reason?: string) {
+    target = product(fault, reason);
+    const s = fixture(),
+      id = s.manifest.runs[0].run;
+    const current = () => s.select(id).spec;
+    const { freeze } = await prepareFormal({ current });
+    const root = formalRoot(id),
+      domain = path.dirname(path.dirname(coreRoot(current().bindings.domain)));
+    t.after(() => {
+      for (const dir of [root, domain])
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+    return { s, id, current, freeze, root };
+  }
+  function inspect(root: string) {
+    const data = replay(root);
+    const refs = (name: string) => data.refs.filter((r) => r.source === name);
+    const bytes = (name: string) => {
+      const source = name.startsWith("formal.") ? name : "secretary." + name;
+      const ref = refs(source).at(-1);
+      if (!ref || !("value" in ref.content)) throw Error("Missing " + source);
+      return load(root, ref.content.value).toString();
+    };
+    const read = (name: string) => JSON.parse(bytes(name));
+    return { data, refs, bytes, read };
+  }
+  for (const fault of ["budget", "budget-close", "endpoint"])
+    await t.test(fault, async (t: TestContext) => {
+      const { s, id, current, freeze, root } = await prepare(t, fault);
+      const options = { id, current, freeze };
+      const closure = fault === "budget-close";
+      const code = "FORMAL_CAPTURE_BUDGET";
+      await t.assert.rejects(executeSecretary(options, "run", s), {
+        message: closure ? "S_STOP_UNCONFIRMED" : code,
+      });
+      const { data, refs, read } = inspect(root);
+      t.assert.equal(data.failure?.reason, code);
+      t.assert.equal(data.failure?.digest, sha(code));
+      t.assert.equal(data.state, "FAILED");
+      t.assert.equal(data.cursor, 0);
+      t.assert.equal(data.wire.size, 0);
+      t.assert.equal(data.actions.size, 1);
+      t.assert.equal(
+        data.actions.get(current().actions[0].key)?.dispatch,
+        "UNKNOWN",
+      );
+      t.assert.equal(refs("formal.endpoint-stopped").length, 1);
+      const endpoint = read("formal.endpoint-stopped");
+      t.assert.equal(endpoint.secretaryPolicy, null);
+      t.assert.equal(endpoint.listening, false);
+      t.assert.equal(endpoint.active, 0);
+      t.assert.deepEqual(endpoint.calls, []);
+      t.assert.equal(refs("secretary.termination").length, 1);
+      const termination = read("termination");
+      t.assert.equal(termination.confirmed, !closure);
+      t.assert.equal(termination.quarantined, true);
+      t.assert.equal(termination.tools.state, "STOPPED");
+      t.assert.equal(termination.pg.state, "STOPPED");
+      t.assert.deepEqual([...data.owners], closure ? ["secretary-domain"] : []);
+      t.assert.ok(
+        !data.refs.some((r) =>
+          [
+            "secretary.boot",
+            "secretary.delivery",
+            "secretary.stopped",
+            "formal.track",
+          ].includes(r.source),
+        ),
+      );
+      await t.assert.rejects(
+        executeSecretary(options, "resume", s),
+        /FORMAL_WRONG_MODE/,
+      );
+      t.assert.deepEqual(replay(root).head, data.head);
+      t.assert.deepEqual(target.commands, ["start", "stop", "group", "pg"]);
+      await t.assert.rejects(sealFormal(id, freeze), /FORMAL_INCOMPLETE/);
+      if (closure)
+        await t.assert.rejects(
+          sealFormal(id, freeze, { incomplete: true }),
+          /FORMAL_STOP_UNCONFIRMED/,
+        );
+      else {
+        const seal = await sealFormal(id, freeze, { incomplete: true });
+        const verified = verifyFormal(root, seal.digest);
+        t.assert.equal(verified.seal.result, "INCOMPLETE");
+        t.assert.deepEqual(verified.failure, data.failure);
+      }
+    });
   const cases: [string, string, string?][] = [
     ["guard", "GUARD"],
     ["read", "READ"],
@@ -331,22 +432,11 @@ test("sealed blocked adapter", async (t) => {
     ["expired", "", "S_NATIVE_EXPIRED"],
     ["late", "", "S_NATIVE_NO_START"],
   ];
+  const stable = captureReadback(secretary.profile, "<capture>");
   for (const [fault, stage, reason] of cases)
     await t.test(fault, async (t: TestContext) => {
-      t.plan(reason ? 18 : 20);
-      target = product(fault, reason);
-      const s = fixture(),
-        id = s.manifest.runs[0].run;
-      const current = () => s.select(id).spec;
-      const { freeze } = await prepareFormal({ current });
-      const root = formalRoot(id),
-        domain = path.dirname(
-          path.dirname(coreRoot(current().bindings.domain)),
-        );
-      t.after(() => {
-        for (const dir of [root, domain])
-          fs.rmSync(dir, { recursive: true, force: true });
-      });
+      t.plan(reason ? 19 : 21);
+      const { s, id, current, freeze, root } = await prepare(t, fault, reason);
       const code = "FORMAL_SECRETARY_CAPACITY_BLOCKED";
       const closure = fault === "cleanup";
       const error = await executeSecretary(
@@ -366,23 +456,13 @@ test("sealed blocked adapter", async (t) => {
         "group",
         "pg",
       ]);
-      const data = replay(root);
+      const { data, refs, bytes, read } = inspect(root);
       t.assert.equal(data.failure?.reason, code);
       t.assert.equal(
         data.actions.get(current().actions[1].key)?.dispatch,
         "UNKNOWN",
       );
       t.assert.equal(data.wire.size, 0);
-      const refs = (name: string) => data.refs.filter((r) => r.source === name);
-      const bytes = (name: string) => {
-        const ref = refs("secretary." + name).at(-1);
-        if (!ref || !("value" in ref.content)) throw Error("Missing " + name);
-        return fs.readFileSync(
-          path.join(root, ref.content.value.sha256 + ".blob"),
-          "utf8",
-        );
-      };
-      const read = (name: string) => JSON.parse(bytes(name));
       t.assert.deepEqual(
         data.refs.filter((r) =>
           /^(formal.route|secretary\.(backoff|native-timing|native-result|recovery))$/.test(
@@ -396,6 +476,22 @@ test("sealed blocked adapter", async (t) => {
         ["deliver"],
       );
       t.assert.equal(refs("formal.endpoint-stopped").length, 1);
+      const { generation, instance, budget } = read("boot");
+      const roles = stable.map(({ role, empty }, i) => ({
+        role,
+        raw: budget[i].empty.policy_id,
+        stable: empty.policy_id,
+      }));
+      t.assert.equal(
+        read("formal.endpoint-stopped").secretaryPolicy,
+        formalDigest({
+          version: "capture-budget-v1",
+          freeze,
+          domain: current().bindings.domain,
+          epoch: 1,
+          boots: [{ generation, instance, roles }],
+        }),
+      );
       t.assert.equal(read("termination").confirmed, !closure);
       t.assert.deepEqual([...data.owners], closure ? ["secretary-domain"] : []);
       t.assert.equal(

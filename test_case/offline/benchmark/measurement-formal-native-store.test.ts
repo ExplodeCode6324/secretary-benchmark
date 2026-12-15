@@ -493,16 +493,19 @@ test("one changed target invalidates the write with all four independent shell p
     [["NATIVE_TARGET", "APPLIED_UNSUPPORTED"]],
   );
 });
-test("legacy, A9 and B9 freezes fail collection and sealed replay", (t) => {
+test("missing, unknown, legacy, A9, B9 and C9 freezes fail collection and sealed replay", (t) => {
   const f = fixture(["write"]);
   t.after(f.remove);
   f.before();
   f.after();
   assert.equal(
     nativeEvidence,
-    "65dc3a30ca1bb414ebc761a50f1d68a8725dc94fef188a74ec34826e1fc8ddb1",
+    "9887a507dd6eb202ad68bbf27dc2c645552583024105c3b20cecf17947865904",
   );
   for (const prior of [
+    "",
+    sha("unknown"),
+    "65dc3a30ca1bb414ebc761a50f1d68a8725dc94fef188a74ec34826e1fc8ddb1",
     "64f881bb716d53e20febcd7a7b5f6b4ad03708a31aafd2776fbcbcab5bbbd1bb",
     "ec172f30163c56cca423782359478e6c30758f870a9d0e64b901677e59c214ed",
     "7dfaa61c2f42cc4bb9cade69dc96558c084695927c9679f0008b6bd715670fc4",

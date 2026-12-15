@@ -6,9 +6,7 @@ import { nativeVersion } from "../../online/benchmark/measurement/formal/secreta
 import { now, cursorFor, type Journal } from "./measurement-formal-feedback-journal.ts";
 export type Row = Record<string, any>;
 export const session = "session",
-  owner = "owner",
-  instance = "instance-1",
-  generation = 1;
+  owner = "owner";
 const system = { session_id: null, task_id: null, execution_id: null };
 export const main = { ...system, session_id: session };
 export function stable(key: string) {
@@ -30,6 +28,8 @@ export function revise(r: Row, fields: Row): Row {
 export function syntheticStore(j: Journal) {
   const objects = new Map<string, string>();
   const transactions: { cursor: string }[] = [];
+  let epoch = 1, offset = 0;
+  const prior = new Set<string>();
   let sequence = 0,
     digest = "0".repeat(64),
     events = 0,
@@ -39,7 +39,7 @@ export function syntheticStore(j: Journal) {
     journal_sequence: String(sequence),
     journal_digest: digest,
     event_sequence: String(events),
-    owner_epoch: "1",
+    owner_epoch: String(epoch),
   });
   function put(value: unknown, media_type = "application/json") {
     const raw = Buffer.from(media_type === "text/plain" ? String(value) : JSON.stringify(value)),
@@ -79,7 +79,7 @@ export function syntheticStore(j: Journal) {
         schema_version: 1,
         txn_id: id(),
         sequence: ++sequence,
-        owner_epoch: 1,
+        owner_epoch: epoch,
         previous_digest: digest,
         mutations: rows.map((r) => ({
           object_type: r.record_type,
@@ -109,9 +109,9 @@ export function syntheticStore(j: Journal) {
     transactions.push({ cursor: cursor().token });
     return log_records;
   }
-  function finish(task_id: string) {
+  function finish(task_id?: string) {
     const root = "workspaces/" + task_id;
-    const manifest = put({ schema_version: 1, task_id, created_at: now });
+    const manifest = task_id && put({ schema_version: 1, task_id, created_at: now });
     let ino = 0;
     function stamp(kind: string, bytes = 0) {
       return {
@@ -126,16 +126,16 @@ export function syntheticStore(j: Journal) {
       };
     }
     const files = [
-      ...["workspaces", root, root + "/executions", root + "/work"].map((path) => ({
+      ...(manifest ? ["workspaces", root, root + "/executions", root + "/work"] : ["workspaces"]).map((path) => ({
         path,
         stamp: stamp("directory"),
       })),
-      { path: root + "/workspace.json", stamp: stamp("file", manifest.bytes), sha256: manifest.sha256 },
+      ...(manifest ? [{ path: root + "/workspace.json", stamp: stamp("file", manifest.bytes), sha256: manifest.sha256 }] : []),
     ];
     const end = {
       point: { sequence, digest, events },
       journalHash: sha(journal),
-      journal: stamp("file", Buffer.byteLength(journal)),
+      journal: { ...stamp("file", Buffer.byteLength(journal)), ino: "6" },
       files,
     };
     const closed = {
@@ -143,10 +143,10 @@ export function syntheticStore(j: Journal) {
       freeze: j.frozen.freeze,
       domain: j.domain,
       version: nativeVersion,
-      generation,
+      generation: epoch,
       owner,
       session,
-      instance,
+      instance: "instance-" + epoch,
       cursor: cursor(),
       end,
     };
@@ -154,12 +154,17 @@ export function syntheticStore(j: Journal) {
       closed,
       store: {
         ...closed,
-        journal: Buffer.from(journal).toString("base64"),
-        objects: [...objects],
+        journal: Buffer.from(journal.slice(offset)).toString("base64"),
+        objects: [...objects].filter(([key]) => !prior.has(key)),
         inventory: { operations: [], authorizations: [] },
       },
     };
   }
-  return { put, event, commit, cursor, watermark, transactions, finish };
+  function resume() {
+    offset = journal.length;
+    for (const key of objects.keys()) prior.add(key);
+    epoch++;
+  }
+  return { put, event, commit, cursor, watermark, transactions, finish, resume, epoch: () => epoch };
 }
 export type Store = ReturnType<typeof syntheticStore>;

@@ -20,8 +20,7 @@ import { schedule, scheduleFor } from "./measurement-formal-feedback-journal.ts"
 import { failure, feedbackFixture, observed } from "./measurement-formal-feedback-fixture.ts";
 
 const policy = "FEEDBACK/POLICY_BLOCKED";
-const b9 = "64f881bb716d53e20febcd7a7b5f6b4ad03708a31aafd2776fbcbcab5bbbd1bb";
-const a9 = "ec172f30163c56cca423782359478e6c30758f870a9d0e64b901677e59c214ed";
+import {prior as oldEvidence} from "./measurement-formal-prior-evidence.ts";
 
 function read(fault = "", early = false, frozen = schedule) {
   const base = path.join(repository, ".local/benchmark");
@@ -34,7 +33,7 @@ function read(fault = "", early = false, frozen = schedule) {
     const v = verifyFormal(root, pin);
     const report = inspectIsolation(v, frozen);
     const step = early ? 3 : 2;
-    assert.equal(v.starts, 1);
+    assert.equal(v.starts, fault === "first-resumed" ? 2 : 1);
     assert.equal(v.state, "FAILED");
     assert.equal(v.seal.result, "INCOMPLETE");
     assert.equal(v.seal.recovery, null);
@@ -232,8 +231,14 @@ function blocked(fault: string, expected: string, frozen = schedule) {
   assert.deepEqual(r.retryEvidence?.notProduced, [], fault);
   return r;
 }
-for (const [label, pin] of [["A9", a9], ["B9", b9]]) {
-  test("P9 an independent seal cannot upgrade " + label + " to C9", () => {
+test("I9 feedback at the first resumed delivery remains blocked by same-step preparation", () => {
+  const r = blocked("first-resumed", "FEEDBACK/FORMAL_ISOLATION_MEMBER_CONFLICT");
+  assert.equal(r.nativeEvidence, true);
+  assert.equal(r.meters.complete, 3);
+  assert.equal(r.effects?.writes, 0);
+});
+for (const [label, pin] of Object.entries(oldEvidence)) {
+  test("P9 an independent seal cannot upgrade " + label + " to capture-budget-v1", () => {
     blocked("", "EFFECTS/NATIVE_VERSION", scheduleFor(pin));
   });
 }

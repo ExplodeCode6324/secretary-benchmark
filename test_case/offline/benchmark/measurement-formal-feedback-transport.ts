@@ -6,7 +6,7 @@ import { parseResponse, workload } from "../../online/benchmark/measurement/form
 import { extractAssistantToolCallsFromResponseText } from "../../online/benchmark/measurement/v2/wire-forwarder.ts";
 import { encodeReply } from "../../online/benchmark/measurement/v3/runtime/script.ts";
 import { segmentHashes } from "../../online/benchmark/measurement/v3/secretary/budget.ts";
-import { now, coreBudget, endpoint, type Journal } from "./measurement-formal-feedback-journal.ts";
+import { now, coreBudget, budgetReadback, endpoint, type Journal } from "./measurement-formal-feedback-journal.ts";
 import { row, revise, session, type Row, type Store } from "./measurement-formal-feedback-store.ts";
 
 const world =
@@ -55,6 +55,7 @@ export function budget(j: Journal, messages: Row[], task = false) {
     world_reserve_tokens;
   return {
     ...d,
+    policy_id: budgetReadback(j).find((x) => x.role === b.role)!.empty.policy_id,
     count_source: "conservative_fallback",
     fallback_reason: "UNCALIBRATED_PROVIDER_BYTE_FALLBACK",
     estimated_tokens,

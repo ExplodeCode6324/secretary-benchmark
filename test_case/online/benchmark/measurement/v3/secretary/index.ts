@@ -1,4 +1,5 @@
 import { nativeCollector } from "../../formal/secretary/native-collect.ts";
+import { captureBudget } from "../../formal/secretary/capture-budget.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { pairPolicy } from "../pair.ts";
 import { randomUUID } from "node:crypto";
@@ -365,23 +366,20 @@ function adapter(
       [db.port, capture.port, bridge.port],
       signal,
     );
-    const ack = await child.call(
-      "start",
-      {
-        port,
-        control: read(path.join(dir, "control")).toString(),
-        denied: forbidden,
-        deniedPort: await portNumber(),
-        profile: plan.profile,
-        env,
-        dsn: pg.coreDSN(db),
-        endpoint: capture.baseUrl,
-        token: capture.token,
-        tools,
-        bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
-      },
-      AbortSignal.timeout(idleMs),
-    );
+    const data = {
+      port,
+      control: read(path.join(dir, "control")).toString(),
+      denied: forbidden,
+      deniedPort: await portNumber(),
+      profile: plan.profile,
+      env,
+      dsn: pg.coreDSN(db),
+      endpoint: capture.baseUrl,
+      token: capture.token,
+      tools,
+      bridge: { baseUrl: bridge.baseUrl, token: bridge.token },
+    };
+    const ack = await child.call("start", data, AbortSignal.timeout(idleMs));
     const e = ack.endpoint as CoreEndpoint;
     requireThat(
       ack.containment &&
@@ -402,6 +400,10 @@ function adapter(
     });
     await denied.arrayBuffer();
     requireThat(denied.status === 401, "S_OWNER_GATE");
+    if (formal && plan.lifecyclePolicy === pairPolicy) {
+      requireThat(data.endpoint === capture.baseUrl, "FORMAL_CAPTURE_BUDGET");
+      captureBudget(plan.profile, ack.budgets, capture.baseUrl);
+    }
     endpoint = e;
     owner = e.data_domain_id;
     budget = ack.budgets;

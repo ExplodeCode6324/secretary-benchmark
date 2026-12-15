@@ -9,6 +9,7 @@ import type { ActionSource } from "./native-action.ts";
 
 export const nativeVersion = "native-store-v2";
 export const feedbackVersion = "feedback-v1";
+export const captureBudgetVersion = "capture-budget-v1";
 export const nativeEvidence = formalDigest({
   version: pairPolicy,
   schema: "formal-seal-v1",
@@ -22,6 +23,7 @@ export const nativeEvidence = formalDigest({
   page: "resource-pages-v2",
   store: nativeVersion,
   launch: 1,
+  captureBudget: captureBudgetVersion,
   feedback: {
     version: feedbackVersion,
     isolation: "private-window-diagnostic-v1",

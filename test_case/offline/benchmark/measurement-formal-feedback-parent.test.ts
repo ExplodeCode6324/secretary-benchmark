@@ -10,8 +10,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import type { WindowOptions } from "../../online/benchmark/measurement/formal/schedule/index.ts";
 
-const a9 = "ec172f30163c56cca423782359478e6c30758f870a9d0e64b901677e59c214ed";
-const b9 = "64f881bb716d53e20febcd7a7b5f6b4ad03708a31aafd2776fbcbcab5bbbd1bb";
+import {prior as oldEvidence} from "./measurement-formal-prior-evidence.ts";
 
 test("C9 sealed strict W admission permits one new independent P slot only", async (t) => {
   const scratch = fs.realpathSync(
@@ -147,13 +146,14 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
   const slots = () =>
     fs.readdirSync(area).filter((n) => n.startsWith("slot-")).length;
   for (const [name, oldStock, oldPair, fault] of [
-    ["a9", false, a9, ""],
-    ["b9", false, b9, ""],
-    ["mixed", true, "", ""],
-    ["not-stopped", false, "", "pg"],
-    ["current", false, "", ""],
+    ...Object.entries(oldEvidence).flatMap(([key,pin])=>[
+      ["pair-"+key, "", pin, ""],
+      ["stock-"+key, pin, "", ""],
+    ]),
+    ["not-stopped", "", "", "pg"],
+    ["current", "", "", ""],
   ] as const) {
-    const batch = "c9-" + name;
+    const batch = "c9-" + name.toLowerCase();
     const child = batch + "-child";
     const dir = create(batch);
     const file = path.join(dir, "input.json");
@@ -245,7 +245,7 @@ test("C9 sealed strict W admission permits one new independent P slot only", asy
       });
       return { options, s, v };
     };
-    const stockRow = stage("stock", oldStock ? b9 : conditions.evidence);
+    const stockRow = stage("stock", oldStock || conditions.evidence);
     const decision = admission(header, dir, stockRow.s);
     assert.equal(decision.variant, "native-budget-v1");
     pin(dir, "admission", decision);

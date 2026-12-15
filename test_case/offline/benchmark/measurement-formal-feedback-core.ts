@@ -389,7 +389,7 @@ export function core(j: Journal, s: Store, fault: string) {
     const first = {
       session,
       state,
-      epoch: 1,
+      epoch: s.epoch(),
       sequence,
       digest,
       prefix: fault === "prefix" ? 1 : 0,
@@ -436,5 +436,9 @@ export function core(j: Journal, s: Store, fault: string) {
     };
     return { first, page, schedule };
   }
-  return { deliver, all, requests, messages };
+  function resume() {
+    s.resume();
+    commit([update({ owner_epoch: s.epoch() })]);
+  }
+  return { deliver, all, requests, messages, resume };
 }

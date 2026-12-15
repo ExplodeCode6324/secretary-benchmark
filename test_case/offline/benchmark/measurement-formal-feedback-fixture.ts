@@ -15,13 +15,12 @@ import {
   h,
   now,
   budgetReadback,
+  commitment,
   journal,
   schedule as currentSchedule,
   sealJournal,
 } from "./measurement-formal-feedback-journal.ts";
 import {
-  generation,
-  instance,
   owner,
   session,
   syntheticStore,
@@ -49,10 +48,13 @@ export function feedbackFixture(root: string, fault = "", early = false, frozenS
   const inputs: SourceRequest[] = [];
   event({ type: "start", recovery: null });
   event({ type: "open", name: "formal-endpoint" });
+  let boundary: unknown;
   const timer = fault === "no-timer" ? undefined : fault === "timer";
   for (let i = 0; i <= prior + 1; i++) {
     j.step(i);
-    j.reserve();
+    const resumed = i === 1 && fault === "first-resumed";
+    if (!resumed) j.reserve();
+    const generation = s.epoch(), instance = "instance-" + generation;
     const { phase, sequence, key } = spec.actions[i];
     const step = j.workload.steps[i];
     const base = {
@@ -95,9 +97,12 @@ export function feedbackFixture(root: string, fault = "", early = false, frozenS
         watermark: s.watermark(),
       },
     });
-    if (step.action === "open") {
+    if (step.action === "open" || resumed) {
       event({ type: "open", name: "secretary-domain" });
-      record("secretary.native-initial", j.native.initial(generation));
+      record("secretary.native-initial", {
+        ...j.native.initial(generation),
+        ...(resumed ? { initial: boundary } : {}),
+      });
       record(
         "secretary.boot",
         {
@@ -123,16 +128,51 @@ export function feedbackFixture(root: string, fault = "", early = false, frozenS
       const effects = record("secretary.effects", ledger);
       j.mark(p.cursor);
       const evidence = [effects, record("secretary.snapshot", snapshot, 1, { kind: "diagnostic" })];
-      j.save("COMPLETED", {
-        ...base,
-        ...ledger,
-        watermark: { value: p.cursor },
-        snapshot,
-        core,
-        evidence,
-        wire: [],
-      });
-      continue;
+      if (resumed) j.reserve();
+      else {
+        j.save("COMPLETED", {
+          ...base,
+          ...ledger,
+          watermark: { value: p.cursor },
+          snapshot,
+          core,
+          evidence,
+          wire: [],
+        });
+        if (fault === "first-resumed") {
+          // The next prepare and failed delivery share a sequence. Keep
+          // both genuine observations. Feedback still needs a unique one.
+          j.step(i + 1);
+          const { closed, store } = s.finish();
+          boundary = closed.end;
+          record("secretary.native-store", store);
+          const { sequence, digest } = p.cursor;
+          const native = { at: when, epoch: generation, sequence, digest, session, state: "IDLE", active: [], unresolved: [] };
+          record("secretary.final-native", { owner, generation, domain, native });
+          record("secretary.termination", {
+            owner, generation, confirmed: true, graceful: true, quarantined: false,
+            process: { state: "STOPPED", group: 101, graceful: true, acknowledged: true, forced: false, errors: [] },
+            pg: { state: "STOPPED" }, tools: { state: "STOPPED" },
+          });
+          record("secretary.native-closed", closed);
+          record("secretary.ledger", host.archive());
+          record("secretary.stopped", { owner, session, generation });
+          event({ type: "closed", name: "secretary-domain" });
+          record("formal.endpoint-stopped", {
+            domain, epoch: 1, secretaryPolicy: commitment(j, 1, [1]),
+            active: 0, listening: false, tunnel: "ABSENT", calls: [],
+          });
+          event({ type: "closed", name: "formal-endpoint" });
+          event({ type: "exit", state: "PAUSED" });
+          event({ type: "start", recovery: {
+            head: j.head().digest, domain, cursor: 1, process: "STOPPED",
+            effects: "RECONCILED", evidenceSha256: h,
+          }});
+          event({ type: "open", name: "formal-endpoint" });
+          model.resume();
+        }
+        continue;
+      }
     }
     assert.equal(step.action, "deliver");
     const delivery = step.delivery;
@@ -376,7 +416,8 @@ export function feedbackFixture(root: string, fault = "", early = false, frozenS
     if (fault === "crossed") j.advanceClock(10);
     record("formal.endpoint-stopped", {
       domain,
-      epoch: 1,
+      epoch: generation,
+      secretaryPolicy: commitment(j, generation, [generation], 1),
       active: fault === "endpoint" ? 1 : 0,
       listening: false,
       tunnel: "ABSENT",

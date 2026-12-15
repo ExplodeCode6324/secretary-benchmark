@@ -1,4 +1,6 @@
 /** Shared synthetic H2 writer used by the isolation and feedback tests. */
+import { captureReadback } from "./measurement-formal-capture-budget.ts";
+import { captureBudget } from "../../online/benchmark/measurement/formal/secretary/capture-budget.ts";
 import { nativeLog } from "./measurement-formal-native-log.ts";
 import { nativeEvidence } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
 import { SandboxLedger } from "../../online/benchmark/measurement/v2/sandbox-ledger.ts";
@@ -14,7 +16,10 @@ import type { RoleBudget } from "../../online/benchmark/measurement/v3/contract.
 import fs from "node:fs";
 import path from "node:path";
 import { sha } from "../../online/benchmark/io.ts";
-import { freezeFormal } from "../../online/benchmark/measurement/formal/contract.ts";
+import {
+  formalDigest,
+  freezeFormal,
+} from "../../online/benchmark/measurement/formal/contract.ts";
 
 export const h = sha("fixture-only");
 export const endpoint = "http://127.0.0.1:1/v1/chat/completions";
@@ -81,7 +86,10 @@ export function journal(
   const frozen = freezeFormal(spec);
   const { run, schema, sample, arm, repeat } = spec.plan;
   const scope = { run, schema, sample, arm, repeat, freeze: frozen.freeze };
-  const absent = { reason: "UNOBSERVED" as const, detail: "No independent binding at collection" };
+  const absent = {
+    reason: "UNOBSERVED" as const,
+    detail: "No independent binding at collection",
+  };
   let at = fault === "expired" ? "2025-01-03T00:00:00.000Z" : now;
   function put(name: string, text: string | Buffer) {
     fs.writeFileSync(path.join(root, name), text, { mode: 0o600 });
@@ -285,32 +293,32 @@ export function coreBudget(b: RoleBudget, retry = false, reserve = 0) {
     },
   };
 }
-export function budgetReadback({ spec }: Journal) {
-  const p = spec.plan.profile;
-  return p.roles.map((b) => {
-    const g = b.generation!;
-    return {
-      role: b.role,
-      provider: b.provider,
-      model: b.model,
-      config: {
-        policy: p.policyVersion,
-        contextLimit: b.effectiveWindow,
-        inputLimit: b.inputTokens,
-        outputLimit: b.outputTokens,
-        ...p.secretary,
-        outputTokens: g.requestOutputTokens,
-        retryOutputTokens: g.retryRequestOutputTokens ?? null,
-        reasoning: g.reasoning,
-        reasoningExplicit: true,
-        toolReserve: b.toolReserve,
-        safetyTokens: b.safetyTokens,
-      },
-      empty: coreBudget(b),
-      ...(g.retryRequestOutputTokens
-        ? { summary: [g.requestOutputTokens, g.retryRequestOutputTokens] }
-        : {}),
-    };
+const localUrl = (epoch: number) =>
+  "http://127.0.0.1:" + (21000 + epoch) + "/v1";
+export function budgetReadback({ spec }: Journal, epoch = 1) {
+  return captureReadback(spec.plan.profile, localUrl(epoch));
+}
+export function commitment(
+  j: Journal,
+  epoch: number,
+  generations: number[],
+  address = epoch,
+) {
+  const roles = captureBudget(
+    j.spec.plan.profile,
+    budgetReadback(j, address),
+    localUrl(address),
+  );
+  return formalDigest({
+    version: "capture-budget-v1",
+    freeze: j.frozen.freeze,
+    domain: j.domain,
+    epoch,
+    boots: generations.map((generation) => ({
+      generation,
+      instance: "instance-" + generation,
+      roles,
+    })),
   });
 }
 export function sealJournal(root: string, log: Journal, complete = false) {

@@ -12,11 +12,7 @@ import { checkReadback } from "../../v3/native/variant.ts";
 import { reserve } from "../../v3/runtime/reserve.ts";
 import { auditOpportunity } from "../schedule/execute.ts";
 import { inspectRequest } from "../../v3/runtime/script.ts";
-import {
-  authorizeCall,
-  linkRequests,
-  checkSettings,
-} from "../../v3/secretary/budget.ts";
+import { authorizeCall, linkRequests } from "../../v3/secretary/budget.ts";
 import type { Frame } from "../../v3/secretary/index.ts";
 import type { Snapshot, SourceRequest } from "../../v3/secretary/observer.ts";
 import type { First, Retry } from "../../v3/secretary/native.ts";
@@ -27,6 +23,8 @@ import { stoppedTunnel } from "../prokbot/recovery.ts";
 import { preSend } from "../prokbot/evidence.ts";
 import type { Schedule, Selected } from "../schedule/batch.ts";
 import { routeEvidence } from "../schedule/route.ts";
+import { checkCaptureProof, type Span } from "../secretary/capture-proof.ts";
+import type { WorkStep } from "../schedule/workload.ts";
 import { framesOf, lifecycle } from "../secretary/lifecycle.ts";
 import { quotaFailure, type FormalWire } from "../transport.ts";
 import {
@@ -120,7 +118,20 @@ export type Isolation = {
 };
 
 // All lookups are by source + H2 action, never by a file supplied in evidence.
-function archive(v: Verified) {
+type Prefix = Pick<
+  Verified,
+  | "frozen"
+  | "timeline"
+  | "refs"
+  | "load"
+  | "json"
+  | "starts"
+  | "failure"
+  | "head"
+  | "pending"
+  | "state"
+>;
+function archive(v: Prefix) {
   const { bytes } = evidence(v);
   const refs = (source: string, step?: number) =>
     v.refs.filter(
@@ -291,7 +302,9 @@ function traffic(
 type Traffic = ReturnType<typeof traffic>;
 
 // Never use the resume proof of an earlier epoch to close the current epoch.
-function epochs(v: Verified, a: Archive, t: Traffic) {
+function epochs(v: Prefix, a: Archive, receipts: number, closing = false) {
+  const spans: Span[] = [];
+  let start = 0;
   const { spec } = v.frozen;
   const domain = spec.bindings.domain;
   const adapter = spec.plan.arm + "-domain";
@@ -314,6 +327,16 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
         !epoch || v.timeline[index - 1].entry.type === "exit",
         "FORMAL_ISOLATION_EPOCH",
       );
+      // replay() already checks recovery head, domain, cursor, owners,
+      // pending work, checkpoint evidence and freeze. Secretary additionally
+      // requires an actual PAUSED exit, never an ACTIVE recovery gap.
+      const prior = v.timeline[index - 1]?.entry;
+      if (epoch && spec.plan.arm === "secretary")
+        check(
+          prior?.type === "exit" && prior.state === "PAUSED",
+          "FORMAL_CAPTURE_PAUSE",
+        );
+      start = index;
       epoch++;
       started = false;
       closed = false;
@@ -332,6 +355,8 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
         opens++;
       }
     }
+    if (e.type === "checkpoint" && spec.plan.arm === "secretary")
+      check(endpoint && !closed && e.key, "FORMAL_CAPTURE_SCOPE");
     if (e.type === "checkpoint" && e.key) {
       if (e.value.dispatch === "RESERVED") {
         check(!pending, "FORMAL_ISOLATION_RESERVATION");
@@ -342,6 +367,8 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
     if (e.type === "error") errors++;
     if (e.type === "evidence") {
       const r = e.ref;
+      if (spec.plan.arm === "secretary" && r.source.startsWith("secretary."))
+        check(endpoint && !closed, "FORMAL_CAPTURE_SCOPE");
       if (
         r.source.startsWith("capture.") ||
         r.source === spec.plan.arm + ".tool"
@@ -377,6 +404,18 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
             equal(sorted(f.calls), sorted(calls)),
           "FORMAL_ENDPOINT_SHUTDOWN",
         );
+        if (spec.plan.arm === "secretary") {
+          check(
+            r.kind === "host" && r.sourceVersion === "formal-v1",
+            "FORMAL_CAPTURE_SCOPE",
+          );
+          check(
+            typeof f.secretaryPolicy === "string" &&
+              Object.keys(f).length === 7,
+            "FORMAL_CAPTURE_POLICY",
+          );
+          spans.push({ start, end: index, policy: f.secretaryPolicy });
+        }
         closed = true;
       }
     }
@@ -411,6 +450,7 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
       }
     }
   }
+  const tail = v.timeline.at(-1)?.entry;
   check(
     epoch === v.starts &&
       epoch > 0 &&
@@ -421,12 +461,37 @@ function epochs(v: Verified, a: Archive, t: Traffic) {
       opens + Number(beforeBoot) === epoch &&
       unsent === a.refs("capture.unsent").length &&
       errors === Number(!!v.failure) &&
-      v.timeline.at(-1)?.entry.type === "exit" &&
+      (closing
+        ? tail?.type === "closed" && tail.name === "formal-endpoint" && closed
+        : tail?.type === "exit") &&
       pending === v.pending &&
       v.timeline.length === v.head.count &&
-      t.receipts.length === a.refs("capture.receipt").length,
+      receipts === a.refs("capture.receipt").length,
     "FORMAL_ISOLATION_EPOCH",
   );
+  return spans;
+}
+
+export function checkSecretaryPrefix(
+  v: Prefix,
+  steps: WorkStep[],
+  wires: FormalWire[],
+  closing: boolean,
+) {
+  const tail = v.timeline.at(-1)?.entry;
+  check(
+    closing
+      ? v.state === "ACTIVE"
+      : v.state === "PAUSED" &&
+          tail?.type === "exit" &&
+          tail.state === "PAUSED",
+    "FORMAL_CAPTURE_PAUSE",
+  );
+  const a = archive(v);
+  const spans = epochs(v, a, wires.length, closing);
+  checkCaptureProof(v, spans, steps, wires, a.read);
+  secretary(v, a);
+  secretaryCalls(v, a, wires);
 }
 
 function actions(
@@ -1264,7 +1329,7 @@ function originalRetry(boundary: Capacity) {
   };
 }
 
-function secretary(v: Verified, a: Archive) {
+function secretary(v: Prefix, a: Archive) {
   const { plan } = v.frozen.spec;
   const boot = a.one("secretary.boot", 1);
   const last = a.last<Snapshot>("secretary.snapshot");
@@ -1321,7 +1386,6 @@ function secretary(v: Verified, a: Archive) {
             z.quarantined === (!!v.failure && i === boots.length - 1))),
       "FORMAL_ISOLATION_CORE_STOP",
     );
-    checkSettings(plan.profile, b.budget, last.core.overview);
   }
   check(
     a.last("secretary.boot").instance === last.identity.instance_id &&
@@ -1332,25 +1396,25 @@ function secretary(v: Verified, a: Archive) {
 
 // Even when an active call independently blocks shutdown, the already
 // completed transport must still match all held and saved native slots.
-function secretaryCalls(v: Verified, a: Archive, t: Traffic) {
+function secretaryCalls(v: Prefix, a: Archive, wires: FormalWire[]) {
   const { plan, route } = v.frozen.spec;
   const last = a.last<Snapshot>("secretary.snapshot");
   const savedCalls = last.core.calls.filter(
     (c) => c.state === "RESPONSE_SAVED",
   );
   check(
-    t.wires.length === a.refs("secretary.call").length &&
-      t.wires.length === savedCalls.length,
+    wires.length === a.refs("secretary.call").length &&
+      wires.length === savedCalls.length,
     "FORMAL_ISOLATION_CORE_CALLS",
   );
   const { links, missing } = linkRequests(
     plan.profile,
     savedCalls,
-    t.wires,
+    wires,
     route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE",
   );
   check(
-    !missing.length && links.length === t.wires.length,
+    !missing.length && links.length === wires.length,
     "FORMAL_ISOLATION_CORE_LINKS",
   );
   const saved = a.refs("secretary.call").map((r) => a.read(r));
@@ -1358,8 +1422,8 @@ function secretaryCalls(v: Verified, a: Archive, t: Traffic) {
     ...a.refs("secretary.request-memory"),
     ...a.refs("secretary.request-budget"),
   ].map((r) => a.read(r));
-  check(held.length === t.wires.length, "FORMAL_ISOLATION_CORE_HELD");
-  for (const w of t.wires) {
+  check(held.length === wires.length, "FORMAL_ISOLATION_CORE_HELD");
+  for (const w of wires) {
     const l = links.find((x) => x.seq === w.seq)!;
     const h = held.filter((x) => x.seq === w.seq);
     const c = saved.filter((x) => x.link.seq === w.seq);
@@ -1768,7 +1832,11 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
         );
       }
     });
-    requireProof("EPOCHS", () => epochs(v, a, t));
+    requireProof("EPOCHS", () => {
+      const spans = epochs(v, a, t.receipts.length);
+      if (arm === "secretary")
+        checkCaptureProof(v, spans, selected.workload.steps, t.wires, a.read);
+    });
     requireProof("ACTIONS", () => actions(v, a, selected, t, result));
     let candidate: Capacity | undefined;
     let native: NativeAudit | undefined;
@@ -1776,7 +1844,7 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
       requireProof("NATIVE", () => secretary(v, a));
       let slots = false;
       requireProof("NATIVE", () => {
-        secretaryCalls(v, a, t);
+        secretaryCalls(v, a, t.wires);
         slots = true;
       });
       // Always audit earlier successful blocks, even if this step has no retry.

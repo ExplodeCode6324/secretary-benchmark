@@ -7,6 +7,7 @@ import {
   cursorFor,
   coreBudget,
   budgetReadback,
+  commitment,
   sealJournal,
   type Journal,
 } from "./measurement-formal-feedback-journal.ts";
@@ -27,9 +28,12 @@ import {
 import { measure } from "../../online/benchmark/measurement/formal/host/campaign.ts";
 import {
   exportFormal,
+  replay,
+  load,
   verifyFormal,
 } from "../../online/benchmark/measurement/formal/journal.ts";
 import {
+  checkSecretaryPrefix,
   inspectIsolation,
   prokbotGuards,
 } from "../../online/benchmark/measurement/formal/host/isolation.ts";
@@ -45,6 +49,7 @@ import { segmentHashes } from "../../online/benchmark/measurement/v3/secretary/b
 function fixture(
   fault = "",
   mode: "stock" | "capacity" | "complete" = "stock",
+  pauses: number[] = [],
 ) {
   const base = path.join(repository, ".local/benchmark");
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -52,10 +57,19 @@ function fixture(
   try {
     const log = journal(root, mode === "stock" ? 1 : 0, fault);
     if (mode === "stock") stock(log, fault);
-    else secretary(log, fault, mode === "complete");
+    else secretary(log, fault, mode === "complete", pauses);
     const digest = sealJournal(root, log, mode === "complete");
     const v = verifyFormal(root, digest);
     const report = inspectIsolation(v, schedule);
+    if (pauses.length && !fault) {
+      const dir = fs.mkdtempSync(path.join(base, "test-budget-export-"));
+      try {
+        const copy = exportFormal(root, path.join(dir, "archive"), digest);
+        assert.deepEqual(inspectIsolation(copy, schedule), report);
+      } finally {
+        fs.rmSync(dir, { recursive: true });
+      }
+    }
     if (
       mode === "capacity" &&
       [
@@ -498,6 +512,8 @@ function capacity(
     sequence: firstStep.sequence,
     phase: fault === "bad-phase" ? "other" : firstStep.phase,
     generation: 1,
+    budget: budgetReadback(j),
+    core: fault === "block-stale" ? {} : snapshot.core,
     snapshot,
     watermark,
     evidence,
@@ -757,6 +773,8 @@ function capacity(
       sequence: firstStep.sequence,
       phase: firstStep.phase,
       generation: 1,
+      run: spec.plan.run,
+      budget: fault === "retry-frame" ? [] : budgetReadback(j),
       received: d.delivery,
       watermark: markAfter,
       freeze: j.frozen.freeze,
@@ -811,6 +829,7 @@ function callFixture(
   text: string,
   summary: boolean,
   fault: string,
+  readback: ReturnType<typeof budgetReadback>,
 ) {
   const role = summary ? "summary" : "main";
   const b = spec.plan.profile.roles.find((b) => b.role === role)!;
@@ -856,7 +875,13 @@ function callFixture(
     model,
     state: "RESPONSE_SAVED",
     sources: { input_ids: [inputId] },
-    budget: coreBudget(b, summary, summary ? 0 : b.toolReserve),
+    budget: {
+      ...coreBudget(b, summary, summary ? 0 : b.toolReserve),
+      policy_id:
+        summary || fault === "policy-call"
+          ? h
+          : readback.find((x) => x.role === role)!.empty.policy_id,
+    },
     wire_generation: {
       output_field: "max_tokens",
       output_tokens: body.max_tokens,
@@ -1014,7 +1039,13 @@ function approvals(fault: string) {
     authorizations: fault === "no-auth" ? [] : [auth, ...extra],
   };
 }
-function secretary(j: Journal, fault: string, complete: boolean) {
+function secretary(
+  j: Journal,
+  fault: string,
+  complete: boolean,
+  pauses: number[],
+  onPause?: (closing: boolean) => void,
+) {
   const {
     spec,
     workload,
@@ -1030,11 +1061,13 @@ function secretary(j: Journal, fault: string, complete: boolean) {
   } = j;
   const owner = "owner",
     session = "session";
-  const budget = budgetReadback(j);
-  const roles = budget.map(({ role, empty }) => ({
-    role,
-    configured_budget: empty,
-  }));
+  let epoch = 1,
+    address = 1,
+    firstBoot = 1,
+    extra = 0;
+  let budget = budgetReadback(j);
+  const roles = () =>
+    budget.map(({ role, empty }) => ({ role, configured_budget: empty }));
   const calls: ReturnType<typeof callFixture>["call"][] = [];
   let generation = 1;
   const boot = () => {
@@ -1063,8 +1096,156 @@ function secretary(j: Journal, fault: string, complete: boolean) {
   event({ type: "start", recovery: null });
   event({ type: "open", name: "formal-endpoint" });
   let finalNative: Record<string, any> = {};
+  let firstCall = 0;
+  function finish(pause: boolean) {
+    const { store, closed } = j.native.finish(
+      cursorFor(finalNative.sequence, finalNative.digest),
+    );
+    record("secretary.native-store", store);
+    if (!["no-native", "no-native-refusal"].includes(fault))
+      record("secretary.final-native", {
+        owner,
+        generation,
+        domain,
+        native: {
+          ...finalNative,
+          at: Date.parse(now),
+          ...(["cursor", "stop-drift"].includes(fault)
+            ? { digest: "other" }
+            : {}),
+        },
+      });
+    record("secretary.termination", {
+      owner,
+      generation,
+      confirmed: true,
+      graceful: true,
+      quarantined: !complete,
+      process: stop(),
+      pg: { state: fault === "pg" ? "RUNNING" : "STOPPED" },
+      tools: { state: "STOPPED" },
+    });
+    record("secretary.native-closed", closed);
+    if (!["no-ledger", "no-ledger-refusal"].includes(fault))
+      record(
+        complete ? "secretary.ledger" : "secretary.final-ledger",
+        host.archive(),
+      );
+    if (complete) record("secretary.stopped", { owner, session, generation });
+    event({ type: "closed", name: "secretary-domain" });
+    if (complete && !pause)
+      save(
+        "COMPLETED",
+        fault === "close-frame" ? { stopped: true, budget } : { stopped: true },
+      );
+    record("formal.endpoint-stopped", {
+      domain,
+      epoch: fault === "bad-epoch" ? epoch + 1 : epoch,
+      secretaryPolicy:
+        fault === "policy-missing"
+          ? undefined
+          : fault === "policy-null"
+            ? null
+            : commitment(
+                j,
+                fault === "policy-scope" ? epoch + 1 : epoch,
+                Array.from(
+                  { length: generation - firstBoot + 1 },
+                  (_, i) => firstBoot + i,
+                ),
+                fault === "policy-borrowed" ? address + 1 : address,
+              ),
+      active: 0,
+      listening: false,
+      tunnel: "ABSENT",
+      calls: calls
+        .slice(firstCall)
+        .map((_, i) => ({ id: "wire-" + (firstCall + i + 1), complete: true })),
+    });
+    event({ type: "closed", name: "formal-endpoint" });
+    if (pause) onPause?.(true);
+    if (pause && fault === "pause-gap") return;
+    event({
+      type: "exit",
+      state: pause ? "PAUSED" : complete ? "FINISHED" : "FAILED",
+    });
+    if (pause) onPause?.(false);
+  }
   for (const [i, step] of workload.steps.entries()) {
     j.step(i);
+    if (pauses.includes(i)) {
+      finish(true);
+      const recovery = {
+        head: fault === "recovery-head" ? h : j.head().digest,
+        domain: fault === "recovery-domain" ? h : domain,
+        cursor: fault === "recovery-cursor" ? i + 1 : i,
+        process: "STOPPED",
+        effects: "RECONCILED",
+        evidenceSha256: h,
+      };
+      event({ type: "start", recovery });
+      event({ type: "open", name: "formal-endpoint" });
+      event({ type: "open", name: "secretary-domain" });
+      epoch++;
+      address =
+        fault === "reuse" || (epoch === 3 && fault === "return") ? 1 : epoch;
+      firstCall = calls.length;
+      firstBoot = ++generation;
+      budget = budgetReadback(j, address);
+      if (fault === "policy-synchronized")
+        budget = budgetReadback(j, address + 1);
+      if (fault === "policy-config") budget[1].config.safetyRatio = 0;
+      if (fault === "policy-duplicate") budget.push(budget[0]);
+      if (fault === "policy-absent") budget.pop();
+      if (fault === "policy-non-id") {
+        const b = budget[3].empty;
+        b.occupancy = ++b.estimated_tokens / b.usable_input_tokens;
+      }
+      if (fault === "policy-id") budget[3].empty.policy_id = h;
+      boot();
+      const point = j.native.through(i + ++extra, "IDLE", approvals(fault));
+      const cursor = cursorFor(point.sequence, point.digest);
+      const state = "IDLE";
+      finalNative = {
+        epoch: generation,
+        ...point,
+        session,
+        state,
+        active: [],
+        unresolved: [],
+      };
+      const prep = () => {
+        j.mark(cursor);
+        record("secretary.effects", host.snapshotState());
+        const rows = roles();
+        if (fault === "prep-stale")
+          rows[4].configured_budget = budgetReadback(j)[4].empty;
+        if (fault === "prep-extra") rows.push(rows[0]);
+        record("secretary.snapshot", {
+          identity: {
+            owner_id: owner,
+            instance_id: "instance-" + generation,
+            data_domain_id: owner,
+            session_id: session,
+            state,
+          },
+          cursor,
+          core: {
+            overview: {
+              roles: rows,
+              session: { state },
+              session_id: session,
+              call_count: calls.length,
+              watermark: stamp(cursor, generation),
+            },
+            calls,
+          },
+          ...approvals(fault),
+        });
+      };
+      if (fault !== "prep-missing") prep();
+      if (fault === "prep-double") prep();
+    }
     reserve();
     if (step.action === "close") break;
     if (step.action === "open") {
@@ -1085,6 +1266,7 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       record("secretary.restart-stop", { owner, generation, ...stop() });
       record("secretary.native-closed", closed);
       generation++;
+      if (fault === "restart-drift") budget = budgetReadback(j, address + 1);
       boot();
     }
     const { phase, sequence, key } = spec.actions[i];
@@ -1101,14 +1283,18 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       (!complete && i > 0)
         ? { sequence: 115, digest: "" }
         : j.native.through(
-            sequence + (fault === "normal-recovery" && i > 1 ? 113 : 0),
+            sequence +
+              extra +
+              ((fault === "normal-recovery" || fault === "retry-frame") && i > 1
+                ? 113
+                : 0),
             state,
             approvals(fault),
           );
     const cursor = cursorFor(cut.sequence, cut.digest);
     const core = {
       overview: {
-        roles,
+        roles: roles(),
         session: { state },
         session_id: session,
         call_count: calls.length,
@@ -1116,7 +1302,13 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       },
       calls,
     };
-    const snapshot = { identity, cursor, core, ...approvals(fault) };
+    const snapshot: Record<string, any> = {
+      identity,
+      cursor,
+      core,
+      ...approvals(fault),
+    };
+    const evidence: ReturnType<typeof record>[] = [];
     const frame = {
       at,
       sequence,
@@ -1125,10 +1317,12 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       freeze: frozen.freeze,
       messages: [],
       issues: [],
-      watermark: absent,
+      watermark: { value: cursor },
+      run: spec.plan.run,
+      budget: fault === "frame-stale" && epoch > 1 ? budgetReadback(j) : budget,
       snapshot,
       core,
-      evidence: [],
+      evidence,
     };
     finalNative = {
       epoch: generation,
@@ -1142,7 +1336,7 @@ function secretary(j: Journal, fault: string, complete: boolean) {
     if (step.action !== "deliver") {
       j.mark(cursor);
       record("secretary.effects", host.snapshotState());
-      record("secretary.snapshot", snapshot);
+      evidence.push(record("secretary.snapshot", snapshot));
     }
     if (step.action === "deliver") {
       const d = step.delivery,
@@ -1156,7 +1350,10 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       };
       host.onInputDelivered(d.id, d.sequence);
       const recover =
-        (fault.startsWith("prior-") || fault === "normal-recovery") && i === 1;
+        (fault.startsWith("prior-") ||
+          fault === "normal-recovery" ||
+          fault === "retry-frame") &&
+        i === 1;
       const invoke = () =>
         callFixture(
           j,
@@ -1166,6 +1363,7 @@ function secretary(j: Journal, fault: string, complete: boolean) {
           complete || recover ? route.text : "{}",
           !complete && !recover,
           fault,
+          budget,
         );
       const observe = (current: ReturnType<typeof callFixture>) => {
         if (!complete) {
@@ -1183,8 +1381,7 @@ function secretary(j: Journal, fault: string, complete: boolean) {
         j.mark(cursor);
         if (fault !== "no-effects")
           record("secretary.effects", host.snapshotState());
-        record("secretary.snapshot", {
-          ...snapshot,
+        Object.assign(snapshot, {
           requests: [
             {
               receipt: { request_id: input.request },
@@ -1206,6 +1403,7 @@ function secretary(j: Journal, fault: string, complete: boolean) {
             },
           ],
         });
+        evidence.push(record("secretary.snapshot", snapshot));
         if (fault !== "no-call")
           record("secretary.call", {
             call: current.call,
@@ -1275,53 +1473,134 @@ function secretary(j: Journal, fault: string, complete: boolean) {
     }
   }
   if (fault === "after-order") record("secretary.wait", { command: "retry" });
-  const { store, closed } = j.native.finish(
-    cursorFor(finalNative.sequence, finalNative.digest),
-  );
-  record("secretary.native-store", store);
-  if (!["no-native", "no-native-refusal"].includes(fault))
-    record("secretary.final-native", {
-      owner,
-      generation,
-      domain,
-      native: {
-        ...finalNative,
-        at: Date.parse(now),
-        ...(["cursor", "stop-drift"].includes(fault)
-          ? { digest: "other" }
-          : {}),
-      },
-    });
-  record("secretary.termination", {
-    owner,
-    generation,
-    confirmed: true,
-    graceful: true,
-    quarantined: !complete,
-    process: stop(),
-    pg: { state: fault === "pg" ? "RUNNING" : "STOPPED" },
-    tools: { state: "STOPPED" },
-  });
-  record("secretary.native-closed", closed);
-  if (!["no-ledger", "no-ledger-refusal"].includes(fault))
-    record(
-      complete ? "secretary.ledger" : "secretary.final-ledger",
-      host.archive(),
-    );
-  if (complete) record("secretary.stopped", { owner, session, generation });
-  event({ type: "closed", name: "secretary-domain" });
-  if (complete) save("COMPLETED", { stopped: true });
-  record("formal.endpoint-stopped", {
-    domain,
-    epoch: 1,
-    active: 0,
-    listening: false,
-    tunnel: "ABSENT",
-    calls: calls.map((_, i) => ({ id: "wire-" + (i + 1), complete: true })),
-  });
-  event({ type: "closed", name: "formal-endpoint" });
-  event({ type: "exit", state: complete ? "FINISHED" : "FAILED" });
+  finish(false);
 }
+test("I9 sealed PAUSED captures keep budgets local across the scheduled restart", () => {
+  const steps = schedule.select(schedule.manifest.runs[0].run).workload.steps;
+  const restart = steps.findIndex((s) => s.action === "restart");
+  for (const [fault, pauses] of [
+    ["", [16]],
+    ["reuse", [1]],
+    ["return", [restart, restart + 1]],
+    ["", [2, 11, steps.length - 1]],
+  ] as const) {
+    const r = fixture(fault, "complete", [...pauses]);
+    assert.deepEqual(r.blockers, []);
+    assert.equal(r.safe, true);
+    assert.equal(r.bound, 29);
+    assert.equal(r.meters.complete, 29);
+    assert.deepEqual(r.cuts, [0, 0]);
+    assert.equal(r.nativeStops.length, 1 + pauses.length);
+  }
+});
+test("I9 resealed budget, observation, scope and call conflicts prevent continuation", () => {
+  for (const [fault, code] of Object.entries({
+    "policy-null": "POLICY",
+    "policy-missing": "POLICY",
+    "policy-scope": "POLICY",
+    "policy-borrowed": "POLICY",
+    "policy-synchronized": "POLICY",
+    "policy-id": "POLICY",
+    "policy-non-id": "DRIFT",
+    "policy-config": "BUDGET",
+    "policy-absent": "SETTINGS",
+    "policy-duplicate": "SETTINGS",
+    "policy-call": "CALL",
+    "restart-drift": "DRIFT",
+    "prep-stale": "SETTINGS",
+    "prep-extra": "SETTINGS",
+    "prep-missing": "RESERVATION",
+    "prep-double": "OBSERVATION",
+    "frame-stale": "FRAME",
+    "close-frame": "CLOSE",
+    "pause-gap": "FORMAL_ISOLATION_EPOCH",
+    "bad-epoch": "FORMAL_ENDPOINT_SHUTDOWN",
+  })) {
+    const r = fixture(fault, "complete", [2]);
+    const blocker =
+      "EPOCHS/" +
+      (code.startsWith("FORMAL_") ? code : "FORMAL_CAPTURE_" + code);
+    assert.ok(r.blockers.includes(blocker), fault + " " + r.blockers.join(","));
+    assert.equal(r.safe, false);
+    assert.throws(() => contained(r), /FORMAL_UNRECONCILED/);
+    assert.equal(r.meters.complete, 29);
+    assert.equal(r.effects?.writes, 0);
+  }
+  for (const part of ["domain", "head", "cursor"])
+    assert.throws(
+      () => fixture("recovery-" + part, "complete", [1]),
+      /FORMAL_RECOVERY_PROOF/,
+    );
+  for (const r of [
+    fixture("block-stale", "capacity"),
+    fixture("retry-frame", "complete"),
+  ]) {
+    assert.ok(
+      r.blockers.includes("EPOCHS/FORMAL_CAPTURE_FRAME"),
+      r.blockers.join(","),
+    );
+    assert.throws(() => contained(r), /FORMAL_UNRECONCILED/);
+  }
+});
+test("I9 only completed PAUSED prefixes can enter recovery, never cleanup's ACTIVE tail", () => {
+  for (const fault of [
+    "",
+    "policy-null",
+    "policy-borrowed",
+    "policy-missing",
+  ]) {
+    const base = path.join(repository, ".local/benchmark");
+    fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+    const root = fs.mkdtempSync(path.join(base, "test-budget-prefix-"));
+    try {
+      const j = journal(root, 0, fault);
+      let checked = 0;
+      secretary(j, fault, true, [1], (closing) => {
+        j.put("head.json", JSON.stringify(j.head()));
+        const timeline: ReturnType<typeof verifyFormal>["timeline"] = [];
+        const h = replay(root, false, timeline);
+        const source = {
+          ...h,
+          timeline,
+          load: (ref: Parameters<typeof load>[1]) => load(root, ref),
+          json: (ref: Parameters<typeof load>[1]) =>
+            JSON.parse(load(root, ref).toString()),
+        };
+        const inspect = (active: boolean) =>
+          checkSecretaryPrefix(source, j.workload.steps, [], active);
+        if (fault)
+          assert.throws(() => inspect(closing), /FORMAL_CAPTURE_POLICY/);
+        else inspect(closing);
+        assert.throws(() => inspect(!closing), /FORMAL_CAPTURE_PAUSE/);
+        if (!closing)
+          for (const state of ["FAILED", "FINISHED"] as const) {
+            const changed = {
+              ...source,
+              state,
+              timeline: [
+                ...timeline.slice(0, -1),
+                {
+                  ...timeline.at(-1)!,
+                  entry: { type: "exit" as const, state },
+                },
+              ],
+            };
+            assert.throws(
+              () => checkSecretaryPrefix(changed, j.workload.steps, [], false),
+              /FORMAL_CAPTURE_PAUSE/,
+            );
+          }
+        checked++;
+        assert.equal(h.starts, 1);
+        assert.equal(h.wire.size, 0);
+        assert.equal(h.owners.size, 0);
+      });
+      assert.equal(checked, 2);
+    } finally {
+      fs.rmSync(root, { recursive: true });
+    }
+  }
+});
 const failedSecretary = (fault = "") => fixture(fault, "capacity");
 test("P7 complete H2 closes an isolated Secretary arm despite an unmet business pressure target", () => {
   const r = fixture("", "complete");

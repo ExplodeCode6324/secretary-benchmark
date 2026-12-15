@@ -144,7 +144,7 @@ export function proposeTask(j: Journal, s: Store, loop: string, index: number, t
   function execute(action: string, seq: number, wide: boolean) {
     const scope = { session_id: null, task_id, execution_id };
     const active = revise(plan, { active_execution_ids: [execution_id] });
-    const common = { owner_epoch: 1, task_id, plan_revision: active.revision, ...mode };
+    const common = { owner_epoch: s.epoch(), task_id, plan_revision: active.revision, ...mode };
     const created = row("Execution", {
       id: execution_id,
       ...common,

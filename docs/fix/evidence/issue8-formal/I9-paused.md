@@ -75,3 +75,9 @@ git diff --check b53bfa938678a26d790ce77bdb5ff5875cebf415..bf0f197bea7a7ad614659
 沿用上面的离线环境。模拟适配器 22/22，隔离 17/17，补强无作用域检查后重跑相关用例 25/25，均无跳过。两次类型检查、差异检查均通过。真实 stopFormal 连续两次暂停模拟适配器。已有目录被拒，头部不变。移除测试空目录后恢复到启动预算校验，错误预算被拒，回执为 null。合成封印覆盖游标 [0,0,16]，恢复后绑定与完成调用各 29。独立源码副本仅调整合成器以重复同一正游标，[0,0,16,16] 的封印及导出回放也通过。未运行真实模型、PG、Lima 或原生设施。
 
 Same offline environment. Mock adapter 22/22 and isolation 17/17 passed. After tightening unscoped checks the related subset passed 25/25. No skips. Both type checks and the diff check passed. Real stopFormal paused the mock adapter twice. A preexisting directory was rejected without moving the head. With the empty test directory removed, recovery reached boot and rejected the bad budget with a null receipt. The sealed [0,0,16] case bound and completed 29 calls. In a separate source copy only the fixture was changed to repeat a positive cursor. Sealed [0,0,16,16] and export replay also passed. No real models, PG, Lima or native facilities were exercised.
+
+## 128000 执行交接 / Execution handoff
+
+修订头 `e1b5382c4f2d247690c2591b1f822133f5245361` 仅复跑已启动的压力对照。S 从同域暂停恢复，越过 `d8136e8` 的封存拒绝并完成 34/34 动作。其余七组未复跑。此记录只确认达到该边界，压力、配对、双禁复算和停域以独立最终验收为准。保留原判和未测项。200000 D9 结果另见[主记录](../../fix_20261215_issue8_feedback.md)。
+
+The revised `e1b5382c4f2d247690c2591b1f822133f5245361` head reran only the already started pressure control. S resumed in the same domain, cleared the seal blocker from `d8136e8` and completed 34/34 actions. The other seven groups were not rerun. This records the observed milestone. Pressure, pairing, replay with both lanes disabled and shutdown are subject to independent final acceptance. The original verdict and untested items stand. See the [main record](../../fix_20261215_issue8_feedback.en.md) for D9 at 200000.

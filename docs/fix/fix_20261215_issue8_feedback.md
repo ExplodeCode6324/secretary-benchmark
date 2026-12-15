@@ -2,9 +2,9 @@
 
 2026-12-15 HKT · [English](fix_20261215_issue8_feedback.en.md) · [索引](README.md) · [#8](https://github.com/ExplodeCode6324/secretary-benchmark/issues/8) · [P7 诊断合同](fix_20261214_issue8_formal.md#b7--诊断入口隔离与计量) · [P8](fix_20261215_issue8_formal.md) · [手册](../formal.md)
 
-**R2 计划复核 PASS_PENDING_CI。第 7–9 节记录 A9、B9 和 C9 的离线实施。** 在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
+**R2 计划复核 PASS_PENDING_CI。第 7–9 节记录 A9、B9 和 C9 的离线实施。第 10 节记录 I9 修复前的集成证据。第 11 节记录 D9 冷测及集成验收范围。** 在 benchmark 内拆开阻断时取证、原动作重试资格和终态隔离，再用正常入口做无凭据回环。缺首读可以修，已处理的输入不能重发，Core 容量保护和来源覆盖要求继续有效。即使新证据能证明影响已封闭，严格 W 仍失败。新安全分类的启用单列于 C9。按证据关系判定，禁止依赖批名、动作序号、固定计数、特定文本或机器路径。
 
-`codex/issue8-p9-feedback` 从 [#16](https://github.com/ExplodeCode6324/secretary-benchmark/pull/16) 合入的 `main@f5d2bece699f07ad45f027682f4530720078eab7` 建立，目标 main。与 W08 的 `e2a31677df5492fe42665d407b73538d5d5f3376` 同树。原样保留 [Core #193](https://github.com/ExplodeCode6324/Secretary/pull/193) 执行锁 `0cf1b6f703485298998689cb74fd36e6f7c4058a`、递归 Pi `16787ad5b2dc748047f314ca1bfe7708f30f54f3`、v2、七档与原模拟 cold。行号相对上述基线的 [measurement](../../test_case/online/benchmark/measurement/) 和 [Core 源码](https://github.com/ExplodeCode6324/Secretary/tree/0cf1b6f703485298998689cb74fd36e6f7c4058a/src/pi_secretary/src)。
+`codex/issue8-p9-feedback` 从 [#16](https://github.com/ExplodeCode6324/secretary-benchmark/pull/16) 合入的 `main@f5d2bece699f07ad45f027682f4530720078eab7` 建立，目标 main。与 W08 的 `e2a31677df5492fe42665d407b73538d5d5f3376` 同树。以下 P9 历史基线原样保留 [Core #193](https://github.com/ExplodeCode6324/Secretary/pull/193) 执行锁 `0cf1b6f703485298998689cb74fd36e6f7c4058a`、递归 Pi `16787ad5b2dc748047f314ca1bfe7708f30f54f3`、v2、七档与原模拟 cold。行号相对上述基线的 [measurement](../../test_case/online/benchmark/measurement/) 和 [Core 源码](https://github.com/ExplodeCode6324/Secretary/tree/0cf1b6f703485298998689cb74fd36e6f7c4058a/src/pi_secretary/src)。
 
 R1 本机 Claude Code 对 `9eb3d8b73d437ba2512a61a9b21770ad16747856` 的脱敏片段复核为 CHANGES_REQUIRED。R2 第 3 节处理 B1 字节合同和 B2 停机窗口。按源码更正 timer 和早停位置两项推断。第 4–6 节补齐组帧顺序、版本反例、脚本计量、测试图与串行验收。
 
@@ -229,3 +229,37 @@ git diff --check 99f1e99 0b83d6a
 本机 Claude Code 对 `99f1e99..0b83d6a` 的脱敏差异及摘录给出 PASS_PENDING_CI，无阻断项。复核未运行测试或类型检查，未通读 registry、termination 证明链和 window 全文，未提供 CI 结果。新实发仍须独立验收和单独授权。
 
 非阻断意见及处理如下。第 8 节保留 B9 历史冻结，本节单列 C9。当前豁免跟随 `windowVersion` 常量，D9 变更窗口前须明确绑定、重新审查并冻结。S 限制来自 `inspectIsolation` 中仅 S 进入的候选分支，配对策略在 SCOPE 和 `capacityBoundary` 检查，终止核验后仍有任一阻断即拒绝。`readDiagnosticParent` 只读，内部 `strict` 要求双禁，生产调用保留 `offline` 包裹及独占租约。后续调用方不得把读取结果当作派发许可。
+
+## 10 · I9 集成基线与首次失败
+
+Benchmark `d8136e8af57e5a88a603115f548fe8a9d2540cd7`、Core P8 执行锁，128000，FIXTURE_ONLY。离线五组复测合计 445 通过、26 跳过，源码、依赖、类型及差异检查通过。首次失败包含受限进程探测引发的 `CONTROLLER_LEASE_LOST`、本地捕获绑定失败及夹具通道开关冲突。调整验证环境后复测。原生结果来自正常 CLI、原生运行库和本机脚本回环，工作与评分均无真实模型调用。
+
+| 原生对照 | 结果 |
+| --- | --- |
+| 已处理输入后的反馈 Main 本地拒发 | 反馈零发送。严格 W 仍为 INCOMPLETE，且不可恢复、无选择。独立复算验证隔离安全和唯一未派发的诊断 P 槽。诊断 P 完成 34/34 动作、29/29 投递，父域原判保留。 |
+| 同类拒发但有额外终态摘要作业 | 必需首读缺失且末读证明不足，隔离不安全，P 未派发。首次核对脚本误判作业列表，后用同一封存离线重验实际失败作业及阻断。该对照的 CLI 恢复与诊断拒绝未执行。 |
+| 暂停恢复后的封存拒绝 | S 恢复后完成 34/34，切面为 11/12、10/12。首次 CLI 报 `FORMAL_UNRECONCILED`，双禁复算仅有 `NATIVE/MALFORMED`。只读追查定位到跨启动捕获端点变化时，各次启动仍与最终概览比较。P 未派发，无诊断或 W 裁决。该故障是否由暂停独有尚未证实，修复另冻复验。 |
+| 无暂停双臂对照 | S、修订 P 各完成 34/34 动作与 29/29 投递。S 两切面各 12/12。同域重启、停域与双禁复算通过，回环无选窗。 |
+
+该头的同作业到期恢复、迟启、截止与重复尝试仍为 NOT_TESTED。修订头 `e1b5382c4f2d247690c2591b1f822133f5245361` 在 128000 仅复跑已经启动的压力对照。暂停恢复后的 S 越过原封存阻断，完成 34/34 动作，其余七组未复跑。压力、配对、双禁复算及整体验收仍以独立最终验收为准。[暂停恢复实施记录](evidence/issue8-formal/I9-paused.md)W01–08 永久封停，使用各自原冻结读者双禁复算。W06–08 的只读复算保留原报告和退出结果。W08 仍为 INCOMPLETE、隔离不安全、不可恢复，无选窗或诊断后继。
+
+## 11 · D9 共同窗口与一次自然退出
+
+新冻结固定 `windowPolicy=issue8-fixed-200000-v2`、共同窗 200000、`expansion=null`。固定历史形状的离线复算在 200000 留有正余量，实际请求、原生维护和上游容量仍需验证。新冻结将 Go 公告从 1017 更新至 1214，请求模型和预期返回标识继续是 `deepseek-v4.1-flash`。公告不能证明当次服务后端版本，返回版本缺测仍记 UNKNOWN。W4 工作量、两段来源切面和维护机会沿用原日程。窗口大小本身不能启用新门。政策绑定新封存、证据版本、两版 P 设置和后继交接。缺标、错标或不一致的回执不能执行或晋级。历史对照沿用各自的冻结策略。
+
+**Core 模拟 cold。** D9-B `d233d55c528bcd10d9cc283df5ce3eadda06f097` 锁定 Core `2c2cd4426512918b0ab364f63b34e61cc62a61a5`。同题、同节奏的新域完成 22 笔本机脚本调用。一次正常裁剪移除三个原输入，计一个退出事件和一个去重上界。相邻 Main 证实原文退出，后续及同域重启后均未重驻。退出后独立输入有非空持久回复，重启后新问也有检索和非空持久回复。双禁报告一致，独立复算与新准入通过。未观察到恢复阻断，严格候选仍为 0/4。旧 v1 的单一上界 `W_CORE_CAPACITY` 首败保留原判。Core 候选范围的独立复核为 PASS_PENDING_CI。该流程证据为 FIXTURE_ONLY，真实 cold、选窗、评分和能力均未测。
+
+**W 准入。** 每臂只从两个既定切面来源取证。至少一条由正常维护在重启前 `exit` 首个 Main 时已经退出，且同条在恢复后的 `restart` 首个 Main 仍退出，期间不重驻。S 核实际原文、原身份和相邻请求，P 核归档、有效移除、采用顺序和原文。两个预定重启后步骤均须有 Main，至少一步须以已绑定的新输入和持久非空答复证明独立续作。第二条来源仍须可核对，允许仍在场。两段仍各需 12/12 来源覆盖及各自维护证据。动作、投递、工具、角色、正余量及同域恢复各自验收。严格和诊断读者按同一截止与证明复算。原文再驻导致 S 见证未决，P 的自然退出前提未满足。无法解析的续作流留下缺口，另一笔有效答复不能填补。
+
+**集成复核。** 独立 Claude Code 对 W4 退出改动 `e1b5382..31b4a76`、D9-B 策略及锁 `31b4a76..d233d55` 分别给出 PASS_PENDING_CI。复核限差异和摘录。前者的原生读者测试使用替身，未直接核 C9 与 PAUSED 交互。后者核锁、后继策略和新 `nativeEvidence`，其版本绑定 `capture-budget-v1` 与 `private-window-diagnostic-v2`。Core 读者仅审摘录。复核者未运行类型检查、测试或 CI。当前通过的 200000 证据为 Core 模拟 cold。D9-B 的 H6 原生双臂 CLI、双禁复算、CI、真实工作和评分待验。运行 W 前须用锁定的干净 Core 检出和同一模拟封存复读容量；普通 CI 检出不提供该封存。
+
+### 历史读者
+
+D9 拒读 W01–08。双禁复算应从原冻结的 Benchmark 与 Core 检出开始，按原锁和独立封存摘要校验。历史检出参考下表；实际源清单仍以原封存为准。
+
+| 批次 | 原 Benchmark 检出或核对入口 |
+| --- | --- |
+| W01、W02 | `a236e2ba8b40e59654a6550e6aa29547b6ebd05a`、`2653e9f59f5cf44bf445612e130d6510e602d43f`，见 [W01](evidence/issue8-formal/W01.md) 与 [W02](evidence/issue8-formal/W02.md)。 |
+| W03、W04 | `b44cffc7a684a9ed58662b94d0500aeaad6ba6cc`、`3bb61ad8ffea79672cf9787ac034735d147d6d2a`，见 [P5-B1](evidence/issue8-formal/P5-B1.md) 与 [P6 隔离验收](evidence/issue8-formal/P6-isolated.md)。 |
+| W05、W06 | W05 按自己的冻结来源清单，W06 用 `78cf64d5ff429d75dd8a2582be79c3a7ccc4f5e8`，见 [W05–06 回执](evidence/issue8-formal/w05-w06.md)。 |
+| W07、W08 | `d3f45a7a2b078fa4307cc7356d78d142e645e083`、`e2a31677df5492fe42665d407b73538d5d5f3376`，见 [P8 历史记录](fix_20261215_issue8_formal.md)及上文 I9 基线。 |

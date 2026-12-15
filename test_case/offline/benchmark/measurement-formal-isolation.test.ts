@@ -3,6 +3,7 @@ import {
   endpoint,
   now,
   schedule,
+  scheduleFor,
   journal,
   cursorFor,
   coreBudget,
@@ -11,6 +12,7 @@ import {
   sealJournal,
   type Journal,
 } from "./measurement-formal-feedback-journal.ts";
+import { prior } from "./measurement-formal-prior-evidence.ts";
 import { stock } from "./measurement-formal-feedback-stock.ts";
 import { stoppedIsolation } from "../../online/benchmark/measurement/formal/host/window.ts";
 /** Offline H2 bytes only. No CLI, credential, lease, transport or target. */
@@ -1095,6 +1097,44 @@ function secretary(
   });
   event({ type: "start", recovery: null });
   event({ type: "open", name: "formal-endpoint" });
+  function empty(cursor: number) {
+    if (fault === "empty-orphan") record("formal.seed", {});
+    record(
+      "formal.endpoint-stopped",
+      {
+        domain,
+        epoch,
+        active: 0,
+        listening: false,
+        tunnel: "ABSENT",
+        calls: [],
+        secretaryPolicy:
+          fault === "empty-null"
+            ? null
+            : commitment(j, fault === "empty-stale" ? epoch + 1 : epoch, []),
+      },
+      1,
+      fault === "empty-scoped" ? { session: { value: "session" } } : {},
+    );
+    event({ type: "closed", name: "formal-endpoint" });
+    onPause?.(true);
+    event({ type: "exit", state: "PAUSED" });
+    onPause?.(false);
+    event({
+      type: "start",
+      recovery: {
+        head: j.head().digest,
+        domain,
+        cursor,
+        process: "STOPPED",
+        effects: "RECONCILED",
+        evidenceSha256: h,
+      },
+    });
+    event({ type: "open", name: "formal-endpoint" });
+    epoch++;
+  }
+  for (const n of pauses) if (n === 0) empty(0);
   let finalNative: Record<string, any> = {};
   let firstCall = 0;
   function finish(pause: boolean) {
@@ -1173,7 +1213,7 @@ function secretary(
   }
   for (const [i, step] of workload.steps.entries()) {
     j.step(i);
-    if (pauses.includes(i)) {
+    if (i > 0 && pauses.includes(i)) {
       finish(true);
       const recovery = {
         head: fault === "recovery-head" ? h : j.head().digest,
@@ -1185,8 +1225,9 @@ function secretary(
       };
       event({ type: "start", recovery });
       event({ type: "open", name: "formal-endpoint" });
-      event({ type: "open", name: "secretary-domain" });
       epoch++;
+      if (fault === "empty-late") empty(i);
+      event({ type: "open", name: "secretary-domain" });
       address =
         fault === "reuse" || (epoch === 3 && fault === "return") ? 1 : epoch;
       firstCall = calls.length;
@@ -1480,6 +1521,7 @@ test("I9 sealed PAUSED captures keep budgets local across the scheduled restart"
   const restart = steps.findIndex((s) => s.action === "restart");
   for (const [fault, pauses] of [
     ["", [16]],
+    ["", [0, 0, 16]],
     ["reuse", [1]],
     ["return", [restart, restart + 1]],
     ["", [2, 11, steps.length - 1]],
@@ -1490,7 +1532,7 @@ test("I9 sealed PAUSED captures keep budgets local across the scheduled restart"
     assert.equal(r.bound, 29);
     assert.equal(r.meters.complete, 29);
     assert.deepEqual(r.cuts, [0, 0]);
-    assert.equal(r.nativeStops.length, 1 + pauses.length);
+    assert.equal(r.nativeStops.length, 1 + pauses.filter((x) => x > 0).length);
   }
 });
 test("I9 resealed budget, observation, scope and call conflicts prevent continuation", () => {
@@ -1542,20 +1584,45 @@ test("I9 resealed budget, observation, scope and call conflicts prevent continua
     assert.throws(() => contained(r), /FORMAL_UNRECONCILED/);
   }
 });
+test("I9 preboot is a strict empty prefix, never a later no-domain pause", () => {
+  for (const [fault, blocker] of [
+    ["empty-null", "FORMAL_CAPTURE_POLICY"],
+    ["empty-late", "FORMAL_ISOLATION_PREBOOT"],
+    ["empty-stale", "FORMAL_ISOLATION_PREBOOT"],
+    ["empty-orphan", "FORMAL_ISOLATION_PREBOOT"],
+    ["empty-scoped", "FORMAL_ISOLATION_PREBOOT"],
+  ] as const) {
+    const r = fixture(fault, "complete", fault === "empty-late" ? [1] : [0]);
+    assert.ok(r.blockers.includes("EPOCHS/" + blocker), r.blockers.join(","));
+    assert.throws(() => contained(r), /FORMAL_UNRECONCILED/);
+  }
+});
 test("I9 only completed PAUSED prefixes can enter recovery, never cleanup's ACTIVE tail", () => {
   for (const fault of [
     "",
     "policy-null",
     "policy-borrowed",
     "policy-missing",
+    "preboot",
+    "empty-null",
+    "empty-stale",
+    "empty-orphan",
+    "empty-scoped",
+    "empty-old",
   ]) {
     const base = path.join(repository, ".local/benchmark");
     fs.mkdirSync(base, { recursive: true, mode: 0o700 });
     const root = fs.mkdtempSync(path.join(base, "test-budget-prefix-"));
     try {
-      const j = journal(root, 0, fault);
+      const preboot = fault === "preboot" || fault.startsWith("empty-");
+      const j = journal(
+        root,
+        0,
+        fault,
+        fault === "empty-old" ? scheduleFor(prior.C9) : schedule,
+      );
       let checked = 0;
-      secretary(j, fault, true, [1], (closing) => {
+      secretary(j, fault, true, preboot ? [0, 0] : [1], (closing) => {
         j.put("head.json", JSON.stringify(j.head()));
         const timeline: ReturnType<typeof verifyFormal>["timeline"] = [];
         const h = replay(root, false, timeline);
@@ -1568,9 +1635,14 @@ test("I9 only completed PAUSED prefixes can enter recovery, never cleanup's ACTI
         };
         const inspect = (active: boolean) =>
           checkSecretaryPrefix(source, j.workload.steps, [], active);
-        if (fault)
-          assert.throws(() => inspect(closing), /FORMAL_CAPTURE_POLICY/);
-        else inspect(closing);
+        if (!fault || fault === "preboot") inspect(closing);
+        else
+          assert.throws(
+            () => inspect(closing),
+            preboot && fault !== "empty-null"
+              ? /FORMAL_ISOLATION_PREBOOT/
+              : /FORMAL_CAPTURE_POLICY/,
+          );
         assert.throws(() => inspect(!closing), /FORMAL_CAPTURE_PAUSE/);
         if (!closing)
           for (const state of ["FAILED", "FINISHED"] as const) {
@@ -1591,11 +1663,15 @@ test("I9 only completed PAUSED prefixes can enter recovery, never cleanup's ACTI
             );
           }
         checked++;
-        assert.equal(h.starts, 1);
+        assert.equal(h.starts, Math.ceil(checked / 2));
+        if (preboot) {
+          assert.equal(h.cursor, 0);
+          assert.equal(h.checkpoints.length, 0);
+        }
         assert.equal(h.wire.size, 0);
         assert.equal(h.owners.size, 0);
       });
-      assert.equal(checked, 2);
+      assert.equal(checked, preboot ? 4 : 2);
     } finally {
       fs.rmSync(root, { recursive: true });
     }

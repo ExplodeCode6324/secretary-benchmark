@@ -23,7 +23,12 @@ import { stoppedTunnel } from "../prokbot/recovery.ts";
 import { preSend } from "../prokbot/evidence.ts";
 import type { Schedule, Selected } from "../schedule/batch.ts";
 import { routeEvidence } from "../schedule/route.ts";
-import { checkCaptureProof, type Span } from "../secretary/capture-proof.ts";
+import { nativeEvidence } from "../secretary/native-store.ts";
+import {
+  checkCaptureProof,
+  emptyPolicy,
+  type Span,
+} from "../secretary/capture-proof.ts";
 import type { WorkStep } from "../schedule/workload.ts";
 import { framesOf, lifecycle } from "../secretary/lifecycle.ts";
 import { quotaFailure, type FormalWire } from "../transport.ts";
@@ -40,7 +45,12 @@ import {
 } from "../secretary/native-proof.ts";
 import { pairPolicy, windowVersion } from "../../v3/pair.ts";
 import { usableInput } from "../../v3/config.ts";
-import { reportedStage, termination, type StageEvidence } from "./feedback.ts";
+import {
+  reportedStage,
+  termination,
+  unscoped,
+  type StageEvidence,
+} from "./feedback.ts";
 import { checkBackoff, checkLaunch, recoveredBlocks } from "./recovery.ts";
 
 type Verified = ReturnType<typeof verifyFormal>;
@@ -126,6 +136,7 @@ type Prefix = Pick<
   | "load"
   | "json"
   | "starts"
+  | "cursor"
   | "failure"
   | "head"
   | "pending"
@@ -312,7 +323,7 @@ function epochs(v: Prefix, a: Archive, receipts: number, closing = false) {
     endpoint = false,
     target = false,
     started = false,
-    beforeBoot = false,
+    beforeBoot = 0,
     closed = false;
   let calls: { id: string; complete: boolean; error?: string }[] = [];
   let errors = 0,
@@ -414,7 +425,27 @@ function epochs(v: Prefix, a: Archive, receipts: number, closing = false) {
               Object.keys(f).length === 7,
             "FORMAL_CAPTURE_POLICY",
           );
-          spans.push({ start, end: index, policy: f.secretaryPolicy });
+          if (started)
+            spans.push({ epoch, start, end: index, policy: f.secretaryPolicy });
+          else {
+            // A stop can precede open, even repeatedly. Only an exact
+            // no-domain prefix is valid, never an empty later capture.
+            check(
+              !opens &&
+                index === start + 2 &&
+                r.sequence === 1 &&
+                r.phase === spec.actions[0].phase &&
+                unscoped(r) &&
+                equal(f.calls, []) &&
+                !pending &&
+                !calls.length &&
+                spec.plan.lifecyclePolicy === pairPolicy &&
+                spec.bindings.evidence === nativeEvidence &&
+                f.secretaryPolicy === emptyPolicy(v.frozen, epoch),
+              "FORMAL_ISOLATION_PREBOOT",
+            );
+            beforeBoot++;
+          }
         }
         closed = true;
       }
@@ -435,18 +466,17 @@ function epochs(v: Prefix, a: Archive, receipts: number, closing = false) {
     if (e.type === "exit") {
       check(!target && !endpoint && closed, "FORMAL_ISOLATION_EXIT");
       if (!started) {
-        // verifyPause accepts an empty prefix only. This exact five-event
-        // epoch has no domain, actions, traffic or other evidence to close.
+        // ProkBot's existing single first preboot pause remains unchanged.
         check(
-          spec.plan.arm === "prokbot" &&
-            epoch === 1 &&
-            index === 4 &&
+          (spec.plan.arm === "secretary" ||
+            (spec.plan.arm === "prokbot" && epoch === 1)) &&
+            index === start + 4 &&
             e.state === "PAUSED" &&
             !pending &&
             !calls.length,
           "FORMAL_ISOLATION_PREBOOT",
         );
-        beforeBoot = true;
+        if (spec.plan.arm === "prokbot") beforeBoot++;
       }
     }
   }
@@ -457,12 +487,18 @@ function epochs(v: Prefix, a: Archive, receipts: number, closing = false) {
       !endpoint &&
       !target &&
       opens === stops &&
-      opens > 0 &&
-      opens + Number(beforeBoot) === epoch &&
+      (opens > 0 ||
+        (spec.plan.arm === "secretary" &&
+          !v.cursor &&
+          (closing || v.state === "PAUSED"))) &&
+      opens + beforeBoot === epoch &&
       unsent === a.refs("capture.unsent").length &&
       errors === Number(!!v.failure) &&
       (closing
-        ? tail?.type === "closed" && tail.name === "formal-endpoint" && closed
+        ? tail?.type === "closed" &&
+          tail.name === "formal-endpoint" &&
+          closed &&
+          (started || v.timeline.length === start + 4)
         : tail?.type === "exit") &&
       pending === v.pending &&
       v.timeline.length === v.head.count &&
@@ -489,6 +525,13 @@ export function checkSecretaryPrefix(
   );
   const a = archive(v);
   const spans = epochs(v, a, wires.length, closing);
+  if (!v.cursor) {
+    check(
+      !spans.length && !wires.length && v.refs.length === v.starts,
+      "FORMAL_ISOLATION_PREBOOT",
+    );
+    return;
+  }
   checkCaptureProof(v, spans, steps, wires, a.read);
   secretary(v, a);
   secretaryCalls(v, a, wires);
@@ -1329,6 +1372,13 @@ function originalRetry(boundary: Capacity) {
   };
 }
 
+// A confirmed endpoint stop before open has no worker, native stop or ledger.
+function secretaryDomains(v: Prefix) {
+  return v.timeline.filter(
+    ({ entry: e }) => e.type === "open" && e.name === "secretary-domain",
+  ).length;
+}
+
 function secretary(v: Prefix, a: Archive) {
   const { plan } = v.frozen.spec;
   const boot = a.one("secretary.boot", 1);
@@ -1348,7 +1398,7 @@ function secretary(v: Prefix, a: Archive) {
   );
   check(
     stops.length === boots.length &&
-      a.refs("secretary.termination").length === v.starts,
+      a.refs("secretary.termination").length === secretaryDomains(v),
     "FORMAL_ISOLATION_CORE_STOP",
   );
   for (const [i, r] of boots.entries()) {
@@ -1470,13 +1520,14 @@ function finalNative(
 ) {
   const stops = a.refs("secretary.termination");
   const reads = a.refs("secretary.final-native");
+  const domains = secretaryDomains(v);
   requireProof("FINAL_NATIVE", () =>
     check(
-      stops.length === reads.length && stops.length === v.starts,
+      stops.length === reads.length && stops.length === domains,
       "FORMAL_ISOLATION_NATIVE_MISSING",
     ),
   );
-  for (let i = 0; i < Math.max(stops.length, reads.length, v.starts); i++) {
+  for (let i = 0; i < Math.max(stops.length, reads.length, domains); i++) {
     const entry: Isolation["nativeStops"][number] = {
       ordinal: i + 1,
       active: null,
@@ -1977,7 +2028,7 @@ function effects(
   check(
     ref &&
       "value" in ref.content &&
-      refs.length === (source === "secretary.ledger" ? v.starts : 1),
+      refs.length === (source === "secretary.ledger" ? secretaryDomains(v) : 1),
     "FORMAL_ISOLATION_LEDGER",
   );
   if (arm === "secretary") {

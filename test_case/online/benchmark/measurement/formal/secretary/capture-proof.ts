@@ -16,6 +16,18 @@ import { captureBudgetVersion } from "./native-store.ts";
 
 type Boot = { generation: number; instance: string; budget: Readback[] };
 type Frozen = Pick<FrozenFormal, "spec" | "freeze">;
+// No product exists before the first open reservation. The endpoint still
+// binds its real H2 ordinal and freeze, with no invented boot or generation.
+export function emptyPolicy({ spec, freeze }: Frozen, epoch: number) {
+  return formalDigest({
+    version: captureBudgetVersion,
+    freeze,
+    domain: spec.bindings.domain,
+    epoch,
+    boots: [],
+  });
+}
+
 function policyCommitment(
   { spec, freeze }: Frozen,
   epoch: number,
@@ -51,8 +63,10 @@ export function closePolicy(
   refs: EvidenceRef[],
   json: Source["json"],
   baseUrl: string,
+  beforeOpen: boolean,
 ) {
   try {
+    if (beforeOpen && !refs.length) return emptyPolicy(frozen, epoch);
     const starts = refs.filter((r) => r.source === "secretary.native-initial");
     const boots = refs
       .filter((r) => r.source === "secretary.boot")
@@ -78,7 +92,12 @@ type Source = Pick<
   ReturnType<typeof verifyFormal>,
   "frozen" | "timeline" | "json"
 >;
-export type Span = { start: number; end: number; policy: unknown };
+export type Span = {
+  epoch: number;
+  start: number;
+  end: number;
+  policy: unknown;
+};
 type Call = Snapshot["core"]["calls"][number];
 
 // Scope is established by H2 positions, not by repeated action numbers.
@@ -343,7 +362,7 @@ export function checkCaptureProof(
       !boot && !reserved && !local.size && boots.length,
       "FORMAL_CAPTURE_GENERATION",
     );
-    const { digest, stable } = policyCommitment(v.frozen, i + 1, boots);
+    const { digest, stable } = policyCommitment(v.frozen, span.epoch, boots);
     check(span.policy === digest, "FORMAL_CAPTURE_POLICY");
     check(!baseline || equal(baseline, stable), "FORMAL_CAPTURE_DRIFT");
     baseline = stable;

@@ -15,6 +15,7 @@ import { executeFormal, host, type ExecutionOptions } from "../run.ts";
 import { formalDigest } from "../contract.ts";
 import { formalRoot, load, replay, type verifyFormal } from "../journal.ts";
 import { auditCall, evidence } from "../host/audit.ts";
+import { pairPolicy } from "../../v3/pair.ts";
 import { checkSecretaryPrefix } from "../host/isolation.ts";
 import type { WorkStep } from "../schedule/workload.ts";
 import { replayNative } from "./native-proof.ts";
@@ -61,7 +62,9 @@ function checkPausedPrefix(
     .sort((a, b) => a.seq - b.seq);
   check(wires.length === h.wire.size, "FORMAL_SECRETARY_WIRE");
   wires.forEach((w, i) => auditCall(source, w, i, bytes));
-  checkSecretaryPrefix(source, steps, wires, closing);
+  if (h.frozen.spec.plan.lifecyclePolicy === pairPolicy)
+    checkSecretaryPrefix(source, steps, wires, closing);
+  if (!h.cursor) return;
   const proof = replayNative(source, wires);
   check(proof.complete, "FORMAL_SECRETARY_PROOF");
 }
@@ -306,7 +309,11 @@ export async function executeSecretary(
         } finally {
           await capture.close();
         }
-        if (run.cursor() && run.cursor() < total && !host(run).h.failure)
+        if (
+          run.cursor() < total &&
+          !host(run).h.failure &&
+          (run.cursor() || spec.plan.lifecyclePolicy === pairPolicy)
+        )
           checkPausedPrefix(
             spec.plan.run,
             run.frozen.freeze,

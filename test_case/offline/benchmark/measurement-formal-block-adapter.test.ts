@@ -14,6 +14,7 @@ import {
   load,
   replay,
   sealFormal,
+  stopFormal,
   verifyFormal,
 } from "../../online/benchmark/measurement/formal/journal.ts";
 import {
@@ -171,10 +172,16 @@ function product(fault: string, reason?: string) {
         command === "blocked" ? (data.inventory ? "final" : "first") : command,
       );
       if (command === "start") {
-        budgets = captureReadback(secretary.profile, data.endpoint);
+        budgets = captureReadback(
+          secretary.profile,
+          fault === "endpoint"
+            ? data.endpoint === "http://127.0.0.1:1/v1"
+              ? "http://127.0.0.1:2/v1"
+              : "http://127.0.0.1:1/v1"
+            : data.endpoint,
+        );
         if (fault === "budget" || fault === "budget-close")
           budgets.at(-1)!.empty.policy_id = sha("different policy");
-        if (fault === "endpoint") data.endpoint += "/other";
         return {
           containment: true,
           budgets,
@@ -238,6 +245,7 @@ test("sealed blocked adapter", async (t) => {
   const disabled = process.env.BENCHMARK_DISABLE_TARGET;
   delete process.env.BENCHMARK_DISABLE_TARGET;
   let target: ReturnType<typeof product>;
+  let beforeOpen: (() => void) | undefined;
   const noop = () => {};
   const fake = {
     secretarySettings: () => secretary,
@@ -254,11 +262,14 @@ test("sealed blocked adapter", async (t) => {
     stopDatabase: () => target.stopDatabase(),
     controlID: () => "id",
     pgRunning: () => false,
-    nativeCollector: () => ({
-      initial: () => ({}),
-      before: () => ({}),
-      after: () => ({}),
-    }),
+    nativeCollector: () => {
+      beforeOpen?.();
+      return {
+        initial: () => ({}),
+        before: () => ({}),
+        after: () => ({}),
+      };
+    },
   };
   const replacements: Record<string, string[]> = {
     "/formal/secretary/settings.ts": ["secretarySettings"],
@@ -351,6 +362,71 @@ test("sealed blocked adapter", async (t) => {
     const read = (name: string) => JSON.parse(bytes(name));
     return { data, refs, bytes, read };
   }
+  await t.test(
+    "zero-cursor stop resumes only before the first domain",
+    async (t: TestContext) => {
+      const { s, id, current, freeze, root } = await prepare(t, "budget");
+      const options = { id, current, freeze };
+      // createFormalAdapter calls the substituted collector after opening the
+      // real H2 endpoint and before checking the first action's stop flag.
+      beforeOpen = () => {
+        stopFormal(id);
+      };
+      try {
+        for (const epoch of [1, 2]) {
+          t.after(() =>
+            fs.rmSync(
+              path.join(path.dirname(root), ".stop-" + sha(id) + "-" + epoch),
+              { force: true },
+            ),
+          );
+          await executeSecretary(options, epoch === 1 ? "run" : "resume", s);
+          const { data, read } = inspect(root);
+          t.assert.equal(data.state, "PAUSED");
+          t.assert.equal(data.starts, epoch);
+          t.assert.equal(data.cursor, 0);
+          t.assert.equal(data.owners.size, 0);
+          t.assert.equal(data.wire.size, 0);
+          t.assert.equal(data.checkpoints.length, 0);
+          t.assert.deepEqual(target.commands, []);
+          t.assert.equal(
+            read("formal.endpoint-stopped").secretaryPolicy,
+            formalDigest({
+              version: "capture-budget-v1",
+              freeze,
+              domain: current().bindings.domain,
+              epoch,
+              boots: [],
+            }),
+          );
+        }
+      } finally {
+        beforeOpen = undefined;
+      }
+      const domain = path.dirname(
+        path.dirname(coreRoot(current().bindings.domain)),
+      );
+      const head = replay(root).head;
+      fs.mkdirSync(domain, { recursive: true, mode: 0o700 });
+      await t.assert.rejects(
+        executeSecretary(options, "resume", s),
+        /FORMAL_SECRETARY_REUSE/,
+      );
+      t.assert.deepEqual(replay(root).head, head);
+      t.assert.deepEqual(target.commands, []);
+      fs.rmdirSync(domain);
+      // A fresh worker can start, but its invalid readback still blocks.
+      await t.assert.rejects(
+        executeSecretary(options, "resume", s),
+        /FORMAL_CAPTURE_BUDGET/,
+      );
+      t.assert.deepEqual(target.commands, ["start", "stop", "group", "pg"]);
+      t.assert.equal(
+        inspect(root).read("formal.endpoint-stopped").secretaryPolicy,
+        null,
+      );
+    },
+  );
   for (const fault of ["budget", "budget-close", "endpoint"])
     await t.test(fault, async (t: TestContext) => {
       const { s, id, current, freeze, root } = await prepare(t, fault);

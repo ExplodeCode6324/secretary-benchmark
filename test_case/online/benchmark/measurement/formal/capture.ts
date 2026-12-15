@@ -180,6 +180,11 @@ export async function startFormalCapture(options: FormalCaptureOptions) {
                   service.h.refs.slice(first),
                   run.json,
                   baseUrl,
+                  !service.h.cursor &&
+                    !service.h.checkpoints.length &&
+                    !service.h.failure &&
+                    !records.length &&
+                    service.h.owners.size === 1,
                 ),
               }
             : {}),

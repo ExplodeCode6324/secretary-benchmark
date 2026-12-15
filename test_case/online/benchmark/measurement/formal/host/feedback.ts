@@ -69,7 +69,7 @@ function noIds(r: EvidenceRef) {
     equal(r.execution, unbound)
   );
 }
-function unscoped(r: EvidenceRef) {
+export function unscoped(r: EvidenceRef) {
   return noIds(r) && equal(r.session, unbound) && equal(r.watermark, unbound);
 }
 

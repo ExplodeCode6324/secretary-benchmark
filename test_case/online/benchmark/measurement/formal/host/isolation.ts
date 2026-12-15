@@ -20,7 +20,7 @@ import {
 import type { Frame } from "../../v3/secretary/index.ts";
 import type { Snapshot, SourceRequest } from "../../v3/secretary/observer.ts";
 import type { First, Retry } from "../../v3/secretary/native.ts";
-import { eligibility } from "../../v3/secretary/opportunity.ts";
+import { eligibility, unstopped } from "../../v3/secretary/opportunity.ts";
 import { formalDigest, go } from "../contract.ts";
 import type { verifyFormal } from "../journal.ts";
 import { stoppedTunnel } from "../prokbot/recovery.ts";
@@ -35,7 +35,14 @@ import {
   stockExclusion,
   type wireAudit,
 } from "./audit.ts";
-import { recoveredBlocks } from "./recovery.ts";
+import {
+  reconstructedWrite,
+  replayNative,
+  type NativeAudit,
+} from "../secretary/native-proof.ts";
+import { pairPolicy } from "../../v3/pair.ts";
+import { usableInput } from "../../v3/config.ts";
+import { checkBackoff, checkLaunch, recoveredBlocks } from "./recovery.ts";
 
 type Verified = ReturnType<typeof verifyFormal>;
 type Calls = ReturnType<typeof wireAudit>["calls"];
@@ -67,6 +74,33 @@ export type Isolation = {
     reads: number;
     approvals: number;
     ledger: string;
+  } | null;
+  nativeWrites: number | null;
+  nativeEvidence: boolean | null;
+  operationChecks: {
+    kind: "operation" | "authorization";
+    ordinal: number;
+    idDigest: string | null;
+    issues: string[];
+  }[];
+  nativeStops: {
+    ordinal: number;
+    active: number | null;
+    unresolved: number | null;
+    issues: string[];
+  }[];
+  retryEvidence: {
+    step: number;
+    eligibility: "UNVERIFIED" | "REFUSED" | "PASSED";
+    outcome:
+      | "MISSING"
+      | "CONFLICT"
+      | "INELIGIBLE"
+      | "WAIT_REFUSED"
+      | "LAUNCH_REFUSED"
+      | "STILL_BLOCKED";
+    reason: string | null;
+    notProduced: string[];
   } | null;
   retry: {
     launchMs: number;
@@ -586,83 +620,501 @@ function actions(
     ).cuts.map((c) => c.covered);
 }
 
-// A second failed native maintenance attempt is an internal result only if
-// the same request is still claimed in the original blocked loop. The worker
-// command time and the *actual* Core event time are different clocks here.
-function capacityFailure(v: Verified, a: Archive, t: Traffic) {
-  const step = v.cursor + 1;
-  const { plan } = v.frozen.spec;
-  const firstRow = a.one<{
-    first: First;
-    owner: string;
-    generation: number;
-    input: SourceRequest;
-  }>("secretary.native-first", step);
-  const { first, input, generation, owner } = firstRow;
-  const block = a.one("secretary.block", step);
-  const frame = a.one<Frame>("secretary.block-frame", step);
-  const after = a.last<Snapshot>("secretary.snapshot", step);
-  const wait = a.one("secretary.backoff", step);
-  const timing = a.one("secretary.native-timing", step);
-  const next = a.one<Retry>("secretary.native-result", step);
-  const failure = a.one("secretary.recovery-failure", step);
-  const boot = a.last("secretary.boot");
+type RetryEvidence = NonNullable<Isolation["retryEvidence"]>;
+type NativeRow = {
+  first: First;
+  at: number;
+  owner: string;
+  generation: number;
+  input: SourceRequest;
+};
+
+function matchNative(
+  native: First,
+  snapshot: Snapshot,
+  owner: string,
+  instance: string,
+) {
+  const { identity, cursor, core } = snapshot;
+  const { watermark } = core.overview;
   check(
-    frame.snapshot &&
-      frame.sequence === step &&
-      frame.generation === generation &&
+    owner &&
+      instance &&
+      native.session &&
+      owner === identity.data_domain_id &&
+      owner === identity.owner_id &&
+      instance === identity.instance_id &&
+      native.session === identity.session_id &&
+      core.overview.session_id === native.session &&
+      native.state === identity.state &&
+      native.state === core.overview.session.state &&
+      native.sequence === cursor.sequence &&
+      native.digest === cursor.digest &&
+      cursor.owner === owner &&
+      /^[a-f0-9]{64}$/.test(native.digest) &&
+      Number.isSafeInteger(native.sequence) &&
+      native.sequence >= 0 &&
+      Number.isSafeInteger(native.epoch) &&
+      native.epoch >= 1 &&
+      watermark.journal_sequence === String(native.sequence) &&
+      watermark.journal_digest === native.digest &&
+      watermark.owner_epoch === String(native.epoch) &&
+      core.overview.call_count === core.calls.length &&
+      equal(JSON.parse(Buffer.from(cursor.token, "base64url").toString()), {
+        owner_id: owner,
+        sequence: native.sequence,
+        digest: native.digest,
+      }),
+    "FORMAL_ISOLATION_NATIVE_DRIFT",
+  );
+  const unique = (ids: string[]) =>
+    Array.isArray(ids) &&
+    ids.every((id) => typeof id === "string" && !!id) &&
+    new Set(ids).size === ids.length;
+  const unresolved = snapshot.operations
+    .filter(
+      (o) =>
+        unstopped(o) ||
+        o.effect === "UNKNOWN" ||
+        ["RESULT_UNKNOWN", "DISPATCHED"].includes(o.state),
+    )
+    .map((o) => o.id);
+  const active = core.calls
+    .filter((c) => c.state === "IN_FLIGHT")
+    .map((c) => c.id);
+  check(
+    unique(native.active) &&
+      unique(native.unresolved) &&
+      unique(core.calls.map((c) => c.id)) &&
+      unique(snapshot.operations.map((o) => o.id)) &&
+      equal([...native.active].sort(), active.sort()) &&
+      equal([...native.unresolved].sort(), unresolved.sort()),
+    "FORMAL_ISOLATION_NATIVE_INVENTORY",
+  );
+}
+
+function position(v: Verified, ref: EvidenceRef) {
+  return v.timeline.findIndex(
+    (b) => b.entry.type === "evidence" && b.entry.ref === ref,
+  );
+}
+
+// A missing member alone never proves that the adapter refused a retry.
+// Require the exact prefix written by recoverBlocked and the corresponding
+// first error and UNKNOWN checkpoint. No wall-clock or worker calls here.
+function capacityFailure(
+  v: Verified,
+  a: Archive,
+  t: Traffic,
+  selected: Selected,
+  detail: RetryEvidence,
+) {
+  const step = v.cursor + 1;
+  const { plan, actions, route, bindings } = v.frozen.spec;
+  const action = actions[v.cursor];
+  const request = selected.workload.steps[v.cursor];
+  const checkpoint = v.actions.get(action.key);
+  const code = "FORMAL_SECRETARY_CAPACITY_BLOCKED";
+  const member = (name: string) => {
+    const refs = a.refs("secretary." + name, step);
+    if (!refs.length) {
+      detail.outcome = "MISSING";
+      throw Error(
+        "FORMAL_ISOLATION_MISSING_" + name.toUpperCase().replaceAll("-", "_"),
+      );
+    }
+    check(
+      refs.length === 1 &&
+        refs[0].sourceVersion === "core-v4" &&
+        refs[0].phase === action.phase &&
+        checkpoint?.evidence.some((r) => equal(r, refs[0])),
+      "FORMAL_ISOLATION_MEMBER_CONFLICT",
+    );
+    return refs[0];
+  };
+  check(
+    v.pinned &&
+      plan.lifecyclePolicy === pairPolicy &&
+      bindings.domain === selected.row.domain &&
+      equal(selected.spec, v.frozen.spec) &&
+      v.state === "FAILED" &&
+      v.seal.result === "INCOMPLETE" &&
+      !v.seal.recovery &&
+      v.pending === action.key &&
+      request.action === "deliver" &&
+      checkpoint?.dispatch === "UNKNOWN" &&
+      equal(v.failure, { type: "error", reason: code, digest: sha(code) }) &&
+      equal(v.json(checkpoint.state), { reason: code, digest: sha(code) }) &&
+      v.timeline.filter((b) => b.entry.type === "error").length === 1,
+    "FORMAL_ISOLATION_FIRST_ERROR",
+  );
+  const blockRef = member("block");
+  const frameRef = member("block-frame");
+  const firstRef = member("native-first");
+  const deliveryRef = member("delivery");
+  const failureRef = member("recovery-failure");
+  const block = a.read(blockRef);
+  const frame = a.read<Frame>(frameRef);
+  const { first, at, generation, owner, input } = a.read<NativeRow>(firstRef);
+  const delivery = a.read(deliveryRef);
+  const failure = a.read(failureRef);
+  const boot = a.last("secretary.boot");
+  const start = position(v, blockRef);
+  const end = position(v, failureRef);
+  const before = v.refs.slice(0, v.refs.indexOf(blockRef));
+  const snapshotRef = before.findLast((r) => r.source === "secretary.snapshot");
+  const prior = frame.snapshot;
+  const native = first.block;
+  const budget = native?.payload.request_budget;
+  const role = plan.profile.roles[0];
+  const snapshots = a
+    .refs("secretary.snapshot", step)
+    .filter((r) => position(v, r) > position(v, deliveryRef));
+  check(
+    start >= 0 &&
+      position(v, frameRef) === start + 1 &&
+      position(v, firstRef) === start + 2 &&
+      end > start + 2 &&
+      v.timeline[end + 1]?.entry === v.failure &&
+      v.timeline[end + 2]?.entry.type === "checkpoint" &&
+      !v.timeline
+        .slice(end + 3)
+        .some(
+          ({ entry: e }) =>
+            e.type === "wire" ||
+            e.type === "checkpoint" ||
+            e.type === "open" ||
+            e.type === "start" ||
+            (e.type === "evidence" &&
+              ![
+                "secretary.lifecycle",
+                "secretary.pages",
+                "secretary.answer",
+                "secretary.mechanism-snapshot",
+                "formal.observation",
+                "secretary.native-store",
+                "secretary.native-closed",
+                "secretary.native-error",
+                "secretary.final-native",
+                "secretary.termination",
+                "secretary.final-ledger",
+                "formal.endpoint-stopped",
+              ].includes(e.ref.source)),
+        ) &&
+      !a.refs("secretary.recovery", step).length &&
+      !a.refs("formal.route", step).length &&
+      v.refs.filter((r) => r.source === "secretary.recovery-failure").length ===
+        1 &&
+      a.refs("secretary.boot").length === generation &&
+      before.includes(a.refs("secretary.boot").at(-1)!) &&
       boot.owner === owner &&
       boot.generation === generation &&
-      frame.snapshot.identity.data_domain_id === owner &&
-      after.identity.data_domain_id === owner &&
-      after.identity.instance_id === boot.instance &&
-      first.session === after.identity.session_id &&
-      first.state === after.identity.state &&
-      after.cursor.sequence === next.after.sequence &&
-      after.cursor.digest === next.after.digest &&
-      equal(input, a.one("secretary.delivery", step).input) &&
-      block.state === first.state &&
-      block.delivery === input.source &&
-      equal(block.watermark, frame.watermark) &&
-      equal(block.evidence, frame.evidence) &&
+      frame.generation === generation &&
+      frame.sequence === step &&
+      frame.phase === action.phase &&
+      frame.run === plan.run &&
+      frame.freeze === v.frozen.freeze &&
+      prior &&
+      snapshotRef &&
+      snapshotRef.sequence === step &&
+      snapshotRef.phase === action.phase &&
+      snapshotRef.sourceVersion === "core-v4" &&
+      equal(a.read(snapshotRef), prior) &&
+      snapshotRef === snapshots[0] &&
+      before.includes(deliveryRef) &&
+      before.indexOf(deliveryRef) >
+        before.indexOf(a.refs("secretary.boot").at(-1)!) &&
+      [deliveryRef, failureRef].every((r) =>
+        equal(r.session, { value: first.session }),
+      ) &&
+      equal(frame.evidence, before.slice(before.indexOf(deliveryRef) + 1)) &&
+      equal(frame.watermark, { value: prior.cursor }) &&
+      [snapshotRef, blockRef, frameRef, firstRef].every(
+        (r) =>
+          equal(r.watermark, frame.watermark) &&
+          equal(r.session, { value: first.session }),
+      ) &&
+      equal(delivery.delivery, request.delivery) &&
+      equal(delivery.input, input) &&
+      input.inputId &&
+      input.request &&
+      equal(input, {
+        request: input.request,
+        inputId: input.inputId,
+        source: request.delivery.id,
+        sequence: request.delivery.sequence,
+        ...mapRoute("secretary", request.delivery),
+      }) &&
       !frame.receipt &&
-      equal(failure, {
+      !frame.issues.some(
+        (x) => x === "WIRE_PENDING" || x.startsWith("UNBOUND_HOST_EFFECT"),
+      ) &&
+      equal(block, {
         state: first.state,
         delivery: input.source,
-        reason: "S_NATIVE_STILL_BLOCKED",
-        digest: sha("S_NATIVE_STILL_BLOCKED"),
-      }),
+        watermark: frame.watermark,
+        evidence: frame.evidence,
+      }) &&
+      first.state === "CAPACITY_BLOCKED" &&
+      Number.isSafeInteger(at) &&
+      native &&
+      native.id &&
+      Array.isArray(first.jobs) &&
+      Number.isSafeInteger(first.prefix) &&
+      first.prefix >= 0 &&
+      /^[a-f0-9]{64}$/.test(native.payload.request_ref?.sha256 ?? "") &&
+      Number.isSafeInteger(native.sequence) &&
+      native.sequence > 0 &&
+      native.sequence <= Number(prior.core.overview.watermark.event_sequence) &&
+      Date.parse(native.at) <= at &&
+      at <= Date.parse(firstRef.at) &&
+      native.payload.sent === false &&
+      native.payload.purpose === "MAIN" &&
+      native.payload.loop_id &&
+      first.backlog.filter(
+        (row) =>
+          row.id === input.inputId &&
+          row.session_id === first.session &&
+          row.producer === input.producer &&
+          (row.state === "ACCEPTED" ||
+            (row.state === "CLAIMED" &&
+              row.loop_id === native.payload.loop_id)),
+      ).length === 1,
     "FORMAL_ISOLATION_BLOCK",
   );
-  const due = eligibility(first, frame.snapshot, input);
+  matchNative(first, prior, owner, boot.instance);
+  const heldInput = first.backlog.find((row) => row.id === input.inputId)!;
+  check(
+    input.producer === "MASTER"
+      ? prior.requests.filter(
+          (x) =>
+            x.receipt.request_id === input.request &&
+            x.resources.filter(
+              (y) =>
+                y.type === "Input" &&
+                y.id === heldInput.id &&
+                y.state === heldInput.state,
+            ).length === 1,
+        ).length === 1
+      : prior.messages.some(
+          (m) =>
+            m.source_kind === "system_input" &&
+            m.persistence === "durable" &&
+            m.text === input.text,
+        ),
+    "FORMAL_ISOLATION_BLOCK_INPUT",
+  );
+  check(
+    budget &&
+      budget.role === "main" &&
+      role.role === "main" &&
+      budget.effective_context_window === role.effectiveWindow &&
+      budget.safety_margin_tokens === role.safetyTokens &&
+      budget.tool_reserve_tokens === role.toolReserve &&
+      budget.requested_output_tokens === role.generation?.requestOutputTokens &&
+      Number.isSafeInteger(budget.effective_output_tokens) &&
+      budget.effective_output_tokens > 0 &&
+      budget.effective_output_tokens <= budget.requested_output_tokens &&
+      budget.usable_input_tokens ===
+        usableInput(role, budget.effective_output_tokens) &&
+      Number.isSafeInteger(budget.estimated_tokens) &&
+      budget.estimated_tokens > budget.usable_input_tokens &&
+      budget.occupancy ===
+        budget.estimated_tokens / budget.usable_input_tokens &&
+      budget.count_method === "utf8_bytes_upper_estimate_v1" &&
+      budget.count_source &&
+      budget.deployment_limit_verified === true,
+    "FORMAL_ISOLATION_BLOCK_BUDGET",
+  );
+  const priorWires = t.wires.filter((w) => before.includes(w.receipt!));
+  const completed = prior.core.calls.filter(
+    (c) => c.state === "RESPONSE_SAVED",
+  );
+  const links = linkRequests(
+    plan.profile,
+    completed,
+    priorWires,
+    route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE",
+  );
+  const reservations = v.timeline.filter(
+    (b) => b.entry.type === "wire" && b.entry.status === "RESERVED",
+  );
+  check(
+    !links.missing.length &&
+      completed.length + first.active.length === prior.core.calls.length &&
+      equal(
+        frame.wire,
+        priorWires.filter((w) => w.request!.sequence === step),
+      ) &&
+      !t.wires.some((w) => w.request!.sequence === step && w.role === "main") &&
+      t.wires.length === v.wire.size &&
+      t.receipts.length === v.wire.size &&
+      reservations.length === v.wire.size &&
+      v.wire.size === a.refs("capture.request").length &&
+      v.wire.size === a.refs("capture.response").length &&
+      !a.refs("capture.unsent").length &&
+      !a.refs("capture.interrupted").length &&
+      !a.refs("capture.http-error").length &&
+      !a.refs("capture.partial-response").length,
+    "FORMAL_ISOLATION_RETRY_TRAFFIC",
+  );
+  const proved = (reason: string, digest = sha(reason)) =>
+    equal(failure, {
+      state: first.state,
+      delivery: input.source,
+      reason,
+      digest,
+    });
+  const unchanged = () => {
+    const reads = a
+      .refs("secretary.final-native", step)
+      .filter((r) => position(v, r) > end);
+    if (!reads.length) detail.outcome = "MISSING";
+    check(reads.length === 1, "FORMAL_ISOLATION_RETRY_STOP");
+    const ref = a.read(reads[0]);
+    const { at: last, ...observed } = ref.native;
+    check(
+      ref.owner === owner &&
+        ref.generation === generation &&
+        ref.domain === bindings.domain &&
+        Number.isSafeInteger(last) &&
+        last >= at &&
+        equal(observed, first) &&
+        priorWires.length === t.wires.length &&
+        !v.timeline.slice(start).some((b) => b.entry.type === "wire") &&
+        snapshots.length === 1 &&
+        equal(failureRef.watermark, frame.watermark),
+      "FORMAL_ISOLATION_RETRY_DRIFT",
+    );
+  };
+  const waitRefs = a.refs("secretary.backoff", step);
+  const timingRefs = a.refs("secretary.native-timing", step);
+  const resultRefs = a.refs("secretary.native-result", step);
+  const retryWaits = a
+    .refs("secretary.wait", step)
+    .filter((r) => a.read(r).command === "retry");
+  const stop = (
+    outcome: RetryEvidence["outcome"],
+    reason: string,
+    notProduced: string[],
+  ): never => {
+    detail.outcome = outcome;
+    detail.reason = reason;
+    detail.notProduced = notProduced;
+    throw Error("FORMAL_ISOLATION_" + outcome);
+  };
+  let due;
+  try {
+    due = eligibility(first, prior, input);
+  } catch (e) {
+    check(
+      e instanceof Error &&
+        e.message === "S_NATIVE_UNKNOWN" &&
+        (first.active.length || first.unresolved.length) &&
+        proved(e.message) &&
+        end === start + 3 &&
+        !waitRefs.length &&
+        !timingRefs.length &&
+        !resultRefs.length &&
+        !retryWaits.length,
+      "FORMAL_ISOLATION_ELIGIBILITY_CONFLICT",
+    );
+    unchanged();
+    detail.eligibility = "REFUSED";
+    return stop("INELIGIBLE", e.message, [
+      "backoff",
+      "native-timing",
+      "native-result",
+    ]);
+  }
+  detail.eligibility = "PASSED";
   const deadline = Math.min(
     ...plan.opportunities.map((o) => Date.parse(o.deadline)),
   );
-  const { start, end, elapsedMs } = wait;
+  if (
+    !waitRefs.length &&
+    (proved("S_NATIVE_EXPIRED") || proved("S_NATIVE_NO_START"))
+  ) {
+    check(
+      end === start + 3 &&
+        !timingRefs.length &&
+        !resultRefs.length &&
+        !retryWaits.length &&
+        (proved("S_NATIVE_EXPIRED")
+          ? due.due >= deadline
+          : due.due < deadline && Date.parse(failureRef.at) > due.due + 5000),
+      "FORMAL_ISOLATION_WAIT_CONFLICT",
+    );
+    unchanged();
+    return stop("WAIT_REFUSED", failure.reason, [
+      "backoff",
+      "native-timing",
+      "native-result",
+    ]);
+  }
+  check(!proved("S_NATIVE_UNKNOWN"), "FORMAL_ISOLATION_ELIGIBILITY_CONFLICT");
+  const backoff = member("backoff");
+  const wait = a.read(backoff);
   check(
-    equal(wait, { ...due, start, end, elapsedMs, deadline }) &&
-      start >= due.blocked &&
-      start <= end &&
-      end >= due.due &&
-      elapsedMs >= 0 &&
-      Number.isFinite(elapsedMs) &&
-      end <= timing.commandAt &&
-      timing.commandAt <= timing.workerAt &&
-      timing.workerAt === next.started &&
-      timing.due === due.due &&
-      timing.deadline === deadline &&
-      timing.starts === 1 &&
-      timing.reaped === 1 &&
-      timing.stage === null &&
-      timing.nativeAt >= next.started &&
-      timing.nativeAt <= due.due + 5000 &&
-      timing.nativeAt <= next.finished &&
-      next.finished < deadline &&
-      Object.keys(timing.rejected).length === 12 &&
-      Object.values(timing.rejected).every((n) => n === 0),
-    "FORMAL_ISOLATION_RETRY_CLOCK",
+    position(v, backoff) === start + 3 &&
+      equal(backoff.watermark, frame.watermark),
+    "FORMAL_ISOLATION_RETRY_ORDER",
   );
-  const b = first.block!.payload.request_budget!;
+  checkBackoff(wait, due, at, deadline);
+  const timingRef = member("native-timing");
+  const timing = a.read(timingRef);
+  const retryWait = retryWaits.length === 1 ? a.read(retryWaits[0]) : null;
+  check(
+    retryWait &&
+      retryWait.generation === generation &&
+      retryWait.expired === false &&
+      retryWait.from === first.sequence &&
+      retryWait.through === first.sequence &&
+      retryWait.cursorChanges === 0 &&
+      position(v, retryWaits[0]) > position(v, backoff) &&
+      position(v, retryWaits[0]) + 1 === position(v, timingRef) &&
+      equal(timingRef.watermark, frame.watermark) &&
+      position(v, timingRef) < end,
+    "FORMAL_ISOLATION_RETRY_ORDER",
+  );
+  if (!resultRefs.length && timing.starts === 0) {
+    check(
+      proved("UNRESOLVED", sha("S_WORKER_retry_FAILED")) &&
+        position(v, timingRef) + 1 === end &&
+        retryWait.wireEvents === 0 &&
+        position(v, backoff) + 1 === position(v, retryWaits[0]),
+      "FORMAL_ISOLATION_LAUNCH_CONFLICT",
+    );
+    checkLaunch(timing, wait, due.due, deadline, null);
+    unchanged();
+    return stop("LAUNCH_REFUSED", failure.reason, ["native-result"]);
+  }
+  const resultRef = member("native-result");
+  const next = a.read<Retry>(resultRef);
+  const after = a.last<Snapshot>("secretary.snapshot", step);
+  const launchMs = checkLaunch(timing, wait, due.due, deadline, next);
+  check(
+    launchMs !== null &&
+      proved("S_NATIVE_STILL_BLOCKED") &&
+      position(v, resultRef) === position(v, timingRef) + 1 &&
+      equal(resultRef.watermark, frame.watermark) &&
+      snapshots.length === 2 &&
+      position(v, snapshots[1]) > position(v, resultRef) &&
+      position(v, snapshots[1]) < end &&
+      equal(snapshots[1].watermark, { value: after.cursor }) &&
+      Date.parse(timingRef.at) >= next.finished &&
+      equal(snapshots[1].session, { value: first.session }) &&
+      equal(failureRef.watermark, { value: after.cursor }) &&
+      after.cursor.sequence > first.sequence &&
+      priorWires.length + 1 === t.wires.length &&
+      t.wires.at(-1)?.request &&
+      position(v, t.wires.at(-1)!.receipt!) < position(v, retryWaits[0]) &&
+      v.refs.findIndex((r) => equal(t.wires.at(-1)!.request, r)) >
+        v.refs.indexOf(backoff),
+    "FORMAL_ISOLATION_RETRY_ORDER",
+  );
+  matchNative(next.after, after, owner, boot.instance);
+  const b = budget;
   const old = first.jobs[0],
     { job } = next;
   const held = first.backlog.filter((r) => r.id === input.inputId);
@@ -712,18 +1164,10 @@ function capacityFailure(v: Verified, a: Archive, t: Traffic) {
       ),
     "FORMAL_ISOLATION_RETRY_RESULT",
   );
-  // Reuse the strict reconstruction on all earlier, successful recoveries.
-  recoveredBlocks(
-    { ...v, refs: v.refs.filter((r) => r.sequence < step) },
-    t.wires.map((w) => ({
-      seq: w.seq,
-      step: w.request!.sequence,
-      role: w.role,
-      request: w.jsonSha256!,
-    })),
-  );
+  detail.outcome = "STILL_BLOCKED";
+  detail.reason = failure.reason;
   return {
-    launchMs: timing.nativeAt - due.due,
+    launchMs,
     state: job.state,
     sent: false as const,
     prefix: due.prefix,
@@ -733,8 +1177,8 @@ function capacityFailure(v: Verified, a: Archive, t: Traffic) {
   };
 }
 
-function secretary(v: Verified, a: Archive, t: Traffic) {
-  const { plan, route } = v.frozen.spec;
+function secretary(v: Verified, a: Archive) {
+  const { plan } = v.frozen.spec;
   const boot = a.one("secretary.boot", 1);
   const last = a.last<Snapshot>("secretary.snapshot");
   check(
@@ -794,13 +1238,27 @@ function secretary(v: Verified, a: Archive, t: Traffic) {
   }
   check(
     a.last("secretary.boot").instance === last.identity.instance_id &&
-      last.core.calls.every((c) => c.state === "RESPONSE_SAVED") &&
-      t.wires.length === a.refs("secretary.call").length,
+      last.core.calls.every((c) => c.state === "RESPONSE_SAVED"),
+    "FORMAL_ISOLATION_CORE_CALLS",
+  );
+}
+
+// Even when an active call independently blocks shutdown, the already
+// completed transport must still match all held and saved native slots.
+function secretaryCalls(v: Verified, a: Archive, t: Traffic) {
+  const { plan, route } = v.frozen.spec;
+  const last = a.last<Snapshot>("secretary.snapshot");
+  const savedCalls = last.core.calls.filter(
+    (c) => c.state === "RESPONSE_SAVED",
+  );
+  check(
+    t.wires.length === a.refs("secretary.call").length &&
+      t.wires.length === savedCalls.length,
     "FORMAL_ISOLATION_CORE_CALLS",
   );
   const { links, missing } = linkRequests(
     plan.profile,
-    last.core.calls,
+    savedCalls,
     t.wires,
     route.kind === "go" ? "WITHIN_PROVIDER" : "WITHIN_FIXTURE",
   );
@@ -818,6 +1276,7 @@ function secretary(v: Verified, a: Archive, t: Traffic) {
     const l = links.find((x) => x.seq === w.seq)!;
     const h = held.filter((x) => x.seq === w.seq);
     const c = saved.filter((x) => x.link.seq === w.seq);
+    check(h.length === 1 && c.length === 1, "FORMAL_ISOLATION_CORE_SLOT");
     const id = authorizeCall(
       plan.profile,
       h[0].call,
@@ -826,9 +1285,11 @@ function secretary(v: Verified, a: Archive, t: Traffic) {
     check(
       id === l.callId &&
         w.requestKey === sha(id) &&
-        h.length === 1 &&
-        c.length === 1 &&
+        h[0].digest === w.jsonSha256 &&
         c[0].call.id === id &&
+        c[0].call.state === "RESPONSE_SAVED" &&
+        c[0].call.request_evidence?.reference?.content_version ===
+          w.jsonSha256 &&
         equal(c[0].link, l) &&
         equal(c[0].request, w.request) &&
         equal(c[0].tools, w.assistantToolCalls),
@@ -845,49 +1306,126 @@ function secretary(v: Verified, a: Archive, t: Traffic) {
       "FORMAL_ISOLATION_CORE_TIMEOUT",
     );
   }
-  return last;
 }
 
-function finalNative(v: Verified, a: Archive) {
+// Check every shutdown separately. A failed eligibility check has no
+// native-result. In that case only the unchanged native-first can bind the
+// failed step to the last read. Never borrow a result from a previous step.
+function finalNative(
+  v: Verified,
+  a: Archive,
+  result: Isolation,
+  requireProof: Require,
+) {
   const stops = a.refs("secretary.termination");
   const reads = a.refs("secretary.final-native");
-  check(stops.length === reads.length, "FORMAL_ISOLATION_NATIVE_MISSING");
-  for (const [i, r] of reads.entries()) {
-    const data = a.read(r);
-    const native: First = data.native;
-    const stop = a.read(stops[i]);
-    const previous = v.refs
-      .slice(0, v.refs.indexOf(r))
-      .findLast((x) => x.source === "secretary.snapshot");
+  requireProof("FINAL_NATIVE", () =>
     check(
-      previous &&
-        v.refs.indexOf(stops[i]) === v.refs.indexOf(r) + 1 &&
-        data.generation === stop.generation &&
-        data.owner === stop.owner &&
-        data.domain === v.frozen.spec.bindings.domain &&
-        !native.active.length &&
-        !native.unresolved.length,
-      "FORMAL_ISOLATION_NATIVE_STOP",
-    );
-    const s = a.read<Snapshot>(previous);
-    check(
-      native.session === s.identity.session_id &&
-        native.state === s.identity.state &&
-        native.sequence === s.cursor.sequence &&
-        native.digest === s.cursor.digest &&
-        s.cursor.owner === data.owner,
-      "FORMAL_ISOLATION_NATIVE_DRIFT",
-    );
-    if (stop.quarantined) {
-      const { at, ...state } = data.native;
-      check(
-        Number.isSafeInteger(at) &&
-          equal(state, a.last<Retry>("secretary.native-result").after),
-        "FORMAL_ISOLATION_NATIVE_DRIFT",
+      stops.length === reads.length && stops.length === v.starts,
+      "FORMAL_ISOLATION_NATIVE_MISSING",
+    ),
+  );
+  for (let i = 0; i < Math.max(stops.length, reads.length, v.starts); i++) {
+    const entry: Isolation["nativeStops"][number] = {
+      ordinal: i + 1,
+      active: null,
+      unresolved: null,
+      issues: [],
+    };
+    result.nativeStops.push(entry);
+    const begin = result.blockers.length;
+    const verify = (fn: () => void) => requireProof("FINAL_NATIVE", fn);
+    verify(() => {
+      const r = reads[i];
+      check(r && stops[i], "FORMAL_ISOLATION_NATIVE_MISSING");
+      const data = a.read(r);
+      const { at, ...native } = data.native as First & { at: number };
+      entry.active = Array.isArray(native.active) ? native.active.length : null;
+      entry.unresolved = Array.isArray(native.unresolved)
+        ? native.unresolved.length
+        : null;
+      verify(() =>
+        check(
+          entry.active === 0 && entry.unresolved === 0,
+          "FORMAL_ISOLATION_NATIVE_STOP",
+        ),
       );
-    }
+      const stop = a.read(stops[i]);
+      const prefix = v.refs.slice(0, v.refs.indexOf(r));
+      const previous = prefix.findLast(
+        (x) => x.source === "secretary.snapshot",
+      );
+      const boot = prefix.findLast((x) => x.source === "secretary.boot");
+      check(
+        boot && previous && prefix.indexOf(boot) < prefix.indexOf(previous),
+        "FORMAL_ISOLATION_NATIVE_MISSING",
+      );
+      const b = a.read(boot);
+      const s = a.read<Snapshot>(previous);
+      verify(() =>
+        check(
+          position(v, stops[i]) === position(v, r) + 1 &&
+            stops[i].sequence === r.sequence &&
+            stops[i].phase === r.phase &&
+            data.generation === stop.generation &&
+            data.generation === b.generation &&
+            data.owner === stop.owner &&
+            data.owner === b.owner &&
+            data.domain === v.frozen.spec.bindings.domain &&
+            stop.quarantined === (!!v.failure && i === stops.length - 1) &&
+            stop.confirmed === true &&
+            stop.graceful === true &&
+            stop.process?.state === "STOPPED" &&
+            stop.process?.group === b.group &&
+            stop.process?.acknowledged === true &&
+            stop.process?.forced === false &&
+            stop.pg?.state === "STOPPED" &&
+            stop.tools?.state === "STOPPED",
+          "FORMAL_ISOLATION_NATIVE_TERMINATION",
+        ),
+      );
+      verify(() => {
+        check(
+          Number.isSafeInteger(at) &&
+            at <= Date.parse(r.at) &&
+            [r, stops[i], previous].every(
+              (x) =>
+                x.sourceVersion === "core-v4" &&
+                equal(x.watermark, { value: s.cursor }) &&
+                equal(x.session, { value: native.session }),
+            ),
+          "FORMAL_ISOLATION_NATIVE_DRIFT",
+        );
+        matchNative(native, s, data.owner, b.instance);
+      });
+      verify(() => {
+        check(!s.operations.some(unstopped), "FORMAL_ISOLATION_NATIVE_PROCESS");
+      });
+      if (v.failure && i === stops.length - 1) {
+        const step = v.cursor + 1;
+        const first = a.one<NativeRow>("secretary.native-first", step);
+        const records = a.refs("secretary.native-result", step);
+        const next = records.length
+          ? a.one<Retry>("secretary.native-result", step)
+          : null;
+        check(
+          r.sequence === step &&
+            previous.sequence === step &&
+            r.phase === v.frozen.spec.actions[step - 1].phase &&
+            first.generation === data.generation &&
+            first.owner === data.owner &&
+            at >= (next ? next.finished : first.at) &&
+            equal(native, next ? next.after : first.first),
+          "FORMAL_ISOLATION_NATIVE_DRIFT",
+        );
+      }
+    });
+    entry.issues = result.blockers
+      .slice(begin)
+      .map((b) => b.slice("FINAL_NATIVE/".length));
   }
 }
+
 // Concurrent captures can both arrive before either native guard completes.
 // A successful guard is recorded immediately before that call's policy. Require
 // a bijection in H2 order, without assigning guards by request arrival order.
@@ -1004,10 +1542,14 @@ function prokbot(v: Verified, a: Archive, t: Traffic) {
     check(
       idx >= 0 &&
         v.refs.indexOf(guard) > idx &&
-        !v.refs.slice(idx, v.refs.indexOf(record)).some(
-          (x) => x.source === "prokbot.resume" || x.source === "prokbot.restart",
-        ) &&
-        v.refs.indexOf(record) < v.refs.findIndex((x) => equal(x, w.response)) &&
+        !v.refs
+          .slice(idx, v.refs.indexOf(record))
+          .some(
+            (x) =>
+              x.source === "prokbot.resume" || x.source === "prokbot.restart",
+          ) &&
+        v.refs.indexOf(record) <
+          v.refs.findIndex((x) => equal(x, w.response)) &&
         guard.sequence === w.request!.sequence &&
         guard.phase === w.request!.phase &&
         equal(a.read(record), { request: w.request, policy }) &&
@@ -1056,6 +1598,11 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
     returned: null,
     effects: null,
     retry: null,
+    retryEvidence: null,
+    nativeStops: [],
+    nativeWrites: null,
+    nativeEvidence: v.frozen.spec.plan.arm === "secretary" ? false : null,
+    operationChecks: [],
     cuts: [],
     meters: {
       reserved: 0,
@@ -1089,10 +1636,17 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
     const { arm, run } = spec.plan,
       selected = s.select(run);
     const a = archive(v);
-    const t = traffic(v, a, result, requireProof);
+    let t: Traffic = { wires: [], receipts: [], stock: false };
+    requireProof("TRAFFIC", () => {
+      t = traffic(v, a, result, requireProof);
+    });
     requireProof("SCOPE", () => {
       check(
-        equal(selected.spec, spec) &&
+        v.pinned &&
+          spec.plan.lifecyclePolicy === pairPolicy &&
+          s.manifest.version === pairPolicy &&
+          s.manifest.conditions.evidence === spec.bindings.evidence &&
+          equal(selected.spec, spec) &&
           s.schedule === formalDigest(s.manifest) &&
           s.schedule === spec.bindings.schedule &&
           spec.bindings.domain === selected.row.domain &&
@@ -1130,15 +1684,61 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
     requireProof("EPOCHS", () => epochs(v, a, t));
     requireProof("ACTIONS", () => actions(v, a, selected, t, result));
     if (arm === "secretary") {
-      requireProof("NATIVE", () => secretary(v, a, t));
-      if (v.failure)
+      requireProof("NATIVE", () => secretary(v, a));
+      let slots = false;
+      requireProof("NATIVE", () => {
+        secretaryCalls(v, a, t);
+        slots = true;
+      });
+      // Always audit earlier successful blocks, even if this step has no retry.
+      requireProof("RECOVERY", () => {
+        const step = v.cursor + 1;
+        if (v.failure)
+          check(
+            !v.refs.some(
+              (r) => r.sequence > step && r.source.startsWith("secretary."),
+            ),
+            "FORMAL_RECOVERY_ORPHAN",
+          );
+        recoveredBlocks(
+          v.failure
+            ? { ...v, refs: v.refs.filter((r) => r.sequence < step) }
+            : v,
+          result.calls,
+        );
+      });
+      if (v.failure) {
+        const detail: RetryEvidence = {
+          step: v.cursor + 1,
+          eligibility: "UNVERIFIED",
+          outcome: "CONFLICT",
+          reason: null,
+          notProduced: [],
+        };
+        result.retryEvidence = detail;
         requireProof("RETRY", () => {
-          result.retry = capacityFailure(v, a, t);
+          check(slots, "FORMAL_ISOLATION_RETRY_TRAFFIC");
+          result.retry = capacityFailure(v, a, t, selected, detail);
         });
-      else requireProof("RECOVERY", () => recoveredBlocks(v, result.calls));
+      }
+      finalNative(v, a, result, requireProof);
+      let native: NativeAudit | undefined;
+      requireProof("EFFECTS", () => {
+        check(v.pinned, "NATIVE_PIN");
+        native = replayNative(v, t.wires);
+        if (!slots) native.issues.push("NATIVE_TASK_WIRE");
+        result.nativeWrites = slots ? native.nativeWrites : null;
+        result.nativeEvidence = native.complete;
+        check(!native.issues.length, native.issues[0]);
+      });
+      requireProof("EFFECTS", () => {
+        const snapshot = a.last<Snapshot>("secretary.snapshot");
+        const ledger = a
+          .refs(v.failure ? "secretary.final-ledger" : "secretary.ledger")
+          .at(-1);
+        operationChecks(snapshot, ledger, result.operationChecks, native);
+      });
     } else requireProof("NATIVE", () => prokbot(v, a, t));
-    if (arm === "secretary")
-      requireProof("FINAL_NATIVE", () => finalNative(v, a));
     requireProof("EFFECTS", () => {
       result.effects = effects(v, a, t, selected);
     });
@@ -1166,6 +1766,23 @@ function effects(
       refs.length === (source === "secretary.ledger" ? v.starts : 1),
     "FORMAL_ISOLATION_LEDGER",
   );
+  if (arm === "secretary") {
+    const snapshots = a.refs("secretary.snapshot");
+    const observations = a.refs("secretary.effects");
+    check(
+      snapshots.length === observations.length &&
+        snapshots.every(
+          (s, i) =>
+            s.sequence === observations[i].sequence &&
+            s.phase === observations[i].phase &&
+            v.refs.indexOf(observations[i]) < v.refs.indexOf(s) &&
+            (!i ||
+              v.refs.indexOf(snapshots[i - 1]) <
+                v.refs.indexOf(observations[i])),
+        ),
+      "FORMAL_ISOLATION_SNAPSHOT",
+    );
+  }
   const archive = a.read<Ledger>(ref);
   const create = () =>
     new SandboxLedger(
@@ -1385,57 +2002,7 @@ function effects(
   let approvals = proposals.length;
   if (arm === "secretary") {
     const s = a.last<Snapshot>("secretary.snapshot");
-    const { authorizations, operations } = s;
-    check(
-      new Set(operations.map((o) => o.id)).size === operations.length &&
-        new Set(authorizations.map((x) => x.id)).size ===
-          authorizations.length &&
-        operations.every(
-          (o) =>
-            (o.process_state == null || o.process_state === "STOPPED") &&
-            (o.state === "WAIT_AUTH"
-              ? o.effect === "NOT_STARTED" &&
-                !!o.id &&
-                !!o.authorization_id &&
-                !!o.scope &&
-                !!o.action &&
-                o.receipt === null &&
-                authorizations.filter(
-                  (x) =>
-                    x.state === "PENDING" &&
-                    x.operation_id === o.id &&
-                    x.id === o.authorization_id &&
-                    equal(x.scope, o.scope) &&
-                    equal(x.action, o.action) &&
-                    x.decision_id === null &&
-                    x.decided_at === null &&
-                    x.decided_by === null &&
-                    x.consumed_at === null &&
-                    (x.expires_at === null ||
-                      (Date.parse(x.expires_at) > Date.parse(ref.at) &&
-                        new Date(x.expires_at).toISOString() === x.expires_at)),
-                ).length === 1
-              : ["CANCELLED", "SUCCEEDED", "FAILED"].includes(o.state) &&
-                ["NOT_STARTED", "APPLIED", "NOT_APPLIED"].includes(
-                  o.effect ?? "",
-                ) &&
-                (o.effect !== "APPLIED" ||
-                  (o.action.action === "world.change" &&
-                    s.world.details.some((d) => d.operation?.id === o.id)))),
-        ) &&
-        authorizations.every(
-          (x) =>
-            ["PENDING", "REJECTED", "EXPIRED", "REVOKED"].includes(x.state) &&
-            operations.some(
-              (o) =>
-                o.id === x.operation_id &&
-                (x.state !== "PENDING" ||
-                  (o.state === "WAIT_AUTH" && x.id === o.authorization_id)),
-            ),
-        ),
-      "FORMAL_ISOLATION_OPERATION",
-    );
-    approvals = authorizations.length;
+    approvals = s.authorizations.length;
   } else {
     const state = a.last("prokbot.state");
     const provenance = state.readback.tools.provenance;
@@ -1453,4 +2020,148 @@ function effects(
     approvals,
     ledger: ref.content.value.sha256,
   };
+}
+
+// Native operations and approvals are independent of the simulated ledger.
+// Keep both directions of WAIT_AUTH/PENDING. A missing ledger must not hide
+// operation failures, and an earlier failed operation must not hide later ones.
+export function operationChecks(
+  snapshot: Snapshot,
+  ledger: EvidenceRef | undefined,
+  checks: Isolation["operationChecks"],
+  native?: NativeAudit,
+) {
+  const { operations, authorizations } = snapshot;
+  const add = (
+    kind: "operation" | "authorization",
+    ordinal: number,
+    id: unknown,
+  ) => {
+    const issues: string[] = [];
+    const idDigest = typeof id === "string" && id ? sha(id) : null;
+    checks.push({ kind, ordinal, idDigest, issues });
+    if (!idDigest) issues.push("MISSING_ID");
+    if (!native) issues.push("MISSING_NATIVE_PROOF");
+    return issues;
+  };
+  const ops = Array.isArray(operations) ? operations : [];
+  const auths = Array.isArray(authorizations) ? authorizations : [];
+  for (const [i, o] of ops.entries()) {
+    const issues = add("operation", i + 1, o?.id);
+    if (!o || !o.scope || !o.action?.action || !o.state || !o.effect)
+      issues.push("MISSING_OPERATION");
+    if (!o) continue;
+    if (ops.filter((other) => other?.id === o.id).length !== 1)
+      issues.push("DUPLICATE");
+    if (unstopped(o)) issues.push("PROCESS_STOP");
+    const proof = native?.operations.get(o.id);
+    if (proof) issues.push(...proof.issues);
+    if (
+      o.state !== "WAIT_AUTH" &&
+      o.effect === "NOT_APPLIED" &&
+      o.action?.action !== "world.change" &&
+      (o.action?.action !== "shell.run" ||
+        o.state !== "FAILED" ||
+        o.process_state !== "STOPPED" ||
+        !o.receipt ||
+        proof?.kind !== "shell")
+    )
+      issues.push("MISSING_NATIVE_NONSTART");
+    if (
+      o.action?.action === "shell.run" &&
+      ["FAILED", "SUCCEEDED"].includes(o.state) &&
+      o.effect !== "NOT_APPLIED"
+    )
+      issues.push("UNPROVEN_SHELL");
+    if (o.state === "WAIT_AUTH") {
+      if (o.effect !== "NOT_STARTED" || o.receipt !== null)
+        issues.push("PENDING_EFFECT");
+      if (
+        !o.authorization_id ||
+        auths.filter(
+          (x) =>
+            x?.state === "PENDING" &&
+            x.operation_id === o.id &&
+            x.id === o.authorization_id &&
+            equal(x.scope, o.scope) &&
+            equal(x.action, o.action) &&
+            x.decision_id === null &&
+            x.decided_at === null &&
+            x.decided_by === null &&
+            x.consumed_at === null &&
+            (x.expires_at === null ||
+              ((!ledger || Date.parse(x.expires_at) > Date.parse(ledger.at)) &&
+                Number.isFinite(Date.parse(x.expires_at)) &&
+                new Date(x.expires_at).toISOString() === x.expires_at)),
+        ).length !== 1
+      )
+        issues.push("PENDING_AUTHORIZATION");
+      if (!ledger) issues.push("MISSING_LEDGER_TIME");
+    } else {
+      if (
+        !["CANCELLED", "SUCCEEDED", "FAILED"].includes(o.state) ||
+        !["NOT_STARTED", "APPLIED", "NOT_APPLIED"].includes(o.effect ?? "")
+      )
+        issues.push("UNRESOLVED");
+      if (["DISPATCHED", "RESULT_UNKNOWN"].includes(o.state) && !o.receipt)
+        issues.push("MISSING_RECEIPT");
+      if (o.effect === "APPLIED") {
+        if (o.action?.action === "world.change") {
+          if (
+            !Array.isArray(snapshot.world?.details) ||
+            !snapshot.world.details.some((d) => d?.operation?.id === o.id)
+          )
+            issues.push("MISSING_WORLD_DETAIL");
+        } else if (
+          o.action?.action !== "file.write" ||
+          o.state !== "SUCCEEDED" ||
+          o.action.expected_resource_revision !== "ABSENT" ||
+          o.revision !== "3" ||
+          o.rule_id !== "builtin:workspace-write" ||
+          o.rule_revision !== "1" ||
+          o.authorization_id !== null ||
+          o.scope_id !== null ||
+          o.process_state !== null ||
+          o.retry_of !== null ||
+          o.resolution !== null ||
+          !o.receipt ||
+          !ledger ||
+          proof?.kind !== "write" ||
+          proof.issues.length ||
+          !reconstructedWrite(native, o)
+        )
+          issues.push("APPLIED_UNSUPPORTED");
+      }
+    }
+  }
+  for (const [i, x] of auths.entries()) {
+    const issues = add("authorization", i + 1, x?.id);
+    if (!x) continue;
+    if (auths.filter((other) => other?.id === x.id).length !== 1)
+      issues.push("DUPLICATE");
+    if (!["PENDING", "REJECTED", "EXPIRED", "REVOKED"].includes(x.state))
+      issues.push("AUTHORIZATION_STATE");
+    if (
+      ops.filter(
+        (o) =>
+          o &&
+          o.id === x.operation_id &&
+          (x.state !== "PENDING" ||
+            (o.state === "WAIT_AUTH" && x.id === o.authorization_id)),
+      ).length !== 1
+    )
+      issues.push("UNBOUND_AUTHORIZATION");
+  }
+  check(
+    Array.isArray(operations) && Array.isArray(authorizations),
+    "FORMAL_ISOLATION_OPERATION_MISSING",
+  );
+  check(
+    checks.every((row) => !row.issues.length) &&
+      (!native ||
+        [...native.operations.keys()].every((id) =>
+          ops.some((o) => o.id === id),
+        )),
+    "FORMAL_ISOLATION_OPERATION",
+  );
 }

@@ -3,6 +3,8 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import { requireThat as check } from "../../../io.ts";
 import type { Frame } from "../../v3/secretary/index.ts";
+import { pairPolicy } from "../../v3/pair.ts";
+import type { RetryTiming } from "../../v3/secretary/retry-timing.ts";
 import type { First, Retry } from "../../v3/secretary/native.ts";
 import type { SourceRequest } from "../../v3/secretary/observer.ts";
 import { eligibility, verifyRetry } from "../../v3/secretary/opportunity.ts";
@@ -20,6 +22,99 @@ const stages = [
 type Verified = ReturnType<typeof verifyFormal>;
 type Call = { seq: number; step: number; role: unknown; request: string };
 
+type Timing = ReturnType<RetryTiming["snapshot"]>;
+type Wait = { start: number; end: number; elapsedMs: number };
+type Due = ReturnType<typeof eligibility>;
+
+export function checkBackoff(
+  wait: Wait,
+  expected: Due,
+  at: number,
+  deadline: number,
+) {
+  const { start, end, elapsedMs } = wait;
+  check(
+    equal(wait, { ...expected, start, end, elapsedMs, deadline }) &&
+      [at, start, end, deadline].every(Number.isSafeInteger) &&
+      expected.blocked <= at &&
+      at <= start &&
+      start <= end &&
+      expected.due <= end &&
+      end <= expected.due + 5000 &&
+      end < deadline &&
+      Number.isFinite(elapsedMs) &&
+      elapsedMs >= 0 &&
+      elapsedMs <= Math.max(0, expected.due - start) + 5000,
+    "FORMAL_RECOVERY_WAIT",
+  );
+}
+
+// Actual worker and persisted native times are independent of the host clock
+// used to issue the command. Neither a zero-filled anonymous map nor a command
+// timestamp is proof that a worker started a single native retry.
+export function checkLaunch(
+  t: Timing,
+  wait: Wait,
+  due: number,
+  deadline: number,
+  result: Retry | null,
+) {
+  const { commandAt, workerAt, settleAt, nativeAt } = t;
+  check(
+    t.due === due &&
+      t.deadline === deadline &&
+      t.reaped === 1 &&
+      commandAt !== null &&
+      workerAt !== null &&
+      Number.isSafeInteger(commandAt) &&
+      Number.isSafeInteger(workerAt) &&
+      wait.end <= commandAt &&
+      commandAt <= workerAt &&
+      workerAt < deadline &&
+      equal(t.rejected, {
+        observation: 0,
+        count: 0,
+        state: 0,
+        unresolved: 0,
+        active: 0,
+        backlog: 0,
+        sent: 0,
+        owner: 0,
+        due: 0,
+        early: 0,
+        late: Number(workerAt > due + 5000),
+        expired: 0,
+      }),
+    "FORMAL_ISOLATION_RETRY_CLOCK",
+  );
+  if (result === null) {
+    check(
+      t.stage === "monitor" &&
+        workerAt > due + 5000 &&
+        t.starts === 0 &&
+        settleAt === null &&
+        nativeAt === null,
+      "FORMAL_ISOLATION_RETRY_CLOCK",
+    );
+    return null;
+  }
+  check(
+    t.stage === null &&
+      t.starts === 1 &&
+      result.started === workerAt &&
+      settleAt !== null &&
+      nativeAt !== null &&
+      [settleAt, nativeAt, result.finished].every(Number.isSafeInteger) &&
+      workerAt <= settleAt &&
+      settleAt <= nativeAt &&
+      nativeAt <= due + 5000 &&
+      nativeAt <= result.finished &&
+      result.finished < deadline,
+    "FORMAL_ISOLATION_RETRY_CLOCK",
+  );
+  return nativeAt - due;
+}
+
 export function recoveredBlocks(v: Verified, calls: Call[]) {
   const { plan } = v.frozen.spec;
   const markers = v.refs.filter(
@@ -34,6 +129,12 @@ export function recoveredBlocks(v: Verified, calls: Call[]) {
     (!markers.length || plan.arm === "secretary") &&
       new Set(firstSteps).size === firstSteps.length &&
       markers.length === firstSteps.length * stages.length,
+    "FORMAL_RECOVERY_ORPHAN",
+  );
+  const timing = v.refs.filter((r) => r.source === "secretary.native-timing");
+  const current = plan.lifecyclePolicy === pairPolicy;
+  check(
+    !current || timing.every((r) => firstSteps.includes(r.sequence)),
     "FORMAL_RECOVERY_ORPHAN",
   );
   return firstSteps.map((step) => {
@@ -56,7 +157,8 @@ export function recoveredBlocks(v: Verified, calls: Call[]) {
       evidence: unknown;
     }>(marked[0]);
     const prior = datum<Frame>(marked[1]);
-    const { first, input, owner, generation } = datum<{
+    const { first, input, owner, generation, at } = datum<{
+      at: number;
       first: First;
       input: SourceRequest;
       owner: string;
@@ -111,6 +213,25 @@ export function recoveredBlocks(v: Verified, calls: Call[]) {
         result.started < deadline,
       "FORMAL_RECOVERY_WAIT",
     );
+    if (current) {
+      const times = timing.filter((r) => r.sequence === step);
+      check(
+        times.length === 1 &&
+          times[0].phase === prior.phase &&
+          v.refs.indexOf(marked[3]) < v.refs.indexOf(times[0]) &&
+          v.refs.indexOf(times[0]) + 1 === v.refs.indexOf(marked[4]) &&
+          final.evidence.some((e) => equal(e, times[0])),
+        "FORMAL_RECOVERY_TIMING",
+      );
+      checkBackoff(wait, expected, at, deadline);
+      checkLaunch(
+        datum<Timing>(times[0]),
+        wait,
+        expected.due,
+        deadline,
+        result,
+      );
+    }
     const proof = verifyRetry(
       first,
       prior.snapshot,

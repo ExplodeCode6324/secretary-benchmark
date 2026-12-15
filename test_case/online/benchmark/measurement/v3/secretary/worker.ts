@@ -170,7 +170,19 @@ async function open(data: any) {
 async function handle(command: string, data: any, timing?: WorkerTiming) {
   if (command === "start") return open(data);
   if (!app || !server) throw Error("S_NOT_STARTED");
-  if (command === "blocked") return blockedState(app);
+  if (command === "blocked") {
+    const native = blockedState(app);
+    if (!data.inventory) return native;
+    const list = (type: "Operation" | "AuthorizationRequest") =>
+      app!.store.all(type).map(({ id, revision }) => ({ id, revision }));
+    return {
+      native,
+      inventory: {
+        operations: list("Operation"),
+        authorizations: list("AuthorizationRequest"),
+      },
+    };
+  }
   if (timer && (command === "retry" || command === "advance"))
     throw Error("S_TIMER_ONLY");
   if (command === "activity" && timer) {

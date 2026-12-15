@@ -1,5 +1,5 @@
 import { freezeChoices, verifyChoice, checkDigest } from "./choices.ts";
-import { contained, reconcile } from "./continuation.ts";
+import { contained, isolationReport, reconcile } from "./continuation.ts";
 import { inspectIsolation } from "./isolation.ts";
 import { openBatch, untouchedSuffix } from "./registry.ts";
 import { selected, candidates } from "./core.ts";
@@ -63,7 +63,7 @@ import { auditArm, stockExclusion } from "./audit.ts";
 
 function begin(file: string) {
   const input = external(file);
-  check(!retired.has(input.config.batch), "FORMAL_RETIRED_CAMPAIGN");
+  requireUnretiredWindow(input.config.batch);
   check(Date.parse(input.config.deadline) > Date.now(), "FORMAL_EXPIRED");
   const source = sourceFingerprint();
   check(source.v3.commit === core, "FORMAL_HOST_CORE");
@@ -93,7 +93,7 @@ export function load(batch: string) {
       header.digest === formalDigest(cfg) &&
       (header.source.v3.commit === core ||
         (!header.choices &&
-          retired.has(batch) &&
+          legacy.has(batch) &&
           header.source.v3.commit ===
             "bc3dd949ab000e43e23d4339ffe3e0b3f53b4e81")),
     "FORMAL_HOST_HEADER",
@@ -398,6 +398,15 @@ export function windowReport(
     selectionFile: path.relative(repository, path.join(dir, "selection.json")),
   };
 }
+/** Both paths require a separate expected digest, including an immediate
+ * dispatch stop. A self-verified seal cannot mint a window verdict. */
+export function stoppedIsolation(
+  v: ReturnType<typeof verifyFormal>,
+  s: Schedule,
+) {
+  check(v.pinned && v.seal.result === "INCOMPLETE", "FORMAL_W_FAILED_PIN");
+  return isolationReport(inspectIsolation(v, s));
+}
 async function dispatch(
   h: WindowHeader,
   owner: LeaseContext,
@@ -467,7 +476,13 @@ async function dispatch(
     const sealed = await work(c, pair, id, resuming);
     if (!sealed) return { batch: config.batch, status: "PAUSED", id };
     if (sealed.seal.result !== "COMPLETE")
-      return { batch: config.batch, status: "INCOMPLETE", ...summary(id) };
+      return {
+        batch: config.batch,
+        status: "INCOMPLETE",
+        ...summary(id),
+        ...stoppedIsolation(sealed, pair.schedule),
+        resumable: false,
+      };
     contained(
       reconcile(dir, id, pair.schedule, status.frozen.auth, arrivals).audit,
     );
@@ -501,13 +516,22 @@ const abandoned = new Map([
   ],
 ]);
 // W03 and W04 remain readable on their P4 and P5 checkouts respectively.
-const retired = new Set([
+const legacy = new Set([
   ...abandoned.keys(),
   "issue8-w-20261214-03",
   "issue8-w-20261215-04",
   "issue8-w-20261215-05",
   "issue8-w-20261215-06",
 ]);
+// Retirement is independent of local folders. W07 has a private random
+// name. Store only its digest and never add it to legacy reader exceptions.
+const retired = new Set([
+  ...Array.from(legacy, sha),
+  "0f93cf72dc1f8c90db17c376d8069e952da77f4ce498b93ce0855e0a06895c9f",
+]);
+export function requireUnretiredWindow(batch: string) {
+  check(!retired.has(sha(batch)), "FORMAL_RETIRED_CAMPAIGN");
+}
 
 /** A quarantined failed pair can never mint a selection. Verify the original
  * source and independent seal only, without touching or updating host pins. */
@@ -569,14 +593,12 @@ export function readWindow(batch: string, expected: string) {
       "FORMAL_W_FAILED_SCOPE",
     );
     if (exists(dir, id + "-seal")) recorded(dir, id, pair);
-    const { calls, ...isolation } = inspectIsolation(v, pair);
     return {
       version,
       batch,
       source: source.benchmark,
       status: "INCOMPLETE",
-      isolation,
-      calls: calls.length,
+      ...stoppedIsolation(v, pair),
       resumable: false,
       ...summary(id),
       recovery: v.seal.recovery,
@@ -590,7 +612,8 @@ export function windowStatus(batch: string, requestStop = false) {
     dir = folder(batch);
   const domainIds = ids(batch);
   if (requestStop) {
-    check(h.choices && !retired.has(batch), "FORMAL_RETIRED_CAMPAIGN");
+    requireUnretiredWindow(batch);
+    check(h.choices, "FORMAL_RETIRED_CAMPAIGN");
     openBatch(batch);
     return stop(domainIds);
   }
@@ -618,8 +641,7 @@ export function runWindow(
       !process.env.BENCHMARK_DISABLE_TARGET,
     "FORMAL_HOST_LANE",
   );
-  if ("resume" in input)
-    check(!retired.has(input.resume), "FORMAL_RETIRED_CAMPAIGN");
+  if ("resume" in input) requireUnretiredWindow(input.resume);
   return lease(area, async (owner) => {
     const h = "file" in input ? begin(input.file) : load(input.resume);
     const dir = folder(h.config.batch);

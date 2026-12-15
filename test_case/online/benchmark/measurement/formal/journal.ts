@@ -462,6 +462,8 @@ export function verifyFormal(root: string, expectedDigest?: string) {
     timeline,
     seal,
     digest,
+    // Runtime provenance only. Self-verification alone cannot authorize isolation.
+    pinned: expectedDigest !== undefined,
     load: (ref: ContentRef) => load(root, ref),
     json: (ref: ContentRef): unknown => JSON.parse(load(root, ref).toString()),
   };

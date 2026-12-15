@@ -11,9 +11,12 @@ import {
 import { pgRunning, controlID, type Database } from "../../../postgres.ts";
 import { SandboxLedger } from "../../v2/sandbox-ledger.ts";
 import { createFormalAdapter, type Frame } from "../../v3/secretary/index.ts";
-import { executeFormal, type ExecutionOptions } from "../run.ts";
+import { executeFormal, host, type ExecutionOptions } from "../run.ts";
 import { formalDigest } from "../contract.ts";
-import { formalRoot, load } from "../journal.ts";
+import { formalRoot, load, replay, type verifyFormal } from "../journal.ts";
+import { auditCall, evidence } from "../host/audit.ts";
+import { replayNative } from "./native-proof.ts";
+import type { FormalWire } from "../transport.ts";
 import { startFormalCapture } from "../capture.ts";
 import type { Schedule } from "../schedule/batch.ts";
 import { version } from "../schedule/workload.ts";
@@ -22,6 +25,38 @@ import { publish } from "./witness.ts";
 import { secretarySettings } from "./settings.ts";
 export { secretarySettings };
 export { secretaryEvidence } from "./lifecycle.ts";
+
+// capture.close() closes only the endpoint. executeFormal appends PAUSED
+// after the callback (including finally) exits. Verify here and on recovery.
+function checkPausedPrefix(run: string, freeze: string) {
+  const timeline: ReturnType<typeof verifyFormal>["timeline"] = [];
+  const root = formalRoot(run);
+  const h = replay(root, false, timeline);
+  check(
+    !h.failure && !h.pending && !h.owners.size && h.frozen.freeze === freeze,
+    "FORMAL_SECRETARY_PREFIX",
+  );
+  const source = {
+    ...h,
+    timeline,
+    load: (ref: Parameters<typeof load>[1]) => load(root, ref),
+    json: (ref: Parameters<typeof load>[1]) =>
+      JSON.parse(load(root, ref).toString()),
+  };
+  const { bytes } = evidence(source);
+  const wires = h.refs
+    .filter((r) => r.source === "capture.receipt")
+    .map((receipt) => {
+      const w = JSON.parse(bytes(receipt).toString()) as FormalWire;
+      check(w.request, "FORMAL_SECRETARY_WIRE");
+      return { ...w, receipt, body: JSON.parse(bytes(w.request).toString()) };
+    })
+    .sort((a, b) => a.seq - b.seq);
+  check(wires.length === h.wire.size, "FORMAL_SECRETARY_WIRE");
+  wires.forEach((w, i) => auditCall(source, w, i, bytes));
+  const proof = replayNative(source, wires);
+  check(proof.complete, "FORMAL_SECRETARY_PROOF");
+}
 
 function recovery(
   root: string,
@@ -41,6 +76,7 @@ function recovery(
       };
     };
     if (cursor) {
+      checkPausedPrefix(spec.plan.run, frozen.freeze);
       const stop = evidence("secretary.stopped");
       const ledger = evidence("secretary.ledger");
       const boot = evidence("secretary.boot");
@@ -262,6 +298,8 @@ export async function executeSecretary(
         } finally {
           await capture.close();
         }
+        if (run.cursor() && run.cursor() < total && !host(run).h.failure)
+          checkPausedPrefix(spec.plan.run, run.frozen.freeze);
       }
     },
   );

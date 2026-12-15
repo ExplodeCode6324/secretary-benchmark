@@ -59,6 +59,10 @@ function observation(app: App) {
     .all<Operation>("Operation")
     .filter(
       (o) =>
+        (o.process != null && o.process.state !== "STOPPED") ||
+        (["shell.run", "program.run"].includes(o.action.action) &&
+          ["SUCCEEDED", "FAILED"].includes(o.state) &&
+          !o.process) ||
         o.effect === "UNKNOWN" ||
         ["RESULT_UNKNOWN", "DISPATCHED"].includes(o.state),
     )

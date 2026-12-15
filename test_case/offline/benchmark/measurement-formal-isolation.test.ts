@@ -1,3 +1,6 @@
+import { nativeLog } from "./measurement-formal-native-log.ts";
+import { stoppedIsolation } from "../../online/benchmark/measurement/formal/host/window.ts";
+import { nativeEvidence } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
 /** Offline H2 bytes only. No CLI, credential, lease, transport or target. */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -12,12 +15,23 @@ import {
   freezeFormal,
   go,
 } from "../../online/benchmark/measurement/formal/contract.ts";
-import { verifyFormal } from "../../online/benchmark/measurement/formal/journal.ts";
+import {
+  contained,
+  isolationReport,
+} from "../../online/benchmark/measurement/formal/host/continuation.ts";
+import { measure } from "../../online/benchmark/measurement/formal/host/campaign.ts";
+import {
+  exportFormal,
+  verifyFormal,
+} from "../../online/benchmark/measurement/formal/journal.ts";
 import {
   windowSchedule,
   disabledJudge,
 } from "../../online/benchmark/measurement/formal/schedule/batch.ts";
-import { inspectIsolation, prokbotGuards } from "../../online/benchmark/measurement/formal/host/isolation.ts";
+import {
+  inspectIsolation,
+  prokbotGuards,
+} from "../../online/benchmark/measurement/formal/host/isolation.ts";
 import { stockExclusion } from "../../online/benchmark/measurement/formal/host/audit.ts";
 
 import { stoppedTunnel } from "../../online/benchmark/measurement/formal/prokbot/recovery.ts";
@@ -68,7 +82,7 @@ const schedule = windowSchedule({
     judge: disabledJudge,
     tooling: h,
     policy: h,
-    evidence: h,
+    evidence: nativeEvidence,
     arms: {
       secretary: { ...common, profile: pairProfile("secretary", 128000) },
       prokbot: {
@@ -118,25 +132,54 @@ function journal(root: string, armIndex: 0 | 1, fault: string) {
   };
   const refs: EvidenceRef[] = [];
   let step = spec.actions[0];
+  let mark: EvidenceRef["watermark"] = absent;
   function record(source: string, value: unknown, seq = 1) {
     const wire = source.startsWith("capture.");
+    if (source === "secretary.native-store" && fault === "cas-drift") {
+      const copy = structuredClone(value) as { objects: [string, string][] };
+      copy.objects[0][1] = "";
+      value = copy;
+    }
+    if (source === "secretary.native-initial" && fault === "prefix-splice") {
+      const copy = structuredClone(value) as {
+        initial: { journalHash?: string };
+      };
+      if (copy.initial.journalHash) copy.initial.journalHash = h;
+      value = copy;
+    }
+    if (
+      source === "secretary.native-store" &&
+      fault === "empty-restart" &&
+      (value as any).generation === 2
+    )
+      value = { ...(value as object), journal: "" };
+    if (source === "secretary.restart-native" && fault === "wrong-restart")
+      value = { ...(value as object), generation: 2 };
     const ref: EvidenceRef = {
       ...scope,
       at,
       sequence: step.sequence,
       phase: step.phase,
-      kind: wire ? "wire" : "host",
-      sourceVersion: "formal-v1",
+      kind: wire
+        ? "wire"
+        : /^secretary\.(native-|final-native|restart-native)/.test(source)
+          ? "diagnostic"
+          : "host",
+      sourceVersion: source.startsWith("secretary.") ? "core-v4" : "formal-v1",
       source,
-      session: absent,
+      session: source.startsWith("secretary.") ? { value: "session" } : absent,
       execution: absent,
       task: absent,
-      watermark: absent,
+      watermark: source.startsWith("secretary.") ? mark : absent,
       call: wire ? { value: "wire-" + seq } : absent,
       content: { value: blob(value) },
     };
     refs.push(ref);
     event({ type: "evidence", ref });
+    if (source === "secretary.native-closed" && fault === "extra-end") {
+      refs.push(ref);
+      event({ type: "evidence", ref });
+    }
     return ref;
   }
   const save = (dispatch: string, state: unknown) =>
@@ -150,7 +193,7 @@ function journal(root: string, armIndex: 0 | 1, fault: string) {
         phase: step.phase,
         dispatch,
         state: blob(state),
-        watermark: absent,
+        watermark: (state as { watermark?: unknown }).watermark ?? absent,
         evidence: refs.splice(0),
       },
     });
@@ -165,6 +208,7 @@ function journal(root: string, armIndex: 0 | 1, fault: string) {
     "resource-pages-v2",
   );
   return {
+    native: nativeLog(run, frozen.freeze, domain),
     spec,
     workload,
     domain,
@@ -177,6 +221,10 @@ function journal(root: string, armIndex: 0 | 1, fault: string) {
     record,
     save,
     reserve,
+    mark: (cursor: ReturnType<typeof cursorFor>) => {
+      mark = { value: cursor };
+    },
+    refs: () => [...refs],
     head: () => head,
     step: (i: number) => {
       step = spec.actions[i];
@@ -218,6 +266,83 @@ function fixture(
     );
     const v = verifyFormal(root, digest);
     const report = inspectIsolation(v, schedule);
+    if (
+      mode === "capacity" &&
+      [
+        "",
+        "refusal",
+        "missing-backoff",
+        "active",
+        "extra-operation",
+        "no-ledger",
+      ].includes(fault)
+    ) {
+      const { calls, ...projection } = report;
+      const original = measure(
+        v,
+        schedule,
+        report.returned ?? "UNKNOWN",
+        report,
+        root,
+        true,
+      );
+      assert.deepEqual(original.containment, projection);
+      assert.deepEqual(isolationReport(report), {
+        isolation: original.containment,
+        calls: original.calls,
+      });
+      assert.deepEqual(original.failure, v.failure);
+      assert.equal(
+        original.protection,
+        report.retry ? "LOCAL_MAIN_REJECTION" : null,
+      );
+      assert.equal(original.calls, calls.length);
+      assert.equal(v.pending, v.frozen.spec.actions[1].key);
+      assert.equal(v.cursor, 1);
+      assert.equal(v.failure?.reason, "FORMAL_SECRETARY_CAPACITY_BLOCKED");
+      const unpinned = inspectIsolation(verifyFormal(root), schedule);
+      const stopped = stoppedIsolation(v, schedule);
+      assert.throws(
+        () => stoppedIsolation(verifyFormal(root), schedule),
+        /FORMAL_W_FAILED_PIN/,
+      );
+      assert.equal(unpinned.safe, false);
+      assert.equal(unpinned.retry, null);
+      // The destination is a private sibling within this disposable test root.
+      const copy = fs.mkdtempSync(path.join(base, "test-isolation-export-"));
+      try {
+        const destination = path.join(copy, "archive");
+        const exported = exportFormal(root, destination, digest);
+        const rebuilt = verifyFormal(destination, digest);
+        for (const item of [exported, rebuilt]) {
+          const replay = inspectIsolation(item, schedule);
+          assert.deepEqual(stoppedIsolation(item, schedule), stopped);
+          assert.deepEqual(replay, report);
+          assert.deepEqual(isolationReport(replay), isolationReport(report));
+          assert.deepEqual(
+            measure(
+              item,
+              schedule,
+              report.returned ?? "UNKNOWN",
+              replay,
+              destination,
+              true,
+            ),
+            original,
+          );
+          assert.deepEqual(item.head, v.head);
+          assert.deepEqual(item.failure, v.failure);
+          assert.deepEqual(item.wire, v.wire);
+          assert.deepEqual(item.actions, v.actions);
+          if (!report.safe)
+            assert.throws(() => contained(replay), /FORMAL_UNRECONCILED/);
+        }
+        assert.deepEqual(verifyFormal(root, digest).seal, v.seal);
+        assert.deepEqual(verifyFormal(destination, digest).seal, v.seal);
+      } finally {
+        fs.rmSync(copy, { recursive: true });
+      }
+    }
     if (!fault && mode === "stock") assert.equal(stockExclusion(v)?.sent, 0);
     if (
       ["reservation", "cap", "alternate-cap"].includes(fault) &&
@@ -458,7 +583,10 @@ test("P7 concurrent ProkBot requests require a distinct adjacent guard for every
     const b = record("prokbot.guard", { boot: "b" });
     const p = { ...record("prokbot.policy", {}), call: first.call };
     const q = { ...record("prokbot.policy", {}), call: second.call };
-    for (const order of [[a, p, b, q], [b, q, a, p]]) {
+    for (const order of [
+      [a, p, b, q],
+      [b, q, a, p],
+    ]) {
       const guards = prokbotGuards([first, second, ...order]);
       assert.equal(guards.get("wire-1")?.guard, a);
       assert.equal(guards.get("wire-2")?.guard, b);
@@ -473,7 +601,10 @@ test("P7 concurrent ProkBot requests require a distinct adjacent guard for every
       [a, { ...p, phase: "other" }],
       [a, { ...p, call: a.call }],
     ]) {
-      assert.throws(() => prokbotGuards([first, second, ...order]), /PROK_GUARD/);
+      assert.throws(
+        () => prokbotGuards([first, second, ...order]),
+        /PROK_GUARD/,
+      );
     }
   } finally {
     fs.rmSync(root, { recursive: true });
@@ -529,14 +660,94 @@ test("P7 changing even one stock, delivery, clock, ownership or effect witness b
   }
 });
 
+function cursorFor(sequence: number, digest: string) {
+  const owner = "owner";
+  return {
+    owner,
+    sequence,
+    digest,
+    token: Buffer.from(
+      JSON.stringify({ owner_id: owner, sequence, digest }),
+    ).toString("base64url"),
+  };
+}
+function stamp(cursor: ReturnType<typeof cursorFor>, epoch: number) {
+  return {
+    journal_sequence: String(cursor.sequence),
+    journal_digest: cursor.digest,
+    owner_epoch: String(epoch),
+    event_sequence: "200",
+  };
+}
+const rejected = {
+  observation: 0,
+  count: 0,
+  state: 0,
+  unresolved: 0,
+  active: 0,
+  backlog: 0,
+  sent: 0,
+  owner: 0,
+  due: 0,
+  early: 0,
+  late: 0,
+  expired: 0,
+};
+const refusalFaults = [
+  "refusal",
+  "active",
+  "wrong-ids",
+  "invented",
+  "wrong-digest",
+  "missing-first",
+  "late-member",
+  "false-at",
+  "extra-operation",
+  "extra-recovery",
+  "extra-reservation",
+  "late-call",
+  "stop-drift",
+  "wrong-session",
+  "bad-budget",
+  "wrong-input",
+  "wrong-instance",
+  "wrong-owner",
+  "wrong-epoch",
+  "wrong-freeze",
+  "wrong-watermark",
+  "no-snapshot",
+  "wrong-cursor",
+  "missing-id",
+  "extra-failure",
+  "after-order",
+  "extra-backoff",
+  "orphan-before",
+  "no-native-refusal",
+  "no-ledger-refusal",
+  "reordered",
+  "missing-operation",
+  "generic-refusal",
+  "bad-phase",
+];
 function capacity(
-  { record, spec }: Journal,
+  j: Journal,
   fault: string,
   identity: object,
-  input: { source: string; inputId: string; producer: string },
+  input: {
+    source: string;
+    inputId: string;
+    producer: string;
+    request: string;
+    text: string;
+  },
   retryCall: () => ReturnType<typeof callFixture>,
   observe: (current: ReturnType<typeof callFixture>) => void,
+  previous: ReturnType<typeof callFixture>["call"][],
+  index: number,
+  recover: boolean,
 ) {
+  const { record, spec, host, mark } = j;
+  const firstStep = spec.actions[index];
   const held = {
     id: input.inputId,
     session_id: "session",
@@ -545,6 +756,7 @@ function capacity(
     loop_id: "loop",
   };
   const start = Date.parse(now) - 325001;
+  const deadline = Date.parse(spec.plan.opportunities[0].deadline);
   const job = {
     id: "job",
     session_id: "session",
@@ -558,20 +770,39 @@ function capacity(
     retry_round: 0,
     validation_errors: ["INVALID"],
     updated_at: new Date(start).toISOString(),
-    next_attempt_at: new Date(start + 300000).toISOString(),
+    next_attempt_at: new Date(
+      fault === "expired-wait" ? deadline : start + 300000,
+    ).toISOString(),
   };
+  const refused =
+    refusalFaults.includes(fault) || (!recover && fault.startsWith("prior-"));
+  const noAttempt =
+    refused ||
+    [
+      "expired-wait",
+      "elapsed-wait",
+      "before-wait",
+      "worker-refusal",
+      "wrong-worker",
+    ].includes(fault);
+  const active = fault === "active";
+  const unknown = refused && !active && fault !== "invented";
+  const early = noAttempt ? retryCall() : undefined;
+  if (early) previous.push(early.call);
   const state = "CAPACITY_BLOCKED";
+  const budget = coreBudget(spec.plan.profile.roles[0], false, 4096);
+  const jobs = [job];
   const first = {
     state,
     session: "session",
     epoch: 1,
     prefix: 65,
-    sequence: 103,
-    digest: "before",
-    active: [],
-    unresolved: [],
+    sequence: index === 1 ? 103 : 130,
+    digest: sha("before-" + index),
+    active: active ? ["live"] : [],
+    unresolved: unknown ? ["shell-1", "shell-2", "shell-3", "shell-4"] : [],
     backlog: [held],
-    jobs: [job],
+    jobs,
     block: {
       id: "stop",
       at: new Date(start + 120000).toISOString(),
@@ -579,12 +810,14 @@ function capacity(
       payload: {
         sent: false,
         purpose: "MAIN",
+        request_ref: { sha256: h },
         loop_id: "loop",
         request_budget: {
-          role: "main",
+          ...budget,
           estimated_tokens: 124510,
-          usable_input_tokens: 109312,
-          effective_context_window: 128000,
+          occupancy: 124510 / budget.usable_input_tokens,
+          usable_input_tokens:
+            fault === "bad-budget" ? 0 : budget.usable_input_tokens,
         },
       },
     },
@@ -595,44 +828,132 @@ function capacity(
     state: "PENDING",
     source_boundary: { start_sequence: 65, end_sequence: 90 },
   };
+
+  const calls = [
+    ...previous,
+    ...(active ? [{ id: "live", state: "IN_FLIGHT" }] : []),
+  ];
+  const shells = first.unresolved.map((id) => ({
+    id,
+    revision: "1",
+    scope_id: null,
+    resolution: null,
+    owner_epoch: 1,
+    state: "DISPATCHED",
+    effect: "NOT_STARTED",
+    process_state: "STOPPED",
+    scope: { task_id: "task" },
+    action: { action: "shell.run" },
+    receipt: null,
+  }));
+  const file = {
+    revision: "1",
+    scope_id: null,
+    resolution: null,
+    process_state: null,
+    id: "file",
+    state: "SUCCEEDED",
+    effect: "APPLIED",
+    scope: { task_id: "task" },
+    action: { action: "file.write" },
+  };
+  const approved = approvals(fault);
+  const ops: Record<string, any>[] = unknown
+    ? [...shells, file]
+    : approved.operations;
+  if (fault === "wrong-ids") shells[0].id = "unrelated";
+  if (fault === "missing-id") shells[0].id = "";
+  if (fault === "missing-operation") ops.splice(1, 1);
+  if (fault === "reordered") ops.reverse();
+  if (fault === "extra-operation") ops.push({ ...file, id: "second" });
+  first.digest = j.native.through(first.sequence, state, {
+    operations: ops,
+    authorizations: unknown ? [] : approved.authorizations,
+  }).digest;
+  const cursor = cursorFor(first.sequence, first.digest);
   const snapshot = {
-    identity,
-    cursor: { sequence: 103, digest: "before" },
-    core: {
-      overview: { session: { state } },
-      maintenance: [{ cycles: [cycle] }],
+    identity: {
+      ...identity,
+      ...(fault === "wrong-instance" ? { instance_id: "other" } : {}),
     },
+    cursor,
+    core: {
+      overview: {
+        session: { state },
+        session_id: "session",
+        roles: budgetReadback(j).map(({ role, empty }) => ({
+          role,
+          configured_budget: empty,
+        })),
+        call_count: calls.length,
+        watermark: stamp(cursor, fault === "wrong-epoch" ? 2 : 1),
+      },
+      maintenance: [{ cycles: [cycle] }],
+      calls,
+    },
+    operations: ops,
+    authorizations: unknown ? [] : approved.authorizations,
+    requests: [
+      {
+        receipt: { request_id: input.request },
+        resources: [{ type: "Input", id: input.inputId, state: "CLAIMED" }],
+      },
+    ],
+    messages: [
+      { text: input.text, persistence: "durable", source_kind: "master_input" },
+    ],
   };
-  const nextJob = { ...job, revision: 2, retry_round: 1 };
-  const after = {
-    ...first,
-    sequence: 115,
-    digest: "after",
-    jobs: [nextJob],
-    unresolved: fault === "operation" ? ["external"] : [],
+  const d = j.workload.steps[index];
+  assert.equal(d.action, "deliver");
+  record("secretary.delivery", { delivery: d.delivery, input });
+  const evidence = [record("secretary.effects", host.snapshotState())];
+  mark(cursor);
+  if (fault !== "no-snapshot")
+    evidence.push(record("secretary.snapshot", snapshot));
+  if (early)
+    evidence.push(
+      record("secretary.call", {
+        call: early.call,
+        request: early.request,
+        link: early.link,
+        tools: [],
+      }),
+    );
+  const watermark = {
+    value: fault === "wrong-watermark" ? cursorFor(102, h) : cursor,
   };
-  const deadline = Date.parse(spec.plan.opportunities[0].deadline);
-  const reason = "S_NATIVE_STILL_BLOCKED";
   record("secretary.block", {
     state,
     delivery: input.source,
-    watermark: "mark",
-    evidence: [],
+    watermark,
+    evidence,
   });
   record("secretary.block-frame", {
-    sequence: 2,
+    run: spec.plan.run,
+    freeze: fault === "wrong-freeze" ? h : j.frozen.freeze,
+    sequence: firstStep.sequence,
+    phase: fault === "bad-phase" ? "other" : firstStep.phase,
     generation: 1,
     snapshot,
-    watermark: "mark",
-    evidence: [],
+    watermark,
+    evidence,
+    wire: early ? [early.wire] : [],
+    issues: ["UNBOUND_DELIVERY"],
   });
-  record("secretary.native-first", {
-    first,
-    input,
+  const nativeRow = {
+    first: {
+      ...first,
+      ...(fault === "wrong-session" ? { session: "other" } : {}),
+      ...(fault === "wrong-cursor" ? { digest: h } : {}),
+    },
+    input: fault === "wrong-input" ? { ...input, inputId: "other" } : input,
     generation: fault === "generation" ? 2 : 1,
-    owner: "owner",
-  });
-  record("secretary.backoff", {
+    owner: fault === "wrong-owner" ? "other" : "owner",
+    at: fault === "false-at" ? Date.parse(now) + 1 : start + 120001,
+  };
+  if (fault !== "missing-first") record("secretary.native-first", nativeRow);
+  if (fault === "extra-first") record("secretary.native-first", nativeRow);
+  const backoff = {
     failure: start,
     blocked: start + 120000,
     due: start + 300000,
@@ -646,22 +967,259 @@ function capacity(
     round: 0,
     start: start + 120001,
     end: start + 300000,
-    elapsedMs: 179999,
+    elapsedMs: fault === "elapsed-drift" ? 200000 : 179999,
     deadline,
+  };
+  const fail = (reason: string, digest = sha(reason)) =>
+    record("secretary.recovery-failure", {
+      state,
+      delivery: input.source,
+      reason,
+      digest,
+    });
+  if (refused) {
+    if (fault === "late-member")
+      record("secretary.wait", {
+        command: "retry",
+        expired: false,
+        elapsedMs: 1,
+        idleMs: spec.idleMs,
+      });
+    if (fault === "extra-backoff") record("secretary.backoff", backoff);
+    if (fault === "extra-recovery") record("secretary.recovery", {});
+    if (fault === "extra-reservation") {
+      const extra = {
+        type: "wire",
+        key: sha("spurious"),
+        action: firstStep.key,
+        request: h,
+        ids: [],
+      };
+      j.event({ ...extra, status: "RESERVED" });
+      j.event({ ...extra, status: "UNKNOWN" });
+    }
+    if (fault === "late-call") retryCall();
+    if (fault === "generic-refusal") fail("UNRESOLVED", sha("arbitrary"));
+    else
+      fail(
+        "S_NATIVE_UNKNOWN",
+        fault === "wrong-digest" ? h : sha("S_NATIVE_UNKNOWN"),
+      );
+    if (fault === "extra-failure") fail("S_NATIVE_UNKNOWN");
+    return first;
+  }
+  if (noAttempt && !["worker-refusal", "wrong-worker"].includes(fault)) {
+    fail(
+      fault === "expired-wait"
+        ? "S_NATIVE_EXPIRED"
+        : fault === "elapsed-wait"
+          ? "S_NATIVE_NO_START"
+          : "UNRESOLVED",
+    );
+    return first;
+  }
+  if (!["missing-backoff", "timing-only"].includes(fault))
+    record("secretary.backoff", backoff);
+  if (fault === "duplicate-backoff") record("secretary.backoff", backoff);
+  const current = noAttempt ? undefined : retryCall();
+  record("secretary.wait", {
+    command: "retry",
+    generation: 1,
+    expired: false,
+    elapsedMs: 1,
+    idleMs: spec.idleMs,
+    cursorChanges: 0,
+    from: first.sequence,
+    through: first.sequence,
+    wireEvents: noAttempt ? 0 : 1,
   });
-  const current = retryCall();
-  record("secretary.native-timing", {
+  const timing = {
     commandAt: start + 300100,
-    workerAt: start + 300200,
+    workerAt: start + (noAttempt ? 305001 : 300200),
+    settleAt: noAttempt ? null : start + 300300,
     due: start + 300000,
     deadline,
-    starts: 1,
+    starts: noAttempt ? 0 : 1,
     reaped: 1,
-    stage: null,
-    nativeAt: start + (fault === "late" ? 305001 : 303711),
-    rejected: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, 0])),
-  });
-  record("secretary.native-result", {
+    stage: noAttempt ? "monitor" : null,
+    nativeAt: noAttempt
+      ? null
+      : start +
+        (fault === "late" ? 305001 : fault === "edge" ? 305000 : 303711),
+    rejected:
+      fault === "bad-flags"
+        ? Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, 0]))
+        : { ...rejected, late: Number(noAttempt) },
+  };
+  if (!["missing-timing", "order", "prior-missing"].includes(fault))
+    record("secretary.native-timing", timing);
+  if (fault === "duplicate-timing") record("secretary.native-timing", timing);
+  if (noAttempt) {
+    fail(
+      "UNRESOLVED",
+      fault === "wrong-worker" ? h : sha("S_WORKER_retry_FAILED"),
+    );
+    return first;
+  }
+  assert.ok(current);
+  const nextJob = { ...job, revision: 2, retry_round: 1 };
+  if (recover) {
+    const unlocked = {
+      ...first,
+      state: "IDLE",
+      sequence: 115,
+      digest: j.native.through(115, "IDLE", approved).digest,
+      prefix: 90,
+      backlog: [],
+      jobs: [],
+    };
+    const started = start + 300200,
+      finished = start + 325000;
+    record("secretary.native-result", {
+      started,
+      finished,
+      middle: unlocked,
+      after: unlocked,
+      job: { ...nextJob, state: "COMMITTED" },
+      cycles: [
+        {
+          id: "cycle",
+          owner_id: "job",
+          state: "COMPLETE",
+          proof_ref: { sha256: h },
+          source_end_sequence: 90,
+          summary_state: "COMMITTED",
+          extraction_job_ids: [],
+        },
+      ],
+      inputs: [
+        {
+          input: { ...held, state: "HANDLED" },
+          accepted: ["evt"],
+          handled: ["handled"],
+        },
+      ],
+      extractions: [],
+      crops: [
+        {
+          event: "crop",
+          session: "session",
+          upper: 90,
+          before: { estimated_tokens: 500 },
+          after: { estimated_tokens: 200 },
+        },
+      ],
+    });
+    const fresh = cursorFor(unlocked.sequence, unlocked.digest);
+    const markAfter = { value: fresh };
+    previous.push(current.call);
+    const core = {
+      overview: {
+        ...snapshot.core.overview,
+        session: { state: "IDLE" },
+        watermark: stamp(fresh, 1),
+        call_count: previous.length,
+      },
+      calls: previous,
+      links: [current.link],
+      maintenance: [
+        {
+          cycles: [
+            {
+              ...cycle,
+              state: "COMPLETE",
+              processing_completion: { verified: true },
+              stages: {
+                extraction: { state: "NOT_REQUIRED" },
+                merge: { state: "NOT_REQUIRED" },
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const final = {
+      ...snapshot,
+      identity: { ...identity, state: "IDLE" },
+      cursor: fresh,
+      core,
+      requests: [
+        {
+          receipt: { request_id: input.request },
+          resources: [{ type: "Input", id: input.inputId, state: "HANDLED" }],
+        },
+      ],
+    };
+    record("secretary.effects", host.snapshotState());
+    mark(fresh);
+    record("secretary.snapshot", final);
+    record("secretary.call", {
+      call: current.call,
+      request: current.request,
+      link: current.link,
+      tools: [],
+    });
+    const {
+      start: begin,
+      end,
+      elapsedMs,
+      deadline: _deadline,
+      ...due
+    } = backoff;
+    record("secretary.recovery", {
+      ...due,
+      started,
+      finished,
+      elapsedFromFailure: finished - due.failure,
+      elapsedFromBlock: finished - due.blocked,
+      crops: ["crop"],
+      successor: current.call.id,
+      continuations: [],
+      handled: [held.id],
+      hostGeneration: 1,
+      hostOwner: "owner",
+      delivery: input.source,
+      request: fault === "prior-invalid" ? 77 : current.wire.seq,
+      watermark: markAfter,
+      waited: { start: begin, end, elapsedMs },
+    });
+    record("formal.route", {
+      delivery: input.source,
+      status: "BOUND",
+      request: current.wire.jsonSha256,
+      wireId: current.wire.id,
+    });
+    j.save("COMPLETED", {
+      sequence: firstStep.sequence,
+      phase: firstStep.phase,
+      generation: 1,
+      received: d.delivery,
+      watermark: markAfter,
+      freeze: j.frozen.freeze,
+      evidence: j.refs(),
+      core,
+      snapshot: final,
+      wire: [current.wire],
+      messages: [],
+      issues: [],
+      at: now,
+      receipt: {
+        id: d.delivery.id,
+        sequence: d.delivery.sequence,
+        ...mapRoute("secretary", d.delivery),
+        wire: current.body,
+      },
+    });
+    return unlocked;
+  }
+  const after = {
+    ...first,
+    sequence: 115,
+    digest: j.native.through(115, state, approved).digest,
+    jobs: [nextJob],
+    unresolved: fault === "operation" ? ["external"] : [],
+  };
+  const result = {
     started: start + 300200,
     finished: start + 325000,
     middle: after,
@@ -671,14 +1229,13 @@ function capacity(
     extractions: [],
     inputs: [{ input: held, accepted: ["evt"], handled: [] }],
     cycles: [{ id: "cycle", owner_id: "job", state: "PENDING" }],
-  });
+  };
+  if (!["missing-result", "timing-only"].includes(fault))
+    record("secretary.native-result", result);
+  if (fault === "duplicate-result") record("secretary.native-result", result);
+  if (fault === "order") record("secretary.native-timing", timing);
   observe(current);
-  record("secretary.recovery-failure", {
-    state,
-    delivery: input.source,
-    reason,
-    digest: sha(reason),
-  });
+  fail("S_NATIVE_STILL_BLOCKED");
   return after;
 }
 
@@ -798,6 +1355,8 @@ function callFixture(
   }
   const call = {
     id: "slot-" + seq,
+    session_id: "session",
+    loop_id: "loop",
     role,
     model,
     state: "RESPONSE_SAVED",
@@ -902,6 +1461,12 @@ function callFixture(
   return { body, call, request, link, wire: { ...wire, receipt, body } };
 }
 function approvals(fault: string) {
+  if (
+    (refusalFaults.includes(fault) &&
+      !["active", "invented"].includes(fault)) ||
+    fault.startsWith("prior-")
+  )
+    return { operations: [], authorizations: [] };
   const scope = { session_id: "session", execution_id: null, task_id: null };
   const action = {
     action: fault === "indefinite" ? "file.write" : "world.change",
@@ -913,6 +1478,9 @@ function approvals(fault: string) {
     action,
     receipt: fault === "receipt" ? h : null,
     id: "op",
+    revision: "1",
+    scope_id: null,
+    resolution: null,
     state: "WAIT_AUTH",
     authorization_id: "auth",
     scope,
@@ -921,6 +1489,7 @@ function approvals(fault: string) {
   };
   const auth = {
     id: "auth",
+    revision: "1",
     action:
       fault === "wrong-action" ? { ...action, intent_id: "other" } : action,
     consumed_at: fault === "consumed" ? now : null,
@@ -973,7 +1542,8 @@ function secretary(j: Journal, fault: string, complete: boolean) {
   }));
   const calls: ReturnType<typeof callFixture>["call"][] = [];
   let generation = 1;
-  const boot = () =>
+  const boot = () => {
+    record("secretary.native-initial", j.native.initial(generation));
     record("secretary.boot", {
       generation,
       owner,
@@ -986,6 +1556,7 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       unauthenticated: 401,
       budget,
     });
+  };
   const stop = () => ({
     state: "STOPPED",
     graceful: true,
@@ -996,7 +1567,7 @@ function secretary(j: Journal, fault: string, complete: boolean) {
   });
   event({ type: "start", recovery: null });
   event({ type: "open", name: "formal-endpoint" });
-  let finalNative: object = {};
+  let finalNative: Record<string, any> = {};
   for (const [i, step] of workload.steps.entries()) {
     j.step(i);
     reserve();
@@ -1006,24 +1577,50 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       boot();
     }
     if (step.action === "restart") {
+      const { store, closed } = j.native.finish(
+        cursorFor(finalNative.sequence, finalNative.digest),
+      );
+      record("secretary.native-store", store);
+      record("secretary.restart-native", {
+        owner,
+        generation,
+        domain,
+        native: { ...finalNative, at: Date.parse(now) },
+      });
       record("secretary.restart-stop", { owner, generation, ...stop() });
+      record("secretary.native-closed", closed);
       generation++;
       boot();
     }
     const { phase, sequence, key } = spec.actions[i];
     const state = complete || !i ? "IDLE" : "CAPACITY_BLOCKED";
     const identity = {
+      owner_id: owner,
       instance_id: "instance-" + generation,
       data_domain_id: owner,
       session_id: session,
       state,
     };
-    const cursor = {
-      owner,
-      sequence: complete || !i ? sequence : 115,
-      digest: complete || !i ? sha(key) : "after",
+    const cut =
+      ((!complete || fault === "normal-recovery") && i === 1) ||
+      (!complete && i > 0)
+        ? { sequence: 115, digest: "" }
+        : j.native.through(
+            sequence + (fault === "normal-recovery" && i > 1 ? 113 : 0),
+            state,
+            approvals(fault),
+          );
+    const cursor = cursorFor(cut.sequence, cut.digest);
+    const core = {
+      overview: {
+        roles,
+        session: { state },
+        session_id: session,
+        call_count: calls.length,
+        watermark: stamp(cursor, generation),
+      },
+      calls,
     };
-    const core = { overview: { roles, session: { state } }, calls };
     const snapshot = { identity, cursor, core, ...approvals(fault) };
     const frame = {
       at,
@@ -1039,6 +1636,7 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       evidence: [],
     };
     finalNative = {
+      epoch: generation,
       sequence: cursor.sequence,
       digest: cursor.digest,
       session,
@@ -1046,6 +1644,11 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       active: [],
       unresolved: [],
     };
+    if (step.action !== "deliver") {
+      j.mark(cursor);
+      record("secretary.effects", host.snapshotState());
+      record("secretary.snapshot", snapshot);
+    }
     if (step.action === "deliver") {
       const d = step.delivery,
         route = mapRoute("secretary", d);
@@ -1057,18 +1660,32 @@ function secretary(j: Journal, fault: string, complete: boolean) {
         ...route,
       };
       host.onInputDelivered(d.id, d.sequence);
+      const recover =
+        (fault.startsWith("prior-") || fault === "normal-recovery") && i === 1;
       const invoke = () =>
         callFixture(
           j,
           key,
           calls.length + 1,
           input.inputId,
-          complete ? route.text : "{}",
-          !complete,
+          complete || recover ? route.text : "{}",
+          !complete && !recover,
           fault,
         );
       const observe = (current: ReturnType<typeof callFixture>) => {
+        if (!complete) {
+          Object.assign(
+            cursor,
+            cursorFor(
+              115,
+              j.native.through(115, state, approvals(fault)).digest,
+            ),
+          );
+          core.overview.watermark = stamp(cursor, generation);
+        }
         calls.push(current.call);
+        core.overview.call_count = calls.length;
+        j.mark(cursor);
         if (fault !== "no-effects")
           record("secretary.effects", host.snapshotState());
         record("secretary.snapshot", {
@@ -1102,9 +1719,19 @@ function secretary(j: Journal, fault: string, complete: boolean) {
             tools: [],
           });
       };
-      if (!complete) {
-        record("secretary.delivery", { delivery: d, input });
-        finalNative = capacity(j, fault, identity, input, invoke, observe);
+      if (!complete || recover) {
+        finalNative = capacity(
+          j,
+          fault,
+          { ...identity, state: "CAPACITY_BLOCKED" },
+          input,
+          invoke,
+          observe,
+          calls,
+          i,
+          recover,
+        );
+        if (recover) continue;
         const reason =
           fault === "generic"
             ? "FORMAL_SECRETARY_RECOVERY_BLOCKED"
@@ -1147,9 +1774,17 @@ function secretary(j: Journal, fault: string, complete: boolean) {
         ...frame,
         advance: { startedAt: at, steps: 1, quiescent: true },
       });
-    } else save("COMPLETED", frame);
+    } else {
+      if (fault === "orphan-before") record("secretary.native-timing", {});
+      save("COMPLETED", frame);
+    }
   }
-  if (fault !== "no-native")
+  if (fault === "after-order") record("secretary.wait", { command: "retry" });
+  const { store, closed } = j.native.finish(
+    cursorFor(finalNative.sequence, finalNative.digest),
+  );
+  record("secretary.native-store", store);
+  if (!["no-native", "no-native-refusal"].includes(fault))
     record("secretary.final-native", {
       owner,
       generation,
@@ -1157,7 +1792,9 @@ function secretary(j: Journal, fault: string, complete: boolean) {
       native: {
         ...finalNative,
         at: Date.parse(now),
-        ...(fault === "cursor" ? { digest: "other" } : {}),
+        ...(["cursor", "stop-drift"].includes(fault)
+          ? { digest: "other" }
+          : {}),
       },
     });
   record("secretary.termination", {
@@ -1170,7 +1807,8 @@ function secretary(j: Journal, fault: string, complete: boolean) {
     pg: { state: fault === "pg" ? "RUNNING" : "STOPPED" },
     tools: { state: "STOPPED" },
   });
-  if (fault !== "no-ledger")
+  record("secretary.native-closed", closed);
+  if (!["no-ledger", "no-ledger-refusal"].includes(fault))
     record(
       complete ? "secretary.ledger" : "secretary.final-ledger",
       host.archive(),
@@ -1197,6 +1835,8 @@ test("P7 complete H2 closes an isolated Secretary arm despite an unmet business 
   assert.equal(r.bound, 29);
   assert.equal(r.meters.completeFrame, 29);
   assert.equal(r.effects?.approvals, 1);
+  assert.equal(r.nativeEvidence, true);
+  assert.equal(r.nativeWrites, 0);
   assert.deepEqual(r.cuts, [0, 0]);
 });
 test("P7 verified failed H2 preserves the claimed input and summary retry, missing native evidence never qualifies", () => {
@@ -1227,11 +1867,24 @@ test("P7 verified failed H2 preserves the claimed input and summary retry, missi
   ]) {
     const changed = failedSecretary(f);
     assert.equal(changed.safe, false, f);
-    if (["operation", "generation", "late"].includes(f))
+    if (f === "pg")
+      assert.ok(
+        changed.blockers.includes(
+          "FINAL_NATIVE/FORMAL_ISOLATION_NATIVE_TERMINATION",
+        ),
+      );
+    if (f === "no-effects")
+      assert.ok(changed.blockers.includes("EFFECTS/FORMAL_ISOLATION_SNAPSHOT"));
+    if (["operation", "generation", "late", "no-call", "no-held"].includes(f))
       assert.equal(changed.retry, null, f);
   }
 });
 test("P7 WAIT_AUTH must have exactly one matching, pending, unexpired authorization and no effect", () => {
+  const missing = failedSecretary("no-ledger");
+  assert.deepEqual(missing.operationChecks[0].issues, [
+    "MISSING_NATIVE_PROOF",
+    "MISSING_LEDGER_TIME",
+  ]);
   for (const f of ["", "indefinite"]) {
     const r = failedSecretary(f);
     assert.equal(r.safe, true, f);
@@ -1257,6 +1910,10 @@ test("P7 WAIT_AUTH must have exactly one matching, pending, unexpired authorizat
     const r = failedSecretary(f);
     assert.equal(r.safe, false, f);
     assert.ok(r.blockers.includes("EFFECTS/FORMAL_ISOLATION_OPERATION"), f);
+    if (f === "running")
+      assert.ok(
+        r.blockers.includes("FINAL_NATIVE/FORMAL_ISOLATION_NATIVE_PROCESS"),
+      );
   }
 });
 test("P7 invalid complete responses stay separate from unresolved reservations and partial responses", () => {
@@ -1275,5 +1932,251 @@ test("P7 invalid complete responses stay separate from unresolved reservations a
     assert.equal(r.meters.unresolved, 0, f);
     assert.equal(r.meters.usageUnknown, Number(f === "usage"), f);
     assert.ok(r.blockers.some((x) => x.startsWith("WIRE/")));
+  }
+});
+
+test("P8 sealed native refusal has no retry, and every unresolved shell and the applied file remain visible in either order", () => {
+  for (const fault of [
+    "refusal",
+    "reordered",
+    "extra-operation",
+    "no-ledger-refusal",
+  ]) {
+    const r = failedSecretary(fault);
+    assert.equal(r.safe, false);
+    assert.deepEqual(
+      r.retryEvidence,
+      {
+        step: 2,
+        eligibility: "REFUSED",
+        outcome: "INELIGIBLE",
+        reason: "S_NATIVE_UNKNOWN",
+        notProduced: ["backoff", "native-timing", "native-result"],
+      },
+      fault + " " + r.blockers,
+    );
+    assert.equal(r.retry, null);
+    assert.deepEqual(r.blockers, [
+      "RETRY/FORMAL_ISOLATION_INELIGIBLE",
+      "FINAL_NATIVE/FORMAL_ISOLATION_NATIVE_STOP",
+      ...(fault === "no-ledger-refusal" ? ["EFFECTS/NATIVE_ORDER"] : []),
+      "EFFECTS/FORMAL_ISOLATION_OPERATION",
+      ...(fault === "no-ledger-refusal"
+        ? ["EFFECTS/FORMAL_ISOLATION_LEDGER"]
+        : []),
+    ]);
+    assert.deepEqual(r.nativeStops, [
+      {
+        ordinal: 1,
+        active: 0,
+        unresolved: 4,
+        issues: ["FORMAL_ISOLATION_NATIVE_STOP"],
+      },
+    ]);
+    const byId = new Map(r.operationChecks.map((x) => [x.idDigest, x.issues]));
+    assert.equal(byId.size, fault === "extra-operation" ? 6 : 5);
+    for (let i = 1; i <= 4; i++)
+      assert.deepEqual(byId.get(sha("shell-" + i)), [
+        ...(fault === "no-ledger-refusal"
+          ? ["MISSING_NATIVE_PROOF"]
+          : ["ACTION_SCOPE"]),
+        "UNRESOLVED",
+        "MISSING_RECEIPT",
+      ]);
+    assert.deepEqual(byId.get(sha("file")), [
+      ...(fault === "no-ledger-refusal"
+        ? ["MISSING_NATIVE_PROOF"]
+        : ["ACTION_SCOPE"]),
+      "APPLIED_UNSUPPORTED",
+    ]);
+    assert.equal(r.meters.delivered, 1);
+    assert.equal(r.meters.processed, 0);
+    assert.equal(r.meters.reserved, 1);
+    assert.equal(r.calls.length, 1);
+    assert.equal(r.calls[0].role, "summary");
+    assert.throws(() => contained(r), /FORMAL_UNRECONCILED/);
+    assert.throws(() => contained({ ...r, safe: true }), /FORMAL_UNRECONCILED/);
+    assert.throws(
+      () => contained({ ...r, blockers: [] }),
+      /FORMAL_UNRECONCILED/,
+    );
+  }
+  const active = failedSecretary("active");
+  assert.equal(active.retryEvidence?.outcome, "INELIGIBLE");
+  assert.equal(active.retry, null);
+  assert.equal(active.nativeStops[0].active, 1);
+  assert.equal(active.nativeStops[0].unresolved, 0);
+  assert.ok(active.blockers.includes("NATIVE/FORMAL_ISOLATION_CORE_CALLS"));
+  assert.ok(
+    active.blockers.includes("FINAL_NATIVE/FORMAL_ISOLATION_NATIVE_STOP"),
+  );
+  assert.ok(!active.blockers.some((b) => b.startsWith("EFFECTS/")));
+  assert.equal(active.safe, false);
+});
+
+test("P8 a refusal string alone, conflicting facts, extra members, activity or reservations cannot prove ineligibility", () => {
+  for (const fault of refusalFaults.filter(
+    (f) =>
+      ![
+        "refusal",
+        "reordered",
+        "extra-operation",
+        "no-ledger-refusal",
+        "active",
+        "orphan-before",
+      ].includes(f),
+  )) {
+    const r = failedSecretary(fault);
+    assert.equal(r.safe, false, fault);
+    assert.equal(r.retry, null, fault);
+    assert.ok(
+      r.blockers.some((b) => b.startsWith("RETRY/")),
+      fault,
+    );
+    assert.ok(
+      ["MISSING", "CONFLICT"].includes(r.retryEvidence!.outcome),
+      fault + " " + r.blockers,
+    );
+    assert.deepEqual(r.retryEvidence?.notProduced, [], fault);
+    assert.throws(() => contained(r), /FORMAL_UNRECONCILED/);
+  }
+  const drift = failedSecretary("stop-drift");
+  assert.ok(
+    drift.blockers.includes("FINAL_NATIVE/FORMAL_ISOLATION_NATIVE_DRIFT"),
+  );
+  assert.equal(drift.nativeStops[0].unresolved, 4);
+  const earlier = failedSecretary("orphan-before");
+  assert.ok(earlier.blockers.includes("RECOVERY/FORMAL_RECOVERY_ORPHAN"));
+  assert.ok(earlier.blockers.includes("RETRY/FORMAL_ISOLATION_INELIGIBLE"));
+});
+
+test("P8 eligibility, interruption before wait, worker rejection and missing or conflicting retry evidence remain distinct", () => {
+  for (const fault of [
+    "missing-backoff",
+    "missing-timing",
+    "missing-result",
+    "timing-only",
+    "before-wait",
+  ]) {
+    const r = failedSecretary(fault);
+    assert.equal(r.safe, false, fault);
+    assert.equal(r.retry, null, fault);
+    assert.equal(
+      r.retryEvidence?.eligibility,
+      "PASSED",
+      fault + " " + r.blockers,
+    );
+    assert.equal(r.retryEvidence?.outcome, "MISSING", fault);
+    const missing =
+      fault === "missing-timing"
+        ? "NATIVE_TIMING"
+        : fault === "missing-result"
+          ? "NATIVE_RESULT"
+          : "BACKOFF";
+    assert.ok(
+      r.blockers.includes("RETRY/FORMAL_ISOLATION_MISSING_" + missing),
+      fault,
+    );
+    assert.deepEqual(r.retryEvidence?.notProduced, []);
+  }
+  for (const fault of ["expired-wait", "elapsed-wait", "worker-refusal"]) {
+    const r = failedSecretary(fault);
+    const phase =
+      fault === "worker-refusal" ? "LAUNCH_REFUSED" : "WAIT_REFUSED";
+    assert.equal(r.safe, false);
+    assert.equal(r.retry, null);
+    assert.equal(r.retryEvidence?.eligibility, "PASSED");
+    assert.equal(r.retryEvidence?.outcome, phase, fault + " " + r.blockers);
+    if (fault === "worker-refusal")
+      assert.equal(r.retryEvidence.reason, "UNRESOLVED");
+    assert.deepEqual(r.blockers, ["RETRY/FORMAL_ISOLATION_" + phase]);
+    assert.deepEqual(r.nativeStops[0].issues, []);
+  }
+  for (const fault of [
+    "wrong-worker",
+    "order",
+    "duplicate-timing",
+    "duplicate-backoff",
+    "extra-first",
+    "duplicate-result",
+    "late",
+    "bad-flags",
+    "elapsed-drift",
+  ]) {
+    const r = failedSecretary(fault);
+    assert.equal(r.safe, false, fault);
+    assert.equal(r.retry, null, fault);
+    assert.equal(
+      r.retryEvidence?.outcome,
+      "CONFLICT",
+      fault + " " + r.blockers,
+    );
+  }
+  for (const [fault, ms] of [
+    ["", 3711],
+    ["edge", 5000],
+  ] as const) {
+    const r = failedSecretary(fault);
+    assert.equal(r.safe, true, fault + " " + r.blockers);
+    assert.equal(r.retry?.launchMs, ms);
+    assert.equal(r.retryEvidence?.outcome, "STILL_BLOCKED");
+    assert.deepEqual(r.nativeStops[0].issues, []);
+    contained(r);
+  }
+});
+
+test("P8 independently replays a successful recovery before a later refused retry", () => {
+  const complete = fixture("normal-recovery", "complete");
+  assert.deepEqual(complete.blockers, []);
+  assert.equal(complete.safe, true);
+  assert.equal(complete.retry, null);
+  assert.equal(complete.bound, 29);
+  for (const fault of ["prior-success", "prior-missing", "prior-invalid"]) {
+    const report = failedSecretary(fault);
+    assert.equal(report.safe, false, fault);
+    assert.equal(report.meters.completeFrame, 1);
+    assert.equal(report.meters.failedFrame, 1);
+    assert.equal(report.bound, 1);
+    assert.equal(report.retryEvidence?.step, 3);
+    assert.equal(
+      report.retryEvidence?.outcome,
+      "INELIGIBLE",
+      fault + " " + report.blockers,
+    );
+    assert.deepEqual(report.blockers, [
+      ...(fault === "prior-missing"
+        ? ["RECOVERY/FORMAL_RECOVERY_TIMING"]
+        : fault === "prior-invalid"
+          ? ["RECOVERY/FORMAL_RECOVERY_REQUEST"]
+          : []),
+      "RETRY/FORMAL_ISOLATION_INELIGIBLE",
+      "FINAL_NATIVE/FORMAL_ISOLATION_NATIVE_STOP",
+      "EFFECTS/FORMAL_ISOLATION_OPERATION",
+    ]);
+  }
+});
+
+test("P8 resealed H2 rejects a mismatched CAS, cross-generation splice and invalid closure", () => {
+  for (const [fault, mode, reason] of [
+    ["cas-drift", "capacity", "NATIVE_OBJECT_BYTES"],
+    ["prefix-splice", "complete", "NATIVE_BOOT"],
+    ["wrong-restart", "complete", "NATIVE_STOP"],
+    ["extra-end", "capacity", "NATIVE_ORDER"],
+    ["empty-restart", "complete", "NATIVE_JOURNAL_TAIL"],
+  ] as const) {
+    const r = fixture(fault, mode);
+    assert.equal(r.safe, false, fault);
+    assert.equal(r.nativeEvidence, false);
+    assert.equal(r.nativeWrites, null);
+    assert.ok(
+      r.operationChecks.every((row) =>
+        row.issues.includes("MISSING_NATIVE_PROOF"),
+      ),
+    );
+    assert.ok(
+      r.blockers.includes("EFFECTS/" + reason),
+      fault + " " + r.blockers,
+    );
+    assert.throws(() => contained(r), /FORMAL_UNRECONCILED/);
   }
 });

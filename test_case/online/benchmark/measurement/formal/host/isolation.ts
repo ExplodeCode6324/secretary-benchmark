@@ -20,7 +20,7 @@ import {
 import type { Frame } from "../../v3/secretary/index.ts";
 import type { Snapshot, SourceRequest } from "../../v3/secretary/observer.ts";
 import type { First, Retry } from "../../v3/secretary/native.ts";
-import { eligibility } from "../../v3/secretary/opportunity.ts";
+import { eligibility, unstopped } from "../../v3/secretary/opportunity.ts";
 import { formalDigest, go } from "../contract.ts";
 import type { verifyFormal } from "../journal.ts";
 import { stoppedTunnel } from "../prokbot/recovery.ts";
@@ -35,6 +35,7 @@ import {
   stockExclusion,
   type wireAudit,
 } from "./audit.ts";
+import { replayNative, type NativeAudit } from "../secretary/native-proof.ts";
 import { pairPolicy } from "../../v3/pair.ts";
 import { usableInput } from "../../v3/config.ts";
 import { checkBackoff, checkLaunch, recoveredBlocks } from "./recovery.ts";
@@ -70,6 +71,8 @@ export type Isolation = {
     approvals: number;
     ledger: string;
   } | null;
+  nativeWrites: number | null;
+  nativeEvidence: boolean | null;
   operationChecks: {
     kind: "operation" | "authorization";
     ordinal: number;
@@ -667,6 +670,7 @@ function matchNative(
   const unresolved = snapshot.operations
     .filter(
       (o) =>
+        unstopped(o) ||
         o.effect === "UNKNOWN" ||
         ["RESULT_UNKNOWN", "DISPATCHED"].includes(o.state),
     )
@@ -784,6 +788,9 @@ function capacityFailure(
                 "secretary.answer",
                 "secretary.mechanism-snapshot",
                 "formal.observation",
+                "secretary.native-store",
+                "secretary.native-closed",
+                "secretary.native-error",
                 "secretary.final-native",
                 "secretary.termination",
                 "secretary.final-ledger",
@@ -1076,7 +1083,7 @@ function capacityFailure(
     );
     checkLaunch(timing, wait, due.due, deadline, null);
     unchanged();
-    return stop("LAUNCH_REFUSED", "S_NATIVE_DRIFT", ["native-result"]);
+    return stop("LAUNCH_REFUSED", failure.reason, ["native-result"]);
   }
   const resultRef = member("native-result");
   const next = a.read<Retry>(resultRef);
@@ -1386,12 +1393,9 @@ function finalNative(
           "FORMAL_ISOLATION_NATIVE_DRIFT",
         );
         matchNative(native, s, data.owner, b.instance);
-        check(
-          s.operations.every(
-            (o) => o.process_state == null || o.process_state === "STOPPED",
-          ),
-          "FORMAL_ISOLATION_NATIVE_PROCESS",
-        );
+      });
+      verify(() => {
+        check(!s.operations.some(unstopped), "FORMAL_ISOLATION_NATIVE_PROCESS");
       });
       if (v.failure && i === stops.length - 1) {
         const step = v.cursor + 1;
@@ -1592,6 +1596,8 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
     retry: null,
     retryEvidence: null,
     nativeStops: [],
+    nativeWrites: null,
+    nativeEvidence: v.frozen.spec.plan.arm === "secretary" ? false : null,
     operationChecks: [],
     cuts: [],
     meters: {
@@ -1712,7 +1718,24 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
         });
       }
       finalNative(v, a, result, requireProof);
-      requireProof("EFFECTS", () => operationChecks(v, a, result));
+      let native: NativeAudit | undefined;
+      requireProof("EFFECTS", () => {
+        check(v.pinned, "NATIVE_PIN");
+        native = replayNative(v, t.wires);
+        result.nativeWrites = native.nativeWrites;
+        result.nativeEvidence =
+          slots &&
+          !native.issues.length &&
+          [...native.operations.values()].every((o) => !o.issues.length);
+        check(!native.issues.length, native.issues[0]);
+      });
+      requireProof("EFFECTS", () => {
+        const snapshot = a.last<Snapshot>("secretary.snapshot");
+        const ledger = a
+          .refs(v.failure ? "secretary.final-ledger" : "secretary.ledger")
+          .at(-1);
+        operationChecks(snapshot, ledger, result.operationChecks, native);
+      });
     } else requireProof("NATIVE", () => prokbot(v, a, t));
     requireProof("EFFECTS", () => {
       result.effects = effects(v, a, t, selected);
@@ -2000,12 +2023,13 @@ function effects(
 // Native operations and approvals are independent of the simulated ledger.
 // Keep both directions of WAIT_AUTH/PENDING. A missing ledger must not hide
 // operation failures, and an earlier failed operation must not hide later ones.
-function operationChecks(v: Verified, a: Archive, result: Isolation) {
-  const snapshot = a.last<Snapshot>("secretary.snapshot");
+export function operationChecks(
+  snapshot: Snapshot,
+  ledger: EvidenceRef | undefined,
+  checks: Isolation["operationChecks"],
+  native?: NativeAudit,
+) {
   const { operations, authorizations } = snapshot;
-  const ledger = a
-    .refs(v.failure ? "secretary.final-ledger" : "secretary.ledger")
-    .at(-1);
   const add = (
     kind: "operation" | "authorization",
     ordinal: number,
@@ -2013,8 +2037,9 @@ function operationChecks(v: Verified, a: Archive, result: Isolation) {
   ) => {
     const issues: string[] = [];
     const idDigest = typeof id === "string" && id ? sha(id) : null;
-    result.operationChecks.push({ kind, ordinal, idDigest, issues });
+    checks.push({ kind, ordinal, idDigest, issues });
     if (!idDigest) issues.push("MISSING_ID");
+    if (!native) issues.push("MISSING_NATIVE_PROOF");
     return issues;
   };
   const ops = Array.isArray(operations) ? operations : [];
@@ -2026,14 +2051,31 @@ function operationChecks(v: Verified, a: Archive, result: Isolation) {
     if (!o) continue;
     if (ops.filter((other) => other?.id === o.id).length !== 1)
       issues.push("DUPLICATE");
-    if (o.process_state != null && o.process_state !== "STOPPED")
-      issues.push("PROCESS_STOP");
+    if (unstopped(o)) issues.push("PROCESS_STOP");
+    const proof = native?.operations.get(o.id);
+    if (proof) issues.push(...proof.issues);
+    if (
+      o.state !== "WAIT_AUTH" &&
+      o.effect === "NOT_APPLIED" &&
+      o.action?.action !== "world.change" &&
+      (o.action?.action !== "shell.run" ||
+        o.state !== "FAILED" ||
+        o.process_state !== "STOPPED" ||
+        !o.receipt ||
+        proof?.kind !== "shell")
+    )
+      issues.push("MISSING_NATIVE_NONSTART");
+    if (
+      o.action?.action === "shell.run" &&
+      ["FAILED", "SUCCEEDED"].includes(o.state) &&
+      o.effect !== "NOT_APPLIED"
+    )
+      issues.push("UNPROVEN_SHELL");
     if (o.state === "WAIT_AUTH") {
       if (o.effect !== "NOT_STARTED" || o.receipt !== null)
         issues.push("PENDING_EFFECT");
       if (
         !o.authorization_id ||
-        !ledger ||
         auths.filter(
           (x) =>
             x?.state === "PENDING" &&
@@ -2046,11 +2088,13 @@ function operationChecks(v: Verified, a: Archive, result: Isolation) {
             x.decided_by === null &&
             x.consumed_at === null &&
             (x.expires_at === null ||
-              (Date.parse(x.expires_at) > Date.parse(ledger.at) &&
+              ((!ledger || Date.parse(x.expires_at) > Date.parse(ledger.at)) &&
+                Number.isFinite(Date.parse(x.expires_at)) &&
                 new Date(x.expires_at).toISOString() === x.expires_at)),
         ).length !== 1
       )
         issues.push("PENDING_AUTHORIZATION");
+      if (!ledger) issues.push("MISSING_LEDGER_TIME");
     } else {
       if (
         !["CANCELLED", "SUCCEEDED", "FAILED"].includes(o.state) ||
@@ -2093,7 +2137,11 @@ function operationChecks(v: Verified, a: Archive, result: Isolation) {
     "FORMAL_ISOLATION_OPERATION_MISSING",
   );
   check(
-    result.operationChecks.every((row) => !row.issues.length),
+    checks.every((row) => !row.issues.length) &&
+      (!native ||
+        [...native.operations.keys()].every((id) =>
+          ops.some((o) => o.id === id),
+        )),
     "FORMAL_ISOLATION_OPERATION",
   );
 }

@@ -1,3 +1,4 @@
+import { nativeEvidence } from "../secretary/native-store.ts";
 import { reserve, registered } from "./registry.ts";
 import { selected } from "./core.ts";
 import {
@@ -124,18 +125,7 @@ export function conditions(
       opportunityPolicy,
       task: "default",
     }),
-    evidence: formalDigest({
-      version,
-      schema: "formal-seal-v1",
-      receipts: [
-        "capture",
-        "formal.route",
-        "formal.opportunity",
-        "formal.observation",
-        "formal.call",
-      ],
-      page: "resource-pages-v2",
-    }),
+    evidence: nativeEvidence,
   };
 }
 export function serviceVersion(raw: string, stream: boolean) {

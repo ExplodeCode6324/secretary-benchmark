@@ -1,3 +1,4 @@
+import { nativeCollector } from "../../formal/secretary/native-collect.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { pairPolicy } from "../pair.ts";
 import { randomUUID } from "node:crypto";
@@ -142,6 +143,7 @@ function adapter(
   deploymentGuard(repository, root);
   const { plan, freeze } = run.frozen;
   const h2 = formal ? host(run as FormalRun) : undefined;
+  const nativeStore = h2 ? nativeCollector(h2.run, root) : undefined;
   const idleMs = h2?.run.spec.idleMs ?? 150_000;
   let progress: ReturnType<typeof watchProgress> | undefined;
   if (!formal) requireThat(plan.transport === "scripted", "S_SCRIPTED_DOMAIN");
@@ -341,6 +343,12 @@ function adapter(
     const sources = verifySources();
     const port = await portNumber();
     const prior = endpoint;
+    if (nativeStore)
+      record(
+        "native-initial",
+        nativeStore.initial(generation + 1),
+        "diagnostic",
+      );
     child = launch(
       dir,
       ++generation,
@@ -402,10 +410,83 @@ function adapter(
       db: sha(String(db.systemID)),
     });
   }
+  function context() {
+    requireThat(owner && session && cursor && endpoint, "S_NATIVE_IDENTITY");
+    return {
+      owner,
+      session,
+      generation,
+      cursor,
+      instance: endpoint.instance_id,
+    };
+  }
+  // Read failures may invalidate a witness, never skip stop. Keep the
+  // original H2 error and retain only a digest of secondary private errors.
+  async function beforeStop(restart: boolean) {
+    if (!nativeStore) return;
+    try {
+      const c = context();
+      requireThat(prepared && child && !child.interrupted, "S_NATIVE_WORKER");
+      const { native, inventory } = await child.call(
+        "blocked",
+        { inventory: true },
+        AbortSignal.timeout(15000),
+      );
+      requireThat(
+        native.epoch === generation &&
+          native.session === session &&
+          native.sequence === cursor!.sequence &&
+          native.digest === cursor!.digest,
+        "S_NATIVE_WATERMARK",
+      );
+      record(
+        "native-store",
+        { ...nativeStore.before(c), inventory },
+        "diagnostic",
+      );
+      record(
+        restart ? "restart-native" : "final-native",
+        { generation, owner, domain: pageDomain, native },
+        "diagnostic",
+      );
+      if (!h2!.h.failure && (native.active.length || native.unresolved.length))
+        throw Error("S_NATIVE_UNKNOWN");
+    } catch (error) {
+      return error ?? Error("S_NATIVE_READ");
+    }
+  }
+  function afterStop(error: unknown) {
+    if (!nativeStore) return;
+    try {
+      const closed = nativeStore.after(context());
+      record("native-closed", closed, "diagnostic");
+    } catch (e) {
+      if (!error) error = e;
+      else
+        record(
+          "native-error",
+          { generation, stage: "closed", digest: sha(String(e)) },
+          "diagnostic",
+        );
+    }
+    if (error) {
+      record(
+        "native-error",
+        { generation, stage: "capture", digest: sha(String(error)) },
+        "diagnostic",
+      );
+      if (!h2!.h.failure)
+        throw Error("FORMAL_SECRETARY_NATIVE_PROOF", { cause: error });
+    }
+  }
   async function shutdown() {
+    const error = await beforeStop(true);
     const result = await closeWorker(child);
     if (formal) record("restart-stop", { owner, generation, ...result });
-    if (result.state === "STOPPED") child = undefined;
+    if (result.state === "STOPPED") {
+      child = undefined;
+      afterStop(error);
+    }
     requireThat(
       result.state === "STOPPED" && result.graceful,
       "S_RESTART_UNCONFIRMED",
@@ -417,25 +498,7 @@ function adapter(
   }
   async function finishStop() {
     stopped = true;
-    // Re-read the native owner immediately before teardown. A delayed
-    // operation after the last observer snapshot invalidates isolation.
-    // A failed read may never prevent teardown or mask the first error.
-    if (formal && prepared && child && !child.interrupted && cursor && owner) {
-      try {
-        const native = await child.call(
-          "blocked",
-          {},
-          AbortSignal.timeout(15000),
-        );
-        record(
-          "final-native",
-          { generation, owner, domain: pageDomain, native },
-          "diagnostic",
-        );
-      } catch {
-        // Missing final-native is a hard stop for new-domain continuation.
-      }
-    }
+    const captureError = release ? await beforeStop(false) : undefined;
     const tools = bridge,
       database = db;
     const report = await stopDomain(
@@ -452,12 +515,21 @@ function adapter(
           }
         : undefined,
     );
-    const quarantined = !!h2?.h.failure;
+    const quarantined = !!h2?.h.failure || !!captureError;
     if (formal && release)
       record("termination", { owner, generation, quarantined, ...report });
+    if (captureError && h2 && !h2.h.failure)
+      h2.fail(Error("FORMAL_SECRETARY_NATIVE_PROOF", { cause: captureError }));
+    if (!report.confirmed && captureError)
+      record(
+        "native-error",
+        { generation, stage: "capture", digest: sha(String(captureError)) },
+        "diagnostic",
+      );
     requireThat(report.confirmed, "S_STOP_UNCONFIRMED");
     if (!release) return;
     try {
+      afterStop(captureError);
       if (!report.graceful && !quarantined) throw Error("S_STOP_NOT_GRACEFUL");
       // Never mint a PAUSED / resume witness for a failed run.
       if (formal && quarantined && prepared && owner && session && cursor && db)
@@ -1052,6 +1124,7 @@ function adapter(
           prepared = !!first.snapshot;
           return first;
         } catch (e) {
+          if (h2) h2.fail(e);
           await stop();
           throw e;
         }

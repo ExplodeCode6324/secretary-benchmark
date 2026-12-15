@@ -1,3 +1,4 @@
+import { nativeEvidence } from "../../online/benchmark/measurement/formal/secretary/native-store.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -50,7 +51,7 @@ function fixture(endpoint: string): WindowOptions {
       source: h,
       tooling: h,
       policy: h,
-      evidence: h,
+      evidence: nativeEvidence,
       judge: disabledJudge,
       arms: {
         secretary,

@@ -398,6 +398,15 @@ export function windowReport(
     selectionFile: path.relative(repository, path.join(dir, "selection.json")),
   };
 }
+/** Both paths require a separate expected digest, including an immediate
+ * dispatch stop. A self-verified seal cannot mint a window verdict. */
+export function stoppedIsolation(
+  v: ReturnType<typeof verifyFormal>,
+  s: Schedule,
+) {
+  check(v.pinned && v.seal.result === "INCOMPLETE", "FORMAL_W_FAILED_PIN");
+  return isolationReport(inspectIsolation(v, s));
+}
 async function dispatch(
   h: WindowHeader,
   owner: LeaseContext,
@@ -471,7 +480,7 @@ async function dispatch(
         batch: config.batch,
         status: "INCOMPLETE",
         ...summary(id),
-        ...isolationReport(inspectIsolation(sealed, pair.schedule)),
+        ...stoppedIsolation(sealed, pair.schedule),
         resumable: false,
       };
     contained(
@@ -580,7 +589,7 @@ export function readWindow(batch: string, expected: string) {
       batch,
       source: source.benchmark,
       status: "INCOMPLETE",
-      ...isolationReport(inspectIsolation(v, pair)),
+      ...stoppedIsolation(v, pair),
       resumable: false,
       ...summary(id),
       recovery: v.seal.recovery,

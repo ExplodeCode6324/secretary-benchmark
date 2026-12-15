@@ -8,6 +8,12 @@ import type { First, Retry } from "./native.ts";
 
 /** Join the worker's private read and the independent v4 diagnostic read.
  * After settle has joined in-flight work only a scheduled retry is actionable. */
+export function unstopped(o: Snapshot["operations"][number]) {
+  return o.process_state != null
+    ? o.process_state !== "STOPPED"
+    : ["shell.run", "program.run"].includes(o.action?.action) &&
+        ["SUCCEEDED", "FAILED"].includes(o.state);
+}
 export function eligibility(first: First, s: Snapshot, input: SourceRequest) {
   check(
     first.state === "CAPACITY_BLOCKED" &&
@@ -19,7 +25,10 @@ export function eligibility(first: First, s: Snapshot, input: SourceRequest) {
     "S_NATIVE_BOUNDARY",
   );
   check(
-    first.active.length === 0 && !first.unresolved.length,
+    first.active.length === 0 &&
+      !first.unresolved.length &&
+      Array.isArray(s.operations) &&
+      !s.operations.some(unstopped),
     "S_NATIVE_UNKNOWN",
   );
   const b = first.block;

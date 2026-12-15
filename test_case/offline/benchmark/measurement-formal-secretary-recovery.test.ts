@@ -113,6 +113,7 @@ function sample() {
     source_boundary: { start_sequence: 40, end_sequence: 60 },
   };
   const before = {
+    operations: [],
     identity: {
       session_id: "s",
       state: "CAPACITY_BLOCKED",
@@ -208,6 +209,21 @@ function sample() {
 test("a recovery opportunity requires one causal owner, original backlog and no unresolved effect, request or recovery block", () => {
   const { first, before, input } = sample();
   assert.equal(eligibility(first, before, input).due, 300000);
+  for (const state of ["STARTING", "RUNNING", "UNCONFIRMED", null]) {
+    const operations = [
+      {
+        id: "shell",
+        state: "FAILED",
+        effect: "NOT_APPLIED",
+        action: { action: "shell.run" },
+        process_state: state,
+      },
+    ];
+    assert.throws(
+      () => eligibility(first, { ...before, operations } as Snapshot, input),
+      /S_NATIVE_UNKNOWN/,
+    );
+  }
   for (const patch of [
     { jobs: [] },
     { jobs: [...first.jobs, ...first.jobs] },

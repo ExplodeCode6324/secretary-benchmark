@@ -22,7 +22,7 @@ import type { Schedule } from "../schedule/batch.ts";
 import { serviceVersion } from "./work.ts";
 
 type Verified = ReturnType<typeof verifyFormal>;
-export function evidence(v: Verified) {
+export function evidence(v: Pick<Verified, "refs" | "load">) {
   const members = new Set(v.refs.map(formalDigest));
   const bytes = (ref: EvidenceRef) => {
     check(
@@ -116,7 +116,7 @@ export function stockExclusion(v: Verified) {
 }
 /** A bad final request does not erase earlier completed reservations. */
 export function auditCall(
-  v: Verified,
+  v: Pick<Verified, "refs" | "load" | "frozen" | "wire">,
   w: FormalWire,
   i: number,
   bytes = evidence(v).bytes,

@@ -578,22 +578,30 @@ for (let bad = 0; bad < 4; bad++)
     },
   );
 
-test("a quarantined generation cannot lend a proof to a later session transaction", (t) => {
-  const f = fixture(["write"]);
-  t.after(f.remove);
-  f.before();
-  f.after();
-  const stopped = f.refs.findIndex((r) => r.source === "secretary.stopped");
-  f.refs.splice(stopped, 1);
-  f.refs[stopped - 1].source = "secretary.final-ledger";
-  f.alter("secretary.termination", (r) => {
-    r.quarantined = true;
-  });
-  f.resume(); // Adds only a later Session revision. There is no extra input or wire.
-  f.before();
-  f.after();
-  assert.throws(() => f.replay().feedback({} as never), /NATIVE_QUARANTINE/);
-});
+for (const form of ["terminal", "stopped", "ledger"] as const)
+  test(
+    "quarantine is permanent even across a later Session revision with " + form,
+    (t) => {
+      const f = fixture(["write"]);
+      t.after(f.remove);
+      f.before();
+      f.after();
+      const stopped = f.refs.findIndex((r) => r.source === "secretary.stopped");
+      if (form === "terminal") f.refs.splice(stopped, 1);
+      if (form !== "ledger")
+        f.refs[stopped - 1].source = "secretary.final-ledger";
+      f.alter("secretary.termination", (r) => {
+        r.quarantined = true;
+      });
+      f.resume(); // Adds only a later Session revision. There is no extra input or wire.
+      f.before();
+      f.after();
+      assert.throws(
+        () => f.replay().feedback({} as never),
+        form === "ledger" ? /NATIVE_ORDER/ : /NATIVE_QUARANTINE/,
+      );
+    },
+  );
 
 test("a rehashed snapshot, missing CAS, splice, extra member or unsafe file never qualifies", (t) => {
   const f = fixture();

@@ -42,6 +42,7 @@ import {
 } from "../secretary/native-proof.ts";
 import { pairPolicy } from "../../v3/pair.ts";
 import { usableInput } from "../../v3/config.ts";
+import { reportedStage, termination, type StageEvidence } from "./feedback.ts";
 import { checkBackoff, checkLaunch, recoveredBlocks } from "./recovery.ts";
 
 type Verified = ReturnType<typeof verifyFormal>;
@@ -89,19 +90,23 @@ export type Isolation = {
     unresolved: number | null;
     issues: string[];
   }[];
-  retryEvidence: {
-    step: number;
-    eligibility: "UNVERIFIED" | "REFUSED" | "PASSED";
-    outcome:
-      | "MISSING"
-      | "CONFLICT"
-      | "INELIGIBLE"
-      | "WAIT_REFUSED"
-      | "LAUNCH_REFUSED"
-      | "STILL_BLOCKED";
-    reason: string | null;
-    notProduced: string[];
-  } | null;
+  feedback?: ReturnType<typeof termination>;
+  retryEvidence:
+    | (StageEvidence & {
+        step: number;
+        eligibility: "UNVERIFIED" | "REFUSED" | "PASSED" | "NOT_APPLICABLE";
+        outcome:
+          | "MISSING"
+          | "CONFLICT"
+          | "INELIGIBLE"
+          | "WAIT_REFUSED"
+          | "LAUNCH_REFUSED"
+          | "FEEDBACK_BLOCKED"
+          | "STILL_BLOCKED";
+        reason: string | null;
+        notProduced: string[];
+      })
+    | null;
   retry: {
     launchMs: number;
     state: string;
@@ -702,7 +707,7 @@ function position(v: Verified, ref: EvidenceRef) {
 // A missing member alone never proves that the adapter refused a retry.
 // Require the exact prefix written by recoverBlocked and the corresponding
 // first error and UNKNOWN checkpoint. No wall-clock or worker calls here.
-function capacityFailure(
+function capacityBoundary(
   v: Verified,
   a: Archive,
   t: Traffic,
@@ -827,7 +832,6 @@ function capacityFailure(
       [deliveryRef, failureRef].every((r) =>
         equal(r.session, { value: first.session }),
       ) &&
-      equal(frame.evidence, before.slice(before.indexOf(deliveryRef) + 1)) &&
       equal(frame.watermark, { value: prior.cursor }) &&
       [snapshotRef, blockRef, frameRef, firstRef].every(
         (r) =>
@@ -845,7 +849,6 @@ function capacityFailure(
         sequence: request.delivery.sequence,
         ...mapRoute("secretary", request.delivery),
       }) &&
-      !frame.receipt &&
       !frame.issues.some(
         (x) => x === "WIRE_PENDING" || x.startsWith("UNBOUND_HOST_EFFECT"),
       ) &&
@@ -870,40 +873,10 @@ function capacityFailure(
       at <= Date.parse(firstRef.at) &&
       native.payload.sent === false &&
       native.payload.purpose === "MAIN" &&
-      native.payload.loop_id &&
-      first.backlog.filter(
-        (row) =>
-          row.id === input.inputId &&
-          row.session_id === first.session &&
-          row.producer === input.producer &&
-          (row.state === "ACCEPTED" ||
-            (row.state === "CLAIMED" &&
-              row.loop_id === native.payload.loop_id)),
-      ).length === 1,
+      native.payload.loop_id,
     "FORMAL_ISOLATION_BLOCK",
   );
   matchNative(first, prior, owner, boot.instance);
-  const heldInput = first.backlog.find((row) => row.id === input.inputId)!;
-  check(
-    input.producer === "MASTER"
-      ? prior.requests.filter(
-          (x) =>
-            x.receipt.request_id === input.request &&
-            x.resources.filter(
-              (y) =>
-                y.type === "Input" &&
-                y.id === heldInput.id &&
-                y.state === heldInput.state,
-            ).length === 1,
-        ).length === 1
-      : prior.messages.some(
-          (m) =>
-            m.source_kind === "system_input" &&
-            m.persistence === "durable" &&
-            m.text === input.text,
-        ),
-    "FORMAL_ISOLATION_BLOCK_INPUT",
-  );
   check(
     budget &&
       budget.role === "main" &&
@@ -946,7 +919,6 @@ function capacityFailure(
         frame.wire,
         priorWires.filter((w) => w.request!.sequence === step),
       ) &&
-      !t.wires.some((w) => w.request!.sequence === step && w.role === "main") &&
       t.wires.length === v.wire.size &&
       t.receipts.length === v.wire.size &&
       reservations.length === v.wire.size &&
@@ -958,13 +930,6 @@ function capacityFailure(
       !a.refs("capture.partial-response").length,
     "FORMAL_ISOLATION_RETRY_TRAFFIC",
   );
-  const proved = (reason: string, digest = sha(reason)) =>
-    equal(failure, {
-      state: first.state,
-      delivery: input.source,
-      reason,
-      digest,
-    });
   const unchanged = () => {
     const reads = a
       .refs("secretary.final-native", step)
@@ -993,6 +958,128 @@ function capacityFailure(
   const retryWaits = a
     .refs("secretary.wait", step)
     .filter((r) => a.read(r).command === "retry");
+
+  return {
+    v,
+    a,
+    t,
+    detail,
+    step,
+    plan,
+    prior,
+    frame,
+    first,
+    input,
+    boot,
+    links,
+    priorWires,
+    member,
+    start,
+    end,
+    at,
+    blockRef,
+    frameRef,
+    firstRef,
+    deliveryRef,
+    failureRef,
+    failure,
+    owner,
+    generation,
+    delivery,
+    waitRefs,
+    retryWaits,
+    timingRefs,
+    resultRefs,
+    unchanged,
+    budget,
+    before,
+    snapshots,
+    native,
+  };
+}
+export type Capacity = ReturnType<typeof capacityBoundary>;
+
+// The retry branch requires a still-pending original delivery. A handled
+// delivery or a current Main wire can never acquire this authority.
+function originalRetry(boundary: Capacity) {
+  const {
+    v,
+    a,
+    t,
+    detail,
+    step,
+    plan,
+    prior,
+    frame,
+    first,
+    input,
+    boot,
+    priorWires,
+    member,
+    start,
+    end,
+    at,
+    deliveryRef,
+    failureRef,
+    failure,
+    generation,
+    owner,
+    waitRefs,
+    retryWaits,
+    timingRefs,
+    resultRefs,
+    unchanged,
+    budget,
+    before,
+    snapshots,
+    native,
+  } = boundary;
+  check(
+    equal(frame.evidence, before.slice(before.indexOf(deliveryRef) + 1)) &&
+      !frame.receipt &&
+      first.backlog.filter(
+        (row) =>
+          row.id === input.inputId &&
+          row.session_id === first.session &&
+          row.producer === input.producer &&
+          (row.state === "ACCEPTED" ||
+            (row.state === "CLAIMED" &&
+              row.loop_id === native.payload.loop_id)),
+      ).length === 1,
+    "FORMAL_ISOLATION_BLOCK",
+  );
+  const heldInput = first.backlog.find((row) => row.id === input.inputId)!;
+  check(
+    input.producer === "MASTER"
+      ? prior.requests.filter(
+          (x) =>
+            x.receipt.request_id === input.request &&
+            x.resources.filter(
+              (y) =>
+                y.type === "Input" &&
+                y.id === heldInput.id &&
+                y.state === heldInput.state,
+            ).length === 1,
+        ).length === 1
+      : prior.messages.some(
+          (m) =>
+            m.source_kind === "system_input" &&
+            m.persistence === "durable" &&
+            m.text === input.text,
+        ),
+    "FORMAL_ISOLATION_BLOCK_INPUT",
+  );
+  check(
+    !t.wires.some((w) => w.request!.sequence === step && w.role === "main"),
+    "FORMAL_ISOLATION_RETRY_TRAFFIC",
+  );
+  const proved = (reason: string, digest = sha(reason)) =>
+    equal(failure, {
+      state: first.state,
+      delivery: input.source,
+      reason,
+      digest,
+    });
   const stop = (
     outcome: RetryEvidence["outcome"],
     reason: string,
@@ -1683,6 +1770,8 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
     });
     requireProof("EPOCHS", () => epochs(v, a, t));
     requireProof("ACTIONS", () => actions(v, a, selected, t, result));
+    let candidate: Capacity | undefined;
+    let native: NativeAudit | undefined;
     if (arm === "secretary") {
       requireProof("NATIVE", () => secretary(v, a));
       let slots = false;
@@ -1717,12 +1806,35 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
         };
         result.retryEvidence = detail;
         requireProof("RETRY", () => {
+          const stage = reportedStage(v, detail.step);
+          if (stage) Object.assign(detail, stage, { proof: "CONFLICT" });
           check(slots, "FORMAL_ISOLATION_RETRY_TRAFFIC");
-          result.retry = capacityFailure(v, a, t, selected, detail);
+          const b = capacityBoundary(v, a, t, selected, detail);
+          if (
+            b.frame.receipt ||
+            "feedback" in a.read(b.firstRef) ||
+            "version" in b.failure ||
+            t.wires.some(
+              (w) => w.request!.sequence === detail.step && w.role === "main",
+            ) ||
+            b.prior.requests.some(
+              (x) =>
+                x.receipt.request_id === b.input.request &&
+                x.resources.some(
+                  (y) =>
+                    y.type === "Input" &&
+                    y.id === b.input.inputId &&
+                    y.state === "HANDLED",
+                ),
+            )
+          )
+            candidate = b;
+          else result.retry = originalRetry(b);
         });
+        if (detail.stage && detail.outcome === "MISSING")
+          detail.proof = "MISSING";
       }
       finalNative(v, a, result, requireProof);
-      let native: NativeAudit | undefined;
       requireProof("EFFECTS", () => {
         check(v.pinned, "NATIVE_PIN");
         native = replayNative(v, t.wires);
@@ -1742,6 +1854,29 @@ export function inspectIsolation(v: Verified, s: Schedule): Isolation {
     requireProof("EFFECTS", () => {
       result.effects = effects(v, a, t, selected);
     });
+    if (candidate) {
+      const b = candidate;
+      requireProof("FEEDBACK", () => {
+        check(native?.complete, "FEEDBACK_NATIVE");
+        const verified = termination(b, s, native);
+        if (result.blockers.length) return;
+        result.feedback = verified;
+        Object.assign(b.detail, {
+          proof: "COMPLETE",
+          eligibility: "NOT_APPLICABLE",
+          outcome: "FEEDBACK_BLOCKED",
+          notProduced: [
+            "backoff",
+            "wait:retry",
+            "native-timing",
+            "native-result",
+            "recovery",
+            "formal.route",
+          ],
+        });
+        result.blockers.push("FEEDBACK/POLICY_BLOCKED");
+      });
+    }
   });
   result.safe = result.blockers.length === 0;
   return result;

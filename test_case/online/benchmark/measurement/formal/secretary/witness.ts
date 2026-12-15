@@ -30,7 +30,7 @@ type Observation = Omit<PrivateOutcome, "qid" | "attempts"> & {
   interruption?: "PROVIDER" | "FACILITY";
 };
 const record =
-  (run: FormalRun): Host =>
+  (run: Pick<FormalRun, "record">): Host =>
   (pos, source, value) =>
     run.record(
       {
@@ -392,7 +392,11 @@ export function mechanismAt(
   return { value: mechanism(item, scoped, cut, views), life: scoped, views };
 }
 
-export function publish(run: FormalRun, schedule: Schedule, failed = false) {
+type Publication = Pick<
+  FormalRun,
+  "frozen" | "spec" | "refs" | "checkpoints" | "json" | "load" | "record"
+>;
+export function publish(run: Publication, schedule: Schedule, failed = false) {
   const { plan, freeze } = run.frozen,
     { workload: w } = schedule.select(plan.run);
   const frames = framesOf(run),

@@ -471,7 +471,11 @@ export function measure(
       : v.failure
         ? "CONTAINED_FAILURE"
         : "STOPPED",
-    protection: isolation.retry ? "LOCAL_MAIN_REJECTION" : null,
+    protection: isolation.feedback
+      ? "LOCAL_FEEDBACK_MAIN_REJECTION"
+      : isolation.retry
+        ? "LOCAL_MAIN_REJECTION"
+        : null,
     attribution: v.failure ? "UNKNOWN" : arm,
     digest: v.digest,
     result: v.seal.result,

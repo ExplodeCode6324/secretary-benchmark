@@ -42,3 +42,36 @@ git diff --check d8136e8af57e5a88a603115f548fe8a9d2540cd7..865f8a101d4a59050a2c7
 定向串行 141/141，跳过 0，以上退出均为 0。独立投影工作包另测 capture-budget 和 block-adapter，26/26，含重叠的 5 项投影，使用模拟 worker、诊断和数据库及本地合成端点。三种启动失败均无已接受 boot、无投递、保留首错和 null 回执，未确认停域保留所有权。该次模拟适配器运行早于最后一项关停时初始记录与 boot 邻接校验，须在整体验收重测。/ The focused serial group passed 141/141 with zero skips. All commands above exited 0. The separate projection package ran capture-budget and block-adapter, 26/26 including the same five projection tests, with a mocked worker, diagnostics and database and a synthetic local endpoint. Three startup failures preserved first failure and null proof with no accepted boot or delivery. Unconfirmed shutdown retained ownership. This adapter run preceded the final initial-record adjacency check on close and needs integration retesting.
 
 NOT_TESTED · 本包未跑真实 PG、Lima、原生控制器、既有证据回放、CI 或真实模型。128000、压力与评分门槛及恢复权不变。实施复核和 I9 集成另验。/ This package did not exercise real PG, Lima, native controllers, historical replay, CI or live models. The 128000 window, pressure and scoring thresholds and recovery permissions remain fixed. Implementation review and I9 integration are separate.
+
+## 实施复核 R1 · 首个动作之前 / Implementation R1 · Before the first action
+
+独立复核 `865f8a1` 为 CHANGES_REQUIRED。游标 0 的 PAUSED 确实可达。F/run.ts:349 写入 start，F/journal.ts:544–553 允许对 ACTIVE 停止。F/secretary/index.ts:238–260 在首个 open 预留前检查停止请求。F/run.ts:283 的第二次检查也可在 RESERVED 前抛出 FORMAL_STOP_REQUESTED。正常退出和可恢复停止都可以写 PAUSED。此前启动读取器会要求尚不存在的 boot，阻断这个合法恢复。
+
+增量只认可首次建域前的完整空前缀，可重复。严格顺序为 start、端点 open、无调用的 endpoint-stopped、端点 closed、PAUSED。清理时只读前四项，恢复时第五项不可缺。端点把真实 H2 启动序号、freeze、domain 和空 boots 数组绑定到原版 capture-budget-v1。仍拒绝 null、旧版、不符作用域、额外成员、缺停机和已建域后的空轮次。首次建域仍要求目录不存在。停机和账本按已验证的真实域开启次数核算，后续有域回执按真实序号核对。空暂停不算压力、模型调用、原生代次或预检所需的中途干预。ProkBot 单次空暂停边界不变。
+
+Independent review of `865f8a1` returned CHANGES_REQUIRED. Cursor-zero PAUSED is reachable. F/run.ts:349 appends start. F/journal.ts:544–553 accepts a stop while ACTIVE. F/secretary/index.ts:238–260 checks it before open. The second guard at F/run.ts:283 can also throw FORMAL_STOP_REQUESTED before RESERVED. Both normal return and clean stop can write PAUSED. The first candidate would have demanded a nonexistent boot on recovery.
+
+The revision accepts repeated exact empty prefixes only before the first domain. Each has start, endpoint open, a stopped receipt with no calls, endpoint closed and PAUSED. Cleanup checks the first four. Recovery requires all five. The same capture-budget-v1 binds the actual H2 start ordinal, freeze, domain and empty boots list. Null, legacy, scoped, extra, unclosed and later empty epochs remain blocked. First domain creation still requires an absent directory. Native stops and ledgers count authenticated domain opens. Later receipts use real H2 ordinals. Empty pauses earn no pressure, call, generation or mid-run preflight credit. ProkBot retains its single preboot boundary.
+
+- V/index.ts 保留端点来源断言，新增反例改用另一地址实际计算的预算。F/run.ts:199–207 的 run.refs 是 h.refs 的结构化副本，采集端顺序和起始序号相同。F/schedule/batch.ts:374–388 的当前排程才指定 pairPolicy。新增前缀检查只用于该路径，inspectIsolation 原有 pair 范围不变。生产帧形状留给新冻结的原生集成复核。
+- V/index.ts retains the endpoint-source assertion. Its negative now computes the actual budget at another address. F/run.ts:199–207 returns a structured clone of h.refs, preserving order and starting ordinal. F/schedule/batch.ts:374–388 specifies pairPolicy for current schedules. The additional prefix check applies only to that path. Existing pair scope in inspectIsolation remains. Native frame shape awaits fresh integration.
+
+## 实施复核 R2 / Implementation R2
+
+`bf0f197bea7a7ad614659a385e2c3ef3941fb675` · Claude Code · PASS_PENDING_CI
+
+R2 只复审 R1 的游标 0 阻断及相关变更，依据源码与差异，未独立运行测试。对照 `d8136e8` 的 F/secretary/index.ts:78–79、168，非配对路径在游标 0 时仍需通过同一目录不存在检查。F/host/gate.ts:145–171 只统计中途暂停。未认领的 native-initial 使空前缀失效。真实采集器时序仍待集成。W01–08 保持封停。
+
+R2 reviewed the cursor-zero blocker and related changes from source and diffs only. The reviewer did not run tests. As in F/secretary/index.ts:78–79 and 168 of `d8136e8`, non-pair recovery at cursor zero still requires an absent domain directory. F/host/gate.ts:145–171 counts only mid-run pauses. An orphan native-initial invalidates the empty prefix. Real collector timing awaits integration. W01–08 remain retired.
+
+```sh
+npm run check
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-block-adapter.test.ts
+node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/measurement-formal-isolation.test.ts
+node --import tsx --test --test-concurrency=1 --test-name-pattern='I9 (preboot|only completed|sealed)|sealed blocked adapter' test_case/offline/benchmark/measurement-formal-{block-adapter,isolation}.test.ts
+git diff --check b53bfa938678a26d790ce77bdb5ff5875cebf415..bf0f197bea7a7ad614659a385e2c3ef3941fb675
+```
+
+沿用上面的离线环境。模拟适配器 22/22，隔离 17/17，补强无作用域检查后重跑相关用例 25/25，均无跳过。两次类型检查、差异检查均通过。真实 stopFormal 连续两次暂停模拟适配器。已有目录被拒，头部不变。移除测试空目录后恢复到启动预算校验，错误预算被拒，回执为 null。合成封印覆盖游标 [0,0,16]，恢复后绑定与完成调用各 29。独立源码副本仅调整合成器以重复同一正游标，[0,0,16,16] 的封印及导出回放也通过。未运行真实模型、PG、Lima 或原生设施。
+
+Same offline environment. Mock adapter 22/22 and isolation 17/17 passed. After tightening unscoped checks the related subset passed 25/25. No skips. Both type checks and the diff check passed. Real stopFormal paused the mock adapter twice. A preexisting directory was rejected without moving the head. With the empty test directory removed, recovery reached boot and rejected the bad budget with a null receipt. The sealed [0,0,16] case bound and completed 29 calls. In a separate source copy only the fixture was changed to repeat a positive cursor. Sealed [0,0,16,16] and export replay also passed. No real models, PG, Lima or native facilities were exercised.

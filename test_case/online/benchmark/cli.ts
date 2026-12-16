@@ -93,12 +93,14 @@ import { stageCommand } from "./stage-b-cli.ts";
 async function main() {
   const [command, ...args] = process.argv.slice(2),
     options: Record<string, string> = {};
-  if (command === "formal") {
-    const { formalCommand, safe } = await import("./measurement/formal/host/index.ts");
+  if (command === "units") {
+    const { unitCommand, safe } =
+      await import("./measurement/formal/host/index.ts");
     try {
-      const result = await formalCommand(args);
+      const result = await unitCommand(args);
       console.log(JSON.stringify(result, null, 2));
-      if ("status" in result && result.status === "INCOMPLETE") process.exitCode = 1;
+      if ("status" in result && result.status === "INCOMPLETE")
+        process.exitCode = 1;
     } catch (error) {
       throw Error(JSON.stringify(safe(error)));
     }
@@ -110,7 +112,8 @@ async function main() {
     try {
       const result = await operatorCommand(args);
       console.log(JSON.stringify(result, null, 2));
-      if ("status" in result && result.status === "INCOMPLETE") process.exitCode = 1;
+      if ("status" in result && result.status === "INCOMPLETE")
+        process.exitCode = 1;
     } catch (error) {
       throw Error(safeReason(error));
     }
@@ -127,7 +130,8 @@ async function main() {
     return;
   }
   if (command === "comparison-config") {
-    const { comparisonConfigCommand } = await import("./operator/native-profile.ts");
+    const { comparisonConfigCommand } =
+      await import("./operator/native-profile.ts");
     console.log(JSON.stringify(comparisonConfigCommand(args), null, 2));
     return;
   }
@@ -146,7 +150,8 @@ async function main() {
     ].includes(command) ||
     (command === "report" &&
       !args.includes("--root") &&
-      (args.includes("--experiment") || args.includes("--bundle") ||
+      (args.includes("--experiment") ||
+        args.includes("--bundle") ||
         fs.existsSync(
           path.join(
             repository,

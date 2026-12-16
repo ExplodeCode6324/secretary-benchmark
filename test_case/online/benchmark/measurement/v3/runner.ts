@@ -1,4 +1,4 @@
-import { selected } from "../formal/host/core.ts";
+import { selected } from "./selection.ts";
 /** Scripted complete-system preflights only. No live transport, smoke dispatch or external judge. */
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -1,9 +1,0 @@
-{
-  "version": "issue8-diagnostic-v1",
-  "purpose": "diagnostic-formal",
-  "batch": "new-diagnostic-formal",
-  "parent": {
-    "batch": "replace-diagnostic-preflight",
-    "digest": "0000000000000000000000000000000000000000000000000000000000000000"
-  }
-}

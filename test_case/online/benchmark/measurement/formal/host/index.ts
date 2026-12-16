@@ -1,196 +1,86 @@
-import path from "node:path";
-import {
-  deploymentGuard,
-  lease,
-  repository,
-  requireThat as check,
-} from "../../../io.ts";
-import { area, disabled, fields, safe, folder } from "./store.ts";
-import { runWindow, windowStatus, readWindow } from "./window.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { requireThat as check } from "../../../io.ts";
+import { formalDigest as hash } from "../contract.ts";
+import { materials } from "../grading/source.ts";
+import { open, plan, run, slotPath, materialsRoot } from "./units.ts";
+import { disabled, pin } from "./store.ts";
+import { exists } from "./work.ts";
+import { summaries, verify } from "./evidence.ts";
+import { consume } from "./consumer.ts";
+import { score, report } from "./report.ts";
+export { safe } from "./store.ts";
 
-export async function formalCommand(argv: string[]) {
-  process.umask(0o077);
-  deploymentGuard(repository);
+export async function unitCommand(args: string[]) {
+  const [cmd, batch, arg] = args;
+  if (cmd !== "run") process.env.BENCHMARK_DISABLE_TARGET = "1";
+  if (cmd !== "watch" && cmd !== "drain")
+    process.env.BENCHMARK_DISABLE_JUDGE = "1";
+
+  if (cmd === "plan" && args.length === 2) return plan(batch);
+  check(args.length >= 2 && args.length <= 3, "UNIT_USAGE");
+  if (cmd === "run") return run(batch, Number(arg ?? 216));
+  const live = cmd === "watch" || cmd === "drain";
   check(
-    process.cwd() === repository &&
-      (!process.env.PWD || process.env.PWD === repository),
-    "FORMAL_HOST_CWD",
+    live ? !!arg : !arg && ["check", "score", "report"].includes(cmd),
+    "UNIT_USAGE",
   );
-  const diagnostic = argv[0] === "diagnostic";
-  const [command, ...args] = diagnostic ? argv.slice(1) : argv;
-  const opts: Record<string, string> = Object.create(null);
-  for (let i = 0; i < args.length; i += 2) {
-    const key = args[i],
-      value = args[i + 1];
-    check(
-      /^--[a-z][a-z0-9-]*$/.test(key) &&
-        value &&
-        !value.startsWith("--") &&
-        !Object.hasOwn(opts, key),
-      "FORMAL_HOST_ARGS",
-    );
-    opts[key] = value;
-  }
-  const batch = opts["--run"];
-  if (diagnostic) {
-    const { diagnosticWindow, diagnosticWindowStatus, checkedWindow, digest } =
-      await import("./diagnostic-window.ts");
-    const { readInput, runDiagnostic, diagnosticStatus } =
-      await import("./diagnostic-campaign.ts");
-    const { exists } = await import("./work.ts");
-    if (
-      command === "window" ||
-      command === "preflight" ||
-      command === "prepare" ||
-      command === "transfer"
-    ) {
-      fields(opts, ["--config"]);
-      const file = path.resolve(opts["--config"]);
-      return command === "window"
-        ? diagnosticWindow({ file })
-        : runDiagnostic(command, file);
+  if (!live) disabled();
+  const b = open(batch),
+    { digest } = b,
+    m = materials(materialsRoot);
+  const slots = b.schedule.manifest.runs;
+  let last = -1;
+  for (;;) {
+    const count = slots.filter((r) => exists(slotPath(b.dir, r), "end")).length;
+    if (count === last) {
+      await delay(5000);
+      continue;
     }
-    if (command === "window-report") {
-      fields(opts, ["--run", "--sha256"]);
-      disabled();
-      digest(opts["--sha256"]);
-      return lease(
-        area,
-        async () => checkedWindow({ batch, digest: opts["--sha256"] }).result,
-      );
-    }
-    if (
-      command === "status" ||
-      command === "stop" ||
-      command === "run" ||
-      command === "resume"
-    ) {
-      const window = exists(folder(batch), "diagnostic-window");
-      fields(opts, [
-        "--run",
-        ...(command === "resume" && !window && "--ack" in opts
-          ? ["--ack"]
-          : []),
-      ]);
-      if (command === "status" || command === "stop")
-        return window
-          ? diagnosticWindowStatus(batch, command === "stop")
-          : diagnosticStatus(batch, command === "stop");
-      if (window) {
-        check(command === "resume", "DIAGNOSTIC_PHASE");
-        return diagnosticWindow({ batch });
-      }
-      if (opts["--ack"]) digest(opts["--ack"]);
-      return runDiagnostic(command, batch, opts["--ack"]);
-    }
-    check(
-      ["grade", "reader-check", "export", "report"].includes(command),
-      "DIAGNOSTIC_COMMAND",
-    );
-    if (command === "reader-check") {
-      fields(opts, ["--config"]);
-      disabled();
-      const input = readInput(path.resolve(opts["--config"]));
-      check(
-        input.purpose === "diagnostic-preflight" && input.judge,
-        "DIAGNOSTIC_READER",
-      );
-    }
-  }
-  if (command === "variants") {
-    fields(opts, []);
-    disabled();
-    const { freezeChoices } = await import("./choices.ts");
-    const { formalDigest } = await import("../contract.ts");
-    return lease(area, async () => {
-      const { inspectInstalledBuild } =
-        await import("../../../prokbot/variant.ts");
-      const { settingsForBuild } = await import("../prokbot/settings.ts");
-      const { selected } = await import("./core.ts");
-      const choices = freezeChoices((variant) =>
-        settingsForBuild(inspectInstalledBuild(variant), selected.window),
-      );
-      return {
-        status: "PREFROZEN",
-        digest: choices.digest,
-        original: formalDigest(choices.original),
-        revised: formalDigest(choices["native-budget-v1"]),
-        rule: formalDigest(choices.rule),
-      };
-    });
-  }
-  if (command === "window" || command === "stock") {
-    fields(opts, ["--config"]);
-    return runWindow({
-      file: path.resolve(opts["--config"]),
-      stockOnly: command === "stock",
-    });
-  }
-  if (command === "window-report") {
-    fields(opts, ["--run", "--sha256"]);
-    check(/^[a-f0-9]{64}$/.test(opts["--sha256"]), "FORMAL_HOST_DIGEST");
-    disabled();
-    return lease(area, async () => readWindow(batch, opts["--sha256"]));
-  }
-  if (command === "reader-check") {
-    fields(opts, ["--config"]);
-    const { discover } = await import("./reader.ts");
-    return discover(path.resolve(opts["--config"]));
-  }
-  if (command === "preflight" || command === "prepare") {
-    fields(opts, ["--config"]);
-    const { campaign } = await import("./campaign.ts");
-    return campaign(command, path.resolve(opts["--config"]));
-  }
-  if (command === "grade") {
-    fields(opts, [
-      "--run",
-      ...["--phase", "--resume-grade", "--regrades"].filter((k) => k in opts),
-    ]);
-    const { grade, phases } = await import("./judge.ts");
-    check(
-      opts["--phase"] !== "regrade" &&
-        (!opts["--regrades"] ||
-          (opts["--regrades"] === "eligible" && !opts["--phase"])),
-      "FORMAL_GRADE_MODE",
-    );
-    const phase = (
-      opts["--regrades"] ? "regrade" : (opts["--phase"] ?? "grade")
-    ) as (typeof phases)[number];
-    return grade(batch, phase, opts["--resume-grade"], diagnostic);
-  }
-  if (command === "export") {
-    fields(opts, ["--run", "--out", ...("--grade" in opts ? ["--grade"] : [])]);
-    const { exportBatch } = await import("./bundle.ts");
-    return exportBatch(
+    last = count;
+    b.recheck();
+    const input = verify(b, m);
+    const checks = summaries(input.evidence);
+    const evidenceFile = "evidence-" + hash({ checks });
+    const evidence = pin(b.dir, evidenceFile, { checks });
+    const base = {
       batch,
-      path.resolve(opts["--out"]),
-      opts["--grade"],
-      diagnostic,
-    );
+      digest,
+      fixture: b.config.route.kind === "fixture",
+      evidence,
+      evidenceFile,
+      terminals: count,
+      verified: checks.filter((e) => e.state === "VERIFIED").length,
+    };
+    if (cmd === "check") return base;
+    const grades = await consume(b, m, input, arg);
+    const result = score(b, m, input.evidence, grades);
+    const snapshot = { ...base, ...result };
+    const file = "score-" + hash(snapshot);
+    const brief = {
+      ...base,
+      file,
+      score: pin(b.dir, file, snapshot),
+      admitted: result.reader.admitted,
+      judged: grades.attempts.size,
+      faults: grades.faults,
+    };
+    if (
+      cmd === "watch" &&
+      count < slots.length &&
+      !grades.faults.controls &&
+      !grades.pause
+    ) {
+      console.log(JSON.stringify(brief));
+      continue;
+    }
+    if (cmd !== "report") return brief;
+    const { table, ...summary } = report(b, result);
+    const analysis = "analysis-" + hash(snapshot);
+    return {
+      ...brief,
+      ...summary,
+      analysis,
+      table: pin(b.dir, analysis, table),
+    };
   }
-  if (command === "report") {
-    fields(opts, ["--bundle", "--sha256"]);
-    const { bundleReport } = await import("./bundle.ts");
-    return bundleReport(
-      path.resolve(opts["--bundle"]),
-      opts["--sha256"],
-      diagnostic,
-    );
-  }
-  fields(opts, ["--run"]);
-  const { exists } = await import("./work.ts");
-  if (exists(folder(batch), "campaign")) {
-    const { campaign, campaignStatus } = await import("./campaign.ts");
-    if (command === "status" || command === "stop")
-      return campaignStatus(batch, command === "stop");
-    if (command === "run" || command === "resume")
-      return campaign(command, batch);
-    throw Error("FORMAL_HOST_COMMAND");
-  }
-  if (command === "status" || command === "stop")
-    return windowStatus(batch, command === "stop");
-  if (command === "resume") return runWindow({ resume: batch });
-  throw Error("FORMAL_HOST_COMMAND");
 }
-export { safe };

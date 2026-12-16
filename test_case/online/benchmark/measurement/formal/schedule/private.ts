@@ -14,9 +14,9 @@ import {
   type WorkStep,
   type CheckpointItem,
 } from "./workload.ts";
-import { assemble, replayTable, type PrivateOptions } from "./batch.ts";
+import { assemble, type PrivateOptions } from "./batch.ts";
 
-function branchWork(branch: Branch, t: WindowInput, historical: boolean) {
+function branchWork(branch: Branch, t: WindowInput) {
   const { deliveries, bindings } = privateTimeline(branch);
   const steps: WorkStep[] = [{ action: "open", phase: "start" }];
   const items: CheckpointItem[] = [];
@@ -164,7 +164,6 @@ function branchWork(branch: Branch, t: WindowInput, historical: boolean) {
   );
   steps.push({ action: "close", phase: "stop" });
   return finish({
-    historical,
     steps,
     semanticTime: t.semanticTime,
     items,
@@ -176,12 +175,6 @@ function branchWork(branch: Branch, t: WindowInput, historical: boolean) {
 const auditSha =
   "2aa38738436ea9407fc9467e4a73d221de3c6308269e74ae67ce2c9f4a080a4b";
 export function privateSchedule(o: PrivateOptions) {
-  return buildPrivate(o, false);
-}
-export function replayPrivate(o: PrivateOptions) {
-  return replayTable(buildPrivate(o, true));
-}
-function buildPrivate(o: PrivateOptions, historical: boolean) {
   const audit = auditPrivateMaterials(o.root);
   check(sha(JSON.stringify(audit, null, 2) + "\n") === auditSha, "H4_AUDIT");
   const p = compilePrivate(o.root, { arms: ["secretary", "prokbot"] });
@@ -190,9 +183,7 @@ function buildPrivate(o: PrivateOptions, historical: boolean) {
   const selected = p.branches.filter((b) =>
     runs.some((r) => r.branch === b.id),
   );
-  const work = new Map(
-    selected.map((b) => [b.id, branchWork(b, o, historical)]),
-  );
+  const work = new Map(selected.map((b) => [b.id, branchWork(b, o)]));
   // All episodes, including hidden suffixes and other branches, remain host-only.
   const protectedTexts = new Set(
     p.branches.flatMap((b) => [
@@ -204,7 +195,6 @@ function buildPrivate(o: PrivateOptions, historical: boolean) {
     ]),
   );
   return assemble(o, {
-    historical,
     runs,
     keys,
     work,

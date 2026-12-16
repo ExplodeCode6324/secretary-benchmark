@@ -81,6 +81,9 @@ export function billingIdentity(
     at: raw.at as string,
   };
 }
+export function workIdentity(ref: CredentialRef) {
+  return formalDigest(authorize(ref).auth);
+}
 export function refresh(
   options: FormalOptions,
   expected?: string,

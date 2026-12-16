@@ -1,9 +1,3 @@
-import { candidates, selected } from "./core.ts";
-import {
-  workPolicy,
-  approvalPolicy,
-  opportunityPolicy,
-} from "../../v3/pair.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -19,15 +13,7 @@ import {
   writeJSON,
 } from "../../../io.ts";
 import { parseObject } from "../wire.ts";
-import {
-  formalDigest,
-  validRef,
-  type CredentialRef,
-  type FormalSpec,
-} from "../contract.ts";
-import { version, windowVersion } from "../schedule/index.ts";
-
-export const area = path.join(repository, ".local/benchmark/formal-host-v1");
+export const area = path.join(repository, ".local/benchmark/issue8-units");
 export function folder(label: string) {
   check(/^[a-z0-9][a-z0-9-]{0,37}$/.test(label), "FORMAL_HOST_LABEL");
   const dir = path.join(area, label);
@@ -67,16 +53,6 @@ export function pin(dir: string, name: string, value: unknown) {
   else writeJSON(file, value);
   return sha(read(file));
 }
-type Kind = "window" | "campaign" | "diagnostic-window" | "diagnostic-campaign";
-export function singleHeader(dir: string, expected: Kind) {
-  const names = fs.readdirSync(dir);
-  check(
-    ["window", "campaign", "diagnostic-window", "diagnostic-campaign"].every(
-      (n) => names.includes(n + ".json") === (n === expected),
-    ),
-    "FORMAL_HOST_MIXED_HEADERS",
-  );
-}
 export function disabled() {
   check(
     process.env.BENCHMARK_DISABLE_TARGET === "1" &&
@@ -92,77 +68,6 @@ export function fields(o: unknown, keys: string[]) {
       equal(Object.keys(o).sort(), keys.sort()),
     "FORMAL_HOST_FIELDS",
   );
-}
-export type Config = {
-  version: typeof version;
-  purpose: "window";
-  workload: typeof windowVersion;
-  window: number;
-  candidates: number[];
-  workPolicy: typeof workPolicy;
-  opportunityPolicy: typeof opportunityPolicy;
-  approvalPolicy: typeof approvalPolicy;
-  batch: string;
-  route: FormalSpec["route"];
-  credential?: CredentialRef;
-  coreRoot: string;
-  choiceDigest?: string;
-  semanticTime: string;
-  deadline: string;
-};
-export function validate(c: Config) {
-  const live = c.route?.kind === "go";
-  fields(c, [
-    "version",
-    "purpose",
-    "workload",
-    "window",
-    "candidates",
-    "workPolicy",
-    "approvalPolicy",
-    "opportunityPolicy",
-    "batch",
-    "route",
-    "coreRoot",
-    "semanticTime",
-    "deadline",
-    ...(live ? ["credential"] : []),
-    ...("choiceDigest" in c ? ["choiceDigest"] : []),
-  ]);
-  fields(c.route, live ? ["kind"] : ["kind", "endpoint"]);
-  check(
-    c.version === version &&
-      c.purpose === "window" &&
-      (!("choiceDigest" in c) ||
-        (typeof c.choiceDigest === "string" &&
-          /^[a-f0-9]{64}$/.test(c.choiceDigest))) &&
-      c.workload === windowVersion &&
-      c.window === selected.window &&
-      equal(c.candidates, candidates) &&
-      c.workPolicy === workPolicy &&
-      c.opportunityPolicy === opportunityPolicy &&
-      c.approvalPolicy === approvalPolicy &&
-      typeof c.batch === "string" &&
-      typeof c.coreRoot === "string" &&
-      path.isAbsolute(c.coreRoot) &&
-      (live ||
-        (c.route.kind === "fixture" &&
-          /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1\/chat\/completions$/.test(
-            c.route.endpoint,
-          ))) &&
-      [c.semanticTime, c.deadline].every(
-        (t) => typeof t === "string" && new Date(t).toISOString() === t,
-      ) &&
-      c.semanticTime < c.deadline,
-    "FORMAL_HOST_CONFIG",
-  );
-  folder(c.batch);
-  if (live) validRef(c.credential!);
-  return c;
-}
-export function external(file: string) {
-  const config = validate(privateJSON<Config>(file));
-  return { file, config, digest: formalDigest(config) };
 }
 export function safe(error: unknown) {
   const msg = error instanceof Error ? error.message : String(error);

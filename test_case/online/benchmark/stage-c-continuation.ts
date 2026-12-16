@@ -1,4 +1,5 @@
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { ledger } from "./campaign.ts";
 import { appendJSON, requireThat } from "./io.ts";
@@ -9,6 +10,43 @@ import { cas, lines } from "./stage-b-scenarios-evidence.ts";
 import { readJSON, writeJSON, read, sha } from "./io.ts";
 import { CoreClient } from "../../../sut/secretary/src/pi_secretary/src/core-client.ts";
 import { stableID } from "../../../sut/secretary/src/pi_secretary/src/execution-utils.ts";
+
+// A C16 interruption can land inside a multi-input step before the next
+// checkpoint. Only the ordered, already delivered MASTER prefix can be replayed.
+export function remainingC16Inputs(evidence: string, frozen: string[]) {
+  const observed = readJSON(path.join(evidence, "observed.json"));
+  let delivered = 0;
+  for (const record of observed.input_records) {
+    if (record.producer !== "MASTER") continue;
+    requireThat(
+      delivered < frozen.length &&
+        record.payload.sha256 === sha(frozen[delivered]),
+      "CONTINUATION_INPUT_PREFIX_MISMATCH",
+    );
+    delivered++;
+  }
+  return frozen.slice(delivered);
+}
+
+// The checkpoint advances by whole step, but each filler is a separate
+// delivery. A replay may revisit earlier suffixes. Only advance one at a time.
+export function c16ReplayGuard(
+  frozen: string[],
+  remaining: string[],
+  write: (future: string[]) => void,
+) {
+  return (next: string[]) => {
+    const start = frozen.length - next.length;
+    requireThat(
+      start >= 0 &&
+        next.length >= remaining.length - 1 &&
+        next.every((text, i) => frozen[start + i] === text),
+      "CONTINUATION_INPUT_PREFIX_MISMATCH",
+    );
+    if (next.length < remaining.length) remaining = next;
+    write(remaining);
+  };
+}
 
 export function retryTime(value: string | null, now = Date.now()) {
   if (!value) return null;
@@ -222,6 +260,36 @@ export function resumableLaneFailure(reason: string, bound: boolean) {
     )
   );
 }
+// ACCEPTED queues the resume. The worker publishes observed.json every 200 ms.
+// Never feed the previous RECOVERY_BLOCKED snapshot back to the scenario.
+export async function waitForResumeObservation(
+  run: Run,
+  session: { id: string; revision: number },
+  timeoutMs = 5000,
+) {
+  const until = performance.now() + timeoutMs;
+  const pid = run.process?.pid;
+  for (;;) {
+    const o = readJSON(path.join(run.evidence, "observed.json"));
+    if (pid && o.pid === pid && o.session_id === session.id) {
+      const current = o.sessions.find(
+        (s: { id: string }) => s.id === session.id,
+      );
+      if (current && current.revision > session.revision) {
+        requireThat(
+          !["RECOVERY_BLOCKED", "CAPACITY_BLOCKED"].includes(current.state),
+          "SCENARIO_PRODUCT_BLOCKED",
+        );
+        return;
+      }
+    }
+    requireThat(
+      performance.now() < until,
+      "CONTINUATION_RESUME_OBSERVATION_TIMEOUT",
+    );
+    await delay(25);
+  }
+}
 export async function resumeModelBlock(root: string, run: Run) {
   const match = boundModelBlock(root, run);
   if (!match) return;
@@ -245,6 +313,7 @@ export async function resumeModelBlock(root: string, run: Run) {
     receipt.acceptance === "ACCEPTED",
     "CONTINUATION_RESUME_REJECTED",
   );
+  await waitForResumeObservation(run, session);
 }
 export function externalOutcome(outcome: string | undefined) {
   if (outcome?.startsWith("HTTP_"))

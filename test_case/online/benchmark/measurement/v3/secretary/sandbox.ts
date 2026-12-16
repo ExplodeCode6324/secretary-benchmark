@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { noLinks, repository, requireThat } from "../../../io.ts";
 import { confirmGroupStopped } from "../../../operator/sandbox.ts";
 
+import { secretaryRoot, units } from "../source.ts";
 const here = fileURLToPath(new URL(".", import.meta.url));
 export async function portNumber() {
   const socket = net.createServer();
@@ -65,7 +66,7 @@ export function launch(
       "src/state_machine",
       "package.json",
       "docs/api/v1/schema.json",
-    ].map((p) => path.join(repository, "sut/secretary-v3", p)),
+    ].map((p) => path.join(secretaryRoot, p)),
   ];
   for (const file of mounts) if (file.startsWith(repository)) noLinks(file);
   let args: string[];
@@ -129,6 +130,7 @@ export function launch(
           detached: true,
           cwd: home,
           env: {
+            ...(units ? { BENCHMARK_UNIT_CORE: secretaryRoot } : {}),
             HOME: home,
             TMPDIR: home,
             PATH: path.dirname(exe) + ":/opt/homebrew/bin:/usr/bin:/bin",

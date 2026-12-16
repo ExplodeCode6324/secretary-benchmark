@@ -9,18 +9,30 @@ import type {
   Context,
   ModelCall,
 } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/contracts.ts";
-import { App } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/app.ts";
-import { serveCore } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts";
-import {
+import type { App } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/app.ts";
+import type { AgentTool } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/model.ts";
+import type { BudgetRole } from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
+const root =
+  (process.env.BENCHMARK_UNIT_CORE ?? "../../../../../../sut/secretary-v3") +
+  "/src/pi_secretary/src/";
+const {
+  App: Product,
+}: typeof import("../../../../../../sut/secretary-v3/src/pi_secretary/src/app.ts") =
+  await import(root + "app.ts");
+const {
+  serveCore,
+}: typeof import("../../../../../../sut/secretary-v3/src/pi_secretary/src/api-v1.ts") =
+  await import(root + "api-v1.ts");
+const {
   roleModel,
-  type AgentTool,
-} from "../../../../../../sut/secretary-v3/src/pi_secretary/src/model.ts";
-import {
+}: typeof import("../../../../../../sut/secretary-v3/src/pi_secretary/src/model.ts") =
+  await import(root + "model.ts");
+const {
   budgetConfig,
   requestBudget,
   summaryOutputBudget,
-  type BudgetRole,
-} from "../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts";
+}: typeof import("../../../../../../sut/secretary-v3/src/pi_secretary/src/budget.ts") =
+  await import(root + "budget.ts");
 import {
   blockedState,
   pumpRetry,
@@ -155,7 +167,7 @@ async function open(data: any) {
         : {}),
     };
   });
-  app = await App.open(
+  app = await Product.open(
     path.join(process.cwd(), "core"),
     { main, task },
     data.dsn,

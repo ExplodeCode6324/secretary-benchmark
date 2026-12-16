@@ -112,6 +112,15 @@ export async function completionCommand(
   const usesGo = Boolean(go || targeted);
   const continuing =
     inputs.targeted_supplement?.series === continuationWorkload.series;
+  // Each of these public C16 fixtures injects exactly one interruption.
+  // Preserve the second failure as terminal after normal worker and PG sealing.
+  const singleInjection =
+    inputs.evidence_class === "OFFLINE_SSE" &&
+    isGoRehearsal(root) &&
+    (inputs.rehearsal_go === "EXHAUST_C16" ||
+      inputs.rehearsal_go === "IDENTITY_C16") &&
+    read(path.join(root, "inputs/targeted-decisions.json")).toString() ===
+      "PUBLIC_OFFLINE_FIXTURE\n";
   const contact = "r1-C04-nonexistent--deepseek-flash";
   if (mode === "first-contact")
     requireThat(
@@ -577,6 +586,11 @@ export async function completionCommand(
                 state.pending = {};
               } else if (
                 terminal.status === "INCOMPLETE" &&
+                !(
+                  singleInjection &&
+                  l.scenario === "C16-combined" &&
+                  state.history![l.lane]?.length
+                ) &&
                 resumableLaneFailure(
                   terminal.reason ?? "",
                   Boolean(boundModelBlock(root, r)),

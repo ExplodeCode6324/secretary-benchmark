@@ -328,11 +328,6 @@ test("ordered stop, independent ownership check, resume only UNSENT, seal, offli
   assert.equal(effects, 2);
   const { digest, seal } = await sealFormal(o.id, o.freeze);
   assert.equal(seal.result, "COMPLETE");
-  const { runClock } =
-    await import("../../online/benchmark/measurement/formal/host/gate.ts");
-  const time = runClock(verifyFormal(root, digest));
-  assert(time.resumed);
-  assert(time.wallMs !== null && time.wallMs >= 0);
   await assert.rejects(
     executeFormal(resume, "resume", async () => {}),
     /INACTIVE/,

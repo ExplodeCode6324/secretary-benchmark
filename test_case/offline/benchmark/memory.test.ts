@@ -27,6 +27,10 @@ import {
   setFutureInputs,
   forbiddenPayload,
 } from "../../online/benchmark/payload-guard.ts";
+import {
+  c16ReplayGuard,
+  remainingC16Inputs,
+} from "../../online/benchmark/stage-c-continuation.ts";
 import { lifecycleEffectFindings } from "../../online/benchmark/lifecycle.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -1396,9 +1400,47 @@ test("controller canary and future input guards survive incarnation changes and 
       assert(!raw.includes(canary) && !raw.includes(future));
       assert.equal(JSON.parse(raw).physical_send, false);
     }
-    setFutureInputs(root, lineage, []);
-    await (await request(future)).text();
+    // C16 may resume in the middle of a filler sequence before its checkpoint.
+    const messages = ["first filler", "second filler", "third filler"];
+    const delivered = ["accepted setup", ...messages.slice(0, 2)];
+    const frozen = ["accepted setup", ...messages, future];
+    const evidence = path.join(root, "evidence");
+    writeJSON(path.join(evidence, "observed.json"), {
+      input_records: delivered.map((text) => ({
+        producer: "MASTER",
+        payload: { sha256: sha(text) },
+      })),
+    });
+    assert.throws(
+      () => remainingC16Inputs(evidence, [future, ...delivered]),
+      /PREFIX_MISMATCH/,
+    );
+    const suffix = remainingC16Inputs(evidence, frozen);
+    setFutureInputs(root, lineage, suffix);
+    const guard = c16ReplayGuard(frozen, suffix, (next) =>
+      setFutureInputs(root, lineage, next),
+    );
+    // Replay starts at index 0 even when the first two fillers were accepted.
+    for (const index of [0, 1]) {
+      guard([...messages.slice(index + 1), future]);
+      assert.deepEqual(forbiddenPayload(root, lineage), [
+        canary,
+        messages[2],
+        future,
+      ]);
+    }
+    assert.throws(() => guard([messages[2]]), /PREFIX_MISMATCH/);
+    assert.throws(() => guard([]), /PREFIX_MISMATCH/);
+    await (await request(delivered.join(" "))).text();
     assert.equal(sends, 1);
+    for (const text of [canary, messages[2], future])
+      await assert.rejects(request(text), /PAYLOAD_LEAK/);
+    assert.equal(ledger(root).entries.size, 1);
+    guard([future]);
+    assert.deepEqual(forbiddenPayload(root, lineage), [canary, future]);
+    guard([]);
+    await (await request(future)).text();
+    assert.equal(sends, 2);
     await assert.rejects(request(canary), /PAYLOAD_LEAK/);
   } finally {
     fs.rmSync(root, { recursive: true });

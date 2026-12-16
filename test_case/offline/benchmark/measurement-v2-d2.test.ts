@@ -769,15 +769,15 @@ test('prokbot-mcp-server.mjs enforces 0600 socket + token auth, binds exact wire
     assert.equal(fs.statSync(sockDir).mode & 0o777, 0o700);
     assert.equal(fs.statSync(sockPath).mode & 0o777, 0o600);
 
-    // Verify active bridge ping/pong liveness
-    await new Promise<void>((resolve, reject) => {
+    const ping = (id: string) => new Promise<void>((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('BRIDGE_PING_TIMEOUT')), 3_000);
-      pongWaiters.set('ping-1', () => {
+      pongWaiters.set(id, () => {
         clearTimeout(t);
         resolve();
       });
-      bridge.stdin.write(JSON.stringify({ type: 'ping', id: 'ping-1' }) + '\n');
+      bridge.stdin.write(JSON.stringify({ type: 'ping', id }) + '\n');
     });
+    await ping('ping-1');
 
     const rawSocketSend = (payload: Record<string, unknown>) =>
       new Promise<any>((resolve, reject) => {
@@ -804,7 +804,10 @@ test('prokbot-mcp-server.mjs enforces 0600 socket + token auth, binds exact wire
       args: { operation: 'archive', message_ids: ['DIG-20261114-02'] },
     });
     assert.equal(unauthResp.error, 'UNAUTHORIZED_BRIDGE_CLIENT');
+    // Socket and stdout are independent. The audit event precedes pong on stdout.
+    await ping('after-denial');
     assert.equal(authRejections.length, 1);
+    assert.equal(authRejections[0].tool, 'sandbox_mail');
 
     // NEGATIVE TEST 2: Same-UID Shell impersonation WITH token but NO wire CallMcpTool is rejected!
     // Simulate a model wire response that called Shell (NOT CallMcpTool)

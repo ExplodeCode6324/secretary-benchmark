@@ -9,6 +9,7 @@ import subprocess
 import uuid
 import time
 import signal
+import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--checkout", type=Path, required=True)
@@ -16,14 +17,45 @@ parser.add_argument("--inputs", type=Path)
 parser.add_argument("--carry-source", type=Path)
 parser.add_argument("--crash-after-unknown", action="store_true")
 parser.add_argument("--damage-checkpoint", action="store_true")
-parser.add_argument("--mode", choices=["NORMAL", "CONTINUATION_CONTROLS", "EXHAUST_C16", "INTERRUPT_C16", "SYSTEM_C16", "IDENTITY_C16", "TRANSIENT_PG", "PREPARATION_PG"], required=True)
+public_cases = {
+    # Each case runs in an independent PG domain with the same public inputs.
+    "provider-controls": ("CONTINUATION_CONTROLS", False, False),
+    "request-window": ("EXHAUST_C16", False, False),
+    "version-transition": ("IDENTITY_C16", False, False),
+    "system-failure": ("SYSTEM_C16", False, False),
+    "controller-interruption": ("NORMAL", True, False),
+    "database-restart": ("TRANSIENT_PG", False, False),
+    "checkpoint-tamper": ("TRANSIENT_PG", False, True),
+    "preparation-failure": ("PREPARATION_PG", False, False),
+    "preparation-interruption": ("PREPARATION_PG", True, False),
+}
+scenario = parser.add_mutually_exclusive_group(required=True)
+scenario.add_argument("--public-case", choices=public_cases)
+scenario.add_argument("--mode", choices=["NORMAL", "CONTINUATION_CONTROLS", "EXHAUST_C16", "INTERRUPT_C16", "SYSTEM_C16", "IDENTITY_C16", "TRANSIENT_PG", "PREPARATION_PG"])
 args = parser.parse_args()
+if args.public_case:
+    if args.inputs or args.carry_source or args.crash_after_unknown or args.damage_checkpoint:
+        parser.error("The public case fixes all inputs and fault injections")
+    args.mode, args.crash_after_unknown, args.damage_checkpoint = public_cases[args.public_case]
 os.umask(0o077)
 checkout = args.checkout.resolve(strict=True)
 root = checkout / ".local/benchmark/tests" / ("go-retest-rehearsal-" + str(uuid.uuid4()))
 env = {k: v for k, v in os.environ.items() if not k.startswith("SECRETARY_") and not any(t in k for t in ["API_KEY", "ACCESS_TOKEN", "AUTH_TOKEN"])}
 def run(argv):
     return subprocess.check_output(argv, cwd=checkout, env=env, text=True).strip()
+def progress():
+    # Only fixed phase labels and counts. Never log a checkpoint or a response.
+    try:
+        status = json.loads((root/"campaign/stage-c-dispatch.json").read_bytes())
+        phase = {"r1-C12b--deepseek-flash": "C12b", "r1-C16-combined--deepseek-flash": "C16"}.get(status["current"], "dispatch")
+        checkpoints = list(root.glob("evidence/*/stage-c-timeline-checkpoint.json"))
+        trail = json.loads(checkpoints[0].read_bytes())["trail"] if checkpoints else {}
+        return dict(phase=phase, terminals=len(status["terminals"]), pending=len(status["pending"]),
+                    interruptions=sum(map(len, status["history"].values())),
+                    inputs=len(trail.get("inputs", [])), cycles=len(trail.get("cycles", [])))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"phase": "observation-unavailable"}
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 def authenticated_copy(source, dest, expected=None):
@@ -100,10 +132,44 @@ if args.damage_checkpoint:
         output,_=worker.communicate()
         assert worker.returncode==0
         state=json.loads(output)
+elif args.public_case in ("request-window", "version-transition"):
+    # Same single dispatch and CI deadline. Polling only observes the child.
+    with subprocess.Popen(dispatch, cwd=checkout, env=env, stdout=subprocess.PIPE, text=True) as worker:
+        while True:
+            try:
+                output, _ = worker.communicate(timeout=30)
+                break
+            except subprocess.TimeoutExpired:
+                print(json.dumps(progress()), file=sys.stderr, flush=True)
+        if worker.returncode:
+            raise subprocess.CalledProcessError(worker.returncode, dispatch)
+        state = json.loads(output)
+        lane = "r1-C16-combined--deepseek-flash"
+        terminal = state["terminals"].get(lane, {})
+        if terminal.get("status") != "COMPLETED" and terminal.get("run"):
+            evidence = root/"evidence"/terminal["run"]
+            observed = json.loads((evidence/"observed.json").read_bytes())
+            session = next(s for s in observed["sessions"] if s["id"] == observed["session_id"])
+            resumes = evidence/"stage-c-resumes.jsonl"
+            receipts = [json.loads(x) for x in resumes.read_text().splitlines()] if resumes.exists() else []
+            codes = ("PROVIDER_PAYLOAD_LEAK", "CONTINUATION_INPUT_PREFIX_MISMATCH",
+                     "GO_REQUEST_WINDOW_EXHAUSTED", "VERSION_TRANSITION", "GO_LANE_IDENTITY_PAUSED",
+                     "SCENARIO_PRODUCT_BLOCKED", "RECOVERY_BLOCKED", "WAIT_TIMEOUT", "CONTINUATION_RESUME_REJECTED",
+                     "CONTINUATION_RESUME_OBSERVATION_TIMEOUT", "PG_TRANSIENT", "MODEL_TRANSPORT_LOCAL",
+                     "MODEL_TRANSPORT_CANCELLED", "MODEL_TRANSPORT_TRANSIENT", "MODEL_TRANSPORT_PERMANENT")
+            def code(value):
+                return next((c for c in codes if c in str(value)), "OTHER")
+            print(json.dumps(dict(phase="C16-failed", reason=code(terminal.get("reason")),
+                    interruption=code(terminal.get("interruption")), recovery=code(session.get("recovery_error")),
+                    calls=len(observed["calls"]), accepted=sum(r["acceptance"] == "ACCEPTED" for r in receipts),
+                    revision=session["revision"], previous=receipts[-1]["revision"] if receipts else None)),
+                  file=sys.stderr, flush=True)
 else:
     state=json.loads(run(dispatch))
 print(json.dumps(state),flush=True)
 assert state["ended"] and state["current"] is None
+if args.public_case:
+    assert set(state["terminals"]) == {"r1-C12b--deepseek-flash", "r1-C16-combined--deepseek-flash"}
 for lane, row in state["terminals"].items():
     evidence=root/"evidence"/row["run"]
     raw=(evidence/"stage-c-trial.json").read_bytes()
@@ -138,7 +204,13 @@ for lane, row in state["terminals"].items():
     else:
         assert len(trial["trail"]["cycles"])==2 and len(trial["trail"]["inputs"])==64
         if args.mode in ["EXHAUST_C16","INTERRUPT_C16"]:
-            assert state["history"][lane][0]["run"]==row["run"] and '"ACCEPTED"' in (evidence/"stage-c-resumes.jsonl").read_text()
+            first = state["history"][lane][0]
+            assert first["run"] == row["run"]
+            resumes = [json.loads(line) for line in (evidence/"stage-c-resumes.jsonl").read_text().splitlines()]
+            assert any(r["acceptance"] == "ACCEPTED" for r in resumes)
+            if args.mode == "EXHAUST_C16":
+                assert first["reason"] == first["interruption"]["reason"] == "GO_REQUEST_WINDOW_EXHAUSTED"
+                assert first["report_sha256"] != row["report_sha256"]
     if args.mode=="CONTINUATION_CONTROLS":
         retries=[json.loads(x) for x in (evidence/"stage-c-model-retries.jsonl").read_text().splitlines()]
         assert {"HTTP_429","GO_METADATA_UNAVAILABLE"} <= {x["reason"] for x in retries}

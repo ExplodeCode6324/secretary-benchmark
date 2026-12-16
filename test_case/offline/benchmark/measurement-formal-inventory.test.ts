@@ -1,30 +1,99 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import {
   dependencies,
-  parallelInventory,
   validateList,
 } from "../../online/benchmark/measurement/formal/secretary/inventory.ts";
-import { sha, type FileEntry } from "../../online/benchmark/io.ts";
+import { repository, sha, type FileEntry } from "../../online/benchmark/io.ts";
 import { RetryTiming } from "../../online/benchmark/measurement/v3/secretary/retry-timing.ts";
 
 const clock = () => new RetryTiming(Date.now(), Date.now() + 60000);
 const signal = new AbortController().signal;
 const hash = (list: FileEntry[]) => sha(JSON.stringify(list));
 
-test("dependency check traverses the same full installation and joins a clean worker exit", async () => {
+// Test full installation equivalence independently of CI disk latency. The
+// bounded retry path below uses the same sources against a fixed small tree.
+test(
+  "the real worker reads the complete installation exactly once",
+  { timeout: 60000 },
+  async () => {
+    const nonce = "a".repeat(36);
+    const worker = new Worker(
+      new URL(
+        "../../online/benchmark/measurement/formal/secretary/inventory-worker.ts",
+        import.meta.url,
+      ),
+      {
+        workerData: nonce,
+        env: {},
+        execArgv: ["--experimental-transform-types", "--no-warnings"],
+      },
+    );
+    const messages: { nonce: string; list: FileEntry[]; checksum: string }[] =
+      [];
+    worker.on("message", (msg) => messages.push(msg));
+    const [exit] = await once(worker, "exit");
+    assert.equal(exit, 0);
+    assert.equal(worker.threadId, -1);
+    assert.equal(messages.length, 1);
+    const serial = dependencies();
+    assert.ok(!serial.some((x) => x.path === ".bin"));
+    assert.ok(serial.some((x) => x.path === "tsx/package.json"));
+    const result = messages[0];
+    assert.equal(result.nonce, nonce);
+    validateList(result.list, result.checksum);
+    assert.deepEqual(result.list, serial);
+    assert.equal(result.checksum, hash(serial));
+  },
+);
+
+const root = fs.realpathSync(
+  fs.mkdtempSync(path.join(os.tmpdir(), "units-inventory-")),
+);
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+const modulePath = "test_case/online/benchmark/measurement/formal/secretary";
+for (const source of [
+  "test_case/online/benchmark/io.ts",
+  modulePath + "/inventory.ts",
+  modulePath + "/inventory-worker.ts",
+]) {
+  fs.mkdirSync(path.dirname(path.join(root, source)), { recursive: true });
+  fs.copyFileSync(path.join(repository, source), path.join(root, source));
+}
+fs.writeFileSync(path.join(root, "package.json"), '{"type":"module"}');
+const tree = path.join(root, "node_modules");
+for (const file of [
+  "a-1/index.js",
+  "a/lib/index.js",
+  "a/package.json",
+  ".bin/ignored",
+]) {
+  fs.mkdirSync(path.dirname(path.join(tree, file)), { recursive: true });
+  fs.writeFileSync(path.join(tree, file), file);
+}
+const fixture: typeof import("../../online/benchmark/measurement/formal/secretary/inventory.ts") =
+  await import(pathToFileURL(path.join(root, modulePath, "inventory.ts")).href);
+const { parallelInventory } = fixture;
+
+test("S retry uses the 5000 ms cap, preserves directory order, excludes .bin and joins its worker", async (t) => {
+  const timer = t.mock.method(globalThis, "setTimeout");
   const trace = clock();
   const r = await parallelInventory(() => "main", signal, trace);
+  assert.ok(timer.mock.calls.some(({ arguments: args }) => args[1] === 5000));
   assert.equal(r.other, "main");
-  const serial = dependencies();
-  assert.deepEqual(r.list, serial);
-  assert.equal(hash(r.list), hash(serial));
+  assert.deepEqual(
+    r.list.map((x) => x.path),
+    ["a", "a/lib", "a/lib/index.js", "a/package.json", "a-1", "a-1/index.js"],
+  );
+  assert.deepEqual(r.list, fixture.dependencies());
   assert.equal(trace.reaped, 1);
-  assert.equal(trace.thread?.entries, serial.length);
-  assert.ok(!serial.some((x) => x.path === ".bin"));
-  assert.ok(serial.some((x) => x.path === "tsx/package.json"));
+  assert.equal(trace.thread?.entries, r.list.length);
   assert.ok(!JSON.stringify(trace.snapshot()).includes("package.json"));
 });
 

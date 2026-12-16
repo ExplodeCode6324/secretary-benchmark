@@ -1,36 +1,11 @@
 import { requireThat as check } from "../../../io.ts";
-import { firstWindow, isP4Window } from "../../v3/pair.ts";
-export type Expansion = {
-  reason: "HEALTHY_CAPACITY_OVERFLOW";
-  arm: "secretary" | "prokbot";
-  x: number;
-  limit: number;
-  evidence: string;
-};
-export function minimum(arm: Expansion["arm"], x: number) {
+import { isP4Window } from "../../v3/pair.ts";
+export function minimum(arm: "secretary" | "prokbot", x: number) {
   check(Number.isSafeInteger(x) && x > 0, "FORMAL_W_SIZE");
   return arm === "secretary" ? Math.max(x + 2048, Math.ceil((20 * x) / 19)) : x;
 }
-/** Only closed traces with healthy native adoption can justify a new
- * candidate. A pre-adoption peak keeps the entire protected history. */
-export function candidateOrder(expansion: Expansion | null) {
-  if (expansion === null) return [firstWindow];
-  const { reason, arm, x, limit, evidence } = expansion;
-  const w = minimum(arm, x);
-  check(
-    reason === "HEALTHY_CAPACITY_OVERFLOW" &&
-      ["secretary", "prokbot"].includes(arm) &&
-      /^[a-f0-9]{64}$/.test(evidence) &&
-      isP4Window(limit) &&
-      w > firstWindow &&
-      w <= limit,
-    "FORMAL_W_CAUSE",
-  );
-  return [firstWindow, w];
-}
-
 export type ResidentInput = {
-  arm: Expansion["arm"];
+  arm: "secretary" | "prokbot";
   window: number;
   assembly: number | null;
   native: number | null;

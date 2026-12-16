@@ -6,6 +6,8 @@ import path from "node:path";
 import { appendJSON, sha, writeJSON } from "../../online/benchmark/io.ts";
 import {
   boundModelBlock,
+  c16ReplayGuard,
+  waitForResumeObservation,
   requirePinnedIdentity,
   externalOutcome,
   resumableLaneFailure,
@@ -13,6 +15,79 @@ import {
   providerRetryAt,
 } from "../../online/benchmark/stage-c-continuation.ts";
 import type { Run } from "../../online/benchmark/domain.ts";
+
+import { visibleInputs } from "../../online/benchmark/baseline-timeline.ts";
+import {
+  caseDefinition,
+  trialTimeline,
+} from "../../online/benchmark/stage-c-plan.ts";
+import {
+  emptyTrail,
+  playCurrentScenario,
+  type ScenarioHost,
+} from "../../online/benchmark/stage-b-scenarios-protocol.ts";
+
+test("C16 replay never clears the outstanding filler batch before its first command", async () => {
+  const id = "C16-combined";
+  const steps = trialTimeline(caseDefinition(id), "OFFLINE_FIXTURE");
+  const step = steps.findIndex((s) => s.action === "UNRELATED_ACTIVITY");
+  const frozen = visibleInputs(steps);
+  // The accepted prefix includes two fillers in the unfinished step.
+  const remaining = visibleInputs(steps.slice(step)).slice(2);
+  const writes: string[][] = [];
+  const host = {
+    now: Date.now,
+    continuation: {
+      run: "same",
+      load: () => ({ step, boundary: 0, trail: emptyTrail() }),
+    },
+    guard: c16ReplayGuard(frozen, remaining, (next) => writes.push(next)),
+    command: async () => {
+      throw Error("FIRST_FILLER_REPLAY");
+    },
+  } as unknown as ScenarioHost;
+  await assert.rejects(
+    playCurrentScenario(id, "OFFLINE_FIXTURE", undefined, host, emptyTrail()),
+    /FIRST_FILLER_REPLAY/,
+  );
+  assert.deepEqual(writes, [remaining]);
+});
+
+test("accepted resume waits for the same worker and a newer session revision", async (t) => {
+  const evidence = mkdtempSync(
+    path.join(realpathSync(os.tmpdir()), "resume-observation-"),
+  );
+  t.after(() => rmSync(evidence, { recursive: true }));
+  const run = { evidence, process: { pid: 41 } } as Run;
+  const session = { id: "main", revision: 7 };
+  const record = (revision: number, state: string, pid = 41, id = session.id) =>
+    writeJSON(path.join(evidence, "observed.json"), {
+      pid,
+      session_id: id,
+      sessions: [{ id, revision, state }],
+    });
+  for (const stale of [
+    () => record(8, "IDLE", 40),
+    () => record(8, "IDLE", 41, "other"),
+    () => record(7, "RECOVERY_BLOCKED"),
+  ]) {
+    stale();
+    await assert.rejects(
+      waitForResumeObservation(run, session, 0),
+      /CONTINUATION_RESUME_OBSERVATION_TIMEOUT/,
+    );
+  }
+  const waiting = waitForResumeObservation(run, session);
+  record(8, "IDLE");
+  await waiting;
+  for (const state of ["RECOVERY_BLOCKED", "CAPACITY_BLOCKED"]) {
+    record(8, state);
+    await assert.rejects(
+      waitForResumeObservation(run, session),
+      /SCENARIO_PRODUCT_BLOCKED/,
+    );
+  }
+});
 
 test("only the failed call and matching context authorize a product resume", (t) => {
   const root = mkdtempSync(
@@ -58,6 +133,7 @@ test("only the failed call and matching context authorize a product resume", (t)
   assert.equal(boundModelBlock(root, run)?.call.id, "call");
   assert.equal(resumableLaneFailure("SCENARIO_PRODUCT_BLOCKED", true), true);
   for (const reason of [
+    "CONTINUATION_RESUME_OBSERVATION_TIMEOUT",
     "C12B_FINISHED_WITHOUT_WRITE",
     "C12B_PREFAULT_CONTENT_MISMATCH",
     "CAPACITY_BLOCKED",

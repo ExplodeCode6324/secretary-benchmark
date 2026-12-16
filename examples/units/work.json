@@ -1,0 +1,12 @@
+{
+  "batch": "replace-once",
+  "credential": {
+    "key": "work.key",
+    "billing": "work-before.json"
+  },
+  "route": {
+    "kind": "go"
+  },
+  "semanticTime": "2026-12-14T11:00:00.000Z",
+  "deadline": "2030-01-01T00:00:00.000Z"
+}

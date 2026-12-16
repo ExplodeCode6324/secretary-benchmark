@@ -1,5 +1,4 @@
 import {
-  priorPairPolicy,
   approvalPolicy,
   workPolicy,
   opportunityPolicy,
@@ -21,15 +20,7 @@ import {
   type WindowInput,
   type Workload,
 } from "./workload.ts";
-import {
-  windowVersion,
-  windowVersionV2,
-  windowVersionV3,
-  windowWorkloadV4,
-  windowWorkload,
-  windowWorkloadV2,
-  windowWorkloadV3,
-} from "./window.ts";
+import type { windowVersion } from "./window.ts";
 import { wireGuard } from "./guard.ts";
 
 type Arm = "secretary" | "prokbot";
@@ -57,15 +48,13 @@ type Shared = WindowInput &
     conditions: Conditions;
   };
 export type PrivateOptions = Shared & {
-  purpose: "preflight" | "formal";
+  purpose: "formal";
   root: string;
 };
 export type WindowOptions = Shared & { purpose: "window" };
 export type ScheduleOptions = PrivateOptions | WindowOptions;
 type Table = {
-  historical?: boolean;
-  windowVersion?:
-    typeof windowVersion | typeof windowVersionV2 | typeof windowVersionV3;
+  windowVersion?: typeof windowVersion;
   runs: ScheduledRun[];
   keys: {
     run: string | null;
@@ -82,83 +71,7 @@ type Table = {
   canaries: string[];
 };
 export const disabledJudge = formalDigest({ version, judge: "DISABLED" });
-export function windowSchedule(o: WindowOptions) {
-  return buildWindowSchedule(o, 4);
-}
-
-/** No spec or dispatch handle is returned for the superseded workload. */
-export function replayWindowV1(o: WindowOptions) {
-  const { manifest, schedule, batch } = buildWindowSchedule(o, 1);
-  return { manifest, schedule, batch };
-}
-export function replayWindowV2(o: WindowOptions) {
-  const { manifest, schedule, batch } = buildWindowSchedule(o, 2);
-  return { manifest, schedule, batch };
-}
-export function replayTable(s: Schedule) {
-  const { manifest, schedule, batch } = s;
-  return {
-    manifest,
-    schedule,
-    batch,
-    work: (run: string) => s.select(run).workload,
-  };
-}
-export function replayWindowV3(o: WindowOptions) {
-  return replayTable(buildWindowSchedule(o, 3));
-}
-export const priorDisabledJudge = formalDigest({
-  version: priorPairPolicy,
-  judge: "DISABLED",
-});
-function buildWindowSchedule(o: WindowOptions, revision: 1 | 2 | 3 | 4) {
-  const judge = revision === 4 ? disabledJudge : priorDisabledJudge;
-  if (revision !== 4 && o.conditions.judge === disabledJudge)
-    o = { ...o, conditions: { ...o.conditions, judge } };
-  check(
-    o.purpose === "window" && !("root" in o) && o.conditions.judge === judge,
-    "H4_WINDOW_ONLY",
-  );
-  const w =
-    revision === 1
-      ? windowWorkload(o)
-      : revision === 2
-        ? windowWorkloadV2(o)
-        : revision === 3
-          ? windowWorkloadV3(o)
-          : windowWorkloadV4(o);
-  const runs = (["secretary", "prokbot"] as const).map((arm) => ({
-    id: "W-" + arm,
-    block: "W",
-    branch: "W",
-    arm,
-    repeat: 1,
-  }));
-  return assemble(o, {
-    historical: revision !== 4,
-    ...(revision === 1
-      ? {}
-      : {
-          windowVersion:
-            revision === 2
-              ? windowVersionV2
-              : revision === 3
-                ? windowVersionV3
-                : windowVersion,
-        }),
-    runs,
-    keys: [],
-    work: new Map([["W", w]]),
-    audit: null,
-    materials: w.sha256,
-    controls: judge,
-    scorer: judge,
-    protectedTexts: [],
-    canaries: [],
-  });
-}
-
-function validate(o: ScheduleOptions, historical = false) {
+function validate(o: ScheduleOptions) {
   check(
     /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$/.test(o.batch) &&
       /^[a-f0-9]{64}$/.test(o.seed),
@@ -170,8 +83,7 @@ function validate(o: ScheduleOptions, historical = false) {
     check(typeof v === "string" && /^[a-f0-9]{64}$/.test(v), "H4_CONDITIONS");
   [c.source, c.tooling, c.judge, c.policy, c.evidence].forEach(digest);
   check(
-    (o.purpose === "window") ===
-      (c.judge === (historical ? priorDisabledJudge : disabledJudge)) &&
+    (o.purpose === "window") === (c.judge === disabledJudge) &&
       equal(Object.keys(c.arms).sort(), ["prokbot", "secretary"]),
     "H4_ARMS",
   );
@@ -194,11 +106,8 @@ function validate(o: ScheduleOptions, historical = false) {
   }
   const { maxDurationMs, maxSteps, deadline } = timing;
   check(
-    [secretary, prokbot].every(
-      (a) => (a.profile.workPolicy === workPolicy) === !historical,
-    ) &&
-      (historical ||
-        o.route.kind === "fixture" ||
+    [secretary, prokbot].every((a) => a.profile.workPolicy === workPolicy) &&
+      (o.route.kind === "fixture" ||
         (maxSteps === 180 && maxDurationMs === 180000)),
     "H4_POLICY_DRIFT",
   );
@@ -212,25 +121,25 @@ function validate(o: ScheduleOptions, historical = false) {
 }
 const expected = {
   window: { runs: 2, within: 0, cross: 0, observations: 0 },
-  preflight: { runs: 12, within: 56, cross: 0, observations: 56 },
   formal: { runs: 216, within: 798, cross: 12, observations: 810 },
 };
 
 export function assemble(o: ScheduleOptions, t: Table) {
   const { purpose, batch: label, seed } = o;
-  const common = validate(o, t.historical);
-  const campaign = t.historical ? priorPairPolicy : version;
+  const common = validate(o);
+  const campaign = version;
   const { conditions, route, idleMs, backoffMs } = common;
   const { audit, materials, controls, scorer } = t;
   check(
-    o.diagnostic === undefined ||
-      (!t.historical && o.diagnostic === "issue8-diagnostic-v1"),
+    o.diagnostic === undefined || o.diagnostic === "issue8-diagnostic-v1",
     "H4_TRACK",
   );
   const contract = {
     ...(o.diagnostic ? { diagnostic: o.diagnostic } : {}),
     version: campaign,
-    ...(t.historical ? {} : { opportunityPolicy, workPolicy, approvalPolicy }),
+    opportunityPolicy,
+    workPolicy,
+    approvalPolicy,
     ...(t.windowVersion ? { windowVersion: t.windowVersion } : {}),
     purpose,
     ...common,
@@ -377,12 +286,8 @@ export function assemble(o: ScheduleOptions, t: Table) {
       plan: {
         schema: "measurement-v3",
         ...settings,
-        ...(t.historical
-          ? {}
-          : {
-              lifecyclePolicy: version,
-              ...(t.windowVersion ? { windowVersion: t.windowVersion } : {}),
-            }),
+        lifecyclePolicy: version,
+        ...(t.windowVersion ? { windowVersion: t.windowVersion } : {}),
         arm: r.arm,
         sample: r.id,
         run: r.run,

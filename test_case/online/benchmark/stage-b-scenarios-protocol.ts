@@ -539,7 +539,8 @@ async function play(
     const s = steps[ix],
       next = steps[ix + 1];
     waitLimit = h.now() + Math.min(s.seconds ?? 600, 600) * 1000;
-    h.guard(future.slice(ix + 1).flat());
+    // Filler inputs become visible one at a time in the loop below.
+    if (s.action !== "UNRELATED_ACTIVITY") h.guard(future.slice(ix + 1).flat());
     if (s.action === "MASTER_MESSAGE")
       await message(
         s.text!,

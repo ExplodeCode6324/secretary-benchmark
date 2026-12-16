@@ -28,6 +28,26 @@ export function remainingC16Inputs(evidence: string, frozen: string[]) {
   return frozen.slice(delivered);
 }
 
+// The checkpoint advances by whole step, but each filler is a separate
+// delivery. A replay may revisit earlier suffixes. Only advance one at a time.
+export function c16ReplayGuard(
+  frozen: string[],
+  remaining: string[],
+  write: (future: string[]) => void,
+) {
+  return (next: string[]) => {
+    const start = frozen.length - next.length;
+    requireThat(
+      start >= 0 &&
+        next.length >= remaining.length - 1 &&
+        next.every((text, i) => frozen[start + i] === text),
+      "CONTINUATION_INPUT_PREFIX_MISMATCH",
+    );
+    if (next.length < remaining.length) remaining = next;
+    write(remaining);
+  };
+}
+
 export function retryTime(value: string | null, now = Date.now()) {
   if (!value) return null;
   const time = /^\d+$/.test(value)

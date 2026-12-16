@@ -1,6 +1,7 @@
 import { query } from "./postgres.ts";
 import { isGoRehearsal } from "./stage-c-go-rehearsal.ts";
 import {
+  c16ReplayGuard,
   remainingC16Inputs,
   resumeModelBlock,
 } from "./stage-c-continuation.ts";
@@ -420,6 +421,7 @@ export async function executeTrial(
     if (continuing && !priorFault) await resumeModelBlock(root, active);
     const host = secretaryHost(d, active, "stage-c-trail.json");
     if (id === "C16-combined" && continuing) {
+      host.guard = c16ReplayGuard(frozen, future, host.guard);
       const checkpoint = path.join(
         run.evidence,
         "stage-c-timeline-checkpoint.json",

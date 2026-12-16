@@ -6,6 +6,7 @@ import path from "node:path";
 import { appendJSON, sha, writeJSON } from "../../online/benchmark/io.ts";
 import {
   boundModelBlock,
+  c16ReplayGuard,
   waitForResumeObservation,
   requirePinnedIdentity,
   externalOutcome,
@@ -14,6 +15,43 @@ import {
   providerRetryAt,
 } from "../../online/benchmark/stage-c-continuation.ts";
 import type { Run } from "../../online/benchmark/domain.ts";
+
+import { visibleInputs } from "../../online/benchmark/baseline-timeline.ts";
+import {
+  caseDefinition,
+  trialTimeline,
+} from "../../online/benchmark/stage-c-plan.ts";
+import {
+  emptyTrail,
+  playCurrentScenario,
+  type ScenarioHost,
+} from "../../online/benchmark/stage-b-scenarios-protocol.ts";
+
+test("C16 replay never clears the outstanding filler batch before its first command", async () => {
+  const id = "C16-combined";
+  const steps = trialTimeline(caseDefinition(id), "OFFLINE_FIXTURE");
+  const step = steps.findIndex((s) => s.action === "UNRELATED_ACTIVITY");
+  const frozen = visibleInputs(steps);
+  // The accepted prefix includes two fillers in the unfinished step.
+  const remaining = visibleInputs(steps.slice(step)).slice(2);
+  const writes: string[][] = [];
+  const host = {
+    now: Date.now,
+    continuation: {
+      run: "same",
+      load: () => ({ step, boundary: 0, trail: emptyTrail() }),
+    },
+    guard: c16ReplayGuard(frozen, remaining, (next) => writes.push(next)),
+    command: async () => {
+      throw Error("FIRST_FILLER_REPLAY");
+    },
+  } as unknown as ScenarioHost;
+  await assert.rejects(
+    playCurrentScenario(id, "OFFLINE_FIXTURE", undefined, host, emptyTrail()),
+    /FIRST_FILLER_REPLAY/,
+  );
+  assert.deepEqual(writes, [remaining]);
+});
 
 test("accepted resume waits for the same worker and a newer session revision", async (t) => {
   const evidence = mkdtempSync(

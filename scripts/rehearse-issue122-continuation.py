@@ -144,6 +144,25 @@ elif args.public_case in ("request-window", "version-transition"):
         if worker.returncode:
             raise subprocess.CalledProcessError(worker.returncode, dispatch)
         state = json.loads(output)
+        lane = "r1-C16-combined--deepseek-flash"
+        terminal = state["terminals"].get(lane, {})
+        if terminal.get("status") != "COMPLETED" and terminal.get("run"):
+            evidence = root/"evidence"/terminal["run"]
+            observed = json.loads((evidence/"observed.json").read_bytes())
+            session = next(s for s in observed["sessions"] if s["id"] == observed["session_id"])
+            resumes = evidence/"stage-c-resumes.jsonl"
+            receipts = [json.loads(x) for x in resumes.read_text().splitlines()] if resumes.exists() else []
+            codes = ("GO_REQUEST_WINDOW_EXHAUSTED", "VERSION_TRANSITION", "GO_LANE_IDENTITY_PAUSED",
+                     "SCENARIO_PRODUCT_BLOCKED", "RECOVERY_BLOCKED", "WAIT_TIMEOUT", "CONTINUATION_RESUME_REJECTED",
+                     "CONTINUATION_RESUME_OBSERVATION_TIMEOUT", "PG_TRANSIENT", "MODEL_TRANSPORT_LOCAL",
+                     "MODEL_TRANSPORT_CANCELLED", "MODEL_TRANSPORT_TRANSIENT", "MODEL_TRANSPORT_PERMANENT")
+            def code(value):
+                return next((c for c in codes if c in str(value)), "OTHER")
+            print(json.dumps(dict(phase="C16-failed", reason=code(terminal.get("reason")),
+                    interruption=code(terminal.get("interruption")), recovery=code(session.get("recovery_error")),
+                    calls=len(observed["calls"]), accepted=sum(r["acceptance"] == "ACCEPTED" for r in receipts),
+                    revision=session["revision"], previous=receipts[-1]["revision"] if receipts else None)),
+                  file=sys.stderr, flush=True)
 else:
     state=json.loads(run(dispatch))
 print(json.dumps(state),flush=True)

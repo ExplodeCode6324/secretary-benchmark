@@ -9,6 +9,7 @@ import subprocess
 import uuid
 import time
 import signal
+import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--checkout", type=Path, required=True)
@@ -42,6 +43,19 @@ root = checkout / ".local/benchmark/tests" / ("go-retest-rehearsal-" + str(uuid.
 env = {k: v for k, v in os.environ.items() if not k.startswith("SECRETARY_") and not any(t in k for t in ["API_KEY", "ACCESS_TOKEN", "AUTH_TOKEN"])}
 def run(argv):
     return subprocess.check_output(argv, cwd=checkout, env=env, text=True).strip()
+def progress():
+    # Only fixed phase labels and counts. Never log a checkpoint or a response.
+    try:
+        status = json.loads((root/"campaign/stage-c-dispatch.json").read_bytes())
+        phase = {"r1-C12b--deepseek-flash": "C12b", "r1-C16-combined--deepseek-flash": "C16"}.get(status["current"], "dispatch")
+        checkpoints = list(root.glob("evidence/*/stage-c-timeline-checkpoint.json"))
+        trail = json.loads(checkpoints[0].read_bytes())["trail"] if checkpoints else {}
+        return dict(phase=phase, terminals=len(status["terminals"]), pending=len(status["pending"]),
+                    interruptions=sum(map(len, status["history"].values())),
+                    inputs=len(trail.get("inputs", [])), cycles=len(trail.get("cycles", [])))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"phase": "observation-unavailable"}
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 def authenticated_copy(source, dest, expected=None):
@@ -118,6 +132,18 @@ if args.damage_checkpoint:
         output,_=worker.communicate()
         assert worker.returncode==0
         state=json.loads(output)
+elif args.public_case in ("request-window", "version-transition"):
+    # Same single dispatch and CI deadline. Polling only observes the child.
+    with subprocess.Popen(dispatch, cwd=checkout, env=env, stdout=subprocess.PIPE, text=True) as worker:
+        while True:
+            try:
+                output, _ = worker.communicate(timeout=30)
+                break
+            except subprocess.TimeoutExpired:
+                print(json.dumps(progress()), file=sys.stderr, flush=True)
+        if worker.returncode:
+            raise subprocess.CalledProcessError(worker.returncode, dispatch)
+        state = json.loads(output)
 else:
     state=json.loads(run(dispatch))
 print(json.dumps(state),flush=True)

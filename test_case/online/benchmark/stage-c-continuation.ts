@@ -11,6 +11,23 @@ import { readJSON, writeJSON, read, sha } from "./io.ts";
 import { CoreClient } from "../../../sut/secretary/src/pi_secretary/src/core-client.ts";
 import { stableID } from "../../../sut/secretary/src/pi_secretary/src/execution-utils.ts";
 
+// A C16 interruption can land inside a multi-input step before the next
+// checkpoint. Only the ordered, already delivered MASTER prefix can be replayed.
+export function remainingC16Inputs(evidence: string, frozen: string[]) {
+  const observed = readJSON(path.join(evidence, "observed.json"));
+  let delivered = 0;
+  for (const record of observed.input_records) {
+    if (record.producer !== "MASTER") continue;
+    requireThat(
+      delivered < frozen.length &&
+        record.payload.sha256 === sha(frozen[delivered]),
+      "CONTINUATION_INPUT_PREFIX_MISMATCH",
+    );
+    delivered++;
+  }
+  return frozen.slice(delivered);
+}
+
 export function retryTime(value: string | null, now = Date.now()) {
   if (!value) return null;
   const time = /^\d+$/.test(value)

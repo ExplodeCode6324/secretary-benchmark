@@ -152,7 +152,8 @@ elif args.public_case in ("request-window", "version-transition"):
             session = next(s for s in observed["sessions"] if s["id"] == observed["session_id"])
             resumes = evidence/"stage-c-resumes.jsonl"
             receipts = [json.loads(x) for x in resumes.read_text().splitlines()] if resumes.exists() else []
-            codes = ("GO_REQUEST_WINDOW_EXHAUSTED", "VERSION_TRANSITION", "GO_LANE_IDENTITY_PAUSED",
+            codes = ("PROVIDER_PAYLOAD_LEAK", "CONTINUATION_INPUT_PREFIX_MISMATCH",
+                     "GO_REQUEST_WINDOW_EXHAUSTED", "VERSION_TRANSITION", "GO_LANE_IDENTITY_PAUSED",
                      "SCENARIO_PRODUCT_BLOCKED", "RECOVERY_BLOCKED", "WAIT_TIMEOUT", "CONTINUATION_RESUME_REJECTED",
                      "CONTINUATION_RESUME_OBSERVATION_TIMEOUT", "PG_TRANSIENT", "MODEL_TRANSPORT_LOCAL",
                      "MODEL_TRANSPORT_CANCELLED", "MODEL_TRANSPORT_TRANSIENT", "MODEL_TRANSPORT_PERMANENT")

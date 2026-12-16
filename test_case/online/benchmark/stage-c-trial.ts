@@ -1,6 +1,9 @@
 import { query } from "./postgres.ts";
 import { isGoRehearsal } from "./stage-c-go-rehearsal.ts";
-import { resumeModelBlock } from "./stage-c-continuation.ts";
+import {
+  remainingC16Inputs,
+  resumeModelBlock,
+} from "./stage-c-continuation.ts";
 import { continuationWorkload, isRetest } from "./stage-c-targeted-policy.ts";
 import { trialWitness, c16Disposition } from "./stage-c-observations.ts";
 import type { FrozenBatch } from "./stage-c-freeze.ts";
@@ -351,7 +354,14 @@ export async function executeTrial(
   try {
     if (!live) initializeGuard(root, run.lineage);
     activate(run);
-    setFutureInputs(root, run.lineage, visibleInputs(descriptor.steps));
+    const frozen = visibleInputs(descriptor.steps);
+    // A resumed worker can fetch before the controller sees its next observation.
+    // Restore the future suffix before startup and preserve the lineage canary.
+    const future =
+      continuing && id === "C16-combined" && run.endpoint
+        ? remainingC16Inputs(run.evidence, frozen)
+        : frozen;
+    setFutureInputs(root, run.lineage, future);
     if (
       rehearsal &&
       continuing &&

@@ -27,6 +27,7 @@ import {
   setFutureInputs,
   forbiddenPayload,
 } from "../../online/benchmark/payload-guard.ts";
+import { remainingC16Inputs } from "../../online/benchmark/stage-c-continuation.ts";
 import { lifecycleEffectFindings } from "../../online/benchmark/lifecycle.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -1396,9 +1397,30 @@ test("controller canary and future input guards survive incarnation changes and 
       assert(!raw.includes(canary) && !raw.includes(future));
       assert.equal(JSON.parse(raw).physical_send, false);
     }
+    // C16 may resume in the middle of a filler sequence before its checkpoint.
+    const delivered = ["accepted setup", "first filler"];
+    const evidence = path.join(root, "evidence");
+    writeJSON(path.join(evidence, "observed.json"), {
+      input_records: delivered.map((text) => ({
+        producer: "MASTER",
+        payload: { sha256: sha(text) },
+      })),
+    });
+    assert.throws(
+      () => remainingC16Inputs(evidence, [future, ...delivered]),
+      /PREFIX_MISMATCH/,
+    );
+    const suffix = remainingC16Inputs(evidence, [...delivered, future]);
+    setFutureInputs(root, lineage, suffix);
+    assert.deepEqual(forbiddenPayload(root, lineage), [canary, future]);
+    await (await request(delivered.join(" "))).text();
+    assert.equal(sends, 1);
+    for (const text of [canary, future])
+      await assert.rejects(request(text), /PAYLOAD_LEAK/);
+    assert.equal(ledger(root).entries.size, 1);
     setFutureInputs(root, lineage, []);
     await (await request(future)).text();
-    assert.equal(sends, 1);
+    assert.equal(sends, 2);
     await assert.rejects(request(canary), /PAYLOAD_LEAK/);
   } finally {
     fs.rmSync(root, { recursive: true });

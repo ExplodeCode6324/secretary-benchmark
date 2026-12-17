@@ -102,7 +102,7 @@ S₁ 有 69/108 臂完成，63 臂通过验据。86 臂可证触发摘要，106 
 
 **为什么正式记录只有 5 个一次滚动观察。** 23 个完整周期中有 20 个的诊断来源列表在 20 条处截断，阻断了观察器的完整性核验。正式滚动阶段未知但已执行的 42 项均有独立记录证明截止时已完成周期。其中 38 项能精确绑定到该回答使用的工作记忆，另有 2 项直到回答后才提交。正式判定保留，逐项依据见[分类审计](classification.zh-CN.md)和附录 B8。
 
-S₀ 早于任务与维护调整以及[预算修复](https://github.com/ExplodeCode6324/secretary-benchmark/blob/cb4e21586cd97893950680e9f1779d3cc55f9c46/docs/fix/fix_20261214_issue8_formal.md#L187)等多项变更，不能代表预算修复前一刻的产品版本。S₁ 改变了上下文压力、工具和证据门槛。[本次手册](https://github.com/ExplodeCode6324/secretary-benchmark/blob/cb4e21586cd97893950680e9f1779d3cc55f9c46/docs/formal.md)与旧执行规则不同。两批工作模型均标称 DeepSeek V4.1 Flash，裁判代码版本相同，实际服务同版未知。缺少只变更修复、其余条件固定的实验，长期记忆效果及具体故障归因仍未验证。
+S₀ 早于任务与维护调整以及[预算修复](https://github.com/ExplodeCode6324/secretary-benchmark/blob/cb4e21586cd97893950680e9f1779d3cc55f9c46/docs/fix/fix_20261214_issue8_formal.md#L186)等多项变更，不能代表预算修复前一刻的产品版本。S₁ 改变了上下文压力、工具和证据门槛。[本次手册](https://github.com/ExplodeCode6324/secretary-benchmark/blob/cb4e21586cd97893950680e9f1779d3cc55f9c46/docs/formal.md)与旧执行规则不同。两批工作模型均标称 DeepSeek V4.1 Flash，裁判代码版本相同，实际服务同版未知。缺少只变更修复、其余条件固定的实验，长期记忆效果及具体故障归因仍未验证。
 
 ## 5　从公开数据复算
 

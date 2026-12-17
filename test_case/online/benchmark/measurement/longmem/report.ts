@@ -1,3 +1,4 @@
+import { firstFault, classify } from "./fault.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -5,7 +6,6 @@ import { isDeepStrictEqual as equal } from "node:util";
 import {
   deploymentGuard,
   read,
-  readJSON,
   repository,
   requireThat as check,
   sha,
@@ -14,6 +14,7 @@ import {
 import { formalDigest as hash } from "../formal/contract.ts";
 import { formalRoot, verifyFormal } from "../formal/journal.ts";
 import { privateJSON, safe } from "../formal/host/store.ts";
+import { charges, aggregateCharges } from "./meter.ts";
 import type { FormalWire } from "../formal/transport.ts";
 import { load, project } from "./plan.ts";
 import { runId, schedule, type End } from "./work.ts";
@@ -80,18 +81,11 @@ export function usage(wires: FormalWire[]) {
     cached,
     unknownCache,
     latencyMs,
+    costsUSD: charges(wires),
     served: [
       ...new Set(wires.flatMap((w) => (w.servedModel ? [w.servedModel] : []))),
     ],
   };
-}
-export function cause(code: string) {
-  if (/CAPACITY_BLOCKED|RECOVERY_BLOCKED|NO_REPLY/.test(code))
-    return "secretary";
-  if (/MODEL|RESPONSE|SERVICE_IDENTITY|SSE/.test(code)) return "model";
-  if (/QUOTA|HTTP_|NETWORK|IDLE|TIMEOUT|POSTGRES|PG_|NOT_CONNECTED/.test(code))
-    return "infrastructure";
-  return "adapter";
 }
 function inspect(b: Batch, i: number) {
   const run = runId(b.plan.config.batch, i),
@@ -111,7 +105,14 @@ function inspect(b: Batch, i: number) {
     check(end.digest === b.digest && end.run === run, "LONGMEM_END");
     const h = verifyFormal(root, end.seal),
       { spec } = schedule(b, i);
-    check(equal(h.frozen.spec, spec) && !h.owners.size, "LONGMEM_BINDING");
+    check(
+      equal(h.frozen.spec, spec) &&
+        (!h.frozen.auth
+          ? b.plan.work === null
+          : hash(h.frozen.auth) === b.plan.work) &&
+        !h.owners.size,
+      "LONGMEM_BINDING",
+    );
     const rows = <T>(source: string) =>
       h.refs
         .filter((r) => r.source === source)
@@ -138,14 +139,26 @@ function inspect(b: Batch, i: number) {
     const wires = rows<FormalWire>("capture.receipt");
     const record = {
       ...end,
+      first: h.failure ?? null,
       usage: usage(wires),
+      byRole: Object.fromEntries(
+        [...new Set(wires.map((w) => w.role ?? "unknown"))].map((role) => [
+          role,
+          usage(wires.filter((w) => (w.role ?? "unknown") === role)),
+        ]),
+      ),
       accepted: receipts.length,
       wireUnknown: [...h.wire.values()].filter((w) => w.status === "UNKNOWN")
         .length,
     };
     if (h.seal.result !== "COMPLETE") {
-      const fault = h.failure?.reason ?? end.error?.reason ?? "INCOMPLETE";
-      return { fault, source: cause(fault), record, hypothesis: null };
+      const fault = firstFault(h.failure, end.error);
+      return {
+        fault,
+        source: classify(fault).source,
+        record,
+        hypothesis: null,
+      };
     }
     const stop = rows<{ confirmed: boolean; graceful: boolean }>(
       "secretary.termination",
@@ -216,6 +229,7 @@ function snapshot(b: Batch, obs: Observation[], input?: string) {
   );
   const jsonl = predictions.map((p) => JSON.stringify(p) + "\n").join("");
   const raw = input ? read(input).toString() : "";
+  check(!input || !!raw.trim(), "LONGMEM_EMPTY_LABELS");
   const { judge, result } = labels(raw, predictions);
   const table = obs.map((r, i) => {
     const item = b.plan.items[i],
@@ -246,11 +260,30 @@ function snapshot(b: Batch, obs: Observation[], input?: string) {
     fixture: b.plan.config.route.kind === "fixture",
     digest: b.digest,
     judge,
-    scoreVariant: judge ? "external-import" : "ungraded",
+    benchmark: b.plan.source.benchmark,
+    core: b.plan.source.core.commit,
+    evidenceVersion: b.plan.version,
+    data: b.plan.data,
+    model: b.plan.model,
+    effectiveWindow: b.plan.settings.profile.roles[0].effectiveWindow,
+    developmentExposed: b.plan.config.split === "full" ? 6 : null,
+    scoreVariant: !judge
+      ? "ungraded"
+      : judge === "gpt-4o-2024-08-06"
+        ? "upstream-model-import"
+        : "internal-import",
+    predictionDigest: sha(jsonl),
+    labelProvenance: judge ? "external-file-unverified" : null,
     labelDigest: input ? sha(raw) : null,
     status: totals.judged === totals.planned ? "GRADED" : "PARTIAL",
     totals,
     strict: summarize(table.filter((r) => !r.cutoff)),
+    strictByType: Object.fromEntries(
+      [...new Set(table.map((r) => r.type))].map((t) => [
+        t,
+        summarize(table.filter((r) => !r.cutoff && r.type === t)),
+      ]),
+    ),
     timeConflicts: summarize(table.filter((r) => !!r.cutoff)),
     abstention: summarize(table.filter((r) => r.abstention)),
     byType: groups((r) => r.type),
@@ -266,7 +299,25 @@ function snapshot(b: Batch, obs: Observation[], input?: string) {
       completion: sum((r) => r.usage.completion),
       cached: sum((r) => r.usage.cached),
       unknownCache: sum((r) => r.usage.unknownCache),
-      costUSD: null,
+      costsUSD: aggregateCharges(records.map((r) => r.usage.costsUSD)),
+      byRole: Object.fromEntries(
+        [...new Set(records.flatMap((r) => Object.keys(r.byRole)))].map(
+          (role) => {
+            const us = records.flatMap((r) =>
+              r.byRole[role] ? [r.byRole[role]] : [],
+            );
+            return [
+              role,
+              {
+                calls: us.reduce((n, r) => n + r.calls, 0),
+                prompt: us.reduce((n, r) => n + r.prompt, 0),
+                completion: us.reduce((n, r) => n + r.completion, 0),
+                costsUSD: aggregateCharges(us.map((r) => r.costsUSD)),
+              },
+            ];
+          },
+        ),
+      ),
       served: [...new Set(records.flatMap((r) => r.usage.served))],
       versions: [...new Set(records.flatMap((r) => r.models))],
     },

@@ -1,3 +1,4 @@
+import { firstFault, canContinue } from "./fault.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -125,13 +126,21 @@ export function finalReply(f: Pick<Frame, "messages" | "wire" | "core">) {
     )?.text ?? null
   );
 }
-export function canContinue(fault: string, unknown: boolean) {
-  return (
-    !unknown &&
-    /^FORMAL_(SECRETARY_(CAPACITY|RECOVERY)_BLOCKED|UNBOUND_DELIVERY|MISSING_SNAPSHOT|PROVIDER_OVERFLOW)$/.test(
-      fault,
-    )
+export function guardHistory(
+  workload: ReturnType<typeof finish>,
+  question: string,
+) {
+  const sentinels = [
+    "has_answer",
+    "answer_session_ids",
+    "haystack_session_ids",
+  ].filter(
+    (key) =>
+      !workload.steps.some(
+        (s) => s.action === "deliver" && s.delivery.text.includes(key),
+      ),
   );
+  return wireGuard(workload, [question], sentinels).guard;
 }
 async function ingest(run: FormalRun, s: ReturnType<typeof schedule>) {
   const { spec, workload } = s;
@@ -144,7 +153,7 @@ async function ingest(run: FormalRun, s: ReturnType<typeof schedule>) {
     const { sequence, phase } = spec.actions[run.cursor()];
     return { sequence, phase };
   };
-  const { guard } = wireGuard(workload, [s.question], []);
+  const guard = guardHistory(workload, s.question);
   let adapter: ReturnType<typeof createFormalAdapter> | undefined;
   const capture = await startFormalCapture({
     run,
@@ -275,7 +284,8 @@ export async function work(batch: string, choice?: string) {
           return s.spec;
         },
       };
-      const { freeze } = await prepareFormal(options);
+      const { freeze, auth } = await prepareFormal(options);
+      check((auth ? hash(auth) : null) === plan.work, "LONGMEM_IDENTITY");
       fs.mkdirSync(dir, { mode: 0o700 });
       let error = null;
       try {
@@ -323,7 +333,7 @@ export async function work(batch: string, choice?: string) {
       if (
         h.failure &&
         !canContinue(
-          h.failure.reason,
+          firstFault(h.failure, error),
           [...h.wire.values()].some(
             (w) => w.status === "UNKNOWN" || w.status === "RESERVED",
           ),

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 
 import { requireThat, repository, deploymentGuard, sha } from "../../io.ts";
 import { readCredential } from "../v3/runtime/store.ts";
-import { sourceFingerprint } from "../v3/source.ts";
+import { sourceFingerprint, longMemSource } from "../v3/source.ts";
 import {
   assertFormalSpec,
   enabled,
@@ -124,7 +124,7 @@ export function refresh(
   if (live)
     timed(trace, "source", () =>
       requireThat(
-        sourceFingerprint().sha256 === spec.plan.hashes.source,
+        (spec.track==="longmem" ? longMemSource() : sourceFingerprint()).sha256 === spec.plan.hashes.source,
         "FORMAL_CHECKOUT",
       ),
     );

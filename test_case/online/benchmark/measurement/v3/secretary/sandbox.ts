@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { noLinks, repository, requireThat } from "../../../io.ts";
 import { confirmGroupStopped } from "../../../operator/sandbox.ts";
 
-import { secretaryRoot, units } from "../source.ts";
+import { secretaryRoot, units, longmem } from "../source.ts";
 const here = fileURLToPath(new URL(".", import.meta.url));
 export async function portNumber() {
   const socket = net.createServer();
@@ -130,7 +130,7 @@ export function launch(
           detached: true,
           cwd: home,
           env: {
-            ...(units ? { BENCHMARK_UNIT_CORE: secretaryRoot } : {}),
+            ...(units || longmem ? { BENCHMARK_UNIT_CORE: secretaryRoot } : {}),
             HOME: home,
             TMPDIR: home,
             PATH: path.dirname(exe) + ":/opt/homebrew/bin:/usr/bin:/bin",

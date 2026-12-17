@@ -104,7 +104,7 @@ export function finalReply(f: Pick<Frame, "messages" | "wire" | "core">) {
     .filter((w) => w.complete && w.role === "main")
     .map((w) => {
       const link = f.core?.links?.find((l) => l.seq === w.seq);
-      return f.core?.calls.find((c) => c.id === link?.callId);
+      return f.core?.calls?.find((c) => c.id === link?.callId);
     });
   const first = calls[0];
   if (!first) return null;

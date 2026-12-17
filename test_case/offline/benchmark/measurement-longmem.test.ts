@@ -1,3 +1,8 @@
+import {
+  blind,
+  grade,
+  joint,
+} from "../../online/benchmark/measurement/longmem/pair.ts";
 import { directBody } from "../../online/benchmark/measurement/longmem/direct.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -238,4 +243,70 @@ test("direct is the same ordered projection with one stateless user request", ()
     JSON.stringify(r),
     /GOLD_CANARY|SECRET_SOURCE|has_answer|ID_abs/,
   );
+});
+
+test("blind packet hides lane and source and binds labels, judge and settings", () => {
+  const entry = {
+    index: 0,
+    seal: "a",
+    question: "Question",
+    reference: "fact",
+    hypothesis: "opinion",
+    abstention: false,
+  };
+  const packets = blind(
+    [
+      { ...entry, arm: "secretary" },
+      { ...entry, arm: "direct" },
+    ],
+    "batch",
+    "salt",
+  );
+  const [a, b] = packets.map((p) => p.packet);
+  assert.deepEqual(Object.keys(a), [
+    "id",
+    "question",
+    "reference",
+    "hypothesis",
+    "rubric",
+  ]);
+  assert.notEqual(a.id, b.id);
+  const row = {
+    id: a.id,
+    model: "internal:test",
+    label: false,
+    settings: "fixed",
+  };
+  const raw = JSON.stringify(row);
+  assert.equal(grade(raw, packets).results.get(a.id), false);
+  for (const next of [
+    row,
+    { ...row, id: "unknown" },
+    { ...row, id: b.id, model: "internal:other" },
+    { ...row, id: b.id, settings: "different" },
+    { ...row, id: b.id, label: "true" },
+  ])
+    assert.throws(
+      () => grade(raw + "\n" + JSON.stringify(next), packets),
+      /LONGMEM_BLIND/,
+    );
+  const unjudged = grade(JSON.stringify({ ...row, label: null }), packets);
+  assert.equal(unjudged.results.get(a.id), null);
+  assert.equal(unjudged.results.size, 1);
+});
+test("paired comparison restricts wins and delta to jointly judged answers", () => {
+  const overlap = joint([
+    { answered: true, secretary: true, direct: false },
+    { answered: true, secretary: false, direct: false },
+    { answered: false, secretary: null, direct: true },
+    { answered: true, secretary: false, direct: null },
+  ]);
+  assert.equal(overlap.planned, 4);
+  assert.equal(overlap.answered, 3);
+  assert.equal(overlap.judged, 2);
+  assert.equal(overlap.secretaryOnly, 1);
+  assert.equal(overlap.directOnly, 0);
+  assert.equal(overlap.bothWrong, 1);
+  assert.equal(overlap.secretaryMinusDirect, 0.5);
+  assert.equal(joint([]).secretaryMinusDirect, null);
 });

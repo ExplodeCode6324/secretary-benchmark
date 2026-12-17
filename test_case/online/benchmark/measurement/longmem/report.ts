@@ -234,7 +234,15 @@ export function summarize(rows: ScoreRow[]) {
 export function snapshot(
   b: Batch,
   obs: Observation[],
-  input?: string,
+  input?:
+    | string
+    | {
+        judge: string | null;
+        settings: string | null;
+        pack: string;
+        digest: string | null;
+        result: Map<string, boolean>;
+      },
   direct = false,
 ) {
   const predictions = obs.flatMap((r, i) =>
@@ -243,9 +251,10 @@ export function snapshot(
       : [],
   );
   const jsonl = predictions.map((p) => JSON.stringify(p) + "\n").join("");
-  const raw = input ? read(input).toString() : "";
-  check(!input || !!raw.trim(), "LONGMEM_EMPTY_LABELS");
-  const { judge, result } = labels(raw, predictions);
+  const blind = typeof input === "object" ? input : null;
+  const raw = typeof input === "string" ? read(input).toString() : "";
+  check(!input || !!blind || !!raw.trim(), "LONGMEM_EMPTY_LABELS");
+  const { judge, result } = blind ?? labels(raw, predictions);
   const table = obs.map((r, i) => {
     const item = b.plan.items[i],
       label = result.get(item.question_id) ?? null;
@@ -283,10 +292,16 @@ export function snapshot(
     model: b.plan.model,
     effectiveWindow: b.plan.settings.profile.roles[0].effectiveWindow,
     developmentExposed: b.plan.config.split === "full" ? 6 : null,
-    scoreVariant: judge ? "internal-import" : "ungraded",
+    scoreVariant: judge
+      ? blind
+        ? "internal-blind"
+        : "internal-import"
+      : "ungraded",
+    judgeSettings: blind?.settings ?? null,
+    packetDigest: blind?.pack ?? null,
     predictionDigest: sha(jsonl),
     labelProvenance: judge ? "external-file-unverified" : null,
-    labelDigest: input ? sha(raw) : null,
+    labelDigest: blind ? blind.digest : input ? sha(raw) : null,
     status: totals.judged === totals.planned ? "GRADED" : "PARTIAL",
     totals,
     strict: summarize(table.filter((r) => !r.cutoff)),

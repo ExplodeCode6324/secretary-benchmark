@@ -109,6 +109,31 @@ test(
     assert.equal(score.totals.correctOverPlan, 1 / 6);
     assert.equal(score.totals.accuracyJudged, 1);
     assert.equal(score.scoreVariant, "internal-import");
+    const bundle = await cli("blind", batch);
+    assert.equal(bundle.rows, 2);
+    const answers = fs
+      .readFileSync(bundle.file, "utf8")
+      .trim()
+      .split("\n")
+      .map((line, i) =>
+        JSON.stringify({
+          id: JSON.parse(line).id,
+          label: i === 0,
+          model: "internal:mock",
+          settings: "v1",
+        }),
+      );
+    fs.writeFileSync(file + ".blind", answers.join("\n"), {
+      mode: 0o600,
+      flag: "wx",
+    });
+    const compared = await cli("compare", batch, file + ".blind");
+    assert.equal(compared.overlap.judged, 1);
+    assert.equal(compared.overlap.planned, 6);
+    assert.equal(
+      compared.overlap.directOnly + compared.overlap.secretaryOnly,
+      1,
+    );
     assert.equal(requests, unique);
   },
 );

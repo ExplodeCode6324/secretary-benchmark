@@ -2,7 +2,7 @@
 
 [中文说明](README.zh-CN.md) · [#8 unit execution and concurrent grading](docs/formal.en.md) · [Previous measurements](docs/measurement.en.md)
 
-[First formal private-suite benchmark](docs/fix/evidence/issue8-first-baseline/report.en.md) · **PARTIAL** · 16–17 December 2026. Within branches, Secretary had 76 passes and 61 failures among 137/399 adjudicated observations. ProkBot had 0/399 adjudicated. No ranking.
+[Run zero and the first formal private-suite benchmark](docs/fix/evidence/issue8-first-baseline/report.en.md) · **PARTIAL** · Secretary passed 76 of 137 adjudicated observations out of 399 planned. Across 130 judged in all three groups, run-zero pi-hermes passed 81, pre-fix Secretary 80 and current Secretary 71. Different windows and execution conditions prevent attributing the gap to fixes.
 
 For finite-window and lifecycle preflight across Secretary, pi with pi-hermes-memory, and ProkBot, use [measurement v3](docs/measurement.en.md). It exercises pinned runtimes with scripted responses and produces sealed, replayable evidence for Secretary #125. Use [measurement v1](docs/measurement.en.md#measurement-v1) for the native six-event workflow and [measurement v2](docs/issue122-stage-d/operator.md) for the historical data-driven workflow.
 

@@ -57,7 +57,7 @@ const descriptor = object({
     "grade",
     "regrade",
   ]),
-  track: T.Enum(["private", "longmem", "diagnostic"]),
+  track: T.Enum(["private", "longmem", "longmem-direct", "diagnostic"]),
   plan: T.Unknown(),
   actions: T.Array(action, { minItems: 1 }),
   bindings,
@@ -256,7 +256,7 @@ export function assertFormalSpec(spec: unknown): asserts spec is FormalSpec {
     requireThat(
       (spec.track === "private" ||
         spec.track === "diagnostic" ||
-        (spec.track === "longmem" &&
+        ((spec.track === "longmem" || spec.track === "longmem-direct") &&
           spec.purpose === "formal" &&
           p.arm === "secretary" &&
           p.profile.roles[0].effectiveWindow === 1000000)) &&

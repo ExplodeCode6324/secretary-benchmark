@@ -124,8 +124,10 @@ export function refresh(
   if (live)
     timed(trace, "source", () =>
       requireThat(
-        (spec.track === "longmem" ? longMemSource() : sourceFingerprint())
-          .sha256 === spec.plan.hashes.source,
+        (spec.track === "longmem" || spec.track === "longmem-direct"
+          ? longMemSource()
+          : sourceFingerprint()
+        ).sha256 === spec.plan.hashes.source,
         "FORMAL_CHECKOUT",
       ),
     );

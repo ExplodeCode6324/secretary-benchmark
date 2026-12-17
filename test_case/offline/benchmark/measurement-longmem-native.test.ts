@@ -77,6 +77,14 @@ test(
     }
     const plan = await cli("plan", file + ".json");
     assert.deepEqual(plan.conflicts, [4]);
+    await cli("direct", batch, "4");
+    assert.equal(requests, 1);
+    const direct = await cli("direct-report", batch);
+    assert.equal(direct.arm, "direct");
+    assert.equal(direct.timeConflicts.answered, 1);
+    assert.equal(direct.strict.answered, 0);
+    assert.deepEqual((await cli("direct", batch, "4")).runs, []);
+    assert.equal(requests, 1);
     await cli("run", batch, "4");
     assert.ok(requests > 0);
     const unique = requests;

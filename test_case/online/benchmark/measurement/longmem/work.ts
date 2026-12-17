@@ -1,4 +1,5 @@
 import { firstFault, canContinue } from "./fault.ts";
+import { directLane, directBody, directSpec, readDirect } from "./direct.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -27,10 +28,10 @@ import { createFormalAdapter, type Frame } from "../v3/secretary/index.ts";
 import { area, load, project, windowSize, version } from "./plan.ts";
 
 type Batch = ReturnType<typeof load>;
-export function runId(batch: string, i: number) {
-  return "lm-" + batch + "." + (i + 1);
+export function runId(batch: string, i: number, direct = false) {
+  return (direct ? "ld-" : "lm-") + batch + "." + (i + 1);
 }
-export function schedule(b: Batch, i: number) {
+export function schedule(b: Batch, i: number, direct = false) {
   const { settings, source, config, items, data } = b.plan;
   const { deliveries } = project(b.all[i]);
   const steps: WorkStep[] = [
@@ -43,7 +44,7 @@ export function schedule(b: Batch, i: number) {
     { action: "close", phase: "close" },
   ];
   const semanticTime = deliveries.at(-1)!.declaredTime!;
-  const run = runId(config.batch, i);
+  const run = runId(config.batch, i, direct);
   const workload = finish({ semanticTime, steps, fixtures: [], items: [] });
   const { runtime, adapter, initial, prompts, ...rest } = settings;
   const spec: FormalSpec = {
@@ -95,7 +96,13 @@ export function schedule(b: Batch, i: number) {
       policy: hash(version),
     },
   };
-  return { workload, spec, question: b.all[i].question };
+  const body = direct ? directBody(deliveries) : null;
+  return {
+    workload,
+    spec: body ? directSpec(spec, body) : spec,
+    body,
+    question: b.all[i].question,
+  };
 }
 
 // routeEvidence binds the first Main call of this delivery to the actual
@@ -241,10 +248,10 @@ export type End = {
   error: ReturnType<typeof safe> | null;
   models: string[];
 };
-export async function work(batch: string, choice?: string) {
+export async function work(batch: string, choice?: string, direct = false) {
   check(!process.env.BENCHMARK_DISABLE_TARGET, "LONGMEM_DISABLED");
   return lease(area, async (lease) => {
-    const b = load(batch),
+    const b = direct ? directLane(load(batch), true) : load(batch),
       { plan } = b,
       { config } = plan;
     const indices =
@@ -265,7 +272,7 @@ export async function work(batch: string, choice?: string) {
     check(Date.parse(config.deadline) > Date.now(), "LONGMEM_EXPIRED");
     const runs = [];
     for (const i of indices) {
-      const s = schedule(b, i),
+      const s = schedule(b, i, direct),
         id = s.spec.plan.run,
         root = formalRoot(id),
         dir = path.join(b.dir, String(i + 1));
@@ -273,7 +280,7 @@ export async function work(batch: string, choice?: string) {
       const begin = Date.now(),
         models = new Set<string>();
       check(
-        equal(secretarySettings(windowSize), plan.settings),
+        direct || equal(secretarySettings(windowSize), plan.settings),
         "LONGMEM_SETTINGS",
       );
       const options = {
@@ -298,7 +305,7 @@ export async function work(batch: string, choice?: string) {
             },
           },
           "run",
-          (run) => ingest(run, s),
+          (run) => (s.body ? readDirect(run, s.body) : ingest(run, s)),
         );
       } catch (e) {
         error = safe(e);

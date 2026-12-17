@@ -1,3 +1,4 @@
+import { directBody } from "../../online/benchmark/measurement/longmem/direct.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PublicQuestion } from "../../online/benchmark/dataset.ts";
@@ -221,4 +222,20 @@ test("fault attribution prefers the matching original code and protects first fa
       fault.endsWith("OVERFLOW") ? "model" : "secretary",
     );
   }
+});
+
+test("direct is the same ordered projection with one stateless user request", () => {
+  const { deliveries } = project(q);
+  const r = directBody(deliveries);
+  assert.deepEqual(r.messages, [
+    { role: "user", content: deliveries.map((d) => d.text).join("\n\n") },
+  ]);
+  assert.deepEqual(r.thinking, { type: "disabled" });
+  assert.equal(r.max_tokens, 8192);
+  assert.equal("tools" in r, false);
+  assert.equal("reasoning_effort" in r, false);
+  assert.doesNotMatch(
+    JSON.stringify(r),
+    /GOLD_CANARY|SECRET_SOURCE|has_answer|ID_abs/,
+  );
 });

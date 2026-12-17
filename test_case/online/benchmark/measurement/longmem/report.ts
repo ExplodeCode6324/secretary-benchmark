@@ -1,4 +1,5 @@
 import { firstFault, classify } from "./fault.ts";
+import { directLane, directAnswer } from "./direct.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -87,8 +88,8 @@ export function usage(wires: FormalWire[]) {
     ],
   };
 }
-function inspect(b: Batch, i: number) {
-  const run = runId(b.plan.config.batch, i),
+export function inspect(b: Batch, i: number, direct = false) {
+  const run = runId(b.plan.config.batch, i, direct),
     root = formalRoot(run),
     dir = path.join(b.dir, String(i + 1)),
     file = path.join(dir, "end.json");
@@ -104,7 +105,7 @@ function inspect(b: Batch, i: number) {
     const end = privateJSON<End>(file);
     check(end.digest === b.digest && end.run === run, "LONGMEM_END");
     const h = verifyFormal(root, end.seal),
-      { spec } = schedule(b, i);
+      { spec, body } = schedule(b, i, direct);
     check(
       equal(h.frozen.spec, spec) &&
         (!h.frozen.auth
@@ -158,6 +159,15 @@ function inspect(b: Batch, i: number) {
         source: classify(fault).source,
         record,
         hypothesis: null,
+      };
+    }
+    if (body) {
+      const hypothesis = directAnswer(root, body, wires);
+      return {
+        record: { ...record, accepted: deliveries.length },
+        fault: hypothesis ? null : "NO_DIRECT_REPLY",
+        source: hypothesis ? null : "model",
+        hypothesis,
       };
     }
     const stop = rows<{ confirmed: boolean; graceful: boolean }>(
@@ -221,7 +231,12 @@ export function summarize(rows: ScoreRow[]) {
     correctOverPlan: planned ? correct / planned : null,
   };
 }
-function snapshot(b: Batch, obs: Observation[], input?: string) {
+export function snapshot(
+  b: Batch,
+  obs: Observation[],
+  input?: string,
+  direct = false,
+) {
   const predictions = obs.flatMap((r, i) =>
     r.hypothesis
       ? [{ question_id: b.plan.items[i].question_id, hypothesis: r.hypothesis }]
@@ -255,23 +270,20 @@ function snapshot(b: Batch, obs: Observation[], input?: string) {
     records.reduce((n, r) => n + fn(r), 0);
   const totals = summarize(table);
   const summary = {
+    arm: direct ? "direct" : "secretary",
     batch: b.plan.config.batch,
     split: b.plan.config.split,
     fixture: b.plan.config.route.kind === "fixture",
     digest: b.digest,
     judge,
     benchmark: b.plan.source.benchmark,
-    core: b.plan.source.core.commit,
+    core: direct ? null : b.plan.source.core.commit,
     evidenceVersion: b.plan.version,
     data: b.plan.data,
     model: b.plan.model,
     effectiveWindow: b.plan.settings.profile.roles[0].effectiveWindow,
     developmentExposed: b.plan.config.split === "full" ? 6 : null,
-    scoreVariant: !judge
-      ? "ungraded"
-      : judge === "gpt-4o-2024-08-06"
-        ? "upstream-model-import"
-        : "internal-import",
+    scoreVariant: judge ? "internal-import" : "ungraded",
     predictionDigest: sha(jsonl),
     labelProvenance: judge ? "external-file-unverified" : null,
     labelDigest: input ? sha(raw) : null,
@@ -340,8 +352,9 @@ export async function report(
   batch: string,
   watch: boolean,
   labelsFile?: string,
+  direct = false,
 ) {
-  const b = load(batch);
+  const b = direct ? directLane(load(batch)) : load(batch);
   const input = labelsFile ? path.resolve(labelsFile) : undefined;
   if (input) deploymentGuard(repository, input);
   const done = new Map<number, Observation>();
@@ -349,13 +362,14 @@ export async function report(
   for (;;) {
     const obs = b.plan.items.map(({ index: i }) => {
       if (done.has(i)) return done.get(i)!;
-      const r = inspect(b, i);
+      const r = inspect(b, i, direct);
       if (r.source !== "unmeasured") done.set(i, r);
       return r;
     });
-    if (!watch || done.size === obs.length) return snapshot(b, obs, input);
+    if (!watch || done.size === obs.length)
+      return snapshot(b, obs, input, direct);
     if (prior !== done.size) {
-      console.log(JSON.stringify(snapshot(b, obs)));
+      console.log(JSON.stringify(snapshot(b, obs, undefined, direct)));
       prior = done.size;
     }
     await delay(5000);

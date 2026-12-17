@@ -1,0 +1,392 @@
+[
+  {
+    "lane": "secretary",
+    "role": "all",
+    "receipts": 5893,
+    "http200": 5861,
+    "http503": 8,
+    "http0": 24,
+    "prompt": 188760294,
+    "cached": 164154624,
+    "uncached": 24605670,
+    "completion": 1208698,
+    "reasoning": 0,
+    "reasoningFallback": 35,
+    "listUSD": 5.11263958,
+    "debitUSD": 0,
+    "promptP50": 28609,
+    "promptMax": 127873,
+    "firstByteMs": [
+      4131,
+      9022
+    ],
+    "elapsedMs": [
+      5578,
+      12900
+    ]
+  },
+  {
+    "lane": "secretary",
+    "role": "alignment",
+    "receipts": 215,
+    "http200": 212,
+    "http503": 0,
+    "http0": 3,
+    "prompt": 1179749,
+    "cached": 31872,
+    "uncached": 1147877,
+    "completion": 59957,
+    "reasoning": 0,
+    "reasoningFallback": 2,
+    "listUSD": 0.2163046,
+    "debitUSD": 0,
+    "promptP50": 4629,
+    "promptMax": 31515,
+    "firstByteMs": [
+      3998,
+      7914
+    ],
+    "elapsedMs": [
+      6941,
+      13421
+    ]
+  },
+  {
+    "lane": "secretary",
+    "role": "extraction",
+    "receipts": 31,
+    "http200": 31,
+    "http503": 0,
+    "http0": 0,
+    "prompt": 30988,
+    "cached": 0,
+    "uncached": 30988,
+    "completion": 885,
+    "reasoning": 0,
+    "reasoningFallback": 2,
+    "listUSD": 0.00599895,
+    "debitUSD": 0,
+    "promptP50": 936,
+    "promptMax": 3161,
+    "firstByteMs": [
+      3592,
+      9880
+    ],
+    "elapsedMs": [
+      4154,
+      9939
+    ]
+  },
+  {
+    "lane": "secretary",
+    "role": "main",
+    "receipts": 5092,
+    "http200": 5074,
+    "http503": 8,
+    "http0": 10,
+    "prompt": 183093084,
+    "cached": 163611136,
+    "uncached": 19481948,
+    "completion": 851131,
+    "reasoning": 0,
+    "reasoningFallback": 26,
+    "listUSD": 4.0646702,
+    "debitUSD": 0,
+    "promptP50": 33056,
+    "promptMax": 127873,
+    "firstByteMs": [
+      4128,
+      8683
+    ],
+    "elapsedMs": [
+      5415,
+      11259
+    ]
+  },
+  {
+    "lane": "secretary",
+    "role": "summary",
+    "receipts": 489,
+    "http200": 488,
+    "http503": 0,
+    "http0": 1,
+    "prompt": 4151383,
+    "cached": 239232,
+    "uncached": 3912151,
+    "completion": 290287,
+    "reasoning": 0,
+    "reasoningFallback": 5,
+    "listUSD": 0.81607995,
+    "debitUSD": 0,
+    "promptP50": 8850,
+    "promptMax": 16258,
+    "firstByteMs": [
+      4503,
+      12667
+    ],
+    "elapsedMs": [
+      9248,
+      20669
+    ]
+  },
+  {
+    "lane": "secretary",
+    "role": "task",
+    "receipts": 56,
+    "http200": 56,
+    "http503": 0,
+    "http0": 0,
+    "prompt": 305090,
+    "cached": 272384,
+    "uncached": 32706,
+    "completion": 6438,
+    "reasoning": 0,
+    "reasoningFallback": 0,
+    "listUSD": 0.00958588,
+    "debitUSD": 0,
+    "promptP50": 4905,
+    "promptMax": 12857,
+    "firstByteMs": [
+      3403,
+      5646
+    ],
+    "elapsedMs": [
+      4220,
+      10351
+    ]
+  },
+  {
+    "lane": "secretary",
+    "role": "unknown",
+    "receipts": 10,
+    "http200": 0,
+    "http503": 0,
+    "http0": 10,
+    "prompt": null,
+    "cached": null,
+    "uncached": null,
+    "completion": null,
+    "reasoning": null,
+    "reasoningFallback": 0,
+    "listUSD": null,
+    "debitUSD": null,
+    "promptP50": null,
+    "promptMax": null,
+    "firstByteMs": [
+      null,
+      null
+    ],
+    "elapsedMs": [
+      null,
+      null
+    ]
+  },
+  {
+    "lane": "prokbot",
+    "role": "all",
+    "receipts": 324,
+    "http200": 314,
+    "http503": 4,
+    "http0": 6,
+    "prompt": 12768953,
+    "cached": 7341184,
+    "uncached": 5427769,
+    "completion": 25633,
+    "reasoning": 0,
+    "reasoningFallback": 5,
+    "listUSD": 0.98878428,
+    "debitUSD": 0,
+    "promptP50": 49636,
+    "promptMax": 50663,
+    "firstByteMs": [
+      6287,
+      18775
+    ],
+    "elapsedMs": [
+      7045,
+      18908
+    ]
+  },
+  {
+    "lane": "prokbot",
+    "role": "extraction",
+    "receipts": 62,
+    "http200": 58,
+    "http503": 0,
+    "http0": 4,
+    "prompt": 26357,
+    "cached": 1664,
+    "uncached": 24693,
+    "completion": 2514,
+    "reasoning": 0,
+    "reasoningFallback": 1,
+    "listUSD": 0.00606378,
+    "debitUSD": 0,
+    "promptP50": 481,
+    "promptMax": 681,
+    "firstByteMs": [
+      4294,
+      7725
+    ],
+    "elapsedMs": [
+      5001,
+      8483
+    ]
+  },
+  {
+    "lane": "prokbot",
+    "role": "main",
+    "receipts": 261,
+    "http200": 256,
+    "http503": 4,
+    "http0": 1,
+    "prompt": 12742596,
+    "cached": 7339520,
+    "uncached": 5403076,
+    "completion": 23119,
+    "reasoning": 0,
+    "reasoningFallback": 4,
+    "listUSD": 0.9827205,
+    "debitUSD": 0,
+    "promptP50": 49731,
+    "promptMax": 50663,
+    "firstByteMs": [
+      6630,
+      19209
+    ],
+    "elapsedMs": [
+      7372,
+      20022
+    ]
+  },
+  {
+    "lane": "prokbot",
+    "role": "unknown",
+    "receipts": 1,
+    "http200": 0,
+    "http503": 0,
+    "http0": 1,
+    "prompt": null,
+    "cached": null,
+    "uncached": null,
+    "completion": null,
+    "reasoning": null,
+    "reasoningFallback": 0,
+    "listUSD": null,
+    "debitUSD": null,
+    "promptP50": null,
+    "promptMax": null,
+    "firstByteMs": [
+      null,
+      null
+    ],
+    "elapsedMs": [
+      null,
+      null
+    ]
+  },
+  {
+    "lane": "controls",
+    "role": "all",
+    "receipts": 36,
+    "http200": 36,
+    "http503": 0,
+    "http0": 0,
+    "prompt": 59880,
+    "cached": 0,
+    "uncached": 59880,
+    "completion": 34351,
+    "reasoning": 28412,
+    "reasoningFallback": 0,
+    "listUSD": 0.0591852,
+    "debitUSD": 0,
+    "promptP50": 1410,
+    "promptMax": 3556,
+    "firstByteMs": [
+      2871,
+      9747
+    ],
+    "elapsedMs": [
+      9903,
+      48276
+    ]
+  },
+  {
+    "lane": "controls",
+    "role": "reader",
+    "receipts": 36,
+    "http200": 36,
+    "http503": 0,
+    "http0": 0,
+    "prompt": 59880,
+    "cached": 0,
+    "uncached": 59880,
+    "completion": 34351,
+    "reasoning": 28412,
+    "reasoningFallback": 0,
+    "listUSD": 0.0591852,
+    "debitUSD": 0,
+    "promptP50": 1410,
+    "promptMax": 3556,
+    "firstByteMs": [
+      2871,
+      9747
+    ],
+    "elapsedMs": [
+      9903,
+      48276
+    ]
+  },
+  {
+    "lane": "grade",
+    "role": "all",
+    "receipts": 209,
+    "http200": 154,
+    "http503": 54,
+    "http0": 1,
+    "prompt": 373345,
+    "cached": 16640,
+    "uncached": 356705,
+    "completion": 4559718,
+    "reasoning": 4337068,
+    "reasoningFallback": 0,
+    "listUSD": 3.17562434,
+    "debitUSD": 0,
+    "promptP50": 2400,
+    "promptMax": 3524,
+    "firstByteMs": [
+      3303,
+      6220
+    ],
+    "elapsedMs": [
+      348643,
+      561857
+    ]
+  },
+  {
+    "lane": "grade",
+    "role": "reader",
+    "receipts": 209,
+    "http200": 154,
+    "http503": 54,
+    "http0": 1,
+    "prompt": 373345,
+    "cached": 16640,
+    "uncached": 356705,
+    "completion": 4559718,
+    "reasoning": 4337068,
+    "reasoningFallback": 0,
+    "listUSD": 3.17562434,
+    "debitUSD": 0,
+    "promptP50": 2400,
+    "promptMax": 3524,
+    "firstByteMs": [
+      3303,
+      6220
+    ],
+    "elapsedMs": [
+      348643,
+      561857
+    ]
+  }
+]

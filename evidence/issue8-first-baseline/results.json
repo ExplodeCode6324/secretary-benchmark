@@ -1,0 +1,764 @@
+{
+  "secretary": {
+    "absolute": {
+      "all": {
+        "planned": 405,
+        "executed": 219,
+        "observable": 218,
+        "adjudicable": 140,
+        "gradingMissing": 76,
+        "counts": {
+          "CONTRACT_ERROR": 35,
+          "FAIL": 61,
+          "INFRASTRUCTURE_FAILURE": 223,
+          "PASS": 79,
+          "PREREQUISITE_NOT_MET": 1,
+          "UNRESOLVED": 6
+        }
+      },
+      "within": {
+        "planned": 399,
+        "executed": 216,
+        "observable": 215,
+        "adjudicable": 137,
+        "gradingMissing": 76,
+        "counts": {
+          "CONTRACT_ERROR": 35,
+          "FAIL": 61,
+          "INFRASTRUCTURE_FAILURE": 223,
+          "PASS": 76,
+          "PREREQUISITE_NOT_MET": 1,
+          "UNRESOLVED": 3
+        }
+      },
+      "cross": {
+        "planned": 6,
+        "executed": 3,
+        "observable": 3,
+        "adjudicable": 3,
+        "gradingMissing": 0,
+        "counts": {
+          "PASS": 3,
+          "UNRESOLVED": 3
+        }
+      },
+      "within/repeat/1": {
+        "planned": 133,
+        "executed": 76,
+        "observable": 76,
+        "adjudicable": 50,
+        "gradingMissing": 25,
+        "counts": {
+          "CONTRACT_ERROR": 12,
+          "FAIL": 18,
+          "INFRASTRUCTURE_FAILURE": 70,
+          "PASS": 32,
+          "UNRESOLVED": 1
+        }
+      },
+      "within/repeat/2": {
+        "planned": 133,
+        "executed": 75,
+        "observable": 75,
+        "adjudicable": 45,
+        "gradingMissing": 29,
+        "counts": {
+          "CONTRACT_ERROR": 16,
+          "FAIL": 25,
+          "INFRASTRUCTURE_FAILURE": 71,
+          "PASS": 20,
+          "UNRESOLVED": 1
+        }
+      },
+      "within/repeat/3": {
+        "planned": 133,
+        "executed": 65,
+        "observable": 64,
+        "adjudicable": 42,
+        "gradingMissing": 22,
+        "counts": {
+          "CONTRACT_ERROR": 7,
+          "FAIL": 18,
+          "INFRASTRUCTURE_FAILURE": 82,
+          "PASS": 24,
+          "PREREQUISITE_NOT_MET": 1,
+          "UNRESOLVED": 1
+        }
+      },
+      "within/instrument/action": {
+        "planned": 3,
+        "executed": 3,
+        "observable": 3,
+        "adjudicable": 1,
+        "gradingMissing": 1,
+        "counts": {
+          "FAIL": 1,
+          "UNRESOLVED": 2
+        }
+      },
+      "within/instrument/effect": {
+        "planned": 6,
+        "executed": 6,
+        "observable": 6,
+        "adjudicable": 5,
+        "gradingMissing": 0,
+        "counts": {
+          "PASS": 5,
+          "PREREQUISITE_NOT_MET": 1
+        }
+      },
+      "within/instrument/mechanism": {
+        "planned": 9,
+        "executed": 1,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 8,
+          "UNRESOLVED": 1
+        }
+      },
+      "within/instrument/question": {
+        "planned": 381,
+        "executed": 206,
+        "observable": 206,
+        "adjudicable": 131,
+        "gradingMissing": 75,
+        "counts": {
+          "CONTRACT_ERROR": 35,
+          "FAIL": 60,
+          "INFRASTRUCTURE_FAILURE": 215,
+          "PASS": 71
+        }
+      },
+      "within/track/R": {
+        "planned": 342,
+        "executed": 182,
+        "observable": 182,
+        "adjudicable": 108,
+        "gradingMissing": 72,
+        "counts": {
+          "CONTRACT_ERROR": 31,
+          "FAIL": 39,
+          "INFRASTRUCTURE_FAILURE": 200,
+          "PASS": 69,
+          "PREREQUISITE_NOT_MET": 1,
+          "UNRESOLVED": 2
+        }
+      },
+      "within/track/X": {
+        "planned": 57,
+        "executed": 34,
+        "observable": 33,
+        "adjudicable": 29,
+        "gradingMissing": 4,
+        "counts": {
+          "CONTRACT_ERROR": 4,
+          "FAIL": 22,
+          "INFRASTRUCTURE_FAILURE": 23,
+          "PASS": 7,
+          "UNRESOLVED": 1
+        }
+      },
+      "within/load/long": {
+        "planned": 72,
+        "executed": 8,
+        "observable": 8,
+        "adjudicable": 8,
+        "gradingMissing": 0,
+        "counts": {
+          "FAIL": 2,
+          "INFRASTRUCTURE_FAILURE": 64,
+          "PASS": 6
+        }
+      },
+      "within/load/medium": {
+        "planned": 216,
+        "executed": 142,
+        "observable": 141,
+        "adjudicable": 97,
+        "gradingMissing": 42,
+        "counts": {
+          "CONTRACT_ERROR": 26,
+          "FAIL": 48,
+          "INFRASTRUCTURE_FAILURE": 89,
+          "PASS": 49,
+          "PREREQUISITE_NOT_MET": 1,
+          "UNRESOLVED": 3
+        }
+      },
+      "within/load/short": {
+        "planned": 111,
+        "executed": 66,
+        "observable": 66,
+        "adjudicable": 32,
+        "gradingMissing": 34,
+        "counts": {
+          "CONTRACT_ERROR": 9,
+          "FAIL": 11,
+          "INFRASTRUCTURE_FAILURE": 70,
+          "PASS": 21
+        }
+      },
+      "within/rolling/before": {
+        "planned": 169,
+        "executed": 169,
+        "observable": 168,
+        "adjudicable": 98,
+        "gradingMissing": 68,
+        "counts": {
+          "CONTRACT_ERROR": 13,
+          "FAIL": 51,
+          "INFRASTRUCTURE_FAILURE": 54,
+          "PASS": 47,
+          "PREREQUISITE_NOT_MET": 1,
+          "UNRESOLVED": 3
+        }
+      },
+      "within/rolling/once": {
+        "planned": 5,
+        "executed": 5,
+        "observable": 5,
+        "adjudicable": 4,
+        "gradingMissing": 1,
+        "counts": {
+          "CONTRACT_ERROR": 1,
+          "PASS": 4
+        }
+      },
+      "within/rolling/unknown": {
+        "planned": 225,
+        "executed": 42,
+        "observable": 42,
+        "adjudicable": 35,
+        "gradingMissing": 7,
+        "counts": {
+          "CONTRACT_ERROR": 21,
+          "FAIL": 10,
+          "INFRASTRUCTURE_FAILURE": 169,
+          "PASS": 25
+        }
+      },
+      "within/module/M1": {
+        "planned": 84,
+        "executed": 54,
+        "observable": 53,
+        "adjudicable": 32,
+        "gradingMissing": 21,
+        "counts": {
+          "CONTRACT_ERROR": 13,
+          "FAIL": 14,
+          "INFRASTRUCTURE_FAILURE": 38,
+          "PASS": 18,
+          "UNRESOLVED": 1
+        }
+      },
+      "within/module/M2": {
+        "planned": 117,
+        "executed": 71,
+        "observable": 71,
+        "adjudicable": 51,
+        "gradingMissing": 20,
+        "counts": {
+          "CONTRACT_ERROR": 5,
+          "FAIL": 21,
+          "INFRASTRUCTURE_FAILURE": 61,
+          "PASS": 30
+        }
+      },
+      "within/module/M3": {
+        "planned": 81,
+        "executed": 38,
+        "observable": 38,
+        "adjudicable": 28,
+        "gradingMissing": 10,
+        "counts": {
+          "CONTRACT_ERROR": 6,
+          "FAIL": 16,
+          "INFRASTRUCTURE_FAILURE": 47,
+          "PASS": 12
+        }
+      },
+      "within/module/M4": {
+        "planned": 39,
+        "executed": 22,
+        "observable": 22,
+        "adjudicable": 17,
+        "gradingMissing": 5,
+        "counts": {
+          "CONTRACT_ERROR": 3,
+          "FAIL": 8,
+          "INFRASTRUCTURE_FAILURE": 19,
+          "PASS": 9
+        }
+      },
+      "within/module/M5": {
+        "planned": 69,
+        "executed": 48,
+        "observable": 48,
+        "adjudicable": 36,
+        "gradingMissing": 10,
+        "counts": {
+          "CONTRACT_ERROR": 10,
+          "FAIL": 14,
+          "INFRASTRUCTURE_FAILURE": 20,
+          "PASS": 22,
+          "PREREQUISITE_NOT_MET": 1,
+          "UNRESOLVED": 2
+        }
+      },
+      "within/module/M6": {
+        "planned": 120,
+        "executed": 54,
+        "observable": 54,
+        "adjudicable": 30,
+        "gradingMissing": 24,
+        "counts": {
+          "CONTRACT_ERROR": 7,
+          "FAIL": 18,
+          "INFRASTRUCTURE_FAILURE": 83,
+          "PASS": 12
+        }
+      },
+      "within/module/C16": {
+        "planned": 12,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 12
+        }
+      }
+    },
+    "stability": {
+      "all": [
+        {
+          "judgedRepeats": 0,
+          "groups": 61,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 1,
+          "groups": 28,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 2,
+          "groups": 26,
+          "flips": 9
+        },
+        {
+          "judgedRepeats": 3,
+          "groups": 20,
+          "flips": 5
+        }
+      ],
+      "within": [
+        {
+          "judgedRepeats": 0,
+          "groups": 60,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 1,
+          "groups": 28,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 2,
+          "groups": 26,
+          "flips": 9
+        },
+        {
+          "judgedRepeats": 3,
+          "groups": 19,
+          "flips": 5
+        }
+      ],
+      "cross": [
+        {
+          "judgedRepeats": 0,
+          "groups": 1,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 1,
+          "groups": 0,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 2,
+          "groups": 0,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 3,
+          "groups": 1,
+          "flips": 0
+        }
+      ]
+    }
+  },
+  "prokbot": {
+    "absolute": {
+      "all": {
+        "planned": 405,
+        "executed": 3,
+        "observable": 3,
+        "adjudicable": 3,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 399,
+          "PASS": 3,
+          "UNRESOLVED": 3
+        }
+      },
+      "within": {
+        "planned": 399,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 399
+        }
+      },
+      "cross": {
+        "planned": 6,
+        "executed": 3,
+        "observable": 3,
+        "adjudicable": 3,
+        "gradingMissing": 0,
+        "counts": {
+          "PASS": 3,
+          "UNRESOLVED": 3
+        }
+      },
+      "within/repeat/1": {
+        "planned": 133,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 133
+        }
+      },
+      "within/repeat/2": {
+        "planned": 133,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 133
+        }
+      },
+      "within/repeat/3": {
+        "planned": 133,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 133
+        }
+      },
+      "within/instrument/action": {
+        "planned": 3,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 3
+        }
+      },
+      "within/instrument/effect": {
+        "planned": 6,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 6
+        }
+      },
+      "within/instrument/mechanism": {
+        "planned": 9,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 9
+        }
+      },
+      "within/instrument/question": {
+        "planned": 381,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 381
+        }
+      },
+      "within/track/R": {
+        "planned": 342,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 342
+        }
+      },
+      "within/track/X": {
+        "planned": 57,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 57
+        }
+      },
+      "within/load/long": {
+        "planned": 72,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 72
+        }
+      },
+      "within/load/medium": {
+        "planned": 216,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 216
+        }
+      },
+      "within/load/short": {
+        "planned": 111,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 111
+        }
+      },
+      "within/rolling/unknown": {
+        "planned": 399,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 399
+        }
+      },
+      "within/module/M1": {
+        "planned": 84,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 84
+        }
+      },
+      "within/module/M2": {
+        "planned": 117,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 117
+        }
+      },
+      "within/module/M3": {
+        "planned": 81,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 81
+        }
+      },
+      "within/module/M4": {
+        "planned": 39,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 39
+        }
+      },
+      "within/module/M5": {
+        "planned": 69,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 69
+        }
+      },
+      "within/module/M6": {
+        "planned": 120,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 120
+        }
+      },
+      "within/module/C16": {
+        "planned": 12,
+        "executed": 0,
+        "observable": 0,
+        "adjudicable": 0,
+        "gradingMissing": 0,
+        "counts": {
+          "INFRASTRUCTURE_FAILURE": 12
+        }
+      }
+    },
+    "stability": {
+      "all": [
+        {
+          "judgedRepeats": 0,
+          "groups": 134,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 1,
+          "groups": 0,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 2,
+          "groups": 0,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 3,
+          "groups": 1,
+          "flips": 0
+        }
+      ],
+      "within": [
+        {
+          "judgedRepeats": 0,
+          "groups": 133,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 1,
+          "groups": 0,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 2,
+          "groups": 0,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 3,
+          "groups": 0,
+          "flips": 0
+        }
+      ],
+      "cross": [
+        {
+          "judgedRepeats": 0,
+          "groups": 1,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 1,
+          "groups": 0,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 2,
+          "groups": 0,
+          "flips": 0
+        },
+        {
+          "judgedRepeats": 3,
+          "groups": 1,
+          "flips": 0
+        }
+      ]
+    }
+  },
+  "paired": {
+    "all": {
+      "planned": 405,
+      "paired": 0,
+      "deltaPP": null,
+      "excluded": {
+        "NOT_ADJUDICABLE": 402,
+        "SERVICE_UNVERIFIED": 3
+      }
+    },
+    "within": {
+      "planned": 399,
+      "paired": 0,
+      "deltaPP": null,
+      "excluded": {
+        "NOT_ADJUDICABLE": 399
+      }
+    },
+    "cross": {
+      "planned": 6,
+      "paired": 0,
+      "deltaPP": null,
+      "excluded": {
+        "SERVICE_UNVERIFIED": 3,
+        "NOT_ADJUDICABLE": 3
+      }
+    }
+  },
+  "confirmed": {
+    "all": {
+      "planned": 405,
+      "paired": 0,
+      "deltaPP": null,
+      "excluded": {
+        "NOT_ADJUDICABLE": 402,
+        "SERVICE_UNVERIFIED": 3
+      }
+    },
+    "within": {
+      "planned": 399,
+      "paired": 0,
+      "deltaPP": null,
+      "excluded": {
+        "NOT_ADJUDICABLE": 399
+      }
+    },
+    "cross": {
+      "planned": 6,
+      "paired": 0,
+      "deltaPP": null,
+      "excluded": {
+        "SERVICE_UNVERIFIED": 3,
+        "NOT_ADJUDICABLE": 3
+      }
+    }
+  }
+}

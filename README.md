@@ -2,6 +2,8 @@
 
 [中文说明](README.zh-CN.md) · [#8 unit execution and concurrent grading](docs/formal.en.md) · [Previous measurements](docs/measurement.en.md)
 
+[First formal private-suite benchmark](docs/fix/evidence/issue8-first-baseline/report.en.md) · **PARTIAL** · 16–17 December 2026. Within branches, Secretary had 76 passes and 61 failures among 137/399 adjudicated observations. ProkBot had 0/399 adjudicated. No ranking.
+
 For finite-window and lifecycle preflight across Secretary, pi with pi-hermes-memory, and ProkBot, use [measurement v3](docs/measurement.en.md). It exercises pinned runtimes with scripted responses and produces sealed, replayable evidence for Secretary #125. Use [measurement v1](docs/measurement.en.md#measurement-v1) for the native six-event workflow and [measurement v2](docs/issue122-stage-d/operator.md) for the historical data-driven workflow.
 
 For repeated evaluations, prospective thresholds and automatic comparison against frozen reference bundles, run `npm run benchmark -- evaluate --config examples/experiment.json`. The [experiment guide](docs/experiments.md) includes clean-checkout positive and negative controls, reference import, target-disabled regrading and offline replay.

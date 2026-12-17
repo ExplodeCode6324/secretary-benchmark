@@ -31,9 +31,12 @@ const pins = {
 // benchmark dependency tree. Never silently fall back to the v3 submodule.
 export const unitCore = "0fd78858ae022308f0870ccd94bbc67276f65e8d";
 export const units = process.argv[2] === "units";
-export const secretaryRoot = units
-  ? path.join(repository, ".local/issue8-core")
-  : path.join(repository, "sut", pins.v3.module);
+export const longmem = process.argv[2] === "longmem";
+export const secretaryRoot = longmem
+  ? path.join(repository, ".local/longmem-core")
+  : units
+    ? path.join(repository, ".local/issue8-core")
+    : path.join(repository, "sut", pins.v3.module);
 export function verifyUnitCore() {
   const root = secretaryRoot;
   deploymentGuard(repository);
@@ -230,5 +233,55 @@ export function sourceFingerprint(base = repository) {
     benchmark: git(base, "rev-parse", "HEAD"),
     node: process.version,
   };
+  return { ...receipt, sha256: sha(JSON.stringify(receipt)) };
+}
+
+// This checkout is independent of both historical benchmark gitlinks.
+// pi_resource is a dependency of Secretary itself, never a competing system.
+export function verifyLongMemCore() {
+  const root = secretaryRoot;
+  requireThat(longmem, "LONGMEM_ENTRY");
+  deploymentGuard(root);
+  const commit = "6b12f72597a1ca78cfd7f071fb059225f49cfe5e";
+  requireThat(
+    git(root, "rev-parse", "--show-toplevel") === root &&
+      git(root, "rev-parse", "HEAD") === commit &&
+      !git(
+        root,
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--ignored",
+        "--ignore-submodules=all",
+      ),
+    "LONGMEM_CORE_DRIFT",
+  );
+  checkModule(root, "demo_pi/pi_resource", piPath, piUrl, pi);
+  const core = readJSON<PackageLock>(path.join(root, "package-lock.json"));
+  core.name = core.packages[""].name = "secretary-benchmark";
+  const lock = read(path.join(repository, "package-lock.json"));
+  requireThat(
+    isDeepStrictEqual(core, JSON.parse(lock.toString())),
+    "LONGMEM_DEPENDENCIES",
+  );
+  return { commit, pi, dependencies: sha(lock) };
+}
+export function longMemSource() {
+  deploymentGuard(repository);
+  const receipt = {
+    core: verifyLongMemCore(),
+    benchmark: git(repository, "rev-parse", "HEAD"),
+    node: process.version,
+  };
+  requireThat(
+    !git(
+      repository,
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "--ignore-submodules=all",
+    ),
+    "LONGMEM_DIRTY",
+  );
   return { ...receipt, sha256: sha(JSON.stringify(receipt)) };
 }

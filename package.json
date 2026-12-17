@@ -8,7 +8,7 @@
     "test:units": "node --import tsx --test --test-concurrency=1 test_case/offline/benchmark/units/*.test.ts",
     "test:regression": "tsx --test --test-concurrency=1 \"test_case/offline/benchmark/*.test.ts\"",
     "verify": "npm run check && npm test",
-    "benchmark": "tsx test_case/online/benchmark/cli.ts"
+    "benchmark": "tsx test_case/online/benchmark/entry.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "0.87.0",

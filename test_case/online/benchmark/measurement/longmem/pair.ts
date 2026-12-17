@@ -91,6 +91,12 @@ export function joint(rows: Joint[]) {
       : null,
   };
 }
+export function versionMatch(values: (string[] | undefined)[]) {
+  const versions = new Set(values.flat());
+  return values.some((v) => !v?.length) || versions.has("UNKNOWN")
+    ? null
+    : versions.size === 1;
+}
 export function pair(batch: string, exportOnly: boolean, labels?: string) {
   const b = load(batch),
     d = directLane(b);
@@ -135,6 +141,10 @@ export function pair(batch: string, exportOnly: boolean, labels?: string) {
   }
   let raw = "";
   if (labels) {
+    check(
+      fs.existsSync(file) && read(file).toString() === pack,
+      "LONGMEM_BLIND_CHANGED",
+    );
     const input = path.resolve(labels);
     deploymentGuard(repository, input);
     owned(input);
@@ -166,6 +176,10 @@ export function pair(batch: string, exportOnly: boolean, labels?: string) {
       type,
       cutoff,
       abstention,
+      sameVersion: versionMatch([
+        lanes.secretary[index].record?.models,
+        lanes.direct[index].record?.models,
+      ]),
       answered: !!(
         lanes.secretary[index].hypothesis && lanes.direct[index].hypothesis
       ),
@@ -174,11 +188,7 @@ export function pair(batch: string, exportOnly: boolean, labels?: string) {
     }),
   );
   const usage = [secretary.usage, direct.usage];
-  const versions = new Set(usage.flatMap((u) => u.versions));
-  const sameVersion =
-    usage.some((u) => !u.versions.length) || versions.has("UNKNOWN")
-      ? null
-      : versions.size === 1;
+  const sameVersion = versionMatch(usage.map((u) => u.versions));
   const portable = (arm: typeof secretary) => ({
     ...arm,
     predictions: path.relative(b.dir, arm.predictions),

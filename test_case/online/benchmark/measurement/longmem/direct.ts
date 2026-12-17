@@ -117,10 +117,14 @@ export function directAnswer(root: string, body: Body, wires: FormalWire[]) {
   );
   if (w.finish !== "stop" || w.assistantToolCalls.length) return null;
   const raw = blob(root, w.response.content.value).toString();
-  const text = raw
+  return directText(raw);
+}
+export function directText(raw: string) {
+  const parts = raw
     .split(/\r?\n/)
     .filter((l) => l.startsWith("data:") && l.slice(5).trim() !== "[DONE]")
-    .map((l) => JSON.parse(l.slice(5)).choices[0]?.delta?.content ?? "")
-    .join("");
+    .map((l) => JSON.parse(l.slice(5)).choices[0]?.delta?.content ?? "");
+  if (!parts.every((p) => typeof p === "string")) return null;
+  const text = parts.join("");
   return text.trim() ? text : null;
 }

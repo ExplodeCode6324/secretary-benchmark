@@ -310,3 +310,59 @@ test("paired comparison restricts wins and delta to jointly judged answers", () 
   assert.equal(overlap.secretaryMinusDirect, 0.5);
   assert.equal(joint([]).secretaryMinusDirect, null);
 });
+import {
+  meteredRun,
+  evidenceFailure,
+} from "../../online/benchmark/measurement/longmem/report.ts";
+import { versionMatch } from "../../online/benchmark/measurement/longmem/pair.ts";
+import { directText } from "../../online/benchmark/measurement/longmem/direct.ts";
+test("unresolved wire effects override a single-question failure and retain metering", () => {
+  const first = { reason: "FORMAL_UNBOUND_DELIVERY", digest: "first" };
+  const end = {
+    run: "x",
+    digest: "d",
+    seal: "s",
+    ms: 42,
+    error: first,
+    models: ["UNKNOWN"],
+  };
+  const wires: Parameters<typeof meteredRun>[2] = [
+    {
+      startedAt: "2026-01-01T00:00:00Z",
+      finishedAt: "2026-01-01T00:00:01Z",
+      complete: true,
+      role: "main",
+      usage: { prompt_tokens: 300, completion_tokens: 2, cost: 0.05 },
+    },
+  ];
+  for (const status of ["UNKNOWN", "RESERVED", "COMPLETED"]) {
+    const record = meteredRun(end, first, wires, [{ status }]);
+    const row = evidenceFailure(record, "LONGMEM_DIRECT_EVIDENCE");
+    assert.equal(row.record?.first?.reason, first.reason);
+    assert.equal(
+      row.source,
+      status === "COMPLETED" ? "adapter" : "unresolved-effect",
+    );
+    assert.equal(row.record?.wireUnknown, status === "UNKNOWN" ? 1 : 0);
+    assert.equal(row.record?.wireReserved, status === "RESERVED" ? 1 : 0);
+    assert.equal(row.record?.usage.prompt, 300);
+    assert.equal(row.record?.usage.costsUSD.debit.value, 0.05);
+    assert.equal(row.record?.ms, 42);
+    assert.equal(row.record?.usage.latencyMs, 1000);
+    assert.equal(row.hypothesis, null);
+  }
+});
+test("version uncertainty and malformed direct text are never comparable predictions", () => {
+  assert.equal(versionMatch([["r"], ["r"]]), true);
+  assert.equal(versionMatch([["r"], ["s"]]), false);
+  assert.equal(versionMatch([["r"], ["UNKNOWN"]]), null);
+  assert.equal(versionMatch([["r"], undefined]), null);
+  assert.equal(
+    directText('data: {"choices":[{"delta":{"content":{}}}]}'),
+    null,
+  );
+  assert.equal(
+    directText('data: {"choices":[{"delta":{"content":"yes"}}]}'),
+    "yes",
+  );
+});

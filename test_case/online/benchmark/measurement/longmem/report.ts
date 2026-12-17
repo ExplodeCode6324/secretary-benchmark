@@ -13,7 +13,8 @@ import {
   writeJSON,
 } from "../../io.ts";
 import { formalDigest as hash } from "../formal/contract.ts";
-import { formalRoot, verifyFormal } from "../formal/journal.ts";
+import { serviceVersion } from "../formal/service-version.ts";
+import { formalRoot, verifyFormal, load as blob } from "../formal/journal.ts";
 import { privateJSON, safe } from "../formal/host/store.ts";
 import { charges, aggregateCharges } from "./meter.ts";
 import type { FormalWire } from "../formal/transport.ts";
@@ -50,7 +51,11 @@ export function labels(text: string, predictions: Prediction[]) {
   }
   return { judge, result };
 }
-export function usage(wires: FormalWire[]) {
+type Reading = Pick<
+  FormalWire,
+  "usage" | "role" | "complete" | "servedModel" | "startedAt" | "finishedAt"
+>;
+export function usage(wires: Reading[]) {
   let prompt = 0,
     completion = 0,
     cached = 0,
@@ -88,6 +93,41 @@ export function usage(wires: FormalWire[]) {
     ],
   };
 }
+export function meteredRun(
+  end: End,
+  first: End["error"],
+  wires: Reading[],
+  effects: { status: string }[],
+) {
+  const wireUnknown = effects.filter((w) => w.status === "UNKNOWN").length;
+  const wireReserved = effects.filter((w) => w.status === "RESERVED").length;
+  return {
+    ...end,
+    first,
+    usage: usage(wires),
+    byRole: Object.fromEntries(
+      [...new Set(wires.map((w) => w.role ?? "unknown"))].map((role) => [
+        role,
+        usage(wires.filter((w) => (w.role ?? "unknown") === role)),
+      ]),
+    ),
+    accepted: 0,
+    wireUnknown,
+    wireReserved,
+    unresolvedEffect: wireUnknown + wireReserved > 0,
+  };
+}
+export function evidenceFailure(
+  record: ReturnType<typeof meteredRun> | null,
+  fault: string,
+) {
+  return {
+    record,
+    fault,
+    source: record?.unresolvedEffect ? "unresolved-effect" : "adapter",
+    hypothesis: null,
+  };
+}
 export function inspect(b: Batch, i: number, direct = false) {
   const run = runId(b.plan.config.batch, i, direct),
     root = formalRoot(run),
@@ -101,6 +141,7 @@ export function inspect(b: Batch, i: number, direct = false) {
       hypothesis: null,
       record: null,
     };
+  let record: ReturnType<typeof meteredRun> | null = null;
   try {
     const end = privateJSON<End>(file);
     check(end.digest === b.digest && end.run === run, "LONGMEM_END");
@@ -121,12 +162,28 @@ export function inspect(b: Batch, i: number, direct = false) {
           check("value" in r.content, "LONGMEM_EVIDENCE");
           return h.json(r.content.value) as T;
         });
+    // Account for verified requests even if subsequent product evidence is incomplete.
+    const wires = rows<FormalWire>("capture.receipt");
+    record = meteredRun(end, h.failure ?? null, wires, [...h.wire.values()]);
+    if (record.unresolvedEffect)
+      return evidenceFailure(record, firstFault(h.failure, end.error));
+    const derivedVersions = wires
+      .filter((w) => w.complete)
+      .map((w) => {
+        check(w.response && "value" in w.response.content, "LONGMEM_RESPONSE");
+        return serviceVersion(
+          blob(root, w.response.content.value).toString(),
+          w.stream,
+        );
+      });
+    record.models = [...new Set(derivedVersions)];
     const receipts = rows<{
       sha256: string;
       reply: string | null;
       order: number;
       bound: { status: string };
     }>("longmem.delivery");
+    record.accepted = receipts.length;
     const deliveries = project(b.all[i]).deliveries;
     check(
       receipts.every(
@@ -137,21 +194,6 @@ export function inspect(b: Batch, i: number, direct = false) {
       ),
       "LONGMEM_RECEIPTS",
     );
-    const wires = rows<FormalWire>("capture.receipt");
-    const record = {
-      ...end,
-      first: h.failure ?? null,
-      usage: usage(wires),
-      byRole: Object.fromEntries(
-        [...new Set(wires.map((w) => w.role ?? "unknown"))].map((role) => [
-          role,
-          usage(wires.filter((w) => (w.role ?? "unknown") === role)),
-        ]),
-      ),
-      accepted: receipts.length,
-      wireUnknown: [...h.wire.values()].filter((w) => w.status === "UNKNOWN")
-        .length,
-    };
     if (h.seal.result !== "COMPLETE") {
       const fault = firstFault(h.failure, end.error);
       return {
@@ -197,12 +239,7 @@ export function inspect(b: Batch, i: number, direct = false) {
       ? { record, fault: null, source: null, hypothesis }
       : { record, fault: "NO_REPLY", source: "secretary", hypothesis: null };
   } catch (e) {
-    return {
-      record: null,
-      fault: safe(e).reason,
-      source: "adapter",
-      hypothesis: null,
-    };
+    return evidenceFailure(record, safe(e).reason);
   }
 }
 type Observation = ReturnType<typeof inspect>;
@@ -322,6 +359,10 @@ export function snapshot(
       calls: sum((r) => r.usage.calls),
       metered: sum((r) => r.usage.metered),
       unknown: sum((r) => r.wireUnknown),
+      reserved: sum((r) => r.wireReserved),
+      unresolvedEffects: sum((r) => r.wireUnknown + r.wireReserved),
+      unverified: table.filter((r) => !r.record && r.fault !== "NOT_RUN")
+        .length,
       prompt: sum((r) => r.usage.prompt),
       completion: sum((r) => r.usage.completion),
       cached: sum((r) => r.usage.cached),
@@ -378,7 +419,8 @@ export async function report(
     const obs = b.plan.items.map(({ index: i }) => {
       if (done.has(i)) return done.get(i)!;
       const r = inspect(b, i, direct);
-      if (r.source !== "unmeasured") done.set(i, r);
+      if (r.source !== "unmeasured" && r.fault !== "ATOMIC_READ_CONTENTION")
+        done.set(i, r);
       return r;
     });
     if (!watch || done.size === obs.length)

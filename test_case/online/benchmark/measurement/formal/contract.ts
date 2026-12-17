@@ -254,8 +254,11 @@ export function assertFormalSpec(spec: unknown): asserts spec is FormalSpec {
   if (spec.plan.profile.workPolicy === workPolicy) {
     const p = spec.plan;
     requireThat(
-      (spec.track === "private" || spec.track === "diagnostic" ||
-          (spec.track === "longmem" && spec.purpose === "formal" && p.arm==="secretary" &&
+      (spec.track === "private" ||
+        spec.track === "diagnostic" ||
+        (spec.track === "longmem" &&
+          spec.purpose === "formal" &&
+          p.arm === "secretary" &&
           p.profile.roles[0].effectiveWindow === 1000000)) &&
         (spec.purpose === "window") === (p.windowVersion === windowVersion),
       "FORMAL_CAMPAIGN_DRIFT",

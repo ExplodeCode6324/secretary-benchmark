@@ -1,5 +1,5 @@
-import {requireThat as check} from "../../io.ts";
-import {parseObject} from "./wire.ts";
+import { requireThat as check } from "../../io.ts";
+import { parseObject } from "./wire.ts";
 export function serviceVersion(raw: string, stream: boolean) {
   const frames = stream
     ? raw

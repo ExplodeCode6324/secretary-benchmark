@@ -1,4 +1,9 @@
-import { units, verifyUnitCore, longmem, verifyLongMemCore } from "../source.ts";
+import {
+  units,
+  verifyUnitCore,
+  longmem,
+  verifyLongMemCore,
+} from "../source.ts";
 import { nativeCollector } from "../../formal/secretary/native-collect.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { pairPolicy } from "../pair.ts";
@@ -341,10 +346,12 @@ function adapter(
   }
   async function boot() {
     requireThat(db && bridge, "S_NEED_PG");
-    const sources = longmem ? {activeCore: verifyLongMemCore()} : {
-      ...verifySources(),
-      ...(units ? { activeCore: verifyUnitCore() } : {}),
-    };
+    const sources = longmem
+      ? { activeCore: verifyLongMemCore() }
+      : {
+          ...verifySources(),
+          ...(units ? { activeCore: verifyUnitCore() } : {}),
+        };
     const port = await portNumber();
     const prior = endpoint;
     if (nativeStore)

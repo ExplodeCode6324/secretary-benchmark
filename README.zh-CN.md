@@ -2,6 +2,8 @@
 
 [English](README.md) · [#8 单元执行与交错评分](docs/formal.md) · [历史测量操作指南](docs/measurement.md)
 
+[LongMemEval-S 裸模型与 Secretary 对照](docs/longmem.md)
+
 Secretary、pi + pi-hermes-memory 和 ProkBot 的有限窗口与生命周期预检使用 [measurement v3](docs/measurement.md)。它通过脚本应答运行固定版本的系统，生成可封存和重算的证据，供 Secretary #125 复查。[measurement v1](docs/measurement.md#measurement-v1) 保留六事件原生测量，[measurement v2](docs/issue122-stage-d/operator.md) 保留历史数据驱动工作流。
 多题事实评分入口为 `npm run benchmark -- evaluate --config examples/secretary-questions.json`。同一个 Secretary 连续处理全部事件，裁判对照每题在当时有效的标准事实评分；每批可含一题或多题。[操作手册](docs/operator.md)
 
